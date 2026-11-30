@@ -23,6 +23,44 @@ def create_provider():
     return OpenAIResponsesProvider(api_key=explanation_api_key())
 
 
+def parse_recommendation(response, request, *, require_explanation):
+    if not isinstance(response, dict) or response.get('status') != 'completed':
+        raise ValueError('Incomplete recommendation')
+    outputs = response.get('output')
+    if not isinstance(outputs, list) or any(
+        not isinstance(output, dict) or output.get('type') not in ('reasoning', 'message')
+        for output in outputs
+    ):
+        raise ValueError('Unexpected recommendation output type')
+    messages = [output for output in outputs if output['type'] == 'message']
+    if len(messages) != 1:
+        raise ValueError('Expected one recommendation message')
+    content = messages[0].get('content')
+    if not isinstance(content, list) or len(content) != 1:
+        raise ValueError('Expected one recommendation text')
+    item = content[0]
+    if (not isinstance(item, dict) or item.get('type') != 'output_text'
+            or not isinstance(item.get('text'), str) or len(item['text'].encode()) > 30000):
+        raise ValueError('Invalid output')
+
+    def unique_pairs(items):
+        value = {}
+        for key, item in items:
+            if key in value:
+                raise ValueError('Duplicate JSON key')
+            value[key] = item
+        return value
+
+    parsed = json.loads(item['text'], object_pairs_hook=unique_pairs)
+    # Some descriptive replies identify the column only in the structured intent.
+    match parsed:
+        case {'schema_version': 5, 'method': 'descriptive', 'columns': [],
+              'intent': {'field_roles': [{'column': column}], 'conflicts': []}}:
+            if request.get('schema_version') == 5 and request['candidate_columns'] == [column]:
+                parsed['columns'] = [column]
+    return validate_draft(parsed, request, require_explanation=require_explanation)
+
+
 def run_recommendation_task(task_id,task_revision,*,config=None,directory=None,provider_factory=None):
     repository=TaskExecutionStore(config=config,directory=directory)
     lease=repository.claim(task_id,task_revision,task_type='analysis_recommendation')
@@ -85,19 +123,8 @@ def execute(repository,lease,provider_factory,providers):
         return repository.wait_explanation(lease,'submission_unknown','model_submission_unknown')
     if isinstance(response,dict) and response.get('status') in ('queued','in_progress'):return repository.defer(lease)
     try:
-        if not isinstance(response,dict) or response.get('status')!='completed':raise ValueError('Incomplete recommendation')
-        outputs=response['output']
-        if len(outputs)!=1 or outputs[0]['type']!='message' or len(outputs[0]['content'])!=1:raise ValueError('Unexpected tool/output')
-        item=outputs[0]['content'][0]
-        if item['type']!='output_text' or len(item['text'].encode())>30000:raise ValueError('Invalid output')
-        def unique_pairs(items):
-            value={}
-            for key,item in items:
-                if key in value: raise ValueError('Duplicate JSON key')
-                value[key]=item
-            return value
-        parsed=json.loads(item['text'],object_pairs_hook=unique_pairs)
-        draft=validate_draft(parsed,{**snapshot['request'],'research_summary':snapshot['payload']['research_summary']},require_explanation=snapshot.get('require_explanation',False))
+        request = {**snapshot['request'], 'research_summary': snapshot['payload']['research_summary']}
+        draft = parse_recommendation(response, request, require_explanation=snapshot.get('require_explanation', False))
     except (ValueError,TypeError,KeyError):return repository.fail(lease,'recommendation_invalid')
     with repository.connection(write=True) as db:
         task=repository.require_lease(db,lease);repository.require_owner(db,task);service.require_material(task)
