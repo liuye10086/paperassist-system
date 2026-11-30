@@ -50,6 +50,7 @@ def domain_errors(domain,bundle):
         if value['credential']!=baseline['models']['credential']:errors.append('credential_not_registered')
     elif domain=='ncbi':
         if value['identity']!=baseline['ncbi']['identity']:errors.append('identity_not_registered')
+        if value['enabled'] and not catalog.ncbi_transport_enabled():errors.append('ncbi_transport_disabled')
     elif domain=='basic':
         from app.workers.config import concurrency_ceiling
         for field in value:

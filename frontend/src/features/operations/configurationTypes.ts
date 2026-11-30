@@ -13,7 +13,7 @@ export type ConfigBundle = {
  schema_version:1
  models:Record<ModelBusiness,ModelEntry|null>&{writing:ModelEntry;credential:SecretReference|null;real_calls_enabled:boolean;batch_max_posts:number;max_corrections:number}
  prompts:{writing_template:string;workflow:string;writing_instruction:string;explanation_instruction:string;recommendation_instruction:string;plot_instruction:string;literature_instruction:string}
- ncbi:{identity:SecretReference|null;enabled:false;interval_seconds:number;cache_ttl_seconds:number;timeout_seconds:number}
+ ncbi:{identity:SecretReference|null;enabled:boolean;interval_seconds:number;cache_ttl_seconds:number;timeout_seconds:number}
  basic:BasicConfiguration
  journals:{source_mode:'local_only';metrics_enabled:false;update_mode:'manual';recommendation_version:string;format_version:string;default_count:number;max_count:number;source_label:string;update_plan:string;update_result:'not_started'|'recorded'|'failed';update_note:string;require_verification:true}
  schools:{parser_version:string;quality_version:string;formats:['docx'];conflict_policy:'require_confirmation';heading_aliases:{text:string;role:'heading1'|'heading2'|'heading3'|'body'}[]}
@@ -38,7 +38,7 @@ export const object=(value:unknown):value is Record<string,unknown>=>!!value&&ty
 export function isBundle(value:unknown):value is ConfigBundle {
  if(!object(value)||value.schema_version!==1||!configurationDomains.every(k=>object(value[k])))return false
  const b=value as unknown as ConfigBundle
- return typeof b.models.real_calls_enabled==='boolean'&&b.ncbi.enabled===false&&(b.basic.worker_concurrency===1||b.basic.worker_concurrency===2)&&basicFields.every(([k])=>Number.isSafeInteger(b.basic[k])&&b.basic[k]>0)
+ return typeof b.models.real_calls_enabled==='boolean'&&typeof b.ncbi.enabled==='boolean'&&(b.basic.worker_concurrency===1||b.basic.worker_concurrency===2)&&basicFields.every(([k])=>Number.isSafeInteger(b.basic[k])&&b.basic[k]>0)
   &&b.journals.require_verification===true&&b.schools.conflict_policy==='require_confirmation'&&Array.isArray(b.schools.heading_aliases)
   &&b.review.require_confirmation===true&&Array.isArray(b.review.category_order)&&b.review.category_order.length===9&&new Set(b.review.category_order).size===9&&reviewCategories.every(k=>b.review.category_order.includes(k)&&Array.isArray(b.review.keywords?.[k])&&typeof b.review.handling_notes?.[k]==='string')
   &&modelBusinesses.every(k=>b.models[k]===null||object(b.models[k])&&object(b.models[k]?.execution)&&object(b.models[k]?.execution.policy)&&object(b.models[k]?.execution.policy.price))

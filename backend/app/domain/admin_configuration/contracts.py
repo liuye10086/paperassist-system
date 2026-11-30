@@ -107,10 +107,16 @@ class Prompts(Strict):
 
 class Ncbi(Strict):
     identity: Credential | None = None
-    enabled: Literal[False] = False
+    enabled: bool = False
     interval_seconds: Annotated[float, Field(ge=0.5, le=60)] = 0.5
     cache_ttl_seconds: Annotated[int, Field(ge=0, le=86400)] = 86400
     timeout_seconds: Annotated[int, Field(ge=1, le=30)] = 30
+
+    @model_validator(mode='after')
+    def require_enabled_identity(self):
+        if self.enabled and (self.identity is None or self.identity.alias != 'ncbi-default'):
+            raise ValueError('Enabled PubMed retrieval requires the registered NCBI identity.')
+        return self
 
 
 class Basic(Strict):

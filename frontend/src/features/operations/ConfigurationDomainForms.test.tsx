@@ -2,10 +2,22 @@ import {useState} from 'react'
 import {cleanup,fireEvent,render,screen} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import ConfigurationDomainForms from './ConfigurationDomainForms'
-import {configurationDomains,domainNames,type ConfigBundle,type ConfigCatalog,type ConfigDomain} from './configurationTypes'
+import {configurationDomains,domainNames,isBundle,type ConfigBundle,type ConfigCatalog,type ConfigDomain} from './configurationTypes'
 import {testBundle,testCatalog} from './configurationTestFixtures'
 import {setLocale} from '../../shared/i18n'
 afterEach(()=>{cleanup();setLocale('zh-CN')})
+it('reads an enabled PubMed version and preserves its deployment identity when switching it off',()=>{
+ const identity={alias:'ncbi-default',revision:'deployment-v1'} as const
+ const bundle={...testBundle,ncbi:{...testBundle.ncbi,enabled:true,identity}}
+ expect(isBundle(bundle)).toBe(true)
+ const change=vi.fn()
+ const catalog={...testCatalog,default_bundle:bundle,field_readonly:{...testCatalog.field_readonly,'ncbi.enabled':false}}
+ render(<ConfigurationDomainForms domain="ncbi" bundle={bundle} catalog={catalog} onChange={change}/>)
+ const toggle=screen.getByRole('checkbox',{name:'启用 PubMed 文献检索'})
+ expect((toggle as HTMLInputElement).checked).toBe(true)
+ fireEvent.click(toggle)
+ expect(change.mock.calls[0][0].ncbi).toEqual({...bundle.ncbi,enabled:false})
+})
 function Harness({changed}:{changed:(b:ConfigBundle)=>void}){const[bundle,setBundle]=useState(structuredClone(testBundle) as ConfigBundle),[domain,setDomain]=useState<ConfigDomain>('models');return <><nav>{configurationDomains.map(d=><button key={d} onClick={()=>setDomain(d)}>{domainNames[d]}</button>)}</nav><ConfigurationDomainForms domain={domain} bundle={bundle} catalog={testCatalog as ConfigCatalog} onChange={b=>{setBundle(b);changed(b)}}/></>}
 it('edits actual controls in all seven domains without resetting the other domains or fixed gates',()=>{
  const changed=vi.fn();render(<Harness changed={changed}/>);

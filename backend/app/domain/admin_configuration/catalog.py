@@ -18,6 +18,14 @@ def canonical(value):
 def digest(value): return hashlib.sha256(canonical(value).encode('utf-8')).hexdigest()
 
 
+def ncbi_transport_enabled():
+    from app.adapters.ncbi import NcbiError, get_ncbi_settings
+    try:
+        return get_ncbi_settings().enabled
+    except NcbiError:
+        return False
+
+
 def defaults():
     from app.domain.manuscript_writing.policy import installed_policy as policy, SCI_INITIAL_MAX_INPUT
     from app.domain.literature_live.batch06 import MODEL_POLICY
@@ -108,7 +116,7 @@ def capabilities():
         # Include each installed execution policy in the capability fingerprint.
         # This includes installed writing/literature policies, not just deployment files.
         model_baseline=baseline['models'],
-        ncbi_identity=baseline['ncbi']['identity'],basic_ceiling=basic_ceiling)
+        ncbi_identity=baseline['ncbi']['identity'],ncbi_transport_enabled=ncbi_transport_enabled(),basic_ceiling=basic_ceiling)
 
 
 def capability_version(): return digest(capabilities())
@@ -125,7 +133,7 @@ def metadata():
                       'models.real_calls_enabled':'new_task','ncbi.enabled':'readonly','prompts.writing_instruction':'new_preview_bundle'},
         restart_required={'basic.worker_concurrency':True,'models.real_calls_enabled':False,**{'basic.'+field:False for field in ExcelSettings.model_fields},
                           **{'ncbi.'+field:False for field in ('identity','interval_seconds','cache_ttl_seconds','timeout_seconds')}},
-        field_readonly={'basic.worker_concurrency':False,'models.real_calls_enabled':False,'ncbi.enabled':True,'models.literature.execution.policy':True},
+        field_readonly={'basic.worker_concurrency':False,'models.real_calls_enabled':False,'ncbi.enabled':not ncbi_transport_enabled(),'models.literature.execution.policy':True},
         effective_ranges={'basic.worker_concurrency':{'minimum':1,'maximum':concurrency_ceiling(),'unit':'processes'},**{'basic.'+field:{'minimum':1,'maximum':bundle['basic'][field],
             'unit':{'max_upload_bytes':'bytes','max_uncompressed_bytes':'bytes','max_sheets':'sheets',
                     'max_rows':'rows','max_columns':'columns','max_cells':'cells'}[field]}

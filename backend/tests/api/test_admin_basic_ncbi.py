@@ -217,6 +217,22 @@ def test_ncbi_worker_constructs_bound_timeout_but_never_opens_disabled_gate(admi
     assert admin.get(ROOT+'/catalog').json()['real_connectivity'] == 'not_tested'
 
 
+def test_ncbi_can_be_enabled_with_deployed_identity_and_respects_transport_switch(admin,monkeypatch):
+    from app.adapters.ncbi import get_ncbi_settings
+    monkeypatch.delenv('PAPERASSIST_NCBI_CONFIG_FILE',raising=False)
+    monkeypatch.setenv('PAPERASSIST_NCBI_EMAIL','operator@example.invalid')
+    monkeypatch.setenv('PAPERASSIST_NCBI_ENABLED','1')
+    base = baseline(admin)
+    enabled = saved(admin,base,'ncbi','enabled',True)
+    activate(admin,enabled)
+    assert get_ncbi_settings(version=enabled).enabled
+    assert not get_ncbi_settings(version=base).enabled
+    monkeypatch.setenv('PAPERASSIST_NCBI_ENABLED','0')
+    assert not get_ncbi_settings(version=enabled).enabled
+    assert admin.get(ROOT+'/catalog').json()['field_readonly']['ncbi.enabled'] is True
+    assert admin.post(ROOT+'/'+enabled['id']+'/validate',json={}).json()['status']=='failed'
+
+
 def test_ncbi_and_basic_reject_out_of_contract_values(admin):
     one = baseline(admin)
     for domain,field,value in [('ncbi','interval_seconds',0.49),('ncbi','interval_seconds',True),

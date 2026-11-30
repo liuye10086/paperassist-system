@@ -1,4 +1,5 @@
 export const configurationViewsMessages: Record<string, string> = {
+  '启用 PubMed 文献检索': 'Enable PubMed literature search',
   '配置治理视图': 'Configuration governance views',
   '配置概览': 'Configuration overview',
   '版本列表': 'Version list',
