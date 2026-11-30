@@ -13,18 +13,28 @@ CLAUSE_SPLIT=re.compile(r'[.;!?\n,]|\b(?:and|or|nor|but|however|yet|while|althou
 NEGATED_PREDICATE=re.compile(r'\b(?:cannot|can not|does not|do not|must not|should not|unable to|not enough to)\s+'
     r'(?:establish|imply|demonstrate|prove|support|show|justify|infer|claim|confirm|indicate|be|determine)\s+'
     r'(?:(?:a|any|the|clear|statistical|statistically)\s+){0,3}(?:caus\w*|significan\w*)$',re.I)
-ZH_SENSITIVE=re.compile(r'显著|统计学意义|因果|疗效')
-ZH_INFERENCE_OBJECT = r'(?:总体推断|因果(?:判断|推断|关系|结论)|(?:疗效|治疗效果)(?:判断|推断|结论))'
+ZH_CAUSAL_PREDICATE = r'(?:本次|该)?(?:干预|治疗|用药|暴露)(?:直接|间接)?(?:导致|引起|造成)'
+ZH_INFERENCE_TERM = rf'(?:显著|统计学意义|因果|疗效|{ZH_CAUSAL_PREDICATE})'
+ZH_SENSITIVE = re.compile(ZH_INFERENCE_TERM)
+ZH_INFERENCE_JOIN = r'(?:、|或者|或|以及|和)'
+ZH_INFERENCE_TOPIC = r'(?:因果|疗效|治疗效果)'
+# Two coordinated topics can share the final noun, as in “因果或治疗效果结论”.
+ZH_INFERENCE_OBJECT = (
+    rf'(?:总体推断|因果关系|{ZH_INFERENCE_TOPIC}(?:{ZH_INFERENCE_JOIN}{ZH_INFERENCE_TOPIC})?(?:判断|推断|结论))'
+)
 # A denial may govern a list of noun phrases. Keep the surrounding clauses for validation.
 ZH_UNSUPPORTED_INFERENCES = re.compile(
-    r'(?<![^，,。；;！？!?\n])\s*(?:(?:这些|该|本次|本)(?:结果|数据|研究))?不支持'
-    + ZH_INFERENCE_OBJECT + r'(?:(?:、|或者|或|以及|和)' + ZH_INFERENCE_OBJECT + r')*'
-    + r'(?=\s*(?:[，,。；;！？!?\n]|$))'
+    r'(?<![^，,。.；;！？!?\n])\s*(?:(?:这些|该|本次|本)(?:结果|数据|研究))?不支持'
+    + ZH_INFERENCE_OBJECT + rf'(?:{ZH_INFERENCE_JOIN}{ZH_INFERENCE_OBJECT})*'
+    + r'(?=\s*(?:[，,。.；;！？!?\n]|$))'
 )
 ZH_CLAUSE_SPLIT=re.compile(r'[，,。；;！？!?\n]|但是|然而|但|并且|而且|以及|同时|且|却|仍|或者|或')
+ZH_NEGATION_REVERSAL = re.compile(r'(?:并非|绝非|不是|不)\s*$')
 ZH_NEGATED_PREDICATE=re.compile(r'(?:不能|无法|不足以|不应|不宜|尚不能)(?:据此)?'
     r'(?:说明|证明|认定|判断|推断|确定|声称|表明)'
-    r'(?:(?:相关性?|关联|关系|结果|统计学?|的|任何|是否)){0,4}(?:显著|统计学意义|因果|疗效)$|'
+    r'(?:(?:相关性?|关联|关系|结果|统计学?|的|任何|是否)){0,4}'
+    rf'{ZH_INFERENCE_TERM}$|'
+    rf'(?:没有|尚无)证据(?:证明|表明|显示){ZH_CAUSAL_PREDICATE}$|'
     r'(?:未|没有|不)(?:进行|开展|计算|提供|报告)(?:统计学?)?(?:显著|统计学意义|因果|疗效)$|'
     r'(?:不等于|不代表|不意味着)(?:显著|统计学意义|因果|疗效)$')
 
@@ -35,7 +45,9 @@ def unsafe_modern_prose(prose):
     zh_prose=ZH_UNSUPPORTED_INFERENCES.sub('',prose)
     for match in ZH_SENSITIVE.finditer(zh_prose):
         clause=ZH_CLAUSE_SPLIT.split(zh_prose[:match.start()])[-1]
-        if not ZH_NEGATED_PREDICATE.search(clause+match.group()): return True
+        negation = ZH_NEGATED_PREDICATE.search(clause + match.group())
+        if negation is None or ZH_NEGATION_REVERSAL.search(clause[:negation.start()]):
+            return True
     for match in SENSITIVE.finditer(prose):
         clause=CLAUSE_SPLIT.split(prose[:match.start()])[-1]
         # Bind the negation to this predicate; a preceding conjunct cannot confer it.

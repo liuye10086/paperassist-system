@@ -242,8 +242,6 @@ class SchoolTemplateService:
             return dict(items=items)
 
     def confirm(self,project,identity,request,key):
-        if self.assets.customer and getattr(request,'schema_version',None)==2:
-            raise StorageError('customer_operation_forbidden','请逐项人工确认学校模板规则。',403)
         require_key(key);body=self.request_body(request)
         with self.store.connection(write=True) as db:
             self.project(db,project,True);row=self.row(db,project,identity)

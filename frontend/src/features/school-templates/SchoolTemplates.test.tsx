@@ -250,7 +250,7 @@ const customerAnalysis={
   {id:'conflict-2',rule_id:'abstract.word_count',label:'摘要字数',options:[{id:'text-1',value:'300-500字',source:{part:'supplement_text',path:'supplement_text',text:'摘要300-500字'}},{id:'text-2',value:'约400字',source:{part:'学校补充规范.docx',path:`document-version:${ids.version}:e2`,text:'摘要字数400字左右'}}]},
  ]}
 type Reply=Response|((init?:RequestInit)=>Response|Promise<Response>)
-function customerServer(options:{bound?:string|null;previous?:string;confirmed?:boolean;bind?:Reply[];confirm?:Reply[];textOptions?:boolean}={}){
+function customerServer(options:{bound?:string|null;previous?:string;confirmed?:boolean;bind?:Reply[];confirm?:Reply[];textOptions?:boolean;suggestions?:{id:string}[]}={}){
  let bound=options.bound??null,revision=3,confirmation:null|{id:string}=options.confirmed?{id:ids.confirmation}:null
  const confirms=[...options.confirm??[]],binds=[...options.bind??[]]
  const calls:{method:string;path:string;key:string|null;body:unknown}[]=[]
@@ -258,6 +258,8 @@ function customerServer(options:{bound?:string|null;previous?:string;confirmed?:
   const path=url.replace('/api/v1/projects/p1/',''),method=init?.method??'GET'
   calls.push({method,path,key:new Headers(init?.headers).get('Idempotency-Key'),body:init?.body?JSON.parse(String(init.body)):null})
   if(path==='thesis-profile')return Response.json({...profile,revision,bound_confirmation_id:bound})
+  if(path.endsWith('/rule-suggestions'))return Response.json({items:options.suggestions??[]})
+  if(path.startsWith('school-rule-suggestions/'))return Response.json(options.suggestions?.find(s=>path.endsWith('/'+s.id)))
   if(path.startsWith('files?'))return Response.json({items:[],page:1,total:0,page_size:50})
   if(path==='thesis-template-binding/preview')return Response.json({current:{confirmation_id:ids.other,template_name:'旧学校模板',confirmed_at:null},next:{confirmation_id:null,template_name:'学校论文模板',confirmed_at:null},chapters:[],outputs:[],manuscripts:[]})
   if(path.endsWith('/confirm')){const next=confirms.shift();if(next)return typeof next==='function'?next():next;confirmation={id:ids.confirmation};return Response.json({...confirmation,chapters:customerAnalysis.chapters},{status:201})}
@@ -332,6 +334,31 @@ it('opens the old binding address as one customer view with a single adopt butto
  for(const raw of ['word/','/w:','document-version:','supplement_text','body.font_size_pt','heading1','upperRoman','MERGEFORMAT','查看来源'])expect(text).not.toContain(raw)
  expect(text).toContain('正文小四号宋体');expect(text).not.toContain('一级标题中文字体');expect(text).not.toContain('大写罗马数字')
  expect(findTechnicalText(view.container,{systemIds})).toEqual([])
+})
+it('includes individually reviewed school suggestions when the customer adopts a template',async()=>{
+ const source={part:'word/document.xml',path:'/w:document/w:body/w:p[4]',text:'正文的字号为12磅。'}
+ const candidate={id:'font',target_id:'body.font_size_pt',value:'12',normalized_value:12,current_value:11,
+  source_verified:true,human_confirmed:false,status:'conflict',reason:'规范与原样式字号不同',note_alias:'n1',start:0,end:source.text.length,quote:source.text,source}
+ const advice={schema_version:1,id:'advice-1',template_version_id:ids.template,analysis_sha256:sha,bundle_sha256:'b'.repeat(64),
+  artifact_sha256:'c'.repeat(64),task:{id:'task-1',status:'succeeded'},result:{candidates:[candidate]},model_calls:[]}
+ const server=customerServer({suggestions:[advice]});const user=userEvent.setup();renderCustomer()
+ await chooseAll(user)
+ await user.click(screen.getByRole('button',{name:'学校规范建议'}))
+ const list=await screen.findByLabelText('纳入确认的建议产物')
+ await waitFor(()=>expect(list.querySelector('option[value="advice-1"]')).toBeTruthy())
+ await user.selectOptions(list,advice.id)
+ const action=await screen.findByLabelText('建议处置 1')
+ const adopt=screen.getByRole('button',{name:'采用这份模板'}) as HTMLButtonElement
+ expect(adopt.disabled).toBe(true)
+ await user.selectOptions(action,'reject')
+ await user.type(screen.getByLabelText('处置理由 1'),'保留模板的当前字号')
+ await user.click(adopt)
+ await screen.findByText('已采用 学校论文模板。')
+ expect(server.calls.find(call=>call.path.endsWith('/confirm'))?.body).toMatchObject({
+  schema_version:2,suggestion_id:advice.id,suggestion_artifact_sha256:advice.artifact_sha256,
+  suggestion_decisions:[{candidate_id:'font',action:'reject',reason:'保留模板的当前字号'}],
+ })
+ expect(server.posts()).toEqual([`school-templates/${ids.template}/confirm`,'thesis-template-binding'])
 })
 it('confirms then binds with one click, reports the adoption and offers the next step',async()=>{
  const server=customerServer();const user=userEvent.setup();const onContinue=vi.fn();const {onAdopted,onChanged}=renderCustomer({onContinue})

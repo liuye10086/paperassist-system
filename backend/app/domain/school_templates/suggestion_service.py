@@ -39,11 +39,11 @@ class SuggestionService(SchoolTemplateService):
         require_key(key);body=request.model_dump(mode='json')
         with self.store.connection(write=True) as db:
             self.project(db,project,True)
+            row=self.row(db,project,identity)
             old=db.execute('SELECT id,request_digest FROM school_rule_suggestions WHERE template_version_id=%s AND idempotency_key=%s',(identity,key)).fetchone()
             if old:
                 if old['request_digest']!=digest(body):raise StorageError('task_idempotency_conflict','请求标识已用于不同规范文字。',409)
                 return self.suggestion_view(db,self.suggestion_row(db,project,old['id'])),200
-            row=self.row(db,project,identity)
             if self.confirmation(db,row):raise StorageError('task_input_invalid','此版本已确认；请基于原冻结资料新建子版本。',409)
             preview=self.preview_in(db,project,identity,request)
             if preview['bundle_sha256']!=request.bundle_sha256:raise source_conflict()

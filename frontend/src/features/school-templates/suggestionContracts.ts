@@ -2,6 +2,7 @@ import type {Source} from './contracts'
 import type {TaskView} from '../tasks/taskTypes'
 
 export type SuggestionDecision={candidate_id:string;action:'accept'|'reject'|'defer';reason:string}
+export type SavedSuggestionDecisions={suggestion_id:string;artifact_sha256:string;decisions:SuggestionDecision[]}
 export type SuggestionSelection={suggestion_id:string;suggestion_artifact_sha256:string;suggestion_decisions:SuggestionDecision[]}
 export type SuggestionCandidate={id:string;target_id:string|null;value:string|null;note_alias:string;start:number;end:number;quote:string;status:'proposed'|'conflict'|'unknown'|'unsupported';reason:string;normalized_value:string|number|null;source_verified:boolean;human_confirmed:false;current_value?:unknown;source:Source}
 export type SuggestionView={schema_version:1;id:string;template_version_id:string;analysis_sha256:string;task:TaskView;bundle_sha256:string;artifact_sha256:string|null;result:{candidates:SuggestionCandidate[]}|null;model_calls:{id:string;status:string;model:string;provider_provenance:null|'synthetic_fixture'|'openai_live';estimated_cost_micro_usd:number|null}[]}
@@ -12,6 +13,16 @@ const sha=(v:unknown):v is string=>text(v)&&/^[a-f0-9]{64}$/.test(v)
 const source=(v:unknown)=>record(v)&&['part','path','text'].every(k=>text(v[k]))
 const nullableText=(v:unknown)=>v===null||text(v)
 const nonnegative=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0
+export function isSavedSuggestionDecisions(v:unknown):v is SavedSuggestionDecisions{
+ return record(v)&&text(v.suggestion_id)&&sha(v.artifact_sha256)&&Array.isArray(v.decisions)
+  &&v.decisions.every(d=>record(d)&&text(d.candidate_id)&&['accept','reject','defer'].includes(String(d.action))&&text(d.reason)&&!!d.reason.trim())
+  &&new Set(v.decisions.map(d=>d.candidate_id)).size===v.decisions.length
+}
+export function matchesSavedSuggestion(view:SuggestionView,saved:SavedSuggestionDecisions){
+ const candidates=view.result?.candidates
+ return view.id===saved.suggestion_id&&view.artifact_sha256===saved.artifact_sha256&&view.task.status==='succeeded'
+  &&!!candidates&&candidates.length===saved.decisions.length&&candidates.every(c=>saved.decisions.some(d=>d.candidate_id===c.id))
+}
 function candidate(v:unknown):v is SuggestionCandidate{
  return record(v)&&text(v.id)&&nullableText(v.target_id)&&nullableText(v.value)&&text(v.note_alias)&&nonnegative(v.start)&&nonnegative(v.end)&&Number(v.end)>=Number(v.start)&&text(v.quote)&&['proposed','conflict','unknown','unsupported'].includes(String(v.status))&&text(v.reason)&&(v.normalized_value===null||text(v.normalized_value)||typeof v.normalized_value==='number'&&Number.isFinite(v.normalized_value))&&typeof v.source_verified==='boolean'&&v.human_confirmed===false&&source(v.source)
 }

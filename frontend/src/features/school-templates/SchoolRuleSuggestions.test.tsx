@@ -150,3 +150,40 @@ it('can refresh saved suggestions on a confirmed template while its decisions st
  await waitFor(()=>expect(fetch.mock.calls.filter(([url])=>url.endsWith('/rule-suggestions')).length).toBeGreaterThan(before))
  expect((screen.getByLabelText('纳入确认的建议产物') as HTMLSelectElement).disabled).toBe(true)
 })
+
+function frozenCustomer(artifactSha=artifact) {
+ const view=suggestion()
+ const candidate=view.result.candidates[0]
+ const targets=['body.font_size_pt','heading1.font_size_pt','section-1.margin_top_cm']
+ view.result.candidates=['accept','reject','defer'].map((action,index)=>({...candidate,id:'choice-'+action,target_id:targets[index],value:String(12+index)}))
+ const decisions=(['reject','defer','accept'] as const).map(action=>({candidate_id:'choice-'+action,action,reason:'已核对原文 '+action}))
+ const fetch=vi.fn(async(url:string)=>Response.json(url.endsWith('/school-rule-suggestions/sg1')?view:{items:[suggestion('sg2'),view]}))
+ vi.stubGlobal('fetch',fetch)
+ const item={id:'v1',name:'学校模板',school:'示例学校',version_label:'2026',created_at:'2026-10-28',task:{id:'t1',status:'succeeded'},analysis,analysis_sha256:hash,sources:[],
+  confirmation:{id:'cf1',rules:targets.map((id,i)=>({id,value:[12,14,2.5][i]})),suggestion_provenance:{suggestion_id:'sg1',artifact_sha256:artifactSha,decisions}}}
+ render(<SchoolRuleSuggestions customerView projectId="p1" item={item} active busy={false} onSelection={()=>{}} onPendingChange={()=>{}} onUnavailable={()=>{}}/>)
+ return fetch
+}
+
+it('reopens the pinned candidates with their own saved reasons in the read-only customer view',async()=>{
+ const fetch=frozenCustomer(),user=userEvent.setup()
+ const first=await screen.findByRole('group',{name:'建议 1 · 与原属性冲突'})
+ expect(within(first).getByText('已接受建议值')).toBeTruthy()
+ expect(within(first).getByText('已核对原文 accept')).toBeTruthy()
+ await user.click(within(first).getByText('查看说明完整原文和位置'))
+ expect(within(first).getByText(note.text,{selector:'p.template-text'})).toBeTruthy()
+ expect(within(screen.getByRole('group',{name:'建议 2 · 与原属性冲突'})).getByText('已拒绝并保留原属性')).toBeTruthy()
+ const rejected=within(screen.getByRole('group',{name:'建议 2 · 与原属性冲突'}))
+ expect(rejected.getByText('已确认规则值').nextElementSibling?.textContent).toBe('14 磅')
+ expect(within(screen.getByRole('group',{name:'建议 3 · 与原属性冲突'})).getByText('已暂缓')).toBeTruthy()
+ expect(screen.queryByRole('combobox')).toBeNull()
+ expect(screen.queryByRole('button',{name:'基于冻结原件创建修订版'})).toBeNull()
+ expect(screen.queryByText(artifact,{exact:false})).toBeNull()
+ expect(fetch.mock.calls.some(([url])=>url.endsWith('/school-rule-suggestions/sg1'))).toBe(true)
+})
+
+it('withholds archived decisions when the suggestion digest no longer matches the saved confirmation',async()=>{
+ frozenCustomer('f'.repeat(64))
+ expect(await screen.findByText('建议记录与已确认模板不一致，请刷新核对。')).toBeTruthy()
+ expect(screen.queryByText('已核对原文 accept')).toBeNull()
+})

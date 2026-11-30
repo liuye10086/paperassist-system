@@ -95,6 +95,10 @@ def test_school_advice_preview_synthetic_task_human_confirmation_and_binding(cli
         suggestion_id=result['id'],suggestion_artifact_sha256=result['artifact_sha256'],suggestion_decisions=[])
     assert post(client,base+'/confirm',confirmation,'missing').status_code==422
     confirmation['suggestion_decisions']=[dict(candidate_id='r1',action='accept',reason='Human explicitly checked the source and interpretation.')]
+    impact=post(client,path+'/thesis-template-binding/preview',dict(confirmation,template_version_id=item['id'],expected_revision=0))
+    assert impact.status_code==200,impact.text
+    size=next(change for change in impact.json()['outputs'] if change.get('rule_id')=='body.font_size_pt')
+    assert size['detail_params']=={'from':None,'to':12}
     response=post(client,base+'/confirm',confirmation,'confirm-v2');assert response.status_code==201,response.text
     saved=response.json();assert any(r['id']=='body.font_size_pt' and r['value']==12 for r in saved['rules'])
     assert post(client,base+'/confirm',confirmation,'confirm-v2').json()==saved

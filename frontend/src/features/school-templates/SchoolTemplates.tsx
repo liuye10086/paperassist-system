@@ -261,6 +261,7 @@ function TemplateReview({item,previousLabel,onUpdate,projectId,bound,busy,onConf
  const [frontMatter,setFrontMatter]=useState<FrontMatter|null>(()=>item.confirmation?.front_matter??null)
  const [formatProfile,setFormatProfile]=useState(item.confirmation?.format_profile)
  const [suggestion,setSuggestion]=useState<SuggestionSelection|null>(null);const [suggestionPending,setSuggestionPending]=useState(false)
+ const [showSuggestions,setShowSuggestions]=useState(false)
  const frontSources=item.front_matter_sources??analysis?.front_matter_sources??[]
  const invalidFront=!!frontMatter&&(frontMatter.fields.some(f=>!f.label.trim()||!frontSources.some(s=>s.id===f.source_id)||f.chapter_id!==null&&!chapters.some(c=>c.id===f.chapter_id))||frontMatter.content_requirements.some(r=>!chapters.some(c=>c.id===r.chapter_id)))
  const [reviewBaseline]=useState(()=>JSON.stringify({decisions,chapters,textDecisions,frontMatter,formatProfile}))
@@ -277,10 +278,11 @@ function TemplateReview({item,previousLabel,onUpdate,projectId,bound,busy,onConf
   // The customer sees the decisions needed to adopt the template.
   const frozen=!!item.confirmation
   const remaining=frozen||!analysis?0:analysis.conflicts.filter(conflict=>!conflict.options.some(option=>option.id===decisions[conflict.id])).length+textOptions.filter(option=>!option.choices.includes(textDecisions[option.id] as 'text'|'attributes')).length
-  const ready=frozen||!!analysis&&!remaining&&!invalidFront&&!invalidChapters&&!!item.analysis_sha256
+  const ready=frozen||!!analysis&&!remaining&&!invalidFront&&!invalidChapters&&!suggestionPending&&!!item.analysis_sha256
   const confirmBody=()=>({
    ...(item.available_format_profile?{format_profile:item.available_format_profile}:{}),
    analysis_sha256:item.analysis_sha256,
+   ...(suggestion?{schema_version:2,...suggestion}:{}),
    decisions:analysis!.conflicts.map(conflict=>({conflict_id:conflict.id,option_id:decisions[conflict.id]})),
    chapters:chapters.map(({id,title,level})=>({id,title:title.trim(),level})),
    ...(textOptions.length?{text_decisions:textOptions.map(option=>({id:option.id,choice:textDecisions[option.id],source_sha256:option.source_sha256}))}:{}),
@@ -298,6 +300,9 @@ function TemplateReview({item,previousLabel,onUpdate,projectId,bound,busy,onConf
    <ConflictCards conflicts={analysis.conflicts} decisions={decisions} disabled={busy||frozen} onDecide={(conflictId,optionId)=>setDecisions(old=>({...old,[conflictId]:optionId}))}/>
    <fieldset disabled={busy||frozen}><legend>{t('章节核对')}</legend><p>{t('核对并保存本项目适用章节；模板章节可能只是示例。')}</p>{chapterEditors}</fieldset>
    {textOptions.length>0&&(!item.confirmation||!!item.confirmation.text_decisions?.length)&&<fieldset disabled={busy||frozen}><legend>{t('文字规范采用方式')}</legend><p>{t('原选择仅供参考；新版本须明确选择本次采用的来源。')}</p>{textOptions.map(option=><div key={option.id}><label>{t(option.label)}<select value={textDecisions[option.id]??''} onChange={event=>setTextDecisions(old=>({...old,[option.id]:event.target.value}))}><option value="">{t('请选择采用的来源值')}</option>{option.choices.includes('text')&&<option value="text">{t('采用文字说明')} · {option.text_value}</option>}<option value="attributes">{t('采用原样式属性')}</option></select></label><p>{option.source_text??t('原文字说明在此版本中缺失。')}</p>{option.changed&&<p className="warning-panel">{t('来源或样式已变化，请重新核对。')}</p>}{option.suggested_choice&&<p>{t('先前选择可沿用')}：{t(option.suggested_choice==='text'?'采用文字说明':'采用原样式属性')}</p>}<p>{t('原样式属性')}：{readableAttributes(option.attribute_value)}</p></div>)}</fieldset>}
+   {(!frozen&&showSuggestions)||item.confirmation?.suggestion_provenance
+    ? <SchoolRuleSuggestions customerView projectId={projectId} item={item} active={active&&!hidden} busy={busy} registerLeaveGuard={registerLeaveGuard} onSelection={setSuggestion} onPendingChange={setSuggestionPending} onUnavailable={onUnavailable}/>
+    : !frozen&&<button type="button" onClick={()=>setShowSuggestions(true)}>{t('学校规范建议')}</button>}
    <AdoptActions name={item.name} change={change} bound={bound} state={adoption} busy={busy} ready={ready} returnPlace={returnPlace} onContinue={onContinue}
     onAdopt={()=>{const body=frozen?{}:confirmBody();void(change?onPreview(body):onAdopt(body))}} onRetry={()=>void onRetryAdoption()}/>
   </>}

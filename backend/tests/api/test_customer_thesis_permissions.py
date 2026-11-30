@@ -87,7 +87,7 @@ def test_customer_school_templates_and_parse_tasks_require_visible_project_sourc
         task_url = '/api/v1/tasks/' + task['id']
         assert client.get(task_url).status_code == 200
         assert other.get(task_url).status_code == 404
-        assert client.get(project + f"/school-templates/{item['id']}/rule-suggestions").status_code == 403
+        assert client.get(project + f"/school-templates/{item['id']}/rule-suggestions").json() == {'items': []}
 
         def fail(*args):
             raise StorageError('parse_timeout', 'Synthetic parser error.', 422)
@@ -343,6 +343,80 @@ def test_customer_binding_preview_is_thesis_only_and_owner_scoped():
             assert denied.status_code == 403 and denied.json()['detail']['code'] == 'customer_project_type_forbidden', denied.text
         foreign = other.post(project + '/thesis-template-binding/preview', json=body)
         assert foreign.status_code == 404 and foreign.json()['detail']['code'] == 'project_not_found', foreign.text
+
+
+def test_customer_adopts_school_advice_only_for_visible_own_thesis(monkeypatch):
+    from app.domain.school_templates.suggestion_execution import run_school_suggestion_task
+    from tests.api.test_school_rule_suggestions import Fixture
+
+    monkeypatch.setenv('PAPERASSIST_SCHOOL_RULE_MODEL_ENABLED', '0')
+    with TestClient(app) as client, TestClient(app) as other:
+        sign_in(client, 'school-advice-owner@example.test', 'customer')
+        actor = sign_in(other, 'school-advice-other@example.test', 'customer')
+        project = thesis_project(client)
+        old, _, _ = template(client, project, 'current-template')
+        assert run_school_template_task(old['task']['id'], 1, parser=analysis)['status'] == 'succeeded'
+        current, _, _ = confirm_template(client, project, old, 'current-rules')
+        profile = bind(client, project, current, 0)
+        item, file_id, _ = template(client, project, 'replacement', previous_version_id=old['id'],
+                                    supplement_text='正文可用 12 磅，亦可选用宋体。')
+        assert run_school_template_task(item['task']['id'], 1, parser=analysis)['status'] == 'succeeded'
+        parsed = next(row for row in client.get(project + '/school-templates').json()['items'] if row['id'] == item['id'])
+        base = '/school-templates/' + item['id']
+        preview_body = dict(analysis_sha256=parsed['analysis_sha256'], note_ids=['supplement:text'])
+        preview = post(client, project + base + '/rule-suggestion-preview', preview_body)
+        assert preview.status_code == 200, preview.text
+        note = preview.json()['material']['notes'][0]
+        request = dict(preview_body, confirmed=True, bundle_sha256=preview.json()['bundle_sha256'])
+        created = post(client, project + base + '/rule-suggestions', request, 'advice')
+        assert created.status_code == 202, created.text
+        advice = created.json()
+        detail = '/school-rule-suggestions/' + advice['id']
+        assert client.get(project + base + '/rule-suggestions').json()['items'] == [advice]
+        assert client.get(project + detail).json() == advice
+        assert post(client, project + base + '/rule-suggestions', request, 'advice').json() == advice
+        assert post(client, project + base + '/fork', {}).status_code == 403
+        assert client.get('/api/v1/tasks/' + advice['task']['id'] + '/workspace').status_code == 404
+        for reader, path, expected in ((client, sci_project(client), 403), (client, create_customer_project(client), 403),
+                                       (other, project, 404), (client, thesis_project(client, 'other-thesis'), 404)):
+            assert reader.get(path + base + '/rule-suggestions').status_code == expected
+            assert reader.get(path + detail).status_code == expected
+            assert post(reader, path + base + '/rule-suggestion-preview', preview_body).status_code == expected
+            assert post(reader, path + base + '/rule-suggestions', request | {'bundle_sha256': '0'*64}, 'advice').status_code == expected
+
+        candidate = dict(note_alias=note['alias'], start=0, end=len(note['text']), quote=note['text'],
+                         status='proposed', reason='Synthetic formatting example.')
+        provider = Fixture(dict(candidates=[dict(candidate, id='size', target_id='body.font_size_pt', value='12'),
+                                            dict(candidate, id='font', target_id='body.font_east_asia', value='宋体')]))
+        assert run_school_suggestion_task(advice['task']['id'], 1, provider=provider)['status'] == 'succeeded'
+        result = client.get(project + detail).json()
+        decisions = [dict(candidate_id='size', action='accept', reason='Verified size.'),
+                     dict(candidate_id='font', action='reject', reason='Keep confirmed font.')]
+        confirmation = dict(schema_version=2, analysis_sha256=parsed['analysis_sha256'], chapters=current['chapters'],
+                            decisions=current['decisions'], suggestion_id=advice['id'], suggestion_artifact_sha256=result['artifact_sha256'],
+                            suggestion_decisions=decisions)
+        binding = dict(template_version_id=item['id'], expected_revision=profile['revision'])
+        impact = post(client, project + '/thesis-template-binding/preview', binding | confirmation)
+        assert impact.status_code == 200, impact.text
+        assert impact.json()['current']['confirmation_id'] == current['id']
+        assert {change['rule_id']: change['detail_params'] for change in impact.json()['outputs']} == {
+            'body.font_size_pt': {'from': 14, 'to': 12}}
+        assert (post(client, project + '/thesis-template-binding/preview', binding | confirmation |
+                     {'suggestion_artifact_sha256': '0'*64}).status_code == 409)
+        saved = post(client, project + base + '/confirm', confirmation, 'new-rules')
+        assert saved.status_code == 201, saved.text
+        assert saved.json()['suggestion_provenance']['decisions'] == decisions
+        assert {rule['id']: rule['value'] for rule in saved.json()['rules']} == {'body.font_size_pt': 12, 'body.font_east_asia': '黑体'}
+        assert post(client, project + base + '/confirm', confirmation, 'new-rules').json() == saved.json()
+        assert bind(client, project, saved.json(), profile['revision'])['bound_confirmation_id'] == saved.json()['id']
+        persisted = next(row for row in client.get(project + '/school-templates').json()['items'] if row['id'] == item['id'])
+        assert persisted['confirmation'] == saved.json()
+        assert len(provider.posts) == 1
+        hide(file_id, actor)
+        assert client.get(project + detail).status_code == 404
+        assert client.get(project + base + '/rule-suggestions').status_code == 404
+        assert post(client, project + base + '/rule-suggestion-preview', preview_body).status_code == 404
+        assert post(client, project + base + '/rule-suggestions', request | {'bundle_sha256': '0'*64}, 'advice').status_code == 404
 
 
 def test_thesis_requirement_conflicts_keep_their_public_codes():

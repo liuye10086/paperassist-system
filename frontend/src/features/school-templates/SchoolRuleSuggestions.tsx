@@ -4,14 +4,16 @@ import {apiError,safeError,useI18n} from '../../shared/i18n'
 import {useDocumentVisible} from '../tasks/useDocumentVisible'
 import useDraftLeaveGuard,{type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import {readable,type Template} from './contracts'
-import {isSuggestionList,isSuggestionPreview,isSuggestionView,suggestionSelection,type SuggestionPreview,type SuggestionSelection,type SuggestionView} from './suggestionContracts'
+import {isSuggestionList,isSuggestionPreview,isSuggestionView,matchesSavedSuggestion,suggestionSelection,type SuggestionPreview,type SuggestionSelection,type SuggestionView} from './suggestionContracts'
+import {lineRuleId,readableRuleValue,ruleDetailLabel,sourceLabel} from './templateSourceLabel'
 
-type Props={projectId:string;item:Template;active:boolean;busy:boolean;onSelection:(selection:SuggestionSelection|null)=>void;onPendingChange:(pending:boolean)=>void;onFork:()=>Promise<void>;onUnavailable:()=>void;registerLeaveGuard?:RegisterLeaveGuard}
+type Props={projectId:string;item:Template;active:boolean;busy:boolean;customerView?:boolean;onSelection:(selection:SuggestionSelection|null)=>void;onPendingChange:(pending:boolean)=>void;onFork?:()=>Promise<void>;onUnavailable:()=>void;registerLeaveGuard?:RegisterLeaveGuard}
 const statuses:Record<string,string>={queued:'待执行',running:'运行中',waiting_input:'待补充资料',waiting_confirmation:'待用户确认',succeeded:'已完成',failed:'执行失败'}
 const candidateStatuses={proposed:'建议值',conflict:'与原属性冲突',unknown:'无法确定',unsupported:'暂不支持'} as const
 const provenance={synthetic_fixture:'合成离线样例',openai_live:'真实 OpenAI 调用'} as const
+const savedActionLabels={accept:'已接受建议值',reject:'已拒绝并保留原属性',defer:'已暂缓'} as const
 
-export default function SchoolRuleSuggestions({projectId,item,active,busy,onSelection,onPendingChange,onFork,onUnavailable,registerLeaveGuard}:Props){
+export default function SchoolRuleSuggestions({projectId,item,active,busy,customerView=false,onSelection,onPendingChange,onFork,onUnavailable,registerLeaveGuard}:Props){
  const {t}=useI18n();const visible=useDocumentVisible()
  const [noteIds,setNoteIds]=useState<string[]>([]);const [preview,setPreview]=useState<SuggestionPreview|null>(null)
  const [views,setViews]=useState<SuggestionView[]>([]);const [selectedId,setSelectedId]=useState('');const [selectedView,setSelectedView]=useState<SuggestionView|null>(null)
@@ -21,6 +23,10 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,onSele
  const life=useRef(new AbortController());const lock=useRef(false);const replay=useRef<{body:string;key:string}|null>(null)
  const base=`/api/v1/projects/${encodeURIComponent(projectId)}`;const templateBase=`${base}/school-templates/${encodeURIComponent(item.id)}`
  const frozen=!!item.confirmation;const analysisSha=item.analysis_sha256??''
+ const saved=item.confirmation?.suggestion_provenance
+ const viewId=frozen?saved?.suggestion_id:selectedId
+ const needsList=!customerView||!frozen
+ const shownView=selectedView?.id===viewId&&selectedView&&(!saved||matchesSavedSuggestion(selectedView,saved))?selectedView:null
  const eligibleIds=item.rule_suggestion_note_eligibility?.eligible_note_ids
  const eligible=(id:string)=>eligibleIds===undefined||eligibleIds.includes(id)
  useEffect(()=>{
@@ -41,7 +47,7 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,onSele
   }finally{window.clearTimeout(timer);parent.signal.removeEventListener('abort',cancel)}
  },[onUnavailable])
  useEffect(()=>{
-  if(!active||!visible||!analysisSha)return
+  if(!active||!visible||!analysisSha||!needsList)return
   let current=true;let timer=0
   async function load(){try{
    const value=await request(`${templateBase}/rule-suggestions`)
@@ -51,18 +57,21 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,onSele
    if(value.items.some(view=>['queued','running'].includes(view.task.status)))timer=window.setTimeout(()=>void load(),3000)
   }catch(cause){if(current&&!life.current.signal.aborted)setError(safeError(cause,'学校规范建议请求失败，请重试。'))}}
   void load();return()=>{current=false;window.clearTimeout(timer)}
- },[active,visible,analysisSha,templateBase,item.id,refresh,request])
+ },[active,visible,analysisSha,templateBase,item.id,refresh,request,needsList])
  useEffect(()=>{
-  if(!active||!visible||!selectedId)return
+  if(!active||!visible||!viewId)return
   let current=true
-  void request(`${base}/school-rule-suggestions/${encodeURIComponent(selectedId)}`).then(value=>{
+  void request(`${base}/school-rule-suggestions/${encodeURIComponent(viewId)}`).then(value=>{
    if(!current)return
-   if(!isSuggestionView(value,item.id,analysisSha)||value.id!==selectedId)throw new Error('学校规范建议响应不完整，请刷新核对。')
+   if(!isSuggestionView(value,item.id,analysisSha)||value.id!==viewId)throw new Error('学校规范建议响应不完整，请刷新核对。')
+   if(saved&&!matchesSavedSuggestion(value,saved)){
+    setSelectedView(null);setError('建议记录与已确认模板不一致，请刷新核对。');return
+   }
    if(selectedViewRef.current&&selectedViewRef.current.artifact_sha256!==value.artifact_sha256){onSelection(null);onPendingChange(true);setDecisions({})}
    setSelectedView(value);setError('')
-  }).catch(cause=>{if(current&&!life.current.signal.aborted){onSelection(null);onPendingChange(true);setSelectedView(null);setError(safeError(cause,'学校规范建议请求失败，请重试。'))}})
+  }).catch(cause=>{if(current&&!life.current.signal.aborted){onSelection(null);onPendingChange(!frozen);setSelectedView(null);setError(safeError(cause,'学校规范建议请求失败，请重试。'))}})
   return()=>{current=false}
- },[active,visible,selectedId,base,item.id,analysisSha,refresh,request,onSelection,onPendingChange])
+ },[active,visible,viewId,base,item.id,analysisSha,refresh,request,onSelection,onPendingChange,saved,frozen])
  useEffect(()=>{
   onSelection(frozen?null:selection);onPendingChange(!frozen&&!!selectedId&&!selection)
   // The serialized payload avoids invalidating a complete selection on unrelated renders.
@@ -94,31 +103,42 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,onSele
   setViews(value.items);if(preview&&value.items.some(view=>view.bundle_sha256===preview.bundle_sha256))setUnknown(false)
   setRefresh(n=>n+1)
  }
+ if(customerView&&frozen&&!saved)return null
+ const suggestionName=(view:SuggestionView,index:number)=>customerView?t('第 {index} 次建议',{index:views.length-index}):view.id
+ function displayValue(id:string|null,value:unknown){
+  if(!customerView||!id||value==null)return readable(value)
+  if(id.endsWith('.font_size_pt')&&Number.isFinite(Number(value)))return t('{size} 磅',{size:Number(value)})
+  const lineRule=(item.confirmation?.rules??item.analysis?.rules)?.find(rule=>rule.id===lineRuleId(id))?.value
+  return readableRuleValue(id,value,lineRule)
+ }
  return <section aria-label={t('学校规范建议')}>
-  <h4>{t('学校规范建议')}</h4><p>{t('仅发送明确勾选的规范说明原文；已识别的身份字段来源会排除，原 DOCX 不发送。模型建议须逐项人工决定，不会自动确认或绑定模板。')}</p>
+  <h4>{t('学校规范建议')}</h4>{!frozen&&<p>{t('仅发送明确勾选的规范说明原文；已识别的身份字段来源会排除，原 DOCX 不发送。模型建议须逐项人工决定，不会自动确认或绑定模板。')}</p>}
   {error&&<p role="status" className="error-panel">{t(error)}</p>}
-  {frozen?<><p>{t('此模板已确认；请基于冻结原件创建修订版后再处理建议。')}</p><button type="button" disabled={busy||pending} onClick={()=>void onFork()}>{t('基于冻结原件创建修订版')}</button></>:<fieldset disabled={busy||pending||unknown}><legend>{t('选择发送的说明原文')}</legend>
+  {frozen?(!customerView&&<><p>{t('此模板已确认；请基于冻结原件创建修订版后再处理建议。')}</p>{onFork&&<button type="button" disabled={busy||pending} onClick={()=>void onFork()}>{t('基于冻结原件创建修订版')}</button>}</>):<fieldset disabled={busy||pending||unknown}><legend>{t('选择发送的说明原文')}</legend>
    {(item.analysis?.notes??[]).map((note,index)=>{
     const id=typeof note==='string'?undefined:note.id;const text=typeof note==='string'?note:note.text??note.source?.text??readable(note.value??note.message)
-    return <div key={id??index}>{id?<label><input type="checkbox" disabled={!eligible(id)} checked={eligible(id)&&noteIds.includes(id)} onChange={event=>{invalidate();setNoteIds(old=>event.target.checked?[...old,id]:old.filter(value=>value!==id))}}/>{text}</label>:<><p>{text}</p><small>{t('此条说明缺少稳定标识，暂不能发送。')}</small></>}{id&&!eligible(id)&&<p>{t('此条含已识别的身份字段来源，不能外发；如同段混有格式规则，请单独补充规范文字。')}</p>}{typeof note!=='string'&&note.source&&<details><summary>{t('查看说明完整原文和位置')}</summary><p className="template-text">{note.source.text}</p><small>{note.source.part} · {note.source.path}</small></details>}</div>
+    return <div key={id??index}>{id?<label><input type="checkbox" disabled={!eligible(id)} checked={eligible(id)&&noteIds.includes(id)} onChange={event=>{invalidate();setNoteIds(old=>event.target.checked?[...old,id]:old.filter(value=>value!==id))}}/>{text}</label>:<><p>{text}</p><small>{t('此条说明缺少稳定标识，暂不能发送。')}</small></>}{id&&!eligible(id)&&<p>{t('此条含已识别的身份字段来源，不能外发；如同段混有格式规则，请单独补充规范文字。')}</p>}{typeof note!=='string'&&note.source&&<details><summary>{t('查看说明完整原文和位置')}</summary><p className="template-text">{note.source.text}</p><small>{customerView?sourceLabel(note.source):[note.source.part,note.source.path].join(' · ')}</small></details>}</div>
    })}
    {!item.analysis?.notes.length&&<p>{t('没有可选的内嵌说明。')}</p>}
    <button type="button" disabled={!noteIds.some(eligible)||!analysisSha} onClick={()=>void run(loadPreview)}>{t('预览建议发送内容')}</button>
   </fieldset>}
-  {preview&&<div><h5>{t('发送预览')}</h5><p>{t('模型')}：{preview.policy.model} · {t('输入 token 上限')}：{preview.input_token_allowance} · {t('预计费用（micro USD）')}：{preview.reserved_micro_usd??t('待核对')}</p><details><summary>{t('查看模型政策与价格')}</summary><pre className="template-text">{JSON.stringify(preview.policy,null,2)}</pre></details><p>{t('发送内容 SHA-256')}：{preview.bundle_sha256}</p>
-   {preview.notes.map(note=><article key={note.id}><strong>{note.alias}</strong><p className="template-text">{note.text}</p><p>{note.source.path}</p><small>{note.source.part} · {note.sha256}</small></article>)}
-   <details><summary>{t('查看可建议的能力与原属性')}</summary><ul>{preview.material.capabilities.map(capability=><li key={capability.id}>{capability.id} · {capability.kind} · {readable(capability.current_value)}</li>)}</ul></details>
+  {!frozen&&preview&&<div><h5>{t('发送预览')}</h5><p>{t('模型')}：{preview.policy.model} · {t('输入 token 上限')}：{preview.input_token_allowance} · {t('预计费用（micro USD）')}：{preview.reserved_micro_usd??t('待核对')}</p>{!customerView&&<><details><summary>{t('查看模型政策与价格')}</summary><pre className="template-text">{JSON.stringify(preview.policy,null,2)}</pre></details><p>{t('发送内容 SHA-256')}：{preview.bundle_sha256}</p></>}
+   {preview.notes.map(note=><article key={note.id}><strong>{customerView?sourceLabel(note.source):note.alias}</strong><p className="template-text">{note.text}</p>{!customerView&&<><p>{note.source.path}</p><small>{note.source.part} · {note.sha256}</small></>}</article>)}
+   {!customerView&&<details><summary>{t('查看可建议的能力与原属性')}</summary><ul>{preview.material.capabilities.map(capability=><li key={capability.id}>{capability.id} · {capability.kind} · {readable(capability.current_value)}</li>)}</ul></details>}
    {!preview.real_calls_enabled&&<p role="status">{t('真实模型调用已关闭')}</p>}
    <button type="button" disabled={busy||pending||frozen||!preview.real_calls_enabled||unknown} onClick={()=>void run(create)}>{t('确认发送并生成建议')}</button>
   </div>}
-  {unknown&&<><p role="status">{t('建议请求结果尚未确认；请刷新建议列表核对，勿重复创建。')}</p><button type="button" disabled={busy||pending} onClick={()=>void run(create)}>{t('重试同一建议请求')}</button></>}
-  <button type="button" disabled={busy||pending} onClick={()=>void run(refreshList)}>{t('刷新建议列表')}</button>
-  <ul>{views.map(view=><li key={view.id}>{view.id} · {t(statuses[view.task.status]??'状态未知')}{view.model_calls.map(call=><p key={call.id}>{call.model} · {call.status} · {t(call.provider_provenance?provenance[call.provider_provenance]:'调用来源未记录')} · {call.estimated_cost_micro_usd??'—'} micro USD</p>)}</li>)}</ul>
-  <label>{t('纳入确认的建议产物')}<select value={selectedId} disabled={frozen||busy||pending} onChange={event=>selectArtifact(event.target.value)}><option value="">{t('不使用建议产物')}</option>{views.map(view=><option key={view.id} value={view.id} disabled={view.task.status!=='succeeded'||!view.artifact_sha256||!view.result}>{view.id} · {t(statuses[view.task.status]??'状态未知')}</option>)}</select></label>
-  {selectedView&&<><p>{t('建议产物 SHA-256')}：{selectedView.artifact_sha256}</p>{selectedView.result?.candidates.map((candidate,index)=><fieldset key={candidate.id} disabled={frozen||busy||pending}><legend>{t('建议 {index}',{index:index+1})} · {t(candidateStatuses[candidate.status])}</legend><p>{candidate.target_id??t('目标未确定')} · {t('建议值')}：{candidate.value??'—'} · {t('原属性')}：{readable(candidate.current_value)}</p><p>{candidate.reason}</p><p>{t('来源引用')} {candidate.note_alias} [{candidate.start}, {candidate.end})：{candidate.quote}</p><details><summary>{t('查看说明完整原文和位置')}</summary><p className="template-text">{candidate.source.text}</p><small>{candidate.source.part} · {candidate.source.path}</small></details>
-   {candidate.status==='conflict'&&<p>{t('接受表示采用建议值；拒绝表示保持原属性。')}</p>}
+  {!frozen&&unknown&&<><p role="status">{t('建议请求结果尚未确认；请刷新建议列表核对，勿重复创建。')}</p><button type="button" disabled={busy||pending} onClick={()=>void run(create)}>{t('重试同一建议请求')}</button></>}
+  {needsList&&<><button type="button" disabled={busy||pending} onClick={()=>void run(refreshList)}>{t('刷新建议列表')}</button>
+  <ul>{views.map((view,index)=><li key={view.id}>{suggestionName(view,index)} · {t(statuses[view.task.status]??'状态未知')}{!customerView&&view.model_calls.map(call=><p key={call.id}>{call.model} · {call.status} · {t(call.provider_provenance?provenance[call.provider_provenance]:'调用来源未记录')} · {call.estimated_cost_micro_usd??'—'} micro USD</p>)}</li>)}</ul>
+  <label>{t('纳入确认的建议产物')}<select value={selectedId} disabled={frozen||busy||pending} onChange={event=>selectArtifact(event.target.value)}><option value="">{t('不使用建议产物')}</option>{views.map((view,index)=><option key={view.id} value={view.id} disabled={view.task.status!=='succeeded'||!view.artifact_sha256||!view.result}>{suggestionName(view,index)} · {t(statuses[view.task.status]??'状态未知')}</option>)}</select></label></>}
+  {shownView&&<>{!customerView&&<p>{t('建议产物 SHA-256')}：{shownView.artifact_sha256}</p>}{shownView.result?.candidates.map((candidate,index)=>{
+   const decision=saved?.decisions.find(d=>d.candidate_id===candidate.id)
+   const confirmedRule=decision&&item.confirmation?.rules?.find(rule=>rule.id===candidate.target_id)
+   return <fieldset key={candidate.id} disabled={frozen||busy||pending}><legend>{t('建议 {index}',{index:index+1})} · {t(candidateStatuses[candidate.status])}</legend><p>{candidate.target_id?(customerView?ruleDetailLabel(candidate.target_id):candidate.target_id):t('目标未确定')} · {t('建议值')}：{displayValue(candidate.target_id,candidate.value)} · {t('原属性')}：{displayValue(candidate.target_id,candidate.current_value)}</p><p>{candidate.reason}</p><p>{t('来源引用')} {customerView?sourceLabel(candidate.source):candidate.note_alias+' ['+candidate.start+', '+candidate.end+')'}：{candidate.quote}</p><details><summary>{t('查看说明完整原文和位置')}</summary><p className="template-text">{candidate.source.text}</p><small>{customerView?sourceLabel(candidate.source):[candidate.source.part,candidate.source.path].join(' · ')}</small></details>
+   {decision?<dl><dt>{t('处置结果')}</dt><dd>{t(savedActionLabels[decision.action])}</dd><dt>{t('处置理由')}</dt><dd>{decision.reason}</dd>{confirmedRule&&<><dt>{t('已确认规则值')}</dt><dd>{displayValue(candidate.target_id,confirmedRule.value)}</dd></>}</dl>:<>{candidate.status==='conflict'&&<p>{t('接受表示采用建议值；拒绝表示保持原属性。')}</p>}
    <label>{t('建议处置 {index}',{index:index+1})}<select value={decisions[candidate.id]?.action??''} onChange={event=>editDecision(candidate.id,{action:event.target.value})}><option value="">{t('请选择处置')}</option>{['proposed','conflict'].includes(candidate.status)&&candidate.source_verified&&<option value="accept">{t('接受建议值')}</option>}<option value="reject">{t('拒绝并保留原属性')}</option><option value="defer">{t('暂缓')}</option></select></label>
-   <label>{t('处置理由 {index}',{index:index+1})}<textarea maxLength={2000} value={decisions[candidate.id]?.reason??''} onChange={event=>editDecision(candidate.id,{reason:event.target.value})}/></label>
-  </fieldset>)}<p role="status">{t(selection?'逐项处置已完整，将随“确认模板规则”提交。':'请逐项选择处置并填写理由，再确认模板规则。')}</p></>}
+   <label>{t('处置理由 {index}',{index:index+1})}<textarea maxLength={2000} value={decisions[candidate.id]?.reason??''} onChange={event=>editDecision(candidate.id,{reason:event.target.value})}/></label></>}
+  </fieldset>})}{!frozen&&<p role="status">{t(selection?'逐项处置已完整，将随“确认模板规则”提交。':'请逐项选择处置并填写理由，再确认模板规则。')}</p>}</>}
  </section>
 }

@@ -65,10 +65,12 @@ class ConfirmRequest(StrictModel):
         if any(not x.title.strip() for x in self.chapters): raise ValueError('章节标题不能为空。')
         return self
 
-class BindingPreviewRequest(StrictModel):
-    """ConfirmRequest fields are only needed while the target is still unconfirmed."""
+class BindingPreviewTarget(StrictModel):
     template_version_id:str=Field(min_length=1,max_length=100)
     expected_revision:int=Field(ge=0)
+
+class BindingPreviewRequest(BindingPreviewTarget):
+    """ConfirmRequest fields are only needed while the target is still unconfirmed."""
     front_matter:FrontMatter|None=None
     format_profile:Literal[GS501_PROFILE]|None=None
     text_decisions:list[TextDecision]=Field(default_factory=list,max_length=2)
@@ -90,6 +92,9 @@ class ConfirmRequestV2(ConfirmRequest):
     suggestion_id:str=Field(min_length=1,max_length=64)
     suggestion_artifact_sha256:str=Field(pattern=r'^[0-9a-f]{64}$')
     suggestion_decisions:list[SuggestionDecision]=Field(min_length=1,max_length=300)
+
+class BindingPreviewRequestV2(BindingPreviewTarget,ConfirmRequestV2):
+    """Preview the same explicit suggestion decisions as template confirmation."""
 
 class SchoolTemplateInputVersion(StrictModel):
     kind:Literal['school_template']='school_template'

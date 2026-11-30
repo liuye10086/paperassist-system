@@ -105,9 +105,11 @@ _THESIS_ROUTES = {
     '/thesis-figures': _CUSTOMER_FIGURE_ROUTES,
     '/thesis-figure-resources': {'GET': ('',), 'PUT': ('',)},
     '/school-templates': {
-        'GET': ('',),
-        'POST': ('', '/{identity}/retry', '/{identity}/confirm'),
+        'GET': ('', '/{identity}/rule-suggestions'),
+        'POST': ('', '/{identity}/retry', '/{identity}/confirm',
+                 '/{identity}/rule-suggestion-preview', '/{identity}/rule-suggestions'),
     },
+    '/school-rule-suggestions/{identity}': {'GET': ('',)},
     MANUSCRIPT: {
         'GET': ('/school-changes', '/school-changes/{change_id}', '/presentations', '/presentations/{presentation_id}'),
         'POST': (

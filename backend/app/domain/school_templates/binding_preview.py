@@ -9,6 +9,7 @@ from app.adapters.school_template_parser import rendered_story_segments
 from app.core.exceptions import StorageError
 from app.domain.manuscripts.school_changes import matching_chapter
 from app.domain.manuscripts.sources import require_visible_snapshot
+from .contracts import BindingPreviewRequestV2, ConfirmRequest, ConfirmRequestV2
 from .service import SchoolTemplateService
 
 
@@ -122,8 +123,8 @@ def preview_binding(assets, project, request):
         else:
             if request.analysis_sha256 is None or request.chapters is None:
                 raise StorageError('task_input_invalid', '模板尚未确认，预览需要填写确认内容。', 422)
-            from .contracts import ConfirmRequest
-            confirm = ConfirmRequest.model_validate_json(request.model_dump_json(exclude={'template_version_id', 'expected_revision'}))
+            contract = ConfirmRequestV2 if isinstance(request, BindingPreviewRequestV2) else ConfirmRequest
+            confirm = contract.model_validate_json(request.model_dump_json(exclude={'template_version_id', 'expected_revision'}))
             snap = service.build_snapshot(db, project, row, confirm, service.request_body(confirm), sources, task,
                                           cid='preview', timestamp=datetime.now(timezone.utc))
             next_ = dict(confirmation_id=None, template_name=row['name'], confirmed_at=None)
