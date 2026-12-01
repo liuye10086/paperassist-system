@@ -22,6 +22,42 @@ class ReleaseTests(unittest.TestCase):
     def test_operator_exists(self):
         self.assertTrue((ROOT / 'script/release/release.py').is_file(), 'approved operator is missing')
 
+    def test_publish_existing_restore_summary_without_backing_up_or_restoring(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / 'prod'
+            backup = source / 'backups' / 'one'
+            backup.mkdir(parents=True)
+            (source / 'control').mkdir()
+            target = Path(temporary) / 'verified-restore'
+            target.mkdir()
+            manifest = backup / 'backup.json'
+            restored = target / 'restore-receipt.json'
+            self.release.atomic(manifest, dict(format_version=1, namespace='prod', database_schema='public',
+                created_at='2026-11-30T01:09:19+00:00', database_sha256='a'*64, retention='retain_all',
+                fingerprint={'tables': {'private_table': 'fingerprint'}, 'sequences': {'private_sequence': 2}},
+                assets=[]))
+            manifest_hash = self.release.sha(manifest)
+            self.release.atomic(backup / 'backup.sha256', manifest_hash)
+            self.release.atomic(restored, dict(source_namespace='prod', target_namespace=target.name,
+                source_backup=str(backup), database_and_assets_verified=True))
+            check = dict(source='prod', restored_namespace=target.name, backup=str(backup),
+                restore_receipt=str(restored), archive_sha256='a'*64, manifest_sha256=manifest_hash,
+                tables_verified=1, sequences_verified=1, asset_files=0, verified_at='2026-11-30T01:17:00+00:00')
+            evidence = source / 'baseline-restore-verification.json'
+            self.release.atomic(evidence, check)
+            self.release.publish_recovery_status(evidence)
+            path = source / 'control/recovery-status.json'
+            summary = self.release.read(path)
+            self.assertEqual(summary['backup']['sequence_count'], 1)
+            self.assertEqual(summary['backup']['table_count'], 1)
+            self.assertEqual(summary['backup']['asset_count'], 0)
+            self.assertEqual(summary['restore']['finished_at'], check['verified_at'])
+            self.assertNotIn('private_', path.read_text())
+            self.release.atomic(evidence, {**check, 'manifest_sha256': '0'*64})
+            with self.assertRaises(ValueError):
+                self.release.publish_recovery_status(evidence)
+            self.assertEqual(self.release.read(path), summary)
+
     def test_candidate_includes_both_pinned_scientific_locks_and_optional_compose(self):
         paths = self.release.source_files(ROOT)
         for name in ('requirements-bio.lock.txt', 'requirements-bio-insights.lock.txt'):

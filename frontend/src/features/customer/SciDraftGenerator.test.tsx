@@ -1,6 +1,7 @@
 import {webcrypto} from 'node:crypto'
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
+import {getApiUserId} from '../../shared/api/client'
 import type {Reference} from '../literature/literatureApi'
 import {literatureTask} from '../literature/fixtures'
 import {manuscriptFixture} from '../manuscripts/manuscriptFixtures'
@@ -473,6 +474,53 @@ it('places SCI draft generation after the references and their pagination', asyn
   const pagination = await screen.findByRole('navigation', {name:'候选文献分页'})
   const generate = screen.getByRole('button', {name:'生成初稿'})
   expect(pagination.compareDocumentPosition(generate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
+it('shows all saved candidates when the search URL has no ID, even after an earlier search in this session', async () => {
+  sessionStorage.setItem('paperassist.research-draft.v1:'+(getApiUserId() ?? 'anonymous')+':p1:sci-simple-search', '"old-search"')
+  const api=serve()
+  render(<SciDraftGenerator project={project} settings={null} searchView onOpenOrganizer={vi.fn()} onSubmitted={vi.fn()}/>)
+  expect(await screen.findByRole('checkbox',{name:'Study title'})).toBeTruthy()
+  expect(api.mock.calls.some(([url])=>url.endsWith('/searches/old-search'))).toBe(false)
+})
+
+it('reopens an old configuration wait, edits its frozen query and starts a separate PubMed search', async () => {
+  const old = {...literatureTask,status:'waiting_confirmation',display_status:'waiting_confirmation',
+    reason_code:'confirmation_required',error_code:'ncbi_not_configured'}
+  const fresh = {...old,id:'search2',status:'succeeded',display_status:'succeeded',reason_code:null,error_code:null,
+    input_version:{...old.input_version,search_id:'search2'}}
+  const input = {research_topic:'Earlier topic',source_context:{kind:'section',label:'Methods',text:'Original section'},query:'31452104[PMID]',
+    year_from:2018,year_to:2023,publication_types:['Review'],sort:'pub_date',limit:50,output_language:'zh-CN'}
+  const edited = '31452104[PMID] AND 2019[dp]'
+  const api = serve('narrative_review', (url, options) => {
+    if (url.endsWith('/searches') && options?.method === 'POST') return Response.json(fresh)
+    const task = url.endsWith('/searches/search1') ? old : url.endsWith('/searches/search2') ? fresh : null
+    if (task) return Response.json({id:task.id,project_id:'p1',task,input:{...input, query:task===old?input.query:edited},
+      effective_query:task===old?input.query:edited,query_translation:null,matched_count:task===old?null:1,
+      retrieved_count:task===old?0:1,missing_pmids:[],warnings:[],created_at:stamp,updated_at:stamp,source_url:'https://pubmed.ncbi.nlm.nih.gov/'})
+    if (url.includes('search_id=search2')) return Response.json({project_id:'p1',items:[{...item,
+      source:{...item.source,search_id:'search2'},record:{...item.record,title:'Fresh PubMed result'}}],total:1,page:1,page_size:10})
+  })
+  const props={project,settings,onSubmitted:vi.fn(),onSearchChange:vi.fn()}
+  const view=render(<SciDraftGenerator {...props} initialSearchId="search1"/>)
+  await screen.findByText(/这次检索使用的 PubMed 配置当时未就绪/)
+  const terms=screen.getByRole('textbox',{name:'检索词'})
+  expect(terms).toHaveProperty('value',input.query)
+  fireEvent.change(terms,{target:{value:edited}})
+  fireEvent.click(screen.getByRole('button',{name:'重新检索'}))
+  await waitFor(()=>expect(props.onSearchChange).toHaveBeenCalledWith('search2'))
+  const calls=api.mock.calls.filter(([,options])=>options?.method==='POST')
+  expect(calls).toHaveLength(1)
+  expect(calls[0][0]).toBe(base+'/literature/searches')
+  expect(JSON.parse(String(calls[0][1]?.body))).toEqual({...input,query:edited})
+  view.rerender(<SciDraftGenerator {...props} initialSearchId="search2"/>)
+  expect(await screen.findByRole('checkbox',{name:'Fresh PubMed result'})).toBeTruthy()
+  view.rerender(<SciDraftGenerator {...props} initialSearchId="search1"/>)
+  await screen.findByText(/这次检索使用的 PubMed 配置当时未就绪/)
+  expect(screen.getByRole('textbox',{name:'检索词'})).toHaveProperty('value',input.query)
+  fireEvent.change(screen.getByRole('textbox',{name:'检索词'}),{target:{value:'unsent edit'}})
+  view.rerender(<SciDraftGenerator {...props} initialSearchId="search2"/>)
+  await waitFor(()=>expect(screen.getByRole('textbox',{name:'检索词'})).toHaveProperty('value',edited))
 })
 
 it('uses all selected pages, including choices outside the visible search', async () => {

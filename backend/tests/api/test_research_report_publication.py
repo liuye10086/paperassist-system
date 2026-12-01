@@ -16,20 +16,14 @@ def test_report_freeze_passes_verified_caption_facts_from_a_different_source(cli
     from io import BytesIO
     from openpyxl import Workbook
     from app.adapters.research_figure_render import render_figure
-    from app.db.database import database_connection
     from app.domain.research_results.contracts import ResearchReportRequest
     from app.domain.research_results.execution import run_research_figure_task
-    from app.domain.tasks.file_parse_execution import run_parse_file_task
     from tests.api.test_projects import upload
     from tests.api.test_research_figure_publication import selected_image
-    from tests.helpers.ocr_samples import ocr_result
     from tests.integration.test_research_validation_efficiency import report_service
 
     project,image_id=selected_image(client)
     base=f'/api/v1/projects/{project}'
-    with database_connection() as db:
-        parse=db.execute("SELECT id,revision FROM tasks WHERE project_id=%s AND task_type='parse_file'",(project,)).fetchone()
-    assert run_parse_file_task(parse['id'],parse['revision'],parser=ocr_result)['status']=='succeeded'
     finding_file=upload(client,project)
     assert finding_file.status_code==201,finding_file.text
     finding_source=dict(source_kind='original_file',source_id=finding_file.json()['file']['id'],

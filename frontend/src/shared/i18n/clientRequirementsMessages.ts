@@ -269,6 +269,7 @@ export const clientRequirementsMessages:Record<string,string> = {
   "生信上传与数据包": "Biological uploads and bundles",
   "原件保存后仍待生信导入；每批最多 10 项，按顺序上传，不触发旧文件解析。": "Saved originals await biological import. Upload up to 10 items in order per batch.",
   "选择生信文件": "Select biological files",
+  "单细胞矩阵支持 10x H5（.h5）和 AnnData（.h5ad）。单独上传的 .hdf5 文件不支持。": "For single-cell matrices, choose a 10x H5 (.h5) or AnnData (.h5ad) file. Standalone .hdf5 files are not supported.",
   "每批最多 10 项，且文件不能为空。": "Select up to 10 nonempty files per batch.",
   "字节": "bytes",
   "上传被拒绝": "Upload rejected",

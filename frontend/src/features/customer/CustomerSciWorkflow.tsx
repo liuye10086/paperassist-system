@@ -1,8 +1,10 @@
-import { useEffect, type Ref } from 'react'
-import { useI18n } from '../../shared/i18n'
+import { useEffect, useState, type Ref } from 'react'
+import { safeError, useI18n } from '../../shared/i18n'
 import type { Project } from '../projects/projectTypes'
 import { projectBase } from '../research-intake/api'
 import { useResearchRead } from '../research-results/api'
+import { basePath, literatureRequest, validSearch, type Search } from '../literature/literatureApi'
+import { TaskRequestError } from '../tasks/taskApi'
 import { SciDraftGenerator, ThesisDraftGenerator } from './SciDraftGenerator'
 import { SciDraftReader } from './SciDraftReader'
 import { SciDraftRevision } from './SciDraftRevision'
@@ -14,9 +16,29 @@ import type { SciSettingsState } from './sciProjectSettings'
 
 type Draft = { manuscript_id: string; revision: number; request_id: string }
 
-export default function CustomerSciWorkflow({ project, params, headingRef, onDetails, onMaterials, onOrganizer, onResources, onUpdateRoute, openSearch }: {
+function LinkedSciTask({projectId, taskId, update}: {projectId:string; taskId:string; update:UpdatePaperRoute}) {
+  const {t} = useI18n()
+  const [error, setError] = useState(''), [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    const path = basePath(projectId) + '/searches/' + encodeURIComponent(taskId)
+    void literatureRequest(path, controller, (value): value is Search => validSearch(value, projectId) && value.id === taskId)
+      .then(() => {
+        if (!controller.signal.aborted) update({task:undefined, view:'select', search:taskId}, true, true)
+      }).catch(cause => {
+        if (controller.signal.aborted) return
+        if (cause instanceof TaskRequestError && cause.status === 404) update({task:undefined, view:undefined, search:undefined}, true, true)
+        else setError(safeError(cause, '文献资料读取失败，请重试。'))
+      })
+    return () => controller.abort()
+  }, [projectId, taskId, update, attempt])
+  return error ? <p role="alert">{t(error)} <button type="button" onClick={() => {setError(''); setAttempt(n => n + 1)}}>{t('重试')}</button></p>
+    : <p role="status">{t('正在读取检索记录……')}</p>
+}
+
+export default function CustomerSciWorkflow({ project, params, headingRef, onDetails, onMaterials, onOrganizer, onResources, onUpdateRoute, openSearch, legacyTaskId }: {
   project: Project; params: URLSearchParams; headingRef: Ref<HTMLHeadingElement>; onDetails: () => void
-  onUpdateRoute: UpdatePaperRoute; openSearch?: boolean; onMaterials?: () => void; onOrganizer?: () => void; onResources?: () => void
+  onUpdateRoute: UpdatePaperRoute; openSearch?: boolean; legacyTaskId?: string; onMaterials?: () => void; onOrganizer?: () => void; onResources?: () => void
 }) {
   const { t } = useI18n()
   const base = projectBase(project.id)
@@ -32,8 +54,10 @@ export default function CustomerSciWorkflow({ project, params, headingRef, onDet
   const pastOpinions = thesis && view === 'past-opinions' && validCustomerRouteId(params.get('round'))
   const saved = thesis && validVersion && !request && ['exports','saved','body'].includes(view ?? '')
   const search = openSearch || view === 'select'
+  const searchParam = params.get('search')
+  const searchId = validCustomerRouteId(searchParam) ? searchParam : undefined
   const query = validVersion ? '?' + new URLSearchParams({ manuscript_id: manuscript, revision: String(revision) }) : ''
-  const current = useResearchRead<{ draft: Draft | null }>(base + '/sci-current-draft' + query, !invalid && !request && !history && !pastOpinions && !saved)
+  const current = useResearchRead<{ draft: Draft | null }>(base + '/sci-current-draft' + query, !legacyTaskId && !invalid && !request && !history && !pastOpinions && !saved)
   const currentDraft = current.data?.draft
   const draft = validVersion && request ? { manuscript_id: manuscript, revision, request_id: request } : currentDraft
   const generator = search || (!pinned && currentDraft === null)
@@ -43,16 +67,18 @@ export default function CustomerSciWorkflow({ project, params, headingRef, onDet
   const show = (manuscript: string, revision: number, writingRequest: string) =>
     onUpdateRoute({ ...clear, manuscript, revision, writingRequest, view: 'writing' }, true)
   useEffect(() => {
-    if (search || invalid || request || history || pastOpinions || saved || !currentDraft) return
+    if (legacyTaskId || search || invalid || request || history || pastOpinions || saved || !currentDraft) return
     // Keep the base request in the address so a refresh can resume the same conversation.
     onUpdateRoute({ manuscript: currentDraft.manuscript_id, revision: currentDraft.revision, writingRequest: currentDraft.request_id,
       view: 'writing' }, true, true)
-  }, [currentDraft, history, invalid, onUpdateRoute, pastOpinions, request, saved, search])
+  }, [currentDraft, history, invalid, legacyTaskId, onUpdateRoute, pastOpinions, request, saved, search])
   const currentButton = <button type="button" className={thesis ? 'button-accent' : 'button-quiet'}
     onClick={() => onUpdateRoute({ ...clear, view: undefined }, true)}>{t('查看当前初稿')}</button>
 
   let content
-  if (invalid || (!thesis && !search && pinned && !request && current.data?.draft === null)) {
+  if (legacyTaskId) {
+    content = <LinkedSciTask key={legacyTaskId} projectId={project.id} taskId={legacyTaskId} update={onUpdateRoute}/>
+  } else if (invalid || (!thesis && !search && pinned && !request && current.data?.draft === null)) {
     content = <div role="alert">{t('这个版本没有可读取的正文。')} {currentButton}</div>
   } else if (history) {
     content = <ThesisHistory projectId={project.id} update={onUpdateRoute}/>
@@ -67,11 +93,12 @@ export default function CustomerSciWorkflow({ project, params, headingRef, onDet
       {thesis ? (requirements.error ? <p role="alert">{t(requirements.error)} <button onClick={requirements.refresh}>{t('重试')}</button></p>
         : !requirements.data ? <p role="status">{t('正在读取毕业论文需求……')}</p>
         : <ThesisDraftGenerator project={project} requirements={requirements.data} onOpenProject={onDetails} onOpenMaterials={onMaterials} onOpenOrganizer={onOrganizer}
-            onSubmitted={show} initialSearchId={validCustomerRouteId(params.get('search')) ? params.get('search')! : undefined}/>)
+            onSubmitted={show} initialSearchId={searchId}/>)
         : settings.error ? <p role="alert">{t(settings.error)} <button onClick={settings.refresh}>{t('重试')}</button></p>
         : !settings.data ? <p role="status">{t('正在读取 SCI 建项资料……')}</p>
-        : !settings.data.settings ? <p>{t('此项目尚未保存 SCI 建项资料。')} <button onClick={onDetails}>{t('补充 SCI 建项资料')}</button></p>
+        : !settings.data.settings && !search ? <p>{t('此项目尚未保存 SCI 建项资料。')} <button onClick={onDetails}>{t('补充 SCI 建项资料')}</button></p>
         : <SciDraftGenerator project={project} settings={settings.data.settings} onSubmitted={show} onOpenProject={onDetails}
+            searchView={search} initialSearchId={searchId} onSearchChange={id => onUpdateRoute({view:'select',search:id || undefined}, true)}
             onOpenOrganizer={onOrganizer} onOpenResources={onResources} />}
     </>
   } else if (draft) {

@@ -439,6 +439,7 @@ export default function CustomerWorkspace() {
             materialsReturn={returnTarget} onFollowReturn={href => followReturn(href, false, 'materials')} />}
           {(isSci || isThesis) && activeStep === 'manuscripts' &&
             <CustomerSciWorkflow key={project.id} project={project} headingRef={heading} params={manuscriptParams} onUpdateRoute={updatePaperRoute}
+              legacyTaskId={isSci && requestedStep === 'tasks' ? routeParams.get('task') ?? undefined : undefined}
               onDetails={() => chooseStep('details')} onMaterials={() => chooseStep('materials')} onOrganizer={() => chooseStep(isSci ? 'sci-template' : 'school')}
               onResources={isSci ? () => chooseStep('sci-template', false, 'resources') : undefined}
               openSearch={oldLiterature || requestedStep === 'citations'} />}

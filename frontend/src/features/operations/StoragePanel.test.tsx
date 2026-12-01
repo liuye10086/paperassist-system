@@ -24,5 +24,21 @@ it('retains policy draft across hide and definitive CAS conflict, then uses refr
 })
 it('clears privileged content and drafts after session loss',async()=>{render(<StoragePanel admin onForbidden={()=>{}}/>);await screen.findByText('safe-user');quotaTab();fireEvent.click(screen.getByRole('button',{name:'编辑配额 safe-user'}));fireEvent.change(screen.getByLabelText('配额变更理由'),{target:{value:'Private draft'}});clearApiSession();await waitFor(()=>expect(screen.queryByText('safe-user')).toBeNull());expect(screen.queryByDisplayValue('Private draft')).toBeNull()})
 it('shows unavailable recovery honestly in English without execution controls',async()=>{setLocale('en');render(<StoragePanel admin onForbidden={()=>{}}/>);fireEvent.click(screen.getByRole('button',{name:'Recovery receipt'}));await screen.findByText('Recovery receipt unavailable');expect(screen.getByText('Backups are retained indefinitely.')).toBeTruthy();expect(screen.queryByRole('button',{name:/restore|upload|import/i})).toBeNull()})
+it('shows the dated backup and the scope of its verified isolated restore', async () => {
+ const backupTime = '2026-11-30T01:09:00Z'
+ const restoreTime = '2026-11-30T01:17:00Z'
+ calls.mockImplementation(async (url: string) => Response.json(url.endsWith('/recovery') ? {
+  status: 'available', synthetic_only: false, source_schema: 'paperassist',
+  backup: {status: 'complete', finished_at: backupTime, table_count: 204, sequence_count: 8, asset_count: 0},
+  restore: {status: 'complete', finished_at: restoreTime, verification: 'passed', duration_seconds: null},
+ } : storageFixture))
+ render(<StoragePanel admin onForbidden={() => {}}/>)
+ fireEvent.click(screen.getByRole('button', {name: '恢复回执'}))
+ expect(await screen.findByText('核验范围（备份时点）：204 张表、8 个序列、0 个附件文件。')).toBeTruthy()
+ expect(screen.getByText(new Date(backupTime).toLocaleString('zh-CN'))).toBeTruthy()
+ expect(screen.getByText(new Date(restoreTime).toLocaleString('zh-CN'))).toBeTruthy()
+ expect(screen.getByText(/隔离恢复核验/)).toBeTruthy()
+ expect(screen.queryByText(/耗时（秒）/)).toBeNull()
+})
 it('never automatically repeats an unknown quota mutation and requires fresh policy/audit reconciliation',async()=>{calls.mockImplementation(async(url:string,init?:RequestInit)=>{if(init?.method==='PUT')throw new TypeError('lost acknowledgement');return Response.json(url.endsWith('policy-events')?{items:[]}:url.endsWith('/recovery')?{status:'unavailable',backup:{status:'unknown'},restore:{status:'unknown'}}:storageFixture)});render(<StoragePanel admin onForbidden={()=>{}}/>);fireEvent.click(await findQuota());fireEvent.change(screen.getByLabelText('配额变更理由'),{target:{value:'Retained unknown result'}});fireEvent.click(screen.getByRole('button',{name:'保存配额'}));await screen.findByText('配额提交结果未知；请先刷新政策和审计核对，不自动重发。');await waitFor(()=>expect(screen.getByRole('button',{name:'已核对政策与审计，继续编辑'}).hasAttribute('disabled')).toBe(false));expect(calls.mock.calls.filter(([,init])=>init?.method==='PUT')).toHaveLength(1);expect(screen.getByLabelText('配额变更理由')).toHaveProperty('value','Retained unknown result');expect(screen.getByRole('button',{name:'保存配额'}).hasAttribute('disabled')).toBe(true)})
 it('clears all privileged storage drafts on a read-time 403',async()=>{const denied=vi.fn();render(<StoragePanel admin onForbidden={denied}/>);fireEvent.click(await findQuota());fireEvent.change(screen.getByLabelText('配额变更理由'),{target:{value:'Privileged draft'}});calls.mockImplementation(async()=>Response.json({detail:{code:'permission_denied'}},{status:403}));fireEvent.click(screen.getByRole('button',{name:'刷新存储状态'}));await waitFor(()=>expect(denied).toHaveBeenCalled());expect(screen.queryByDisplayValue('Privileged draft')).toBeNull();expect(screen.queryByText('safe-user')).toBeNull()})

@@ -48,6 +48,7 @@ def render_report(payload,output,*,enforce_deadlines=False):
     from app.domain.research_results.report_package import make_package
     from app.adapters.research_report_images import as_png
     from app.adapters.research_method_text import presentation_enabled,canonical,reader_method
+    from app.adapters.research_method_text import reader_observation_levels, processed_observation_level
     from app.adapters.reader_report_presentation import reader_figure,report_table
     if enforce_deadlines:signal.alarm(120)
     snapshot=payload['snapshot'];tables=[];cluster_summaries=[]
@@ -69,8 +70,10 @@ def render_report(payload,output,*,enforce_deadlines=False):
     xlsx,counts=build_workbook(snapshot,tables)
     docx=build_report(snapshot,figures,cluster_summaries=cluster_summaries)
     finding=snapshot['finding']['content']
+    observation_levels=reader_observation_levels(finding)
     methods='\n\n'.join('\n'.join(reader_text(text,snapshot['language']) for text in (m['title'],*m['paragraphs']))
-        for m in (reader_method(method,snapshot['language']) for method in finding['methods']))
+        for m in (reader_method(method,snapshot['language'],observation_level=processed_observation_level(
+            method.get('source') or {},observation_levels)) for method in finding['methods']))
     if not methods:methods='No performed methods provided. External results have not been recomputed.' if snapshot['language']=='en' else '外部结果未重算；未提供已执行方法。'
     if record is None:
         shown_figures=[f['config'] for f in snapshot['figures']]

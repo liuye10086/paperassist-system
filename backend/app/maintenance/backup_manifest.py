@@ -154,9 +154,13 @@ def status_summary(path, schema):
         return unknown
     try:
         raw = read_json(Path(path))
-        require(raw['format_version'] == 1 and raw['source_schema'] == schema
-                and raw['synthetic_only'] is True and raw['retention'] == 'indefinite', 'invalid_status')
+        synthetic = raw['format_version'] == 1 and raw['synthetic_only'] is True and raw['retention'] == 'indefinite'
+        release = raw['format_version'] == 2 and raw['synthetic_only'] is False and raw['retention'] == 'retain_all'
+        require((synthetic or release) and raw['source_schema'] == schema, 'invalid_status')
         value = result_summary(schema)
+        if release:
+            value.update(format_version=2, synthetic_only=False, retention='retain_all')
+            value['backup']['sequence_count'] = None
         for section in ('backup', 'restore'):
             for key in value[section]:
                 item = raw[section][key]
@@ -171,13 +175,15 @@ def status_summary(path, schema):
                         require(HASH.fullmatch(item), 'invalid_hash')
                     elif key == 'finished_at':
                         require(datetime.fromisoformat(item).utcoffset().total_seconds() == 0, 'invalid_time')
+                    elif release and key in ('table_count', 'sequence_count', 'asset_count'):
+                        require(type(item) is int and item >= 0, 'invalid_count')
                     else:
                         require(type(item) in (int, float) and math.isfinite(item) and item >= 0, 'invalid_count')
                 value[section][key] = item
         require(value['restore']['status'] != 'complete' or (value['restore']['verification'] == 'passed'
-                and value['restore']['finished_at'] is not None and value['restore']['duration_seconds'] is not None), 'unverified_success')
+                and value['restore']['finished_at'] is not None and (release or value['restore']['duration_seconds'] is not None)), 'unverified_success')
         require(value['backup']['status'] != 'complete' or all(value['backup'][key] is not None
-                for key in ('consistency_id', 'finished_at', 'manifest_sha256', 'asset_count', 'table_count')), 'unverified_backup')
+                for key in ('sequence_count' if release else 'consistency_id', 'finished_at', 'manifest_sha256', 'asset_count', 'table_count')), 'unverified_backup')
         return dict(status='available', **value)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, DrillError):
         # The receipt may be incomplete during an operator write; never reflect raw errors.

@@ -2,8 +2,57 @@ import {afterEach,expect,it,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import BioUpload from './BioUpload'
 import {apiFetch} from '../../shared/api/client'
+import {setLocale} from '../../shared/i18n'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:()=>()=>{}}))
-afterEach(()=>{cleanup();vi.clearAllMocks();sessionStorage.clear()})
+afterEach(()=>{cleanup();setLocale('zh-CN');vi.clearAllMocks();sessionStorage.clear()})
+
+it('offers .h5ad and .h5 in the customer picker and omits standalone .hdf5',()=>{
+ render(<BioUpload customerView embedded active={false} projectId="p1" onChanged={vi.fn()}/>)
+ const picker=screen.getByLabelText<HTMLInputElement>('选择生信文件')
+ expect(picker.accept.split(',')).toEqual(expect.arrayContaining(['.h5ad','.h5']))
+ expect(picker.accept.split(',')).not.toContain('.hdf5')
+})
+
+it.each([
+ ['zh-CN', /单细胞.*10x H5.*\.h5\b.*AnnData.*\.h5ad\b.*单独.*\.hdf5.*不支持/],
+ ['en', /single-cell.*10x H5.*\.h5\b.*AnnData.*\.h5ad\b.*standalone.*\.hdf5.*not supported/i],
+] as const)('explains the standalone matrix formats in %s', (locale,help)=>{
+ setLocale(locale)
+ render(<BioUpload customerView embedded active={false} projectId="p1" onChanged={vi.fn()}/>)
+ expect(screen.getByText(help)).toBeTruthy()
+})
+
+it('keeps a server-rejected .hdf5 item while uploading both supported matrices in the same batch',async()=>{
+ const files=['sample.h5ad','unsupported.hdf5','counts.h5'].map(name=>new File(['x'],name))
+ const uploaded:string[]=[]
+ const snapshot=()=>({id:'b1',project_id:'p1',items:files.map((file,index)=>({
+  id:String(index),filename:file.name,size_bytes:file.size,
+  status:index===1?'rejected':uploaded.includes(file.name)?'stored':'pending',
+  file_id:uploaded.includes(file.name)?'f'+index:null,
+ }))})
+ vi.mocked(apiFetch).mockImplementation(async(url,init)=>{
+  if(init?.method==='POST'&&String(url).endsWith('/bio-upload-batches')){
+   const body=JSON.parse(String(init.body)) as {items:{filename:string}[]}
+   expect(body.items.map(item=>item.filename)).toEqual(files.map(file=>file.name))
+   return Response.json(snapshot())
+  }
+  if(init?.method==='POST'&&String(url).includes('/items/')){
+   const index=Number(String(url).split('/').at(-1))
+   const file=(init.body as FormData).get('file') as File
+   expect(file.name).toBe(files[index].name)
+   uploaded.push(file.name)
+   return Response.json(snapshot().items[index])
+  }
+  return Response.json(String(url).endsWith('/b1')?snapshot():{items:[],total:0})
+ })
+ render(<BioUpload customerView embedded projectId="p1" onChanged={vi.fn()}/>)
+ fireEvent.change(screen.getByLabelText('选择生信文件'),{target:{files}})
+ fireEvent.click(screen.getByRole('button',{name:'开始上传'}))
+ await screen.findByRole('button',{name:'开始另一批上传'})
+ expect(uploaded).toEqual(['sample.h5ad','counts.h5'])
+ expect(screen.getByText(/unsupported\.hdf5.*上传被拒绝/)).toBeTruthy()
+})
+
 it('reads uncertain upload before retry and retains original registration key',async()=>{
  let registrations=0,uploads=0,saved=false;const keys:string[]=[];const batch=()=>({id:'b1',project_id:'p1',items:[{id:'i1',filename:'raw.tar',size_bytes:1,status:saved?'stored':'pending',file_id:saved?'f1':null}]})
  vi.mocked(apiFetch).mockImplementation(async(url,init)=>{if(String(url).endsWith('bio-upload-batches')&&init?.method==='POST'){registrations++;keys.push(new Headers(init.headers).get('Idempotency-Key')!);if(registrations===1)throw Error('lost');return Response.json(batch())}if(String(url).includes('/items/')){uploads++;saved=true;throw Error('lost upload')}if(String(url).endsWith('/b1'))return Response.json(batch());return Response.json({items:[],total:0})})

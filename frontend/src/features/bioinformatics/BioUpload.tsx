@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useId,useRef,useState} from 'react'
 import {apiError,useI18n,safeError} from '../../shared/i18n'
 import {getApiUserId,onApiSessionChanged} from '../../shared/api/client'
 import type {BatchItem} from '../files/batchUploadApi'
@@ -21,6 +21,7 @@ export default function BioUpload(props:Props){
 }
 function UploadContent({projectId,onChanged,registerLeaveGuard,active=true,embedded=false,customerView=false,materialHistory}:Props){
  const {t,locale}=useI18n()
+ const formatHelpId=useId()
  // File objects stay in memory. Only the original request identity and server snapshot survive a reload.
  const [draft,setDraft]=useResearchDraft<UploadDraft>(projectId,'bio-upload',()=>({batch:null,registration:null,unknown:false}))
  const batch=draft.batch,unknown=draft.unknown
@@ -90,7 +91,7 @@ function UploadContent({projectId,onChanged,registerLeaveGuard,active=true,embed
  const recoveringRegistration=!batch&&!!draft.registration&&unknown
  const filePicker=<label className="upload-file-picker">
   {t('选择生信文件')}
-  <input type="file" multiple disabled={busy||registrationLocked} accept=".tar,.tar.gz,.tgz,.gz,.mtx,.tsv,.csv,.xlsx,.txt,.json,.h5,.hdf5,.png,.jpg,.jpeg" onChange={e=>{
+  <input type="file" multiple disabled={busy||registrationLocked} aria-describedby={formatHelpId} accept=".tar,.tar.gz,.tgz,.gz,.mtx,.tsv,.csv,.xlsx,.txt,.json,.h5,.h5ad,.png,.jpg,.jpeg" onChange={e=>{
    const next=Array.from(e.target.files??[])
    if(next.length>10||next.some(file=>file.size===0)){setError('每批最多 10 项，且文件不能为空。');return}
    setFiles(next);setError('')
@@ -129,6 +130,7 @@ function UploadContent({projectId,onChanged,registerLeaveGuard,active=true,embed
  return <section className="bio-workspace bio-upload">
   {!embedded&&<h3>{t('生信上传与数据包')}</h3>}
   <p>{t(customerView?'上传测序数据包、矩阵或样本信息表，每批最多 10 个文件。':embedded?'支持数据包、矩阵和样本信息表；每批最多 10 个文件，上传后选择分析，再继续导入核对。':'原件保存后仍待生信导入；每批最多 10 项，按顺序上传，不触发旧文件解析。')}</p>
+  <p id={formatHelpId}>{t('单细胞矩阵支持 10x H5（.h5）和 AnnData（.h5ad）。单独上传的 .hdf5 文件不支持。')}</p>
   {customerView?<div className="customer-upload-row">{filePicker}{uploadButton}</div>:filePicker}
   {files.length>0&&(!materialHistory||!batch)&&<ul>{files.filter(Boolean).map((file,index)=><li key={index}>{file.name} · {file.size.toLocaleString()} {t('字节')}</li>)}</ul>}
   {missingLocal&&!error&&<p>{t(reselectMessage)}</p>}

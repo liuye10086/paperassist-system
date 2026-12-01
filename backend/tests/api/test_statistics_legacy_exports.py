@@ -1,5 +1,6 @@
 """Original report routes publish the shared detailed suite under their real task."""
 from io import BytesIO
+import sys
 from zipfile import ZipFile
 import pytest
 
@@ -68,6 +69,34 @@ def assert_account_deletion_with_missing_docx(client, project, report):
         assert not db.execute('SELECT id FROM storage_objects WHERE id=ANY(%s)', ([member['id'] for member in members],)).fetchall()
         for table in ('statistics_legacy_report_exports', 'statistics_legacy_export_requests', 'research_report_members'):
             assert not db.execute('SELECT 1 FROM ' + table + ' WHERE project_id=%s', (project,)).fetchone()
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='The historical Word renderer requires a Linux subprocess')
+def test_frozen_word_route_recovers_after_renderer_upgrade(client, cloud, writer, tmp_path, monkeypatch):
+    from app.adapters.task_execution_store import TaskExecutionStore
+    from app.domain.statistics_reader_reports import render
+    from app.domain.tasks.execution import run_word_task
+
+    monkeypatch.setenv('PAPERASSIST_RESEARCH_STAGING_DIR', str(tmp_path/'research-staging'))
+    _, _, result, figure, explanation, url = report_ready(client)
+    original = render.renderer_identity()
+    original['base']['code_digest'] = '9a06e9ae035f1323fe614ae50f4b3883af0b9d1ea56841b6100063d6bbdb6704'
+    original['adapter_sha256'] = '85f8d22e8f8891f0afb4e1f69d8252b1e90e3ba253f4eb791d6d86107e558dfb'
+    with monkeypatch.context() as previous:
+        previous.setattr(render, 'renderer_identity', lambda: original)
+        submitted = client.post(url, json=dict(expected_revision=result['setup_revision'], figure_id=figure['id'],
+                                                explanation_id=explanation['id']))
+    assert submitted.status_code == 202, submitted.text
+    task = submitted.json()['task']
+    store = TaskExecutionStore()
+    lease = store.claim(task['id'], task['revision'], task_type='word_report')
+    failure = store.fail(lease, 'research_source_conflict')
+    retried = client.post('/api/v1/tasks/' + task['id'] + '/retry', json={'expected_revision': failure['revision']})
+    assert retried.status_code == 202, retried.text
+    finished = run_word_task(task['id'], retried.json()['revision'])
+    assert finished['status'] == 'succeeded', finished
+    member = next(m for m in client.get(url).json()['report']['members'] if m['role'] == 'docx')
+    assert client.get(member['download_url']).status_code == 200
 
 
 def test_original_word_route_publishes_atomic_governed_members(client, cloud, writer, tmp_path, monkeypatch):

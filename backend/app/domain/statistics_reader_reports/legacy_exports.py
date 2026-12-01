@@ -143,9 +143,8 @@ class StatisticsLegacyReportService(ResearchReportService):
     def _require_sources(self, db, task, *, progress=None):
         self.association(db, task)
         snapshot = task['input_snapshot']; marker = snapshot['reader_export']
-        from .render import frozen_renderer_identity
-        if marker['renderer_identity'] != frozen_renderer_identity(marker['renderer_identity']):
-            raise invalid()
+        from app.domain.research_results.report_renderer import frozen_report_renderer
+        frozen_report_renderer(marker['renderer_identity'])
         if task['task_type'] == 'collection_word_report':
             from app.adapters.collection_store import CollectionStore
             from app.domain.report_collections.service import scoped_store

@@ -5,6 +5,7 @@ from datetime import datetime
 from hashlib import sha256
 from io import BytesIO
 from types import SimpleNamespace
+from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
@@ -36,6 +37,20 @@ def create_customer_project(client, key='customer-project'):
     })
     assert response.status_code == 201, response.text
     return '/api/v1/projects/' + response.json()['id']
+
+
+def test_customer_single_cell_batch_registers_h5ad_and_h5_while_rejecting_standalone_hdf5():
+    filenames = ['cells.h5ad', 'unsupported.hdf5', 'counts.h5']
+    with TestClient(app) as customer:
+        sign_in(customer, 'single-cell-upload@workspace.test', 'customer')
+        project = create_customer_project(customer)
+        response = customer.post(project + '/bio-upload-batches', headers={'Idempotency-Key': 'single-cell-upload-formats'},
+            json={'items': [dict(client_id=str(uuid4()), filename=name, size_bytes=1) for name in filenames]})
+    assert response.status_code == 201, response.text
+    items = response.json()['items']
+    assert [(item['filename'], item['status']) for item in items] == [
+        ('cells.h5ad', 'pending'), ('unsupported.hdf5', 'rejected'), ('counts.h5', 'pending')]
+    assert items[1]['error']['code'] == 'unsupported_file_type'
 
 
 def write_requirements(client, project, revision, operation):

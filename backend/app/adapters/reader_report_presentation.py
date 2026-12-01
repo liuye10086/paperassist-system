@@ -19,23 +19,28 @@ def reader_sections(record, language):
     return [(en if language == 'en' else zh, narrative[key]) for key, zh, en in SECTIONS]
 
 
-def reader_scope_text(snapshot):
+def cluster_summary_heading(language):
+    return 'Saved cluster sizes' if language == 'en' else '已保存的分群规模'
+
+
+def reader_scope_text(snapshot, *, has_cluster_summary=None):
     tables=snapshot.get('tables',[])
-    has_cluster_summary=any(cluster_summary_column(table) for table in tables)
+    if has_cluster_summary is None:
+        has_cluster_summary=any(cluster_summary_column(table) for table in tables)
     if snapshot['language']=='en':
         basis='selected summary facts and figures' if snapshot['figures'] else 'selected summary facts'
         text=f'This interpretation uses the {basis}. “Not provided” refers to the material supplied for this interpretation.'
         if tables:
             text+=' The interpretation did not read the complete tables row by row. The accompanying workbook contains the complete selected result tables.'
         if has_cluster_summary:
-            text+=' The report lists the saved cluster sizes directly from the selected tables. The table values are authoritative.'
+            text+=f' For counts taken directly from the selected tables, see “{cluster_summary_heading("en")}” later in the Word report.'
         return text
     basis='所选摘要事实和图件' if snapshot['figures'] else '所选摘要事实'
     text=f'本解读依据{basis}。文中“未提供”指本次解读材料未包含相关信息。'
     if tables:
         text+=' 本解读未逐行读取完整结果表。所选已保存结果表完整收录于配套 Excel 工作簿。'
     if has_cluster_summary:
-        text+=' 报告所列分群规模直接取自所选结果表，以表中原值为准。'
+        text+=f' 各分群的计数请见 Word 报告后文“{cluster_summary_heading("zh-CN")}”一节，数值直接取自所选结果表。'
     return text
 
 

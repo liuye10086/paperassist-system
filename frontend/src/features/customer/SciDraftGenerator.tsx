@@ -26,7 +26,7 @@ import {thesisDraftMaterials} from './thesisGenerationInput'
 import './sciDraftGenerator.css'
 
 type SharedProps = {project: Project; initialSearchId?:string; onOpenProject?: () => void; onOpenOrganizer?: () => void; onOpenMaterials?: () => void; onSubmitted: (manuscriptId: string, revision: number, requestId: string) => void}
-type Props = SharedProps & {settings:SciSettings | null; onOpenResources?: () => void}
+type Props = SharedProps & {settings:SciSettings | null; searchView?: boolean; onOpenResources?: () => void; onSearchChange?: (id:string) => void}
 type ThesisProps = SharedProps & {requirements:ThesisRequirements | null}
 type Ticket = {key: string; input: ManuscriptInput; references: DraftReference[]; manuscriptId?: string; preparedId?: string; revision?: number; needsSkillsConfirmation?: true}
 const maxPapers = 20
@@ -109,14 +109,21 @@ function ReferenceDetails({reference, onClose}: {reference: Reference; onClose: 
   </dialog>
 }
 
-function Generator({project, settings, requirements, initialSearchId, onSubmitted, onOpenProject, onOpenOrganizer, onOpenResources, onOpenMaterials}: Props & {requirements?:ThesisRequirements | null}) {
+function Generator({project, settings, requirements, searchView, initialSearchId, onSearchChange, onSubmitted, onOpenProject, onOpenOrganizer, onOpenResources, onOpenMaterials}: Props & {requirements?:ThesisRequirements | null}) {
   const {t} = useI18n()
   const id = project.id, lit = basePath(id), base = manuscriptBase(id)
   const school = project.project_type === 'thesis'
   const scope = school ? 'thesis-simple-' : 'sci-simple-'
   const keywords = requirements?.keywords ?? settings?.keywords ?? []
-  const [query, setQuery] = useResearchDraft(id, scope + 'query', () => suggestPubMedQuery(keywords).query || (school ? keywords.join(' ') : ''))
-  const [searchId, setSearchId] = useResearchDraft(id, scope + 'search' + (initialSearchId ? ':' + initialSearchId : ''), () => initialSearchId ?? '')
+  const [draftQuery, setDraftQuery] = useResearchDraft(id, scope + 'query', () => suggestPubMedQuery(keywords).query || (school ? keywords.join(' ') : ''))
+  const [editedQuery, setEditedQuery] = useState<string | null>(null)
+  const [recentSearch, setRecentSearch] = useResearchDraft(id, scope + 'search' + (school && initialSearchId ? ':' + initialSearchId : ''), () => initialSearchId ?? '')
+  const pinnedSearch = !school && !!initialSearchId
+  const searchId = pinnedSearch || searchView ? initialSearchId ?? '' : recentSearch
+  function selectSearch(id:string) {
+    setRecentSearch(id)
+    onSearchChange?.(id)
+  }
   const [ticket, setTicket] = useResearchDraft<Ticket | null>(id, scope + 'submit', () => null)
   const [purposes, setPurposes] = useResearchDraft<Record<string,SchoolPurpose>>(id, 'thesis-chapter-purposes', () => ({}))
   const [resultTargets, setResultTargets] = useResearchDraft<Record<string,string>>(id, 'thesis-result-chapter', () => ({}))
@@ -138,9 +145,15 @@ function Generator({project, settings, requirements, initialSearchId, onSubmitte
   const search = useResearchRead<Search>(searchId ? lit + '/searches/' + encodeURIComponent(searchId) : '', !!searchId,
     value => validSearch(value, id) && pending(value.task.status))
   const savedSearch = validSearch(search.data, id) && search.data.id === searchId ? search.data : null
+  const query = pinnedSearch ? editedQuery ?? savedSearch?.input.query ?? '' : draftQuery
+  const setQuery = pinnedSearch ? setEditedQuery : setDraftQuery
   const loadingSearch = !!searchId && (search.loading || !!savedSearch && pending(savedSearch.task.status))
   const stoppedSearch = savedSearch && !pending(savedSearch.task.status) && savedSearch.task.status !== 'succeeded'
-  const searchProblem = stoppedSearch && savedSearch.task.error_code === 'storage_accounting_unknown'
+  const waitingForPubMed = !school && savedSearch?.task.status === 'waiting_confirmation' &&
+    [savedSearch.task.error_code, savedSearch.task.reason_code].includes('ncbi_not_configured')
+  const searchProblem = waitingForPubMed
+    ? '这次检索使用的 PubMed 配置当时未就绪。核对或修改检索词后，点“重新检索”开始一次新检索。原检索记录会保留。'
+    : stoppedSearch && savedSearch.task.error_code === 'storage_accounting_unknown'
     ? '保存检索结果时中断了。点「重新检索」可继续原任务，已选文献仍然保留。'
     : stoppedSearch ? apiError({code:savedSearch.task.error_code},
     apiError({code:savedSearch.task.reason_code}, '检索未完成，请核对条件后重试。')) : ''
@@ -216,7 +229,10 @@ function Generator({project, settings, requirements, initialSearchId, onSubmitte
     failed.input.paper_plan_token === materials?.input.paper_plan_token && (!school ||
       canonicalJson({...failed.input,expected_revision:0,citation_draft:null}) === canonicalJson({...materials?.input,expected_revision:0,citation_draft:null}))
   const refreshPage = () => setRefresh(revision => revision + 1)
-  const issue = error || records.error || shortlist.error || candidates.error || history.error || search.error
+  const searchIssue = error || records.error || shortlist.error || search.error
+  const issue = needsSciTemplate && !ticket ? searchIssue : searchIssue || candidates.error || history.error
+  const issueNotice = issue && <p role="alert">{t(issue)} <button type="button" className="button-accent"
+    onClick={() => {setError(''); refreshPage(); setProjectRefresh(v => v + 1); search.refresh()}}>{t('刷新')}</button></p>
   const emptyMessage = selectedOnly ? '此项目暂无已入选的文献。'
     : !searchId ? '此项目还没有保存的候选文献。'
     : savedSearch?.task.status === 'succeeded' ? '本次检索没有返回候选文献。请调整检索词后重试。' : ''
@@ -236,10 +252,12 @@ function Generator({project, settings, requirements, initialSearchId, onSubmitte
     if (!raw || ticket) return
     const suggestion = suggestManualPubMedQuery(raw)
     const topic = project.research_topic || project.name
-    const body = {research_topic:topic, source_context:{kind:'project_topic',label:'',text:topic},
-      query:suggestion && !suggestion.omitted.length && suggestion.query || raw, year_from:null, year_to:null,
-      publication_types:[], sort:'relevance', limit:20, output_language:project.default_output_language ?? 'zh-CN'}
     const prior = savedSearch?.input
+    const terms = suggestion && !suggestion.omitted.length && suggestion.query || raw
+    const body = waitingForPubMed && prior ? {...prior,query:raw === prior.query ? raw : terms}
+      : {research_topic:topic, source_context:{kind:'project_topic',label:'',text:topic},
+      query:terms, year_from:null, year_to:null,
+      publication_types:[], sort:'relevance', limit:20, output_language:project.default_output_language ?? 'zh-CN'}
     const retry = savedSearch?.task.status === 'failed' && savedSearch.task.revision &&
       ['ncbi_unavailable', 'storage_accounting_unknown', 'storage_quota_exceeded', 'storage_disk_insufficient'].includes(savedSearch.task.error_code ?? '') &&
       prior?.query === body.query && prior.research_topic === topic && prior.source_context.kind === 'project_topic' &&
@@ -255,7 +273,7 @@ function Generator({project, settings, requirements, initialSearchId, onSubmitte
         (v): v is TaskView => isTask(v, id, retry?.id) && v.task_type === 'literature_search', jsonRequest(payload, searchKey.current.key))
       controller.signal.throwIfAborted()
       searchKey.current = {signature:'',key:''}
-      setSearchId(task.id); setPage(1); setSelectedOnly(false)
+      selectSearch(task.id); setPage(1); setSelectedOnly(false)
       if (retry) search.refresh()
     })
   }
@@ -347,7 +365,7 @@ function Generator({project, settings, requirements, initialSearchId, onSubmitte
       <button type="button" className="button-accent" aria-pressed={selectedOnly}
         onClick={() => {setSelectedOnly(true); setPage(1)}}>{t('已选文献')} {count ?? ''}</button>
       {searchId && <button type="button" className="button-accent"
-        onClick={() => {setSearchId(''); setSelectedOnly(false); setPage(1)}}>{t('查看已有候选')}</button>}
+        onClick={() => {selectSearch(''); setSelectedOnly(false); setPage(1)}}>{t('查看已有候选')}</button>}
     </div>
     {loadingSearch && <p role="status">{t('正在检索文献……')}</p>}
     {!selectedOnly && searchProblem && busy !== '正在检索文献……' && <p role="alert">{t(searchProblem)}</p>}
@@ -375,23 +393,27 @@ function Generator({project, settings, requirements, initialSearchId, onSubmitte
       onPage={setPage} label="候选文献分页" buttonClassName="button-accent"/>}
   </>
 
-  if (needsSciTemplate && !ticket) {
-    if (candidates.error) return <p role="alert" className="error-panel">{t(candidates.error)}{' '}
-      <button type="button" className="button-accent" onClick={() => setProjectRefresh(value => value + 1)}>{t('重试')}</button></p>
-    if (!candidates.data) return <p role="status">{t('正在读取稿件资料……')}</p>
-    return <div>
-      <p>{t('请先核对并使用 SCI 模板。')}</p>
-      <button type="button" className="button-accent" onClick={onOpenOrganizer}>{t('前往模板设定和资源配置')}</button>
-    </div>
-  }
-
-  return <section className="sci-draft-generator" data-project-type={project.project_type}>
-    {readingReference && <ReferenceDetails reference={readingReference} onClose={() => setReadingReference(null)} />}
-    <form onSubmit={startSearch} className="literature-actions">
+  const searchForm = <form onSubmit={startSearch} className="literature-actions">
       <label>{t('检索词')}<input value={query} maxLength={4000} onChange={e => setQuery(e.target.value)}/></label>
       <button type="submit" className="button-accent" disabled={!query.trim() || !!busy || !!ticket || loadingSearch}>
         {t(stoppedSearch ? '重新检索' : '搜索文献')}</button>
     </form>
+  if (needsSciTemplate && !ticket) {
+    return <section className="sci-draft-generator" data-project-type={project.project_type}>
+      {searchView && <>{searchForm}{literatureResults}
+        {readingReference && <ReferenceDetails reference={readingReference} onClose={() => setReadingReference(null)} />}
+        {issueNotice}</>}
+      {candidates.error ? <p role="alert" className="error-panel">{t(candidates.error)}{' '}
+        <button type="button" className="button-accent" onClick={() => setProjectRefresh(value => value + 1)}>{t('重试')}</button></p>
+      : !candidates.data ? <p role="status">{t('正在读取稿件资料……')}</p>
+      : <><p>{t('生成初稿前，请先核对并使用 SCI 模板。')}</p>
+        <button type="button" className="button-accent" onClick={onOpenOrganizer}>{t('前往模板设定和资源配置')}</button></>}
+    </section>
+  }
+
+  return <section className="sci-draft-generator" data-project-type={project.project_type}>
+    {readingReference && <ReferenceDetails reference={readingReference} onClose={() => setReadingReference(null)} />}
+    {searchForm}
     {thesisMaterial && candidates.data && <ThesisDraftMaterials candidates={candidates.data} material={thesisMaterial}
       requirements={requirements ?? null} locked={!!ticket || !!busy} resultChapter={resultChapter}
       onResultChapter={chapter => setResultTargets(old => ({...old,[resultTargetKey]:chapter}))}
@@ -406,8 +428,7 @@ function Generator({project, settings, requirements, initialSearchId, onSubmitte
     </div>}
     {!school && literatureResults}
     <div className="sci-generate-panel">
-      {issue && <p role="alert">{t(issue)} <button type="button" className="button-accent"
-        onClick={() => {setError(''); refreshPage(); setProjectRefresh(v => v + 1); search.refresh()}}>{t('刷新')}</button></p>}
+      {issueNotice}
       {busy && <p role="status">{t(busy)}</p>}
       {!ticket && missing && <div><p>{t(missing)}</p>{school && requirements && onOpenOrganizer && (missingDirectory || needsThesisResources ||
         thesisMaterial?.unassignedResult && !thesisMaterial.resultChoices ||

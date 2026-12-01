@@ -10,6 +10,7 @@ from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Font,PatternFill,Alignment
 from openpyxl.utils import get_column_letter
 from .research_method_text import reader_method,reader_label,reader_prose
+from .research_method_text import reader_observation_levels, processed_observation_level
 from .research_report_docx import conflict_text,fact_location,source_title,reader_fact_index,reader_facts,reader_fact_value
 from .reader_report_presentation import reader_figure,reader_sections,reader_scope_text
 
@@ -89,7 +90,8 @@ def build_workbook(snapshot,tables):
                 for index,line in enumerate(narrative_lines(text)):append(ws,[heading if index==0 else '',line])
         ws=sheet('Facts',['Raw value','Displayed value','Unit','Observation level','Verification','Source','Location'] if en else
             ['原值','展示值','单位','观察层级','核对状态','来源','位置'])
-        _,titles,locations=reader_fact_index(finding,en)
+        observation_levels=reader_observation_levels(finding)
+        _,titles,locations=reader_fact_index(finding,en,observation_levels)
         for fact in reader_facts(finding):
             append(ws,[reader_fact_value(fact,en),reader_fact_value(fact,en,'display_value'),fact.get('unit'),
                 reader_label(fact.get('observation_level'),snapshot['language']),reader_label(fact.get('verification_status'),snapshot['language']),
@@ -98,7 +100,8 @@ def build_workbook(snapshot,tables):
         for source in finding['sources']:append(ws,[source_title(source,en),fact_location(source.get('locator') or {},en)])
         ws=sheet('Methods',['Method','Performed','Description'] if en else ['方法','是否执行','说明'],(32,22,100))
         for method in finding['methods']:
-            shown=reader_method(method,snapshot['language'])
+            shown=reader_method(method,snapshot['language'],
+                observation_level=processed_observation_level(method.get('source') or {},observation_levels))
             for paragraph in shown['paragraphs']:append(ws,[reader_prose(shown['title']),method['executed'],reader_prose(paragraph)])
         ws=sheet('Figures',['Number','Title','Caption','Figure language','Caption language'] if en else ['序号','标题','图注','图内语言','图注语言'],(8,44,100,22,22))
         for i,figure in enumerate(snapshot.get('figures',[]),1):

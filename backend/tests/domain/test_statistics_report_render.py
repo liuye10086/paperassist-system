@@ -47,6 +47,24 @@ def test_statistics_location_terms_use_the_existing_table_dictionary(en):
     assert terms['mean'][en]==('Mean' if en else '均值')
 
 
+def test_statistics_labels_forward_explicit_units_to_shared_fact_locations(monkeypatch):
+    from app.adapters import research_report_docx as document, research_results_xlsx as workbook
+    from app.domain.statistics_reader_reports import render_labels
+
+    # Production installs into a dedicated process. Restore the same module
+    # attributes after this in-process check on Windows as well as Linux.
+    for module, name in ((document, 'location_label'), (document, 'reader_fact_index'), (workbook, 'WRAPPED_SHEETS')):
+        monkeypatch.setattr(module, name, getattr(module, name))
+    render_labels.install(document, render_labels.labels(), workbook)
+    native = ('bio_processed_dataset_version', 'stored', 'a' * 64)
+    finding = dict(facts=[dict(id='cutoff', source_kind=native[0], source_id=native[1], source_sha256=native[2],
+                               locator={'field_path':'params.min_gene_spots'})], sources=[])
+    _, _, locations = document.reader_fact_index(finding, False, observation_levels={native:'cell'})
+    assert locations['cutoff'] == '每个基因的最少检出细胞数'
+    assert document.location_label('min_gene_spots', True, observation_level='spot') == 'Minimum expressing spots'
+    assert document.location_label('excluded_count', True) == 'Excluded count'
+
+
 @pytest.mark.skipif(sys.platform!='linux',reason='Production statistics renderer requires Linux isolation')
 @pytest.mark.parametrize('language',('zh-CN','en'))
 def test_docx_xlsx_and_offline_rebuild_use_identical_readable_fact_locations(tmp_path,language):

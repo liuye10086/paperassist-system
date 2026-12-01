@@ -77,6 +77,9 @@ services:
   api:
     <<: *app
     command: [python, release_web.py]
+    environment:
+      <<: *environment
+      PAPERASSIST_RECOVERY_STATUS_FILE: /control/recovery-status.json
     networks: [private, front]
     ports: ['127.0.0.1:${RELEASE_PORT}:8443']
     volumes:

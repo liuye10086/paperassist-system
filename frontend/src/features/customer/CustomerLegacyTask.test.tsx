@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setLocale } from '../../shared/i18n'
 import { taskFixture, workspaceFixture } from '../tasks/taskFixtures'
+import { literatureTask } from '../literature/fixtures'
 import CustomerWorkspace from './CustomerWorkspace'
 
 const taskId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
@@ -27,6 +28,7 @@ function serve(projectType: 'research' | 'sci' | 'thesis', allowed: string[] = [
     if (url.startsWith(base + '/files?')) return Response.json({ items: [], total: 0, page: 1, page_size: 5 })
     if (url === base + '/sci-current-draft') return Response.json({ draft: null })
     if (url === base + '/sci-settings') return Response.json({ settings: null })
+    if (url.startsWith(base + '/literature/searches/')) return Response.json({ detail:{code:'literature_not_found'} }, {status:404})
     // A complete requirements record: "返回项目资料" renders the thesis details page, which needs the language.
     if (url === base + '/thesis-requirements') return Response.json({ revision: 1, education_level: '硕士', language: 'zh-CN',
       school: '示例大学', title: '旧任务论文', keywords: [], sections: [], template: null })
@@ -86,6 +88,51 @@ it('opens the current SCI draft from an old task link without requesting the leg
   const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url))
   expect(urls).toContain('/api/v1/projects/legacy-sci/sci-current-draft')
   expect(urls.some(url => url.startsWith('/api/v1/tasks/'))).toBe(false)
+})
+
+it('opens the pinned PubMed search area from an old SCI task even without a selected writing template', async () => {
+  const projectId = 'legacy-sci', base = '/api/v1/projects/' + projectId
+  const address = serve('sci')
+  const original = vi.mocked(fetch).getMockImplementation()!
+  const task = {...literatureTask, id:taskId, project_id:projectId, status:'waiting_confirmation',
+    display_status:'waiting_confirmation', reason_code:'confirmation_required', error_code:'ncbi_not_configured',
+    input_version:{...literatureTask.input_version, search_id:taskId}}
+  const input = {research_topic:'旧课题', source_context:{kind:'project_topic',label:'',text:'旧课题'}, query:'31452104[PMID]',
+    year_from:null, year_to:null, publication_types:[], sort:'relevance', limit:20, output_language:'zh-CN'}
+  let temporarilyUnavailable = true
+  let availableReads = 0
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (String(url) === base + '/literature/searches/' + taskId && temporarilyUnavailable)
+      return Response.json({detail:{code:'service_unavailable'}},{status:503})
+    if (String(url) === base + '/literature/searches/' + taskId && ++availableReads === 2)
+      return Response.json({detail:{code:'service_unavailable'}},{status:503})
+    if (String(url).includes('/literature/references?'))
+      return Response.json({project_id:projectId,items:[],total:0,page:1,page_size:10})
+    if (String(url) === base + '/manuscripts/candidates')
+      return Response.json({project_type:'sci',items:[],methods_fields:[],citation_drafts:[]})
+    if (String(url) === base + '/literature/searches/' + taskId) return Response.json({id:taskId, project_id:projectId,
+      task,input,effective_query:input.query,query_translation:null,matched_count:null,retrieved_count:0,missing_pmids:[],
+      warnings:[],created_at:task.created_at,updated_at:task.updated_at,source_url:'https://pubmed.ncbi.nlm.nih.gov/'})
+    return original(url,init)
+  })
+  window.history.replaceState(null, '', address)
+  render(<CustomerWorkspace />)
+  const retry = await screen.findByRole('button', {name:'重试'})
+  expect(window.location.hash).toBe(address)
+  temporarilyUnavailable = false
+  fireEvent.click(retry)
+  const textbox = await screen.findByRole('textbox', {name:'检索词'})
+  expect(await screen.findByText('生成初稿前，请先核对并使用 SCI 模板。')).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', {name:'刷新'}))
+  await waitFor(() => expect(textbox).toHaveProperty('value', input.query))
+  expect(screen.getByRole('button', {name:'重新检索'})).toHaveProperty('disabled',false)
+  expect(window.location.hash).toContain('search=' + taskId)
+  expect(screen.queryByRole('button', {name:'生成初稿'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'查看已有候选'}))
+  await screen.findByText('此项目还没有保存的候选文献。')
+  expect(window.location.hash).not.toContain('search=')
+  expect(screen.getByRole('textbox',{name:'检索词'})).toBeTruthy()
+  expect(screen.getByRole('button',{name:'搜索文献'})).toBeTruthy()
 })
 
 it('keeps only the actions the server allows', async () => {

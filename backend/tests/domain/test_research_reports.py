@@ -295,6 +295,43 @@ def test_reader_export_separates_spatial_filter_rules_from_other_frozen_settings
     assert method==before
 
 
+@pytest.mark.parametrize('language', ['zh-CN', 'en'])
+def test_frozen_single_cell_method_status_is_shown_once_in_the_report_language(language):
+    from copy import deepcopy
+    from docx import Document
+    from app.adapters.research_report_docx import build_report
+    from app.domain.research_results.bio_projection import CELL_LIMIT, METHOD_NAMES
+
+    snapshot=sample()
+    snapshot['language']=language
+    finding=snapshot['finding']['content']
+    source=dict(source_kind='bio_processed_dataset_version',source_id='original-run',sha256='a'*64)
+    steps=[
+        (METHOD_NAMES['raw_qc'],'已执行 / Completed',True),
+        ('scdblfinder','未完成 / Not completed: disabled',False),
+        ('cell_sample_donor_aggregation','未完成 / Not completed: cell_sample_donor_mapping_incomplete',False),
+        ('technical_covariates','未完成 / Not completed: future_reason',False),
+        ('Custom method','original/free-form note',True),
+    ]
+    finding['methods']=[dict(title=title,description=description,executed=executed,
+        source=source,software={},parameters={}) for title,description,executed in steps]
+    finding['limitations']=[CELL_LIMIT]
+    original=deepcopy(snapshot)
+    doc=Document(io.BytesIO(build_report(snapshot,[])))
+    paragraphs=[p.text for p in doc.paragraphs]
+    en=language=='en'
+    assert ('Raw quality control' if en else '原始质量核对') in paragraphs
+    assert paragraphs.count('Performed' if en else '已执行')==2  # QC and the custom method
+    assert ('Doublet detection (scDblFinder)' if en else '双细胞检测（scDblFinder）') in paragraphs
+    assert ('Not performed (disabled)' if en else '未执行（未启用）') in paragraphs
+    assert ('Not computable (incomplete cell, sample and donor mapping)' if en else '无法计算（细胞、样本与供者的映射不完整）') in paragraphs
+    assert ('Not completed: future_reason' if en else '未完成（future_reason）') in paragraphs
+    assert 'original/free-form note' in paragraphs
+    assert '已执行 / Completed' not in paragraphs and '未执行' not in paragraphs
+    assert (CELL_LIMIT if en else '结果用于细胞层级的探索。细胞和技术样本不构成独立供者，标志特征和标签不足以确认细胞身份。') in paragraphs
+    assert snapshot==original
+
+
 def test_english_report_translates_system_caveats_without_mutating_frozen_sources():
     from copy import deepcopy
     from app.adapters.research_report_docx import build_report

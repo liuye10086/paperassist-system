@@ -58,6 +58,31 @@ def test_archive_rejects_other_schema_and_current_target_reuse(tmp_path):
         drill.new_run_directory(tmp_path)
 
 
+def test_formal_restore_summary_shows_baseline_scope_without_an_invented_duration(tmp_path):
+    m = module()
+    receipt = dict(format_version=2, source_schema='public', synthetic_only=False, retention='retain_all',
+        backup=dict(status='complete', finished_at='2026-11-30T01:09:19+00:00', consistency_id=None,
+                    manifest_sha256='a'*64, table_count=204, sequence_count=8, asset_count=0),
+        restore=dict(status='complete', finished_at='2026-11-30T01:17:00+00:00',
+                     duration_seconds=None, verification='passed'), source_backup='/private/operator/backup')
+    path = tmp_path / 'release-summary.json'
+    path.write_text(json.dumps(receipt))
+    value = m.status_summary(path, 'public')
+    assert value['status'] == 'available' and value['synthetic_only'] is False
+    assert value['backup'] == receipt['backup'] and value['restore'] == receipt['restore']
+    assert '/private/' not in json.dumps(value)
+    assert m.status_summary(path, 'different_schema')['status'] == 'unavailable'
+    historical = dict(receipt, format_version=1, synthetic_only=True, retention='indefinite')
+    path.write_text(json.dumps(historical))
+    assert m.status_summary(path, 'public')['status'] == 'unavailable'
+    historical['backup'] = dict(receipt['backup'], consistency_id=str(uuid4()))
+    path.write_text(json.dumps(historical))
+    assert m.status_summary(path, 'public')['status'] == 'unavailable'
+    del receipt['backup']['sequence_count']
+    path.write_text(json.dumps(receipt))
+    assert m.status_summary(path, 'public')['status'] == 'unavailable'
+
+
 def test_archive_sequence_owned_by_keeps_the_actual_namespace_check():
     m = module()
     schema = 'pa_test_c417a97aa52946e1baf4483f150f5145'

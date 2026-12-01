@@ -59,10 +59,106 @@ READER_LABELS = {
 }
 
 
-def reader_label(value, language):
+CELL_PARAMETER_LABELS = {
+    'min_gene_spots': ('每个基因的最少检出细胞数', 'Minimum cells expressing each gene'),
+    'min_spots': ('每个基因的最少检出细胞数（原始设置）', 'Minimum cells expressing each gene (configured)'),
+    'in_tissue_only': ('组织位置筛选（单细胞不适用）', 'Tissue-position filter (not applicable to single cells)'),
+    'target_sum': ('每个细胞的标准化总量', 'Normalization total per cell'),
+    'cell_labels': ('细胞标签', 'Cell labels'), 'doublet': ('双细胞检测', 'Doublet detection'),
+    'enabled': ('启用', 'Enabled'), 'exclude_predicted': ('排除预测双细胞', 'Exclude predicted doublets'),
+    'expected_rate': ('预期双细胞比例', 'Expected doublet rate'), 'decontx': ('decontX 去污染', 'decontX decontamination'),
+    'harmony': ('Harmony 批次整合', 'Harmony batch integration'), 'lambda': ('岭回归惩罚系数 λ', 'Ridge penalty λ'),
+    'theta': ('多样性惩罚系数 θ', 'Diversity penalty θ'), 'max_iter': ('最大迭代次数', 'Maximum iterations'),
+    'batch_key': ('批次字段', 'Batch field'), 'hvg_batch_key': ('高变基因筛选的批次字段', 'Batch field for highly variable gene selection'),
+    'technical_covariates': ('技术协变量', 'Technical covariates'), 'columns': ('技术协变量列', 'Technical covariate columns'),
+    'library_qc_overrides': ('分文库质控设置', 'Library-specific QC settings'), 'library_id': ('文库标识', 'Library ID'),
+    'donor_design_confirmed': ('已确认供者设计', 'Donor design confirmed'), 'independence_basis': ('独立性依据', 'Basis for independence'),
+    'exploration_allowed': ('允许探索性分析', 'Exploratory analysis allowed'), 'statistical_unit': ('统计单位', 'Statistical unit'),
+}
+OBSERVATION_PARAMETER_LABELS = {
+    'min_gene_spots': ('每个基因的最少检出观测数', 'Minimum observations expressing each gene'),
+    'min_spots': ('每个基因的最少检出观测数（原始设置）', 'Minimum observations expressing each gene (configured)'),
+    'in_tissue_only': ('组织位置筛选设置', 'Tissue-position filter setting'),
+}
+_BATCH_FIELDS = {'batch': ('批次', 'Batch'), 'library_id': ('文库标识', 'Library ID')}
+_COVARIATES = {'log1p_total_counts': ('总计数的 log1p 值', 'Log1p total counts'), 'mt_fraction': ('线粒体表达比例', 'Mitochondrial fraction')}
+_CELL_ENUMS = {
+    'batch_key': _BATCH_FIELDS, 'hvg_batch_key': _BATCH_FIELDS, 'columns': _COVARIATES, 'technical_covariates': _COVARIATES,
+    'statistical_unit': {'donor': ('供者', 'Donor')},
+    'kind': {'unknown': READER_LABELS['unknown'], 'prefix': READER_LABELS['prefix'], 'feature_ids': READER_LABELS['feature_ids']},
+    'correction': {'BH_per_cluster_all_filtered_genes': READER_LABELS['BH_per_cluster_all_filtered_genes']},
+}
+
+
+def reader_label(value, language, *, observation_level=None):
     text='' if value is None else str(value)
+    if observation_level=='cell' and text in CELL_PARAMETER_LABELS:
+        return CELL_PARAMETER_LABELS[text][language=='en']
+    if observation_level not in (None, 'spot', 'cell') and text in OBSERVATION_PARAMETER_LABELS:
+        return OBSERVATION_PARAMETER_LABELS[text][language=='en']
     labels=READER_LABELS.get(text)
     return labels[language=='en'] if labels else text.replace('_',' ')
+
+
+def _processed_identity(ref):
+    if ref.get('source_kind') == 'bio_processed_dataset_version':
+        digest = ref.get('source_sha256') or ref.get('sha256')
+        if ref.get('source_id') and digest:
+            return ref['source_kind'], ref['source_id'], digest
+    return None
+
+
+def reader_observation_levels(finding):
+    """Index scientific units by immutable source identity, including wrapped reader reports."""
+    evidence = {}
+    assay_levels = {'single_cell': 'cell', 'visium': 'spot', 'bulk_rna_counts': 'sample', 'normalized_expression': 'sample',
+                    'proteomics': 'sample', 'metabolomics': 'sample', 'microbiome': 'sample'}
+    count_units = {'cells':'cell', 'spots':'spot', 'samples':'sample'}
+
+    def collect(container):
+        # Some historical Visium contexts retained the native count facts but not
+        # assay metadata. Only checked observation counts can supply the missing unit.
+        for fact in container.get('facts', []):
+            identity = _processed_identity(fact)
+            if (identity is not None and fact.get('verification_status') == 'verified'
+                    and fact.get('origin') in ('system_computed', 'public_reanalysis')
+                    and (fact.get('locator') or {}).get('field_path') in
+                    ('summary.raw_observations','summary.retained_observations','summary.excluded_observations')):
+                unit = count_units.get(fact.get('unit'))
+                level = fact.get('observation_level')
+                if unit is not None and level in count_units.values():
+                    evidence.setdefault(identity, set()).update((unit, level))
+        for source in container.get('sources', []):
+            data = source.get('content')
+            if not isinstance(data, dict):
+                continue
+            identity = _processed_identity(source)
+            if source.get('source_kind') == 'bio_report_context':
+                # Its outer identity is the report context. Its scientific metadata belongs to
+                # the native result only when all embedded processed references agree.
+                native = {_processed_identity(fact) for fact in data.get('facts', [])}
+                native.update(_processed_identity(method.get('source') or {}) for method in data.get('methods', []))
+                native.discard(None)
+                if len(native) == 1:
+                    identity = native.pop()
+            if identity is not None:
+                raw = data.get('raw_source') or {}
+                units = {assay_levels.get(data.get('assay')), assay_levels.get(raw.get('assay')),
+                         data.get('observation_level')}
+                evidence.setdefault(identity, set()).update(units - {None, '', 'unknown'})
+            collect(data)
+        nested = container.get('finding')
+        if isinstance(nested, dict) and isinstance(nested.get('content'), dict):
+            collect(nested['content'])
+
+    collect(finding or {})
+    return {key: next(iter(units)) for key, units in evidence.items() if len(units) == 1}
+
+
+def processed_observation_level(reference, levels):
+    if reference.get('source_kind') == 'bio_processed_dataset_version':
+        return levels.get(_processed_identity(reference), 'unknown')
+    return None
 
 
 def reader_prose(text):
@@ -130,13 +226,20 @@ def _value(value):
     return str(value)
 
 
-def _details(value, en, path='', *, reader=False):
+def _cell_parameter_value(field, value, en):
+    labels = _CELL_ENUMS.get(field, {}).get(value)
+    if labels:
+        return labels[en]
+    return value if value else ('Not specified' if en else '未填写')
+
+
+def _details(value, en, path='', *, reader=False, observation_level=None, field=None):
     """Flatten settings, retaining every non-bulk leaf and list order."""
     if isinstance(value, dict):
         lines = []
         for key, item in sorted(value.items()):
             if reader and reader_internal_field(key):continue
-            name=reader_label(key,'en' if en else 'zh-CN') if reader else key
+            name=reader_label(key,'en' if en else 'zh-CN',observation_level=observation_level) if reader else key
             label = path + (' / ' if reader else '.') + name if path else name
             if key in BULK_IDENTITIES and isinstance(item, list):
                 # A reference plus count/hash is exact and does not expose a
@@ -151,16 +254,20 @@ def _details(value, en, path='', *, reader=False):
                         reasons[reason] = reasons.get(reason, 0) + 1
                     lines.extend(_details(reasons, en, label + '.reasons',reader=reader))
             else:
-                lines.extend(_details(item, en, label,reader=reader))
+                lines.extend(_details(item, en, label,reader=reader,observation_level=observation_level,field=key))
         return lines if reader else lines or [path + ': {}']
     if isinstance(value, list):
         if not value:
             return [path + ': '+(('None' if en else '无') if reader else '[]')]
         if all(not isinstance(item, (dict, list)) for item in value):
+            if reader and observation_level=='cell':
+                return [path + ': ' + ', '.join(_cell_parameter_value(field,item,en) if isinstance(item,str) else _value(item) for item in value)]
             return [path + ': ' + ', '.join(_value(reader_method_value(item,en)) if reader else _value(item) for item in value)]
         return [line for i, item in enumerate(value, 1) for line in _details(item, en,
-                f'{path} {i}'.strip() if reader else f'{path}[{i}]',reader=reader)]
+                f'{path} {i}'.strip() if reader else f'{path}[{i}]',reader=reader,observation_level=observation_level,field=field)]
     if reader:
+        if observation_level=='cell' and isinstance(value,str):
+            return [path + ': ' + _cell_parameter_value(field,value,en)]
         shown=('Not set' if en else '未设置') if value is None else ('Yes' if en else '是') if value is True else ('No' if en else '否') if value is False else reader_label(reader_method_value(value,en),'en' if en else 'zh-CN')
         return [path+': '+reader_prose(shown)]
     return [path + ': ' + _value(value)]
@@ -619,11 +726,56 @@ def present_method(method, language, *, reference='', duplicate_of=None, reader=
     return dict(title=title, paragraphs=paragraphs)
 
 
-def reader_method(method, language, *, duplicate_of=None):
+PROCESSED_STEP_TITLES = {
+    '原始质量核对 / Raw quality control': ('原始质量核对', 'Raw quality control'),
+    '过滤 / Filtering': ('过滤', 'Filtering'),
+    '标准化 / Normalization': ('标准化', 'Normalization'),
+    'log1p 转换 / Transformation': ('log1p 转换', 'log1p transformation'),
+    '高变特征选择 / HVG selection': ('高变特征选择', 'HVG selection'),
+    '主成分分析 / PCA': ('主成分分析（PCA）', 'PCA'),
+    '邻居图 / Neighbour graph': ('邻居图', 'Neighbour graph'),
+    '探索性聚类 / Exploratory Leiden clustering': ('探索性 Leiden 聚类', 'Exploratory Leiden clustering'),
+    '探索性 marker / Exploratory markers': ('探索性标志特征', 'Exploratory markers'),
+    'H5AD 读回核对 / Round-trip verification': ('H5AD 读回核对', 'H5AD round-trip verification'),
+    'scdblfinder': ('双细胞检测（scDblFinder）', 'Doublet detection (scDblFinder)'),
+    'decontx': ('环境 RNA 去污染（decontX）', 'Ambient RNA decontamination (decontX)'),
+    'technical_covariates': ('技术协变量校正', 'Technical covariate adjustment'),
+    'harmony': ('Harmony 批次校正', 'Harmony batch correction'),
+    'cell_sample_donor_aggregation': ('按细胞、样本与供者汇总', 'Cell, sample and donor aggregation'),
+}
+
+_STEP_OUTCOMES = {
+    'disabled': ('未执行（未启用）', 'Not performed (disabled)'),
+    'cell_sample_donor_mapping_incomplete': ('无法计算（细胞、样本与供者的映射不完整）',
+        'Not computable (incomplete cell, sample and donor mapping)'),
+    'independent_donor_design_not_confirmed': ('无法计算（独立供者设计尚未确认）',
+        'Not computable (independent donor design not confirmed)'),
+    'not_requested': ('未请求执行', 'Not requested'),
+    'not_computable': ('无法计算', 'Not computable'),
+    'failed': ('执行失败', 'Failed'),
+    'partial': ('部分完成', 'Partially completed'),
+    'qc_candidate_only': ('未执行（本次仅生成质控候选）', 'Not performed (QC candidate only)'),
+    'inherited_parent_qc': ('沿用父结果的质控', 'Inherited quality control from the parent result'),
+}
+
+
+def _method_status_paragraphs(description, executed, processed, en):
+    status = ('Performed' if en else '已执行') if executed else ('Not performed' if en else '未执行')
+    if processed and executed and description == '已执行 / Completed':
+        return [status]
+    prefix = '未完成 / Not completed: '
+    if processed and not executed and description and description.startswith(prefix):
+        reason = description[len(prefix):]
+        if reason in _STEP_OUTCOMES:
+            return [_STEP_OUTCOMES[reason][en]]
+        return [f'Not completed: {reason}' if en else f'未完成（{reason}）']
+    return [text for text in (description, status) if text]
+
+
+def reader_method(method, language, *, duplicate_of=None, observation_level=None):
     shown=present_method(method,language,reader=True,duplicate_of=duplicate_of)
     if shown is not None:return shown
     en=language=='en'
-    status=('Performed' if en else '已执行') if method['executed'] else ('Not performed' if en else '未执行')
     description=method.get('description')
     parameters=method.get('parameters',{})
     title=method['title']
@@ -639,7 +791,7 @@ def reader_method(method, language, *, duplicate_of=None):
                                   if en else '原始、过滤后、标准化和方差稳定化层保留样本与特征轴')
     elif processed and title=='sample_clustering':
         title='Sample clustering' if en else '样本聚类'
-    paragraphs=[text for text in (description,status) if text]
+    paragraphs=_method_status_paragraphs(description,method['executed'],processed,en)
     if title=='过滤 / Filtering' and processed:
         # The processing engine records its full configuration on the filter
         # step. Distinguish the actual filtering rules from settings for later
@@ -648,9 +800,11 @@ def reader_method(method, language, *, duplicate_of=None):
                      'min_spots','min_gene_spots','max_mt_fraction','mt_rule','mitochondrial_feature_ids'}
         filtering={key: value for key,value in parameters.items() if key in filter_keys}
         other={key: value for key,value in parameters.items() if key not in filter_keys and key!='output_language'}
-        paragraphs.extend(_paragraphs(_details(filtering,en,reader=True),'Filtering rules' if en else '筛选规则'))
-        paragraphs.extend(_paragraphs(_details(other,en,reader=True),'Other recorded analysis settings' if en else '其他已记录分析设置'))
+        paragraphs.extend(_paragraphs(_details(filtering,en,reader=True,observation_level=observation_level),'Filtering rules' if en else '筛选规则'))
+        paragraphs.extend(_paragraphs(_details(other,en,reader=True,observation_level=observation_level),'Other recorded analysis settings' if en else '其他已记录分析设置'))
         if other:title='Filtering and recorded analysis settings' if en else '过滤与已记录分析设置'
     else:
-        paragraphs.extend(_paragraphs(_details(parameters,en,reader=True),'Parameters' if en else '分析参数'))
+        paragraphs.extend(_paragraphs(_details(parameters,en,reader=True,observation_level=observation_level),'Parameters' if en else '分析参数'))
+    if processed and title in PROCESSED_STEP_TITLES:
+        title=PROCESSED_STEP_TITLES[title][en]
     return dict(title=title,paragraphs=paragraphs)

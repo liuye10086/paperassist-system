@@ -5,21 +5,14 @@ from docx import Document
 from docx.shared import Mm,Pt,RGBColor
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from .research_method_text import reader_method,method_fingerprint,reader_label,reader_prose
-from .reader_report_presentation import append_reader_sections,reader_figure,reader_scope_text
+from .research_method_text import PROCESSED_STEP_TITLES,reader_method,method_fingerprint,reader_label,reader_prose
+from .research_method_text import reader_observation_levels, processed_observation_level
+from .reader_report_presentation import append_reader_sections,cluster_summary_heading,reader_figure,reader_scope_text
 
 
 # Only deterministic system wording is localized. Frozen source values, reason
 # identifiers and user-authored text remain unchanged in the saved snapshot.
 SYSTEM_ENGLISH={
-    '原始质量核对 / Raw quality control':'Raw quality control',
-    '过滤 / Filtering':'Filtering','标准化 / Normalization':'Normalization',
-    'log1p 转换 / Transformation':'log1p transformation',
-    '高变特征选择 / HVG selection':'HVG selection','主成分分析 / PCA':'PCA',
-    '邻居图 / Neighbour graph':'Neighbour graph',
-    '探索性聚类 / Exploratory Leiden clustering':'Exploratory Leiden clustering',
-    '探索性 marker / Exploratory markers':'Exploratory markers',
-    'H5AD 读回核对 / Round-trip verification':'H5AD round-trip verification',
     '已执行 / Completed':'Completed',
     'spot 层级探索性分析；spot 和区域不等同于独立 donor，聚类与 marker 不证明细胞类型或因果机制。':
         'Exploratory spot-level analysis; spots and regions are not independent donors. Clusters and markers do not establish cell types or causal mechanisms.',
@@ -32,6 +25,7 @@ SYSTEM_ENGLISH={
 
 def report_text(text,language):
     if language!='en':return text
+    if ' / ' in text and text in PROCESSED_STEP_TITLES:return PROCESSED_STEP_TITLES[text][1]
     if text in SYSTEM_ENGLISH:return SYSTEM_ENGLISH[text]
     for prefix,english in (
         ('donor/组别的独立重复设计未确认：','Independent donor/group replicate design has not been confirmed: '),
@@ -47,6 +41,8 @@ def report_text(text,language):
 
 def reader_text(text, language):
     text=reader_prose(text)
+    if language!='en' and text=='Cell exploratory results; cells and technical samples are not independent donors; markers and labels do not prove cell identity.':
+        return '结果用于细胞层级的探索。细胞和技术样本不构成独立供者，标志特征和标签不足以确认细胞身份。'
     if text=='空间分析 / Spatial analysis':return 'Spatial analysis' if language=='en' else '空间分析'
     for prefix, english, chinese in (
         ('donor/组别的独立重复设计未确认：','Independent donor/group replicate design has not been confirmed.','未确认供者与分组的独立重复设计。'),
@@ -72,7 +68,7 @@ def source_title(source, en, *, reader=True):
     return reader_text(label, 'en' if en else 'zh-CN') or ('Analysis input' if en else '分析资料')
 
 
-def location_label(value, en):
+def location_label(value, en, observation_level=None):
     labels={
         'comparison_results':('比较结果','Comparison results'),
         'enrichment_results':('富集结果','Enrichment results'),
@@ -88,7 +84,7 @@ def location_label(value, en):
         'enrichment_status':('富集状态','Enrichment status'),
         'result_member_key':('已保存结果表','Saved result table'),
     }
-    return labels[value][en] if value in labels else reader_label(reader_prose(value),'en' if en else 'zh-CN')
+    return labels[value][en] if value in labels else reader_label(reader_prose(value),'en' if en else 'zh-CN',observation_level=observation_level)
 
 
 def _internal_path_identity(value):
@@ -101,7 +97,7 @@ def _field_parts(locator):
     return path.split('.')
 
 
-def fact_location(locator, en, *, row_label=None, reader=True, path_labels=None):
+def fact_location(locator, en, *, row_label=None, reader=True, path_labels=None, observation_level=None):
     if locator.get('cell'):return f"{locator.get('sheet','')}!{locator['cell']}"
     if locator.get('page'):return f"Page {locator['page']}" if en else f"第 {locator['page']} 页"
     if locator.get('field_path'):
@@ -112,7 +108,7 @@ def fact_location(locator, en, *, row_label=None, reader=True, path_labels=None)
             if part=='family' and index+1<len(parts) and _internal_path_identity(parts[index+1]):continue
             if _internal_path_identity(part):
                 labels.append((path_labels or {}).get(index) or ('Selected item' if en else '选定项目'))
-            else:labels.append(location_label(part,en))
+            else:labels.append(location_label(part,en,observation_level))
         return ' / '.join(label for label in labels if label)
     if locator.get('row_key'):
         if not reader:
@@ -146,9 +142,11 @@ def reader_fact_value(fact, en, key='raw_value'):
     return value
 
 
-def reader_fact_index(finding, en):
+def reader_fact_index(finding, en, observation_levels=None):
     """Use only the frozen row matching the locator; never guess from latest data."""
     facts={};sources={}
+    if observation_levels is None:
+        observation_levels=reader_observation_levels(finding)
     def collect(content):
         for fact in content.get('facts',[]):facts.setdefault(fact['id'],fact)
         for source in content.get('sources',[]):
@@ -181,7 +179,8 @@ def reader_fact_index(finding, en):
                 family=index>0 and parts[index-1]=='family'
                 label=('Test family' if en else '检验族') if family else ('Selected item' if en else '选定项目')
                 path_labels[index]=f'{label} {number}'
-            locations[identifier]=fact_location(locator,en,path_labels=path_labels)
+            locations[identifier]=fact_location(locator,en,path_labels=path_labels,
+                observation_level=processed_observation_level(fact,observation_levels))
             continue
         identity=(fact.get('source_kind'),fact.get('source_id'),fact.get('source_sha256'),locator.get('table'),tuple(sorted(keys.items())))
         number=numbers.setdefault(identity,len(numbers)+1)
@@ -260,10 +259,11 @@ def build_report(snapshot,figures,*,cluster_summaries=()):
         title=reader_prose(title) or ('Analysis report' if en else '分析报告')
     doc.add_paragraph(title,style='Title')
     if record is not None:
-        doc.add_paragraph(reader_scope_text(snapshot))
+        cluster_summaries=[summary for summary in cluster_summaries if summary[3]]
+        doc.add_paragraph(reader_scope_text(snapshot,has_cluster_summary=bool(cluster_summaries)))
         append_reader_sections(doc,record,snapshot['language'])
         if cluster_summaries:
-            doc.add_heading('Saved cluster sizes' if en else '已保存的分群规模',1)
+            doc.add_heading(cluster_summary_heading(snapshot['language']),1)
             titles={source['source_id']:source_title(source,en) for source in finding['sources']}
             for index,source,unit,rows in cluster_summaries:
                 label=f'Selected result table {index}' if en else f'所选结果表 {index}'
@@ -313,7 +313,8 @@ def build_report(snapshot,figures,*,cluster_summaries=()):
     headers=['Location','Raw value','Unit / level','Status'] if en else ['来源位置','原值','单位与层级','核对状态']
     for cell,text,width in zip(table.rows[0].cells,headers,(62,30,42,36)):cell.text=text;cell.width=Mm(width)
     props=table.rows[0]._tr.get_or_add_trPr();repeat=OxmlElement('w:tblHeader');props.append(repeat)
-    _,_,locations=reader_fact_index(finding,en)
+    observation_levels=reader_observation_levels(finding)
+    _,_,locations=reader_fact_index(finding,en,observation_levels)
     for fact in reader_facts(finding):
         label=locations[fact['id']]
         raw=reader_fact_value(fact,en)
@@ -329,7 +330,8 @@ def build_report(snapshot,figures,*,cluster_summaries=()):
     method_seen={}
     for index,method in enumerate(finding['methods']):
         fingerprint=method_fingerprint(method)
-        shown=reader_method(method,snapshot['language'],duplicate_of=method_seen.get(fingerprint))
+        shown=reader_method(method,snapshot['language'],duplicate_of=method_seen.get(fingerprint),
+            observation_level=processed_observation_level(method.get('source') or {},observation_levels))
         doc.add_heading(local(shown['title']),2)
         for text in shown['paragraphs']:doc.add_paragraph(local(text))
         method_seen.setdefault(fingerprint,index+1)

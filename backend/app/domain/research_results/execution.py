@@ -350,9 +350,10 @@ def recovery_actions(db,task):
     if is_reader_export(task):retry_codes=retry_codes|{'numeric_timeout'}
     error=task.get('error_code')
     retryable=error in retry_codes
-    if task['task_type']=='research_report' and error=='research_source_conflict':
-        from .report_renderer import is_legacy_renderer
-        if not is_legacy_renderer(task['input_snapshot'].get('renderer_identity')):return []
+    if error=='research_source_conflict' and (task['task_type']=='research_report' or is_reader_export(task)):
+        from .report_renderer import is_archived_renderer
+        snapshot=task['input_snapshot']
+        if not is_archived_renderer(snapshot.get('reader_export',snapshot).get('renderer_identity')):return []
         try:retryable=checkpoint_for(db,task)['next_node'] in ('check','publish')
         except StorageError:return []
     return ['retry'] if retryable and source_current(db,task) else []

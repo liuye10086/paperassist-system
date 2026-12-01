@@ -649,6 +649,37 @@ def validate_backup(path, selected):
     return value
 
 
+def verified_recovery_summary(verification_path):
+    """Read the dates and scope proven by an existing release restore."""
+    verified = read(verification_path)
+    source = Path(verified['backup']).resolve()
+    manifest = source / 'backup.json'
+    backup = read(manifest)
+    restored = read(Path(verified['restore_receipt']))
+    if (source.parent != verification_path.parent / 'backups'
+            or Path(restored['source_backup']).resolve() != source
+            or not (verified['source'] == restored['source_namespace'] == backup['namespace'])
+            or restored['target_namespace'] != verified['restored_namespace']
+            or restored['database_and_assets_verified'] is not True
+            or not (verified['manifest_sha256'] == sha(manifest) == (source / 'backup.sha256').read_text().strip())
+            or verified['archive_sha256'] != backup['database_sha256']):
+        raise ValueError('Backup and restore receipts do not match')
+    counts = (len(backup['fingerprint']['tables']), len(backup['fingerprint']['sequences']), len(backup['assets']))
+    if counts != (verified['tables_verified'], verified['sequences_verified'], verified['asset_files']):
+        raise ValueError('Backup and restore scope differ')
+    return dict(format_version=2, source_schema=backup['database_schema'], synthetic_only=False, retention=backup['retention'],
+        backup=dict(status='complete', finished_at=backup['created_at'], manifest_sha256=verified['manifest_sha256'],
+                    consistency_id=None, table_count=counts[0], sequence_count=counts[1], asset_count=counts[2]),
+        restore=dict(status='complete', finished_at=verified['verified_at'], verification='passed', duration_seconds=None))
+
+
+def publish_recovery_status(verification_path):
+    verification_path = Path(verification_path).resolve()
+    output = verification_path.parent / 'control/recovery-status.json'
+    atomic(output, verified_recovery_summary(verification_path))
+    return str(output)
+
+
 def restore(namespace,backup_path,candidate_path,port,fonts):
     selected=candidate(candidate_path); source=Path(backup_path).resolve(); receipt=validate_backup(source,selected)
     state=create(namespace,candidate_path,port,fonts,restore_pending=True)
@@ -694,8 +725,9 @@ def switch(state,path):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['preflight','build','create','init','resume-migration','up','status','sample','watch','maintenance','backup','restore','switch','stop'])
+    parser.add_argument('action',choices=['preflight','build','create','init','resume-migration','up','status','sample','watch','maintenance','backup','restore','recovery-status','switch','stop'])
     parser.add_argument('--namespace'); parser.add_argument('--candidate'); parser.add_argument('--backup')
+    parser.add_argument('--verification',type=Path,help='Existing baseline restore verification JSON for recovery-status')
     parser.add_argument('--port',type=int); parser.add_argument('--fonts',type=Path,default=Path('C:/Windows/Fonts'))
     parser.add_argument('--base-image'); parser.add_argument('--renderer-image')
     parser.add_argument('--mode',choices=['normal','maintenance']); parser.add_argument('--revision',choices=['head','0052_admin_configurations'],default='head')
@@ -707,6 +739,9 @@ def main():
                           renderer_image=args.renderer_image if args.renderer_image is not None else RENDERER)
         elif args.base_image is not None or args.renderer_image is not None:
             raise ValueError('Image selection is only available for preflight and build')
+        elif args.action=='recovery-status':
+            if not args.verification: raise ValueError('existing verification receipt required')
+            result={'recovery_status':publish_recovery_status(args.verification)}
         elif args.action in ('create','restore'):
             if not args.namespace or not args.candidate or args.port is None: raise ValueError('namespace, candidate and port required')
             if args.action=='restore':

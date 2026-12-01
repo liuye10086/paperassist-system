@@ -10,12 +10,12 @@ def labels():
 def install(document_module, mapping, workbook_module):
     """Install only inside the dedicated renderer/rebuild process."""
     original=document_module.location_label
-    def location_label(value,en):
-        return mapping[value][int(en)] if value in mapping else original(value,en)
+    def location_label(value,en,observation_level=None):
+        return mapping[value][int(en)] if value in mapping else original(value,en,observation_level)
     document_module.location_label=location_label
     original_index=document_module.reader_fact_index
-    def reader_fact_index(finding,en):
-        facts,titles,locations=original_index(finding,en)
+    def reader_fact_index(finding,en,observation_levels=None):
+        facts,titles,locations=original_index(finding,en,observation_levels)
         locations=dict(locations)
         for identifier,fact in facts.items():
             # The base index accepts a title only when kind/id/SHA match and

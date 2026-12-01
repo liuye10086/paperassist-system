@@ -25,39 +25,101 @@ _LEGACY_LINE_ENDINGS = {
     '95be3a1cab17f7cacc22761ec38212caf772c32e93a0ad715d2ceaa20a9fcfa2': b'\n',
     '9b2e8022d84d8532925b898af0f6e1f4f26eaa10df55b4c1c03a29f8952b3091': b'\r\n',
 }
+_READER_ROOT = _LEGACY_ROOT.with_name('research_report_legacy_07c91a3')
+_READER_FILES = _LEGACY_FILES[:-1] + ('app/adapters/reader_report_presentation.py', _LEGACY_FILES[-1])
+_SHARED_FILES = frozenset(('app/adapters/research_report_child.py', 'app/adapters/research_report_images.py',
+                           'app/domain/research_results/report_package.py'))
+_READER_LINE_ENDINGS = {
+    '3ae2c176d6924c528ae59a4e0a32b14dec0f5cdb84c9b0dbd11318dd88782b1e': b'\n',
+    '9a06e9ae035f1323fe614ae50f4b3883af0b9d1ea56841b6100063d6bbdb6704': b'\r\n',
+}
+_STATISTICS_DIR = 'app/domain/statistics_reader_reports'
+_STATISTICS_FILES = tuple(f'{_STATISTICS_DIR}/{name}.py' for name in ('render', 'render_child', 'render_labels'))
+_STATISTICS_LINE_ENDINGS = {
+    '64a1253b15b7e8ea5e65c8dd564e8829fc19103aac6ed18f733771a2b3ca15e9': b'\n',
+    '85f8d22e8f8891f0afb4e1f69d8252b1e90e3ba253f4eb791d6d86107e558dfb': b'\r\n',
+}
 
 
 def is_legacy_renderer(saved):
+    """3932384 predates reader narratives and used a different frozen content schema."""
     return (isinstance(saved, dict) and saved.get('renderer_version') == 'research_report_v1'
             and isinstance(saved.get('code_digest'), str) and saved['code_digest'] in _LEGACY_LINE_ENDINGS)
 
 
+def _reader_base(saved):
+    if not isinstance(saved, dict):
+        return None
+    base = saved
+    if saved.get('renderer_version') == 'statistics_reader_render_v1':
+        adapter = saved.get('adapter_sha256')
+        if (set(saved) != {'renderer_version', 'base', 'adapter_sha256'} or not isinstance(adapter, str)
+                or adapter not in _STATISTICS_LINE_ENDINGS):
+            return None
+        base = saved['base']
+    if (isinstance(base, dict) and base.get('renderer_version') == 'research_report_v1'
+            and isinstance(base.get('code_digest'), str) and base['code_digest'] in _READER_LINE_ENDINGS):
+        return base
+    return None
+
+
+def is_archived_renderer(saved):
+    return is_legacy_renderer(saved) or _reader_base(saved) is not None
+
+
+def _source_bytes(path, eol):
+    return path.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', eol)
+
+
+def _archived_renderer(saved):
+    base = _reader_base(saved)
+    if base is None:
+        base = saved
+        files, root, endings = _LEGACY_FILES, _LEGACY_ROOT, _LEGACY_LINE_ENDINGS
+    else:
+        files, root, endings = _READER_FILES, _READER_ROOT, _READER_LINE_ENDINGS
+    code_digest = base['code_digest']
+    expected = dict(renderer_version='research_report_v1', code_digest=code_digest,
+                    dependencies={name: version(name) for name in ('python-docx', 'openpyxl', 'Pillow', 'pdfplumber')},
+                    limits=dict(render_seconds=120, package_seconds=180, subprocess_memory_bytes=2 * 1024**3))
+    if base != expected:
+        raise invalid()
+    try:
+        sources = {name: _source_bytes((_LEGACY_ROOT if name in _SHARED_FILES else root) / name, endings[code_digest])
+                   for name in files}
+        if hashlib.sha256(b''.join(sources.values())).hexdigest() != code_digest:
+            raise invalid()
+        child = 'app/adapters/research_report_child.py'
+        if saved['renderer_version'] == 'statistics_reader_render_v1':
+            adapter = saved['adapter_sha256']
+            wrapper = {name: _source_bytes(_READER_ROOT / name, _STATISTICS_LINE_ENDINGS[adapter])
+                       for name in _STATISTICS_FILES}
+            mapping = json.loads((_READER_ROOT / 'statistics_labels.json').read_bytes())
+            labels = json.dumps(mapping, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
+            if hashlib.sha256(b''.join(wrapper.values()) + labels).hexdigest() != adapter:
+                raise invalid()
+            sources.update(wrapper)
+            # Only these two public dictionaries are imported by the archived label adapter.
+            sources[f'{_STATISTICS_DIR}/tables.py'] = b'LABELS = ' + repr(mapping).encode() + b'\nSECTIONS = {}\n'
+            sources['app/core/exceptions.py'] = (Path(__file__).parents[2] / 'core/exceptions.py').read_bytes()
+            child = f'{_STATISTICS_DIR}/render_child.py'
+    except (OSError, ValueError) as exc:
+        raise invalid() from exc
+    return partial(_execute_legacy_report, saved, sources, child)
+
+
 def frozen_report_renderer(saved):
+    if is_archived_renderer(saved):
+        return _archived_renderer(saved)
     from app.adapters.research_report_render import execute_research_report
     from app.domain.statistics_reader_reports.render import VERSION, execute_statistics_report, frozen_renderer_identity
 
-    if is_legacy_renderer(saved):
-        code_digest = saved['code_digest']
-        expected = dict(renderer_version='research_report_v1', code_digest=code_digest,
-                        dependencies={name: version(name) for name in ('python-docx', 'openpyxl', 'Pillow', 'pdfplumber')},
-                        limits=dict(render_seconds=120, package_seconds=180, subprocess_memory_bytes=2 * 1024**3))
-        if saved != expected:
-            raise invalid()
-        eol = _LEGACY_LINE_ENDINGS[code_digest]
-        try:
-            sources = {name: (_LEGACY_ROOT / name).read_bytes().replace(b'\r\n', b'\n').replace(b'\n', eol)
-                       for name in _LEGACY_FILES}
-        except OSError as exc:
-            raise invalid() from exc
-        if hashlib.sha256(b''.join(sources.values())).hexdigest() != code_digest:
-            raise invalid()
-        return partial(_execute_legacy_report, saved, sources)
     if not isinstance(saved, dict) or saved != frozen_renderer_identity(saved):
         raise invalid()
     return execute_statistics_report if saved['renderer_version'] == VERSION else execute_research_report
 
 
-def _execute_legacy_report(saved, sources, payload, output):
+def _execute_legacy_report(saved, sources, child, payload, output):
     if sys.platform != 'linux':
         raise StorageError('research_environment_unavailable', '报告安全生成需要 Linux Worker。', 409)
     try:
@@ -69,10 +131,11 @@ def _execute_legacy_report(saved, sources, payload, output):
                 path.write_bytes(raw)
             # Ensure the child imports this historical package tree even when
             # the current app is installed in the worker's Python environment.
-            for name in ('app', 'app/adapters', 'app/domain', 'app/domain/research_results'):
-                (root / name / '__init__.py').touch()
+            for package in root.rglob('*'):
+                if package.is_dir():
+                    (package / '__init__.py').touch()
             result = subprocess.run(
-                [sys.executable, '-I', '-B', str(root / 'app/adapters/research_report_child.py')],
+                [sys.executable, '-I', '-B', str(root / child)],
                 input=json.dumps(dict(payload=payload, output=str(output))).encode('utf-8'),
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=305, env={}, cwd='/',
                 start_new_session=True, check=False,

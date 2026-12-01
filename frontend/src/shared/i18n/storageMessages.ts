@@ -23,6 +23,7 @@ export const storageMessages:Record<string,string>={
  '配额变更审计（最近 100 条）':'Quota change audit (latest 100)','暂无配额变更记录。':'No quota changes recorded.',
  '备份与实际恢复结果':'Backup and actual restore results','恢复回执可用':'Recovery receipt available','恢复回执不可用':'Recovery receipt unavailable','备份无限期保留。':'Backups are retained indefinitely.',
  '仅合成夹具验证范围':'Synthetic fixture verification only','回执声明的验证范围':'Verification scope declared by the receipt','备份点':'Backup point','实际恢复':'Actual restore','耗时（秒）':'Duration (seconds)','验证结果':'Verification result',
+ '隔离恢复核验':'Isolated restore verification','核验范围（备份时点）：{tables} 张表、{sequences} 个序列、{files} 个附件文件。':'Verified at the backup point: {tables} tables, {sequences} sequences and {files} attachment files.',
  '仅本人项目可预览；只有创建时登记的新合成夹具可执行。':'Preview is limited to your own projects. Execution requires a new synthetic fixture registered at creation.',
  '删除项目标识':'Disposal project ID','删除文件标识':'Disposal file ID','处置范围':'Disposal scope','临时对象':'Temporary objects','删除理由':'Disposal reason','预览处置范围':'Preview disposal scope',
  '处置响应范围不匹配，请重新核对。':'Disposal response scope mismatch; reconcile the state.',
