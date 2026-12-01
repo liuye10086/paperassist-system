@@ -16,7 +16,7 @@ import stat
 import subprocess
 import sys
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / 'script/.runtime/stage10-batch04'
@@ -29,6 +29,8 @@ RENDERER = 'sha256:8b341880cc1533d0a301e7c9ec60493aba67f1464e1efc00820db9044b15b
 # Do not drop this preflight/startup dependency when retiring PDF generation.
 FONTS = 'arial.ttf arialbd.ttf arialbi.ttf ariali.ttf simsun.ttc calibri.ttf calibrib.ttf calibrii.ttf calibriz.ttf calibril.ttf calibrili.ttf msyh.ttc msyhbd.ttc msyhl.ttc cambria.ttc simhei.ttf times.ttf timesbd.ttf timesbi.ttf timesi.ttf'.split()
 IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}')
+BIO_RECEIPTS = ('bio-runtime.json', 'single-cell-runtime.json', 'bio-insights-runtime.json',
+                'bio-tabular-runtime.json', 'bulk-model-runtime.json', 'bulk-display-runtime.json')
 RENDERER_TEMPLATE = '  renderer:\n    image: ${RELEASE_RENDERER_IMAGE}\n'
 RENDERER_FILES = {
     'renderer.py': 'infra/pdf/renderer.py',
@@ -95,16 +97,19 @@ def environment(state):
     return env
 
 
-def candidate_compose(value):
+def candidate_compose(value, filename='compose.release.yml'):
     directory=Path(value['receipt']).parent
-    manifest=directory/'source-manifest.json'; path=directory/'context/compose.release.yml'
+    manifest=directory/'source-manifest.json'; path=directory/'context'/filename
     if sha(manifest)!=value['source_manifest_sha256']: raise ValueError('Compose manifest binding differs')
     manifest_entries=read(manifest)
-    entries=[entry for entry in manifest_entries if entry['path']=='compose.release.yml']
+    entries=[entry for entry in manifest_entries if entry['path']==filename]
+    if filename=='compose.release.bio.yml' and not entries:
+        # Earlier candidates predate the optional overlay. Only their frozen files apply.
+        return None
     if len(entries)!=1 or not path.is_file() or sha(path)!=entries[0]['sha256'] or path.stat().st_size!=entries[0]['bytes']:
         raise ValueError('Candidate Compose snapshot differs')
     input_entries=[entry for entry in manifest_entries if entry['path']=='input-images.json']
-    if input_entries:
+    if input_entries and filename=='compose.release.yml':
         inputs=directory/'context/input-images.json'
         if len(input_entries)!=1 or not inputs.is_file() or sha(inputs)!=input_entries[0]['sha256'] or inputs.stat().st_size!=input_entries[0]['bytes']:
             raise ValueError('Candidate input image snapshot differs')
@@ -116,8 +121,37 @@ def candidate_compose(value):
     return path
 
 
+def verify_bio_receipts(directory, image):
+    binding_path=directory/'release-binding.json'
+    if directory.is_symlink() or binding_path.is_symlink() or not binding_path.is_file():
+        raise ValueError('Missing release binding for the scientific probe receipts')
+    binding=read(binding_path)
+    if not isinstance(binding,dict) or not isinstance(image,str) or not IMAGE_ID.fullmatch(image) or binding.get('image_digest')!=image:
+        raise ValueError('Scientific receipt image differs from the selected candidate')
+    hashes={}
+    for name in BIO_RECEIPTS:
+        path=directory/name
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError('Invalid scientific receipt file')
+        if path.is_file():
+            hashes[name]=sha(path)
+    if not hashes or hashes!=binding.get('receipts'):
+        raise ValueError('Scientific receipt file set or SHA differs from its release binding')
+    if 'bio-runtime.json' in hashes:
+        base=read(directory/'bio-runtime.json')
+        if not isinstance(base,dict) or base.get('image_digest')!=image:
+            raise ValueError('Base scientific probe was produced for a different image')
+
+
 def compose(state, arguments, **kwargs):
-    return docker(['compose','--project-name',state['project'],'--file',str(candidate_compose(state['candidate'])),*arguments],environment=environment(state),**kwargs)
+    files=['--file',str(candidate_compose(state['candidate']))]
+    directory=state.get('directory')
+    if directory and (Path(directory)/'bio-runtime').is_dir():
+        overlay=candidate_compose(state['candidate'],'compose.release.bio.yml')
+        if overlay is not None:
+            verify_bio_receipts(Path(directory)/'bio-runtime',state['candidate']['image'])
+            files.extend(['--file',str(overlay)])
+    return docker(['compose','--project-name',state['project'],*files,*arguments],environment=environment(state),**kwargs)
 
 
 def load(namespace, *, verify_resources=True):
@@ -139,7 +173,7 @@ def require_complete_restore(state):
 
 def named_resources(project, *, fresh=False):
     result={}
-    for kind,suffixes in [('volume',['database','broker','research-staging']),('network',['private','front'])]:
+    for kind,suffixes in [('volume',['database','broker','research-staging','bio-staging','bio-insights-staging']),('network',['private','front'])]:
         names=set(docker([kind,'ls','--format','{{.Name}}']).splitlines())
         for suffix in suffixes:
             name=project+'_'+suffix
@@ -265,7 +299,8 @@ def source_files(root=ROOT):
             if path.is_file() and not any(part.startswith('.env') or part in {'__pycache__','data','backups','private','tests','node_modules','.git'} for part in relative.parts) and path.suffix not in {'.pyc','.pyo','.pem','.key'}:
                 result.append(relative)
     result.extend(skills_source_files(root))
-    single_files=['backend/requirements.txt','backend/alembic.ini','compose.release.yml','infra/pdf/renderer.py','infra/pdf/update_fields.py']
+    single_files=['backend/requirements.txt','backend/requirements-bio.lock.txt','backend/requirements-bio-insights.lock.txt',
+                  'backend/alembic.ini','compose.release.yml','compose.release.bio.yml','infra/pdf/renderer.py','infra/pdf/update_fields.py']
     result.extend(Path(name) for name in single_files if (root/name).is_file())
     return sorted(result)
 
@@ -357,11 +392,20 @@ print(renderer.verify_environment()['contract_version'])
                 renderer=dict(contract=renderer_contract,source_sha256=renderer_sources),network_calls=0)
 
 
+def copy_candidate_source(source, target):
+    # This text lock is LF in Git; Windows checkouts can contain CRLF.
+    # The base bio lock has hash-bound CRLF bytes and is copied verbatim.
+    if source.name == 'requirements-bio-insights.lock.txt':
+        target.write_bytes(source.read_bytes().replace(b'\r\n', b'\n'))
+    else:
+        shutil.copyfile(source, target)
+
+
 def build(fonts, *, base_image=BASE, renderer_image=RENDERER):
     receipt=preflight(fonts,base_image=base_image,renderer_image=renderer_image)
     directory=RUNTIME/'candidates'/uuid4().hex; context=directory/'context'; context.mkdir(parents=True)
     for relative in source_files():
-        source=ROOT/relative; target=context/relative; target.parent.mkdir(parents=True,exist_ok=True); shutil.copyfile(source,target)
+        source=ROOT/relative; target=context/relative; target.parent.mkdir(parents=True,exist_ok=True); copy_candidate_source(source,target)
     if {name:sha(context/relative) for name,relative in RENDERER_FILES.items()}!=receipt['renderer']['source_sha256']:
         raise ValueError('Renderer source changed during preflight')
     frozen_compose=context/'compose.release.yml'
@@ -537,15 +581,34 @@ def quiesce(state, timeout=180):
 def prepared_research_assets(state, snapshot=None):
     arguments=['run','--rm','--no-deps','-T','--pull','never']
     if snapshot is not None:
-        volume=state['project']+'_research-staging'
-        if volume in named_resources(state['project']):
-            arguments+=['--volume',volume+':/research-staging:ro']
+        owned_volumes=named_resources(state['project'])
+        for suffix in ('research-staging','bio-staging','bio-insights-staging'):
+            volume=state['project']+'_'+suffix
+            if volume in owned_volumes:
+                arguments+=['--volume',volume+':/'+suffix+':ro']
         arguments+=['--volume',str(snapshot)+':/backup-assets']
     arguments+=['collector','python','-B','-', 'capture' if snapshot is not None else 'verify']
     # Run maintenance against the candidate's application and read-only data
     # role. Streaming the tool also supports already-frozen candidates.
     tool=Path(__file__).with_name('backup_research.py').read_text(encoding='utf-8')
-    return json.loads(compose(state,arguments,input_text=tool,timeout=300))
+    result=json.loads(compose(state,arguments,input_text=tool,timeout=300))
+    if isinstance(result,dict) and result.get('error')=='prepared_bio_unavailable':
+        task=str(UUID(result['task_id']))
+        volume=result['volume']
+        if volume not in ('bio-staging','bio-insights-staging'):
+            raise ValueError('Invalid checkpoint diagnostic')
+        if snapshot is None:
+            message='Restore from a backup containing the verified prepared assets.'
+        else:
+            message=f'Check the original {volume} volume and the referenced files against the checkpoint before retrying backup.'
+        raise BioBackupIncomplete(f'Cannot verify staged outputs for biological task {task}. {message}')
+    if not isinstance(result,list):
+        raise ValueError('Invalid prepared asset receipt')
+    return result
+
+
+class BioBackupIncomplete(ValueError):
+    """Safe operator guidance containing only a validated task UUID and volume role."""
 
 
 def backup(state):
@@ -570,7 +633,9 @@ def backup(state):
     value=dict(format_version=1,namespace=state['namespace'],database_schema='public',candidate=state['candidate'],
                created_at=utc(),quiescence='api_graceful_stop_tasks_zero_executors_stopped',database_sha256=sha(directory/'database.dump'),
                source_manifest_sha256=sha(directory/'source-manifest.json'),assets=assets,
-               prepared_research_assets=prepared,fingerprint=before,retention='retain_all')
+               prepared_research_assets=[entry for entry in prepared if not entry['path'].startswith('bio-')],
+               prepared_bio_assets=[entry for entry in prepared if entry['path'].startswith('bio-')],
+               fingerprint=before,retention='retain_all')
     atomic(directory/'backup.json',value); atomic(directory/'backup.sha256',sha(directory/'backup.json'))
     return str(directory)
 
@@ -606,7 +671,8 @@ def restore(namespace,backup_path,candidate_path,port,fonts):
     validate_files(directory/'assets',receipt['assets'])
     prepared_research_assets(state)
     atomic(directory/'restore-receipt.json',dict(at=utc(),source_backup=str(source),source_namespace=receipt['namespace'],
-        target_namespace=namespace,database_and_assets_verified=True,prepared_research_verified=True,candidate_image=selected['image']))
+        target_namespace=namespace,database_and_assets_verified=True,prepared_research_verified=True,prepared_bio_verified=True,
+        candidate_image=selected['image']))
     state.pop('restore_pending')
     state['schema_ready']=True; state['revision']='head'; save(state)
     return state
@@ -670,6 +736,8 @@ def main():
                 elif args.action=='stop': compose(state,['stop','-t','120'],timeout=180); stop_collector(state); result={'stopped':True,'retention':'retain_all'}
         print(json.dumps(result,ensure_ascii=False,indent=2)); return 0
     except KeyboardInterrupt: return 130
+    except BioBackupIncomplete as exc:
+        print(str(exc),file=sys.stderr); return 1
     except (ValueError,RuntimeError,OSError,KeyError,TypeError,subprocess.SubprocessError):
         print('Release operation failed; isolated target/evidence retained. Verify explicit arguments, local images, ownership, hashes and private service diagnostics. No credentials are printed.',file=sys.stderr)
         return 1

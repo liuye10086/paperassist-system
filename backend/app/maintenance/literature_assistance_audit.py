@@ -24,11 +24,17 @@ def audit_literature_assistance(db):
             if row['result_json'] is not None:
                 validate_result(row['result_json'],snapshot)
                 call = db.execute('SELECT * FROM model_calls WHERE id=%s',(row['model_call_id'],)).fetchone()
-                payload = dict(kind=snapshot['input']['kind'],output_language=snapshot['input']['output_language'],material=snapshot['material'])
+                if snapshot['schema_version'] == 3:
+                    from app.domain.literature_assistance import draft_review
+                    payload = draft_review.wire_material(snapshot['material'])
+                    instructions = draft_review.instructions(snapshot['material'])
+                else:
+                    payload = dict(kind=snapshot['input']['kind'],output_language=snapshot['input']['output_language'],material=snapshot['material'])
+                    instructions = instructions_for(snapshot)
                 if (not call or call['task_id']!=task['id'] or call['user_id']!=task['user_id']
                         or call['project_id']!=task['project_id'] or call['status']!='completed'
                         or call['provider_response_id'] is None or call['call_key']!='literature-assistance-v1'
-                        or call['input_digest']!=input_digest(instructions=instructions_for(snapshot),payload=payload)
+                        or call['input_digest']!=input_digest(instructions=instructions,payload=payload)
                         or call['policy_snapshot']['prompt_version']!='literature_assistance_v1'
                         or call['policy_snapshot']['tools']):
                     raise ValueError()

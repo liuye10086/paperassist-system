@@ -7,6 +7,7 @@ import useDraftLeaveGuard, {type RegisterLeaveGuard} from '../projects/useDraftL
 import {IntakeError, intakeRequest, projectBase} from '../research-intake/api'
 import {useResearchRead} from '../research-results/api'
 import {useSciListDrag} from './useSciListDrag'
+import JournalCatalog from '../journals/JournalCatalog'
 
 const maxEditableHeadingLevel = 5
 const editableHeadingLevels = headingLevels.filter(level => level <= maxEditableHeadingLevel)
@@ -188,6 +189,7 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
   const outlineLabel = t(formatGuide ? '稿件结构' : '初稿章节')
   return <section className="customer-section sci-template-step">
     <h1 ref={headingRef} tabIndex={-1} className="visually-hidden">{t('模板设定和资源配置')}</h1>
+    <JournalCatalog projectId={projectId} />
     <div className="sci-template-panel">
       {read.error ? <p role="alert" className="error-panel">{t(read.error)}{' '}
         <button type="button" onClick={read.refresh}>{t('重试')}</button></p>

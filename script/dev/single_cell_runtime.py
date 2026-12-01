@@ -41,11 +41,13 @@ def run(command, name, timeout=1800):
 
 def container(image, *, network=False, interpreter='/usr/local/bin/python'):
     command = ['docker', 'run', '--rm', '--memory', CONTAINER_MEMORY, '--cpus', '1',
-               '--mount', f'type=bind,source={BACKEND},target=/app,readonly',
                '--mount', f'type=bind,source={EVIDENCE},target=/evidence',
                '--workdir', '/app', '--env', 'PYTHONPATH=/app', '--env', 'MPLBACKEND=Agg',
                '--env', 'PAPERASSIST_BIO_RUNTIME_MANIFEST=/evidence/bio-runtime.json',
                '--env', 'PAPERASSIST_SINGLE_CELL_RUNTIME_MANIFEST=/evidence/single-cell-runtime.json']
+    # Keep developer .env files, model credentials and project data outside the container.
+    for name in ('app','tests','alembic','alembic.ini','requirements-bio.lock.txt','requirements-bio-insights.lock.txt'):
+        command += ['--mount',f'type=bind,source={BACKEND / name},target=/app/{name},readonly']
     if not network:
         command += ['--network', 'none']
     return command + ['--entrypoint', interpreter]
@@ -178,19 +180,23 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['probe', 'public-data', 'verify'])
     parser.add_argument('--image', default='paperassist-client-b06-w1-worker:local')
+    parser.add_argument('--evidence-dir', type=Path, help='Separate receipt and output directory for this run')
     parser.add_argument('--selection', choices=['all', 'single', 'multiple'], default='all')
     parser.add_argument('--qc-tools', action='store_true', help='Exercise real scDblFinder/decontX; keep separate Batch 2 evidence')
     parser.add_argument('--integration-tools', action='store_true', help='Exercise Harmony and covariates, plus existing R regression probes; keep Batch 3 evidence')
     parser.add_argument('--annotation-tools', action='store_true', help='Exercise SingleR, offline reference and subset reuse, plus prior R probes; keep Batch 4 evidence')
     args = parser.parse_args()
+    prior = EVIDENCE
+    if args.evidence_dir:
+        EVIDENCE = args.evidence_dir.resolve()
     if args.qc_tools or args.integration_tools or args.annotation_tools:
         CONTAINER_MEMORY = '5g'
-        prior = EVIDENCE
-        EVIDENCE = ROOT / ('script/.runtime/single-cell-batch4' if args.annotation_tools else 'script/.runtime/single-cell-batch3' if args.integration_tools else 'script/.runtime/single-cell-batch2')
+        if not args.evidence_dir:
+            EVIDENCE = ROOT / ('script/.runtime/single-cell-batch4' if args.annotation_tools else 'script/.runtime/single-cell-batch3' if args.integration_tools else 'script/.runtime/single-cell-batch2')
         EVIDENCE.mkdir(parents=True, exist_ok=True)
         # Reuse the attributed public matrix files without touching Batch 1 results.
         import shutil
-        if (prior / 'public-data').is_dir() and not (EVIDENCE / 'public-data').exists():
+        if args.action == 'verify' and (prior / 'public-data').is_dir() and not (EVIDENCE / 'public-data').exists():
             shutil.copytree(prior / 'public-data', EVIDENCE / 'public-data')
     if args.action == 'probe': probe(args.image, qc_tools=args.qc_tools or args.integration_tools or args.annotation_tools, integration_tools=args.integration_tools or args.annotation_tools, annotation_tools=args.annotation_tools)
     elif args.action == 'public-data': public_data()

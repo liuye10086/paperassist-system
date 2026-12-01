@@ -1,0 +1,69 @@
+# Disposable local test project. Use an unused Compose project name and a local science image.
+# Only the synthetic receipt directory crosses out of this internal Docker network.
+services:
+  postgres:
+    image: postgres@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6
+    pull_policy: never
+    environment:
+      POSTGRES_DB: paperassist_system_test
+      POSTGRES_PASSWORD: synthetic-test-only
+    configs:
+      - source: init-roles
+        target: /docker-entrypoint-initdb.d/roles.sql
+    healthcheck:
+      test: [CMD, pg_isready, -h, '127.0.0.1', -U, postgres, -d, paperassist_system_test]
+      interval: 2s
+      timeout: 2s
+      retries: 60
+  broker:
+    image: rabbitmq:4.3.6-alpine@sha256:2cb43283d8bbd3caa6c0f0dc00e96c8de772df33df7fd8af6aee4d605aeb8ada
+    pull_policy: never
+    environment:
+      RABBITMQ_DEFAULT_USER: fixture
+      RABBITMQ_DEFAULT_PASS: synthetic-test-only
+      RABBITMQ_DEFAULT_VHOST: fixture
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, check_port_connectivity]
+      interval: 4s
+      timeout: 4s
+      retries: 50
+  verify:
+    image: ${SC_TEST_IMAGE:?Select a locally probed Linux worker image}
+    pull_policy: never
+    init: true
+    working_dir: /releaseapp
+    cpus: 1
+    mem_limit: 5g
+    depends_on:
+      postgres: {condition: service_healthy}
+      broker: {condition: service_healthy}
+    environment:
+      PYTHONPATH: /releaseapp
+      PYTHONDONTWRITEBYTECODE: '1'
+      PAPERASSIST_SC_QUEUE_ACCEPTANCE: '1'
+      PAPERASSIST_SC_TEST_IMAGE_ID: ${SC_TEST_IMAGE:?Select the probed local image ID}
+      PAPERASSIST_QUEUE_TEST_ALLOWED: '1'
+      PAPERASSIST_TASK_QUEUE: paperassist.test.synthetic
+      PAPERASSIST_TEST_DATABASE_URL: postgresql+psycopg://fixture:synthetic-test-only@postgres/paperassist_system_test
+      PAPERASSIST_TEST_MIGRATION_DATABASE_URL: postgresql+psycopg://postgres:synthetic-test-only@postgres/paperassist_system_test
+      PAPERASSIST_BROKER_URL: amqp://fixture:synthetic-test-only@broker/fixture
+      PAPERASSIST_BIO_RUNTIME_MANIFEST: /evidence/probe/bio-runtime.json
+      PAPERASSIST_SINGLE_CELL_RUNTIME_MANIFEST: /evidence/probe/single-cell-runtime.json
+      PAPERASSIST_SC_QUEUE_EVIDENCE: /evidence
+    volumes:
+      - ../../backend/app:/releaseapp/app:ro
+      - ../../backend/tests:/releaseapp/tests:ro
+      - ../../backend/alembic:/releaseapp/alembic:ro
+      - ../../backend/alembic.ini:/releaseapp/alembic.ini:ro
+      - ../../backend/requirements-bio.lock.txt:/releaseapp/requirements-bio.lock.txt:ro
+      - ${SC_TEST_EVIDENCE:?Select an isolated receipt directory}:/evidence
+    entrypoint: [python, -B, -m, pytest]
+    command: [tests/api/test_single_cell_queued_worker.py, -q, -s, --tb=short, -p, 'no:cacheprovider']
+networks:
+  default: {internal: true}
+configs:
+  init-roles:
+    content: |
+      CREATE ROLE fixture LOGIN PASSWORD 'synthetic-test-only';
+      REVOKE TEMPORARY, CREATE ON DATABASE paperassist_system_test FROM PUBLIC;
+      REVOKE CREATE ON SCHEMA public FROM PUBLIC;

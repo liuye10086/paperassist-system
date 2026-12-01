@@ -9,6 +9,7 @@ COPY backend/app ./app
 COPY SKILLS ./SKILLS
 COPY backend/alembic ./alembic
 COPY backend/alembic.ini backend/requirements.txt ./
+COPY backend/requirements-bio.lock.txt backend/requirements-bio-insights.lock.txt ./
 COPY frontend/dist ./static
 COPY third_party ./third_party
 COPY infra/api/release_web.py infra/api/release_entry.py ./
@@ -17,7 +18,12 @@ RUN python release_entry.py requirements
 USER root
 RUN install -d -o paperassist -g paperassist /run/paperassist-execution
 # Docker copies this ownership and mode to a new release's staging volume.
-RUN install -d -m 0700 -o paperassist -g paperassist /research-staging
+RUN install -d -m 0700 -o paperassist -g paperassist /research-staging /bio-staging /bio-insights-staging
+# Bind the science subprocesses' fixed /app paths to the same bytes as the API.
+RUN mkdir -p /app && for lock in requirements-bio.lock.txt requirements-bio-insights.lock.txt; do \
+      if [ -f "/app/$lock" ]; then cmp "/app/$lock" "$lock" || exit 1; fi; \
+      ln -f "$PWD/$lock" "/app/$lock" || exit 1; \
+    done
 USER paperassist
 RUN python -m app.domain.runtime_skills
 CMD ["python", "release_web.py"]

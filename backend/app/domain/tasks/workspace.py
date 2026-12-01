@@ -125,7 +125,8 @@ class TaskWorkspaceService:
                 except StorageError as exc:
                     if exc.status not in (404,409): raise
                     current = False
-            return dict(file_id=None,filename=snapshot['input'].get('research_topic') or snapshot['material']['claim']['content'],analysis_run_id=None,is_current=current)
+            label = snapshot['input'].get('research_topic') or snapshot['material'].get('sentence') or snapshot['material']['claim']['content']
+            return dict(file_id=None,filename=label,analysis_run_id=None,is_current=current)
         if task['task_type'] == 'literature_search':
             from app.domain.literature.service import require_snapshot
             snapshot = require_snapshot(task)

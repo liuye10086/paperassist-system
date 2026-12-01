@@ -12,6 +12,11 @@
 .sci-draft-excerpt, .sci-draft-changes { padding: 1rem; border: 1px solid var(--border); border-radius: 6px; }
 .sci-draft-excerpt blockquote { margin: .7rem 0 0; }
 .sci-draft-excerpt blockquote p { margin: .3rem 0; }
+.draft-evidence-check { margin-block-start: .8rem; }
+.draft-evidence-check fieldset { display: grid; gap: .7rem; min-width: 0; }
+.draft-evidence-check select { width: 100%; }
+.draft-evidence-check label { overflow-wrap: anywhere; }
+.draft-evidence-check label > input { margin-inline-end: .45rem; }
 .sci-draft-modified { border-inline-start: 3px solid var(--primary); padding-inline-start: .75rem; }
 .sci-draft-changes { margin-top: 1rem; }
 .sci-draft-changes summary { cursor: pointer; }

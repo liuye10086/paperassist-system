@@ -12,6 +12,75 @@ spec=importlib.util.spec_from_file_location('runtime_release',ROOT/'script/relea
 r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
 
 class RuntimeTests(unittest.TestCase):
+ def test_bio_receipts_are_optional_and_verified_before_composition(self):
+  import hashlib
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d); context=root/'context';context.mkdir()
+   candidate={'receipt':str(root/'candidate.json'),'image':'sha256:'+'1'*64}
+   overlay=context/'compose.release.bio.yml'
+   overlay.write_bytes((ROOT/overlay.name).read_bytes())
+   base=context/'compose.release.yml';base.write_bytes(b'services: {}')
+   entries=[dict(path=f.name,sha256=hashlib.sha256(f.read_bytes()).hexdigest(),bytes=f.stat().st_size) for f in [base,overlay]]
+   (root/'source-manifest.json').write_text(json.dumps(entries))
+   candidate['source_manifest_sha256']=r.sha(root/'source-manifest.json')
+   state={'candidate':candidate,'directory':d,'project':'pa-release-bio'}
+   with patch.object(r,'environment',return_value={}),patch.object(r,'docker') as docker:
+    r.compose(state,['config'])
+    self.assertNotIn(str(overlay),docker.call_args.args[0])
+    receipts=root/'bio-runtime'; receipts.mkdir()
+    raw=receipts/'bio-runtime.json'
+    raw.write_text(json.dumps({'image_digest':candidate['image']}))
+    binding=receipts/'release-binding.json'
+    with self.assertRaises(ValueError):r.compose(state,['config'])
+    binding.write_text('[]')
+    with self.assertRaises(ValueError):r.compose(state,['config'])
+    binding.write_text(json.dumps(dict(image_digest='sha256:'+'0'*64,receipts={raw.name:r.sha(raw)})))
+    with self.assertRaises(ValueError):r.compose(state,['config'])
+    binding.write_text(json.dumps(dict(image_digest=candidate['image'],receipts={raw.name:r.sha(raw)})))
+    r.compose(state,['config'])
+    self.assertIn(str(overlay),docker.call_args.args[0])
+    raw.write_text(json.dumps({'image_digest':'sha256:'+'0'*64}))
+    with self.assertRaises(ValueError):r.compose(state,['config'])
+    binding.write_text(json.dumps(dict(image_digest=candidate['image'],receipts={raw.name:r.sha(raw)})))
+    with self.assertRaises(ValueError):r.compose(state,['config'])
+    raw.write_text('[]')
+    binding.write_text(json.dumps(dict(image_digest=candidate['image'],receipts={raw.name:r.sha(raw)})))
+    with self.assertRaises(ValueError):r.compose(state,['config'])
+    raw.write_text(json.dumps({'image_digest':candidate['image']}))
+    binding.write_text(json.dumps(dict(image_digest=candidate['image'],receipts={raw.name:r.sha(raw)})))
+    unlisted=receipts/'single-cell-runtime.json';unlisted.write_text('{}')
+    with self.assertRaises(ValueError):r.compose(state,['config'])
+    unlisted.unlink()
+    overlay.write_bytes(b'changed')
+    with self.assertRaises(ValueError):r.compose(state,['config'])
+    overlay.unlink()
+    with self.assertRaises(ValueError):r.compose(state,['config'])
+ def test_legacy_candidate_with_bio_receipts_uses_only_its_frozen_base(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);context=root/'context';context.mkdir();(root/'bio-runtime').mkdir()
+   base=context/'compose.release.yml';base.write_bytes(b'services: {}')
+   manifest=root/'source-manifest.json'
+   manifest.write_text(json.dumps([dict(path=base.name,bytes=base.stat().st_size,sha256=r.sha(base))]))
+   candidate={'receipt':str(root/'candidate.json'),'source_manifest_sha256':r.sha(manifest)}
+   state={'candidate':candidate,'directory':d,'project':'pa-release-legacy'}
+   with patch.object(r,'environment',return_value={}),patch.object(r,'docker') as docker:
+    for stray_file in (False,True):
+     if stray_file:(context/'compose.release.bio.yml').write_text('unlisted')
+     r.compose(state,['config'])
+     self.assertEqual(docker.call_args.args[0],['compose','--project-name',state['project'],'--file',str(base),'config'])
+ def test_bio_mounts_are_local_and_worker_staging_is_persistent(self):
+  cfg=yaml.safe_load((ROOT/'compose.release.bio.yml').read_text())
+  self.assertEqual(set(cfg['services']),{'api','worker'})
+  for service in cfg['services'].values():
+   mount=service['volumes'][0]
+   self.assertEqual(mount['source'],'${RELEASE_DIRECTORY}/bio-runtime')
+   self.assertTrue(mount['read_only'])
+   self.assertFalse(mount['bind']['create_host_path'])
+   for name in ('BIO_RUNTIME','SINGLE_CELL_RUNTIME','BIO_INSIGHTS_RUNTIME','BIO_TABULAR_RUNTIME','BULK_MODEL_RUNTIME','BULK_DISPLAY_RUNTIME'):
+    self.assertTrue(service['environment']['PAPERASSIST_'+name+'_MANIFEST'].startswith(mount['target']+'/'))
+  for volume in ('bio-staging','bio-insights-staging'):
+   self.assertIn(volume,cfg['volumes'])
+   self.assertIn(f'{volume}:/{volume}',cfg['services']['worker']['volumes'])
  def test_renderer_address_matches_existing_transport_allowlist(self):
   c=yaml.safe_load((ROOT/'compose.release.yml').read_text())
   self.assertEqual(c['services']['worker']['environment']['PAPERASSIST_PDF_RENDERER_URL'],'http://pdf-renderer:8080')

@@ -13,6 +13,9 @@ from app.domain.literature_assistance.contracts import WORKFLOW, request_adapter
 def require_snapshot(task):
     try:
         snapshot = task['input_snapshot']
+        if snapshot.get('schema_version') == 3:
+            from .draft_review import validate_frozen
+            return validate_frozen(task)
         request = request_adapter.validate_python(snapshot['input']).model_dump(mode='json')
         if (task['task_type'] != 'literature_assistance' or task['workflow_version'] != WORKFLOW
                 or set(snapshot) != {'schema_version','project_id','workflow_version','input','material'}
@@ -93,7 +96,7 @@ def saved_calls(db, task):
 
 
 def recovery_actions(db, task):
-    # There is deliberately no route that grants real-model authorization.
+    # Generic task controls cannot grant consent for a customer's selected draft text.
     if task['status'] == 'waiting_confirmation' and task['reason_code'] == 'budget_exceeded':
         from app.domain.tasks.waits import get_open_wait
         saved = get_open_wait(db,task)
@@ -105,10 +108,14 @@ def recovery_actions(db, task):
 
 
 def retry_in_transaction(store, db, task, expected_revision):
-    from app.domain.tasks.waits import resolve_open_wait
     action = 'resume' if task['status'] == 'waiting_confirmation' else 'retry'
     if task['revision'] != expected_revision or action not in recovery_actions(db, task):
         raise StorageError('task_transition_invalid','当前建议任务不能恢复。',409)
+    return requeue_assistance(store, db, task, action)
+
+
+def requeue_assistance(store, db, task, action):
+    from app.domain.tasks.waits import resolve_open_wait
     db.execute('SELECT id FROM projects WHERE id=%s FOR UPDATE',(task['project_id'],)).fetchone()
     service = LiteratureAssistanceService(store)
     service.assert_current(task)
@@ -140,6 +147,10 @@ class LiteratureAssistanceService:
 
     def assert_current(self, task):
         snapshot = require_snapshot(task)
+        if snapshot['schema_version'] == 3:
+            from .draft_review import check_current
+            with self.store.connection() as db:
+                return check_current(db, self.store, task, getattr(self.assets, 'directory', None))
         if snapshot['input']['kind'] in ('evidence_review','evidence_comparison'):
             try:
                 if snapshot['input']['kind'] == 'evidence_comparison':
@@ -167,20 +178,25 @@ class LiteratureAssistanceService:
             if material['kind']=='evidence_comparison': frozen=self.evidence().comparison_snapshot(project_id,material)
             else: frozen = self.evidence().assistance_snapshot(project_id,material) if material['kind']=='evidence_review' else material
             snapshot = dict(schema_version=2 if material['kind']=='evidence_comparison' else 1,project_id=project_id,workflow_version=WORKFLOW,input=material,material=frozen)
-            now = db.execute('SELECT clock_timestamp() AS now').fetchone()['now']
-            task = dict(id=str(uuid4()),project_id=project_id,user_id=self.store.user_id,task_type='literature_assistance',
-                idempotency_key=key,input_digest=digest(snapshot),input_snapshot=snapshot,workflow_version=WORKFLOW,
-                status='queued',phase='plan' if material['kind']=='search_plan' else 'verify',revision=1,current_attempt=0,
-                reason_code=None,created_at=now,updated_at=now)
-            self.store.insert_task(db,task)
-            from app.domain.admin_configuration.bindings import resolve,bind
-            configuration=resolve(db)
-            bind(db,kind='task',object_id=task['id'],version=configuration)
-            db.execute('''INSERT INTO literature_assistance_requests(task_id,project_id,user_id,kind,created_at,updated_at)
-                VALUES (%s,%s,%s,%s,%s,%s)''',(task['id'],project_id,task['user_id'],material['kind'],now,now))
-            append_checkpoint(db,task,'check','check',dict(schema_version=1,input_digest=task['input_digest']))
-            self.store.append_event(db,task,'created');self.store.enqueue(db,task)
-            return self.store.public_task(task),202
+            return self.enqueue_snapshot(db, project_id, key, snapshot), 202
+
+    def enqueue_snapshot(self, db, project_id, key, snapshot):
+        kind = snapshot['input']['kind']
+        now = db.execute('SELECT clock_timestamp() AS now').fetchone()['now']
+        task = dict(id=str(uuid4()),project_id=project_id,user_id=self.store.user_id,task_type='literature_assistance',
+            idempotency_key=key,input_digest=digest(snapshot),input_snapshot=snapshot,workflow_version=WORKFLOW,
+            status='queued',phase='plan' if kind=='search_plan' else 'verify',revision=1,current_attempt=0,
+            reason_code=None,created_at=now,updated_at=now)
+        self.store.insert_task(db,task)
+        from app.domain.admin_configuration.bindings import resolve,bind
+        configuration=resolve(db)
+        bind(db,kind='task',object_id=task['id'],version=configuration)
+        db.execute('''INSERT INTO literature_assistance_requests(task_id,project_id,user_id,kind,created_at,updated_at)
+            VALUES (%s,%s,%s,%s,%s,%s)''',(task['id'],project_id,task['user_id'],kind,now,now))
+        append_checkpoint(db,task,'check','check',dict(schema_version=1,input_digest=task['input_digest']))
+        self.store.append_event(db,task,'created')
+        self.store.enqueue(db,task)
+        return self.store.public_task(task)
 
     def view(self, db, project_id, task_id):
         self.store.require_project(db,project_id)

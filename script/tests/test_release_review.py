@@ -92,15 +92,42 @@ class ReviewTests(unittest.TestCase):
 
             def capture(_state,asset_copy):
                 (asset_copy/'prepared').write_bytes(b'staged')
-                return [entry for entry in release.file_manifest(asset_copy) if entry['path']=='prepared']
+                (asset_copy/'bio-analysis').mkdir()
+                (asset_copy/'bio-analysis'/'prepared').write_bytes(b'scientific output')
+                return [entry for entry in release.file_manifest(asset_copy) if entry['path']!='saved']
 
             with patch.object(release,'quiesce'),patch.object(release,'operator',return_value='{}'), \
                     patch.object(release,'stop_collector'),patch.object(release,'compose',side_effect=dump), \
                     patch.object(release,'prepared_research_assets',side_effect=capture,create=True):
                 snapshot=Path(release.backup(state))
             self.assertEqual((snapshot/'assets'/'prepared').read_bytes(),b'staged')
-            self.assertEqual({item['path'] for item in release.read(snapshot/'backup.json')['assets']},{'saved','prepared'})
+            receipt=release.read(snapshot/'backup.json')
+            self.assertEqual({item['path'] for item in receipt['assets']},{'saved','prepared','bio-analysis/prepared'})
+            self.assertEqual([item['path'] for item in receipt['prepared_research_assets']],['prepared'])
+            self.assertEqual([item['path'] for item in receipt['prepared_bio_assets']],['bio-analysis/prepared'])
             self.assertEqual(list((root/'assets').iterdir()),[root/'assets'/'saved'])
+
+    def test_checkpoint_capture_mounts_only_existing_owned_science_volumes_read_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            state={'project':'pa-release-synthetic'}
+            volumes={state['project']+'_'+suffix:{} for suffix in ('research-staging','bio-staging','bio-insights-staging')}
+            with patch.object(release,'compose',return_value='[]') as compose,patch.object(release,'named_resources',return_value=volumes):
+                self.assertEqual(release.prepared_research_assets(state,Path(d)),[])
+                args=compose.call_args.args[1]
+                for suffix in ('research-staging','bio-staging','bio-insights-staging'):
+                    self.assertIn(state['project']+'_'+suffix+':/'+suffix+':ro',args)
+            with patch.object(release,'compose',return_value='[]') as compose,patch.object(release,'named_resources',return_value={}):
+                self.assertEqual(release.prepared_research_assets(state,Path(d)),[])
+                self.assertFalse(any('-staging:' in value for value in compose.call_args.args[1]))
+
+    def test_missing_science_checkpoint_reports_action_before_backup_or_restore_can_finish(self):
+        task='440afe1c-9cf0-4d2c-a0be-46ca8d6fb00c'
+        diagnostic=json.dumps(dict(error='prepared_bio_unavailable',task_id=task,volume='bio-staging'))
+        with patch.object(release,'compose',return_value=diagnostic),patch.object(release,'named_resources',return_value={}):
+            with self.assertRaisesRegex(release.BioBackupIncomplete,'Check the original bio-staging volume'):
+                release.prepared_research_assets({'project':'pa-release-test'},Path('snapshot'))
+            with self.assertRaisesRegex(release.BioBackupIncomplete,'Restore from a backup'):
+                release.prepared_research_assets({'project':'pa-release-test'})
 
     def test_restore_rejects_missing_prepared_research_bytes_before_ready(self):
         with tempfile.TemporaryDirectory() as temporary:

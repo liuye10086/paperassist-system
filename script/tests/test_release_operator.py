@@ -22,6 +22,25 @@ class ReleaseTests(unittest.TestCase):
     def test_operator_exists(self):
         self.assertTrue((ROOT / 'script/release/release.py').is_file(), 'approved operator is missing')
 
+    def test_candidate_includes_both_pinned_scientific_locks_and_optional_compose(self):
+        paths = self.release.source_files(ROOT)
+        for name in ('requirements-bio.lock.txt', 'requirements-bio-insights.lock.txt'):
+            self.assertIn(Path('backend', name), paths)
+        self.assertIn(Path('compose.release.bio.yml'), paths)
+
+    def test_science_lock_bytes_match_their_distinct_linux_release_formats(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            original = b'locked==1\r\n'
+            for name, expected in [('requirements-bio.lock.txt', original),
+                                   ('requirements-bio-insights.lock.txt', b'locked==1\n')]:
+                source = root/name
+                source.write_bytes(original)
+                target = root/'snapshot'
+                self.release.copy_candidate_source(source, target)
+                self.assertEqual(target.read_bytes(), expected)
+                self.assertEqual(source.read_bytes(), original)
+
     def test_namespace_rejects_escape_and_existing_target(self):
         if not hasattr(self, 'release'): self.skipTest('operator missing')
         for name in ['../original', '', 'public/foo', 'A', 'a'*33]:

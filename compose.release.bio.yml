@@ -1,0 +1,32 @@
+# Enable with a namespace's bio-runtime directory containing the probe receipts.
+# An absent receipt leaves its corresponding scientific capability unavailable.
+x-receipts: &receipts
+  type: bind
+  source: ${RELEASE_DIRECTORY}/bio-runtime
+  target: /run/paperassist-bio
+  read_only: true
+  bind:
+    create_host_path: false
+x-bio-environment: &bio-environment
+  PAPERASSIST_BIO_RUNTIME_MANIFEST: /run/paperassist-bio/bio-runtime.json
+  PAPERASSIST_SINGLE_CELL_RUNTIME_MANIFEST: /run/paperassist-bio/single-cell-runtime.json
+  PAPERASSIST_BIO_INSIGHTS_RUNTIME_MANIFEST: /run/paperassist-bio/bio-insights-runtime.json
+  PAPERASSIST_BIO_TABULAR_RUNTIME_MANIFEST: /run/paperassist-bio/bio-tabular-runtime.json
+  PAPERASSIST_BULK_MODEL_RUNTIME_MANIFEST: /run/paperassist-bio/bulk-model-runtime.json
+  PAPERASSIST_BULK_DISPLAY_RUNTIME_MANIFEST: /run/paperassist-bio/bulk-display-runtime.json
+services:
+  api:
+    environment: *bio-environment
+    volumes: [*receipts]
+  worker:
+    environment:
+      <<: *bio-environment
+      PAPERASSIST_BIO_STAGING_DIR: /bio-staging
+      PAPERASSIST_BIO_INSIGHTS_STAGING_DIR: /bio-insights-staging
+    volumes:
+      - *receipts
+      - bio-staging:/bio-staging
+      - bio-insights-staging:/bio-insights-staging
+volumes:
+  bio-staging:
+  bio-insights-staging:

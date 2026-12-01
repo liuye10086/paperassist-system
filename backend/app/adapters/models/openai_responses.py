@@ -85,14 +85,22 @@ class OpenAIResponsesProvider:
             if not isinstance(instructions, str) or not instructions.strip():
                 raise ValueError('Instructions must be nonempty.')
             content = canonical_payload(payload)
-            if getattr(policy, 'output_format', 'text') == 'reader_report_v1':
+            if getattr(policy, 'output_format', 'text') == 'draft_evidence_review_v1':
+                from app.domain.literature_assistance.draft_review import WireMaterial
+                WireMaterial.model_validate(payload)
+            elif getattr(policy, 'output_format', 'text') == 'reader_report_v1':
                 from app.domain.reader_reports.content import multimodal_input
                 content = multimodal_input(payload)
         except (TypeError, ValueError, RecursionError):
             raise ModelProviderError('model_input_invalid') from None
         try:
             options = {}
-            if getattr(policy, 'output_format', 'text') == 'reader_report_v1':
+            if getattr(policy, 'output_format', 'text') == 'draft_evidence_review_v1':
+                from app.domain.literature_assistance.draft_review import response_format
+                options['text'] = response_format(payload)
+                options['reasoning'] = {'effort': 'low'}
+                options['service_tier'] = 'default'
+            elif getattr(policy, 'output_format', 'text') == 'reader_report_v1':
                 from app.domain.reader_reports.content import response_schema
                 options['text'] = {'format': {'type': 'json_schema', 'name': 'reader_report_v1',
                                               'strict': True, 'schema': response_schema()}}

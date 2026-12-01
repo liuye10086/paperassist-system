@@ -1,5 +1,8 @@
 """Finite offline journal versioning and recommendation endpoints."""
-from fastapi import APIRouter,Response
+from typing import Annotated
+from fastapi import APIRouter,Query,Response
+from app.core.exceptions import StorageError
+from app.domain.journals import catalog
 from app.api.dataset_preparation import Store,Key
 from app.domain.journals.contracts import ProfileRequest,RecommendationRequest,EmptyRequest
 from app.domain.journals.service import JournalService
@@ -7,6 +10,30 @@ from app.domain.journals.guides import GuideService
 from app.domain.journals.format_service import FormatService
 from app.domain.journals.format_contracts import GuideRequest,TargetRequest,FormatCheckRequest
 router=APIRouter(prefix='/api/v1/projects/{project_id}/journals',tags=['期刊建议'])
+
+@router.get('/catalog/search')
+def search_catalog(project_id:str,store:Store,q:Annotated[str,Query(min_length=2,max_length=140)]):
+    service=JournalService(store)
+    with service.store.connection() as db:
+        service.project(db,project_id)
+    if len(q.strip())<2:
+        raise StorageError('task_input_invalid','请输入期刊名称或 ISSN。',422)
+    try:
+        return dict(items=catalog.search(q))
+    except catalog.SourceUnavailable as exc:
+        raise StorageError('journal_catalog_unavailable','DOAJ 期刊目录暂不可用，请稍后重试。',503) from exc
+
+@router.get('/catalog/profiles')
+def catalog_profiles(project_id:str,store:Store):
+    return JournalService(store).catalog_profiles(project_id)
+
+@router.post('/catalog/profiles',status_code=201)
+def save_catalog_profile(project_id:str,request:catalog.Selection,response:Response,store:Store,idempotency_key:Key):
+    try:
+        result,response.status_code=JournalService(store).save_catalog_profile(project_id,request,idempotency_key)
+        return result
+    except catalog.SourceUnavailable as exc:
+        raise StorageError('journal_catalog_unavailable','DOAJ 期刊目录暂不可用，请稍后重试。',503) from exc
 
 @router.get('/config')
 def config(project_id:str,store:Store):return JournalService(store).config(project_id)

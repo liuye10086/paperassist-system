@@ -64,11 +64,48 @@ class JournalService:
             kind=material['kind'];columns={k:None for k in ('document_version_id','ocr_review_version_id','external_evidence_version_id')}
             if kind!='original':columns[kind+'_id']=material['id']
             db.execute('''INSERT INTO journal_material_refs(id,project_id,user_id,profile_id,recommendation_id,file_id,document_version_id,ocr_review_version_id,external_evidence_version_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)''',(str(uuid4()),project,self.store.user_id,parent if profile else None,None if profile else parent,material['file_id'],*columns.values()))
-    def create_profile(self,project,request,key):
+    def catalog_profiles(self,project):
+        with self.store.connection() as db:
+            self.project(db,project)
+            rows=db.execute("""SELECT * FROM journal_profiles WHERE project_id=%s AND user_id=%s
+                AND snapshot_json ? 'open_catalog' ORDER BY created_at DESC,id""",(project,self.store.user_id)).fetchall()
+            return dict(items=[row['snapshot_json'] for row in self.visible_rows(db,rows)])
+
+    def catalog_replay(self,db,project,key,selection):
+        row=db.execute('SELECT * FROM journal_profiles WHERE project_id=%s AND user_id=%s AND idempotency_key=%s',
+                       (project,self.store.user_id,key)).fetchone()
+        if row:
+            self.validate(db,row)
+            catalog=row['snapshot_json'].get('open_catalog')
+            if not catalog or (catalog['journal']['id'],catalog['statistic']['year'])!=(selection.doaj_id,selection.year):
+                raise StorageError('task_idempotency_conflict','请求标识已用于不同输入。',409)
+        return row
+
+    def save_catalog_profile(self,project,selection,key):
+        from .catalog import selected_profile
+        require_key(key)
+        with self.store.connection() as db:
+            self.project(db,project)
+            old=self.catalog_replay(db,project,key,selection)
+            if old:return old['snapshot_json'],200
+        request,source=selected_profile(selection)
+        return self.create_profile(project,request,key,catalog_selection=selection,catalog_source=source)
+
+    def create_profile(self,project,request,key,*,catalog_selection=None,catalog_source=None):
         require_key(key);body=request.model_dump(mode='json')
         with self.store.connection(write=True) as db:
-            self.project(db,project,True);old=self.replay(db,'journal_profiles',project,key,body)
+            self.project(db,project,True)
+            old=(self.catalog_replay(db,project,key,catalog_selection) if catalog_selection else
+                 self.replay(db,'journal_profiles',project,key,body))
             if old:return old['snapshot_json'],200
+            if catalog_selection:
+                latest=db.execute("""SELECT p.id FROM journal_profiles p WHERE p.project_id=%s AND p.user_id=%s
+                    AND p.snapshot_json->'open_catalog'->'journal'->>'id'=%s
+                    AND NOT EXISTS (SELECT 1 FROM journal_profiles n WHERE n.previous_version_id=p.id)
+                    ORDER BY p.created_at DESC,p.id LIMIT 1""",(project,self.store.user_id,catalog_selection.doaj_id)).fetchone()
+                if latest:
+                    request=request.model_copy(update={'previous_version_id':latest['id']})
+                    body=request.model_dump(mode='json')
             parent=self.row(db,project,request.previous_version_id,'journal_profiles') if request.previous_version_id else None
             if parent and parent['snapshot_json']['synthetic'] and request.source_type!='synthetic':raise invalid('合成来源链不能升级为真实期刊材料。',422)
             if parent and db.execute('SELECT id FROM journal_profiles WHERE previous_version_id=%s',(parent['id'],)).fetchone():raise invalid('来源已有后续版本，请在后续版本上继续更新。')
@@ -81,6 +118,9 @@ class JournalService:
                     raise invalid('字段引文未在所登记原文或材料的对应位置找到。',422)
             identity=str(uuid4());timestamp=now()
             snap=body|dict(id=identity,project_id=project,synthetic=request.source_type=='synthetic',verification_level='synthetic_material_only' if request.source_type=='synthetic' else 'user_material_only',material=material,created_at=timestamp.isoformat())
+            if catalog_source:
+                snap['open_catalog']=catalog_source
+                snap['verification_level']='open_catalog_record'
             for evidence in snap['fields'].values():
                 if evidence['verified_on'] is None:evidence['verified_on']=body['verified_on']
             db.execute('''INSERT INTO journal_profiles(id,project_id,user_id,idempotency_key,request_json,request_digest,snapshot_json,snapshot_sha256,created_at,previous_version_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',(identity,project,self.store.user_id,key,Jsonb(body),digest(body),Jsonb(snap),digest(snap),timestamp,request.previous_version_id))

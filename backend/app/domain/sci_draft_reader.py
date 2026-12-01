@@ -1,4 +1,5 @@
 """Read an exact customer writing request and render its unadopted body and sources."""
+from contextlib import nullcontext
 from difflib import SequenceMatcher
 import re
 
@@ -195,10 +196,10 @@ class SciDraftReader:
                                   previous_request_id=original.get('revision_of_request_id')))
             return dict(items=items)
 
-    def current(self, project, manuscript=None, revision=None):
+    def current(self, project, manuscript=None, revision=None, *, connection=None):
         if (manuscript is None) != (revision is None):
             raise StorageError('task_input_invalid', '请同时指定稿件和版本。', 422)
-        with self.store.connection() as db:
+        with (nullcontext(connection) if connection is not None else self.store.connection()) as db:
             self.require_project(db, project)
             scope = " AND r.request_json->>'mode'='full_draft'"
             published_first = ''

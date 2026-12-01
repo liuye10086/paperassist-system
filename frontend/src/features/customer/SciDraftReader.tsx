@@ -9,6 +9,7 @@ import { taskErrorMessage } from '../tasks/taskApi'
 import { isWorkspace, type TaskWorkspace } from '../tasks/taskTypes'
 import CustomerDownloadLink from './CustomerDownloadLink'
 import SciDraftReplyStream from './SciDraftReplyStream'
+import DraftEvidenceCheck from './DraftEvidenceCheck'
 import { inProgress, useSciDraftRead, type Citation, type Draft, type DraftChange, type DraftRead, type DraftRequest, type Group, type Paragraph, type Section } from './useSciDraftRead'
 import './sciDraftReader.css'
 
@@ -41,7 +42,9 @@ function Illustrations({group, section, reader, revision, english}: FigureView &
   </section>
 }
 
-function DraftParagraph({paragraph, titleLevel, changed}: {paragraph: Paragraph; titleLevel?: number; changed: boolean}) {
+function DraftParagraph({paragraph, titleLevel, changed, base, revision, section}: {
+  paragraph: Paragraph; titleLevel?: number; changed: boolean; base:string; revision:number; section:string
+}) {
   const { t } = useI18n()
   const [selected, setSelected] = useState<{part: number; citation: Citation} | null>(null)
   const excerptId = useId()
@@ -58,6 +61,9 @@ function DraftParagraph({paragraph, titleLevel, changed}: {paragraph: Paragraph;
       {selected.citation.excerpts.map(e => <blockquote key={e.id}>
         <small>{t('初稿关联的原文摘录')} · {t(readingScopeLabels[e.reading_scope])}</small><p>{e.quote}</p>
       </blockquote>)}
+      {!!selected.citation.excerpts.length && <DraftEvidenceCheck key={selected.part+':'+selected.citation.project_reference_id}
+        base={base} revision={revision} section={section} paragraph={paragraph.id} part={selected.part}
+        citation={selected.citation}/>}
     </aside>}
   </div>
 }
@@ -177,7 +183,8 @@ export function SciDraftView({ projectId, manuscriptId, revision, requestId, the
           {thesis && section.purpose === 'abstract' && section.output_language === 'en' && draft.english_title &&
             <p className="sci-draft-english-title"><strong>{draft.english_title}</strong></p>}
           {section.paragraphs.map(p => <Fragment key={p.id}>
-            <DraftParagraph paragraph={p} titleLevel={!thesis && section.id === 'title' ? section.level : undefined} changed={changedIds.has(p.id)}/>
+            <DraftParagraph paragraph={p} titleLevel={!thesis && section.id === 'title' ? section.level : undefined}
+              changed={changedIds.has(p.id)} base={base} revision={revision} section={section.id}/>
             {p.figures?.map(figure => <DraftFigure key={figure.id} figure={figure} reader={base} revision={revision} english={(section.output_language ?? draft.output_language) === 'en'}/>)}
           </Fragment>)}
           <DraftKeywords section={section} draft={draft} thesis={!!thesis}/>

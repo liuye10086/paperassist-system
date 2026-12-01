@@ -48,6 +48,31 @@ it('opens a numbered frozen excerpt beside the prose and downloads the exact dra
   expect(fetcher).toHaveBeenCalledTimes(1)
 })
 
+it('previews the selected sentence and excerpt before confirming a paid evidence check', async () => {
+  const sent: {url: string; body: Record<string, unknown>}[] = []
+  const preview = {preview_digest:'a'.repeat(64), material:{sentence:'Manuscript prose.', excerpts:[{id:'e1',quote:citation.excerpts[0].quote}]}}
+  vi.stubGlobal('fetch', vi.fn(async (input, init?:RequestInit) => {
+    const path = String(input)
+    if (!path.includes('/evidence-reviews')) return Response.json(detail)
+    if (init?.method === 'POST') {
+      sent.push({url:path, body:JSON.parse(String(init.body))})
+      return Response.json(path.includes('/preview?') ? preview : {id:'check-1'}, {status:path.includes('/preview?') ? 200 : 202})
+    }
+    return Response.json({items:[],is_current:true,sentences:['Manuscript prose.']})
+  }))
+  render(<SciDraftReader {...props}/>)
+  fireEvent.click(await screen.findByRole('button', {name:'[2]'}))
+  fireEvent.click(screen.getByRole('button', {name:'AI 证据核对'}))
+  fireEvent.click(await screen.findByRole('button', {name:'预览本次外发内容'}))
+  const confirm = await screen.findByRole('button', {name:'确认发送并核对'})
+  expect(sent.map(x => x.url)).toEqual([url + '/evidence-reviews/preview?revision=2'])
+  expect(within(screen.getByRole('region', {name:'本次发送给模型的内容'})).getByText('Manuscript prose.')).toBeTruthy()
+  fireEvent.click(confirm)
+  await screen.findByText('已提交证据核对。')
+  expect(sent[1].body).toMatchObject({confirmed:true, preview_digest:preview.preview_digest,
+    selection:{sentence:'Manuscript prose.', evidence_ids:['evidence2'], reference_id:'ref2'}})
+})
+
 it('reloads read failures and shows before and after even if paragraph ids changed', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({}, {status: 503}))
     .mockResolvedValueOnce(Response.json({ ...detail, previous_request_id: 'original', changes: [

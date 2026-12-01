@@ -118,6 +118,10 @@ class ModelUsageService:
                 if expected_task_revision is not None:
                     revision = expected_task_revision
             self._require_running(task, revision)
+            if task['task_type'] == 'literature_assistance' and task['input_snapshot'].get('schema_version') == 3:
+                self._require_execution_lease(db, task, execution_lease)
+                from app.domain.literature_assistance.draft_review import verify_submission
+                verify_submission(db, self.store, task, call)
             if task['workflow_version']=='manuscript_writing_v2':
                 self._require_execution_lease(db,task,execution_lease)
                 from app.domain.manuscript_writing.authorization import begin_admission

@@ -19,8 +19,9 @@ _PAPER_ROUTES = {
         'POST': ('',),
     },
     WRITING: {'GET': ('', '/{request_id}', '/{request_id}/draft-reader', '/{request_id}/draft-reader/word',
-                      '/{request_id}/draft-reader/figures/{number}'),
-              'POST': ('', '/{request_id}/draft-feedback')},
+                      '/{request_id}/draft-reader/figures/{number}', '/{request_id}/draft-reader/evidence-reviews'),
+              'POST': ('', '/{request_id}/draft-feedback', '/{request_id}/draft-reader/evidence-reviews/preview',
+                       '/{request_id}/draft-reader/evidence-reviews')},
     '/writing-authorizations': {
         'GET': ('', '/{authorization_id}'),
         'POST': ('', '/{authorization_id}/close'),
@@ -122,6 +123,7 @@ _THESIS_ROUTES = {
 
 
 _SCI_ROUTES = {
+    '/journals/catalog': {'GET': ('/search', '/profiles'), 'POST': ('/profiles',)},
     '/sci-figures': _CUSTOMER_FIGURE_ROUTES,
     '/sci-resources': {'GET': ('',), 'PUT': ('',)},
 }
