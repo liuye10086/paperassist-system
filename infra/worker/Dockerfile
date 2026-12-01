@@ -41,6 +41,7 @@ COPY backend/app /app/app
 COPY infra/worker/runtime_probe.py /app/runtime_probe.py
 RUN python -c "from app.adapters.ocr_runtime import get_runtime; get_runtime()"
 ENV PAPERASSIST_SKILLS_DIR=/app/SKILLS
+ENV PAPERASSIST_STATISTICS_FIGURE_PYTHON=/opt/paperassist-bio/bin/python
 COPY SKILLS /app/SKILLS
 USER paperassist
 RUN python -m app.domain.runtime_skills

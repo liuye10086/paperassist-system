@@ -1,9 +1,21 @@
 import {cleanup,render,screen,fireEvent,waitFor,within} from '@testing-library/react'
 import {afterEach,beforeEach,it,expect,vi} from 'vitest'
 import ResearchFigureComposer from './ResearchFigureComposer'
+import {Members} from './ResearchShared'
 import ResearchWorkspace from './ResearchWorkspace'
 import {setApiSession,clearApiSession} from '../../shared/api/client'
 beforeEach(()=>{setApiSession('csrf','owner');sessionStorage.clear()});afterEach(()=>{cleanup();vi.unstubAllGlobals();clearApiSession()})
+it('gives the composed research figure and its source panels distinct download names', () => {
+ const items = [['figure_png', 'figure'], ['original_1', 'original_panel'], ['original_2', 'original_panel']].map(([key,role]) => ({
+   id:key, key, role, format:'png', sha256:'a'.repeat(64), size_bytes:123, download_url:'/download/'+key,
+ }))
+ render(<Members items={items} title="分组均值" />)
+ expect(screen.getAllByRole('link').map(link=>[link.textContent,link.getAttribute('href')])).toEqual([
+   ['下载 分组均值 - 研究成图.png','/download/figure_png'],
+   ['下载 分组均值 - 原始面板 1.png','/download/original_1'],
+   ['下载 分组均值 - 原始面板 2.png','/download/original_2'],
+ ])
+})
 it('submits ordered fixed figure panels with real composition settings and no reanalysis',async()=>{
  const requests:{url:string;body:Record<string,unknown>}[]=[],onSelect=vi.fn()
  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{if(init?.method==='POST'){requests.push({url,body:JSON.parse(String(init.body))});return Response.json({id:'composite'})}if(url.includes('/research-results/sources'))return Response.json({items:[{source_id:'image-a',source_kind:'bio_figure_version',title:'A',sha256:'a'.repeat(64),status:'succeeded'},{source_id:'image-b',source_kind:'bio_figure_version',title:'B',sha256:'b'.repeat(64),status:'succeeded'}],total:2,page:1,page_size:25});return Response.json({items:[],total:0,page:1,page_size:20})}))

@@ -40,8 +40,8 @@ def read_figure_panel(reader,db,project,panel,*,phase,progress=None,figure_langu
     elif kind=='analysis_run':
         if panel.member_key not in (None,'statistics'):raise invalid('research_locator_invalid',422)
         if frozen_panel is None:
-            from .statistics_figures import render_statistics_figure
-            try:raw=render_statistics_figure(source,language=figure_language)
+            from app.adapters.statistics_figure_process import render_statistics_panel
+            try:raw=render_statistics_panel(source,language=figure_language)
             except (ValueError,KeyError,TypeError) as exc:raise invalid('research_source_unsupported',422) from exc
             sha=hashlib.sha256(raw).hexdigest()
             record=dict(source_sha256=source.sha256,sha256=sha,size_bytes=len(raw),figure_language=figure_language,png_base64=base64.b64encode(raw).decode())

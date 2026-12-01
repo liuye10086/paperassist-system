@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { clearApiSession } from '../../shared/api/client'
+import { setLocale } from '../../shared/i18n'
 import { emptyRequirement } from '../research-intake/state'
 import { sourceFixture, taskFixture } from '../tasks/taskFixtures'
 import { processedFixture, runFixture } from '../bioinformatics/spatialFixtures'
@@ -181,6 +182,36 @@ it('redirects legacy writing addresses before activating their views', async () 
   })
   expect(window.location.hash).toBe('#project=personal&section=overview&view=settings')
   expect(fetcher.mock.calls.some(([url]) => /\/(manuscripts|journals|reviews|school-templates)([/?]|$)/.test(url))).toBe(false)
+})
+
+it('shows the confirmed Chinese Excel scope and requested plot in the English analyst view', async () => {
+  const title = '普通 Excel 统计'
+  server({ submittedRequirement: {...requirement, content: {...requirement.content, study_species:[], sample_information:{groups:[],samples:[]}, scope_items: [
+    {id:'customer.type.excel_statistics',title,delivery_kind:'analysis',status:'planned'},
+    {id:'customer.figure.excel_statistics.boxplot',title:title+' · 箱线图',delivery_kind:'analysis',status:'planned'},
+  ]}} })
+  setLocale('en')
+  try {
+    open('#project=assigned&section=overview&view=requirements')
+    const excel = within(await screen.findByRole('group', {name:'General Excel statistics'}))
+    expect(excel.getByText('Boxplot')).toBeTruthy()
+  } finally {
+    cleanup()
+    setLocale('zh-CN')
+  }
+})
+
+it('opens table setup with the submitted Excel scope and keeps unrelated tools outside the current task', async () => {
+  const scope = {id:'customer.type.excel_statistics', title:'普通 Excel 统计', delivery_kind:'analysis', status:'planned'}
+  server({ submittedRequirement: {...requirement, content: {...requirement.content, scope_items:[scope]}} })
+  open('#project=assigned&section=analysis&view=overview')
+  const entry = await screen.findByRole('button', {name:'配置表格统计'})
+  expect(screen.queryByRole('button', {name:/组学与生信数据/})).toBeNull()
+  fireEvent.click(entry)
+  await waitFor(() => expect(window.location.hash).toContain('scope=customer.type.excel_statistics'))
+  expect(window.location.hash).toContain('view=setup')
+  expect(window.location.hash).toContain('intent=table')
+  expect(await screen.findByLabelText('本次需求上下文')).toBeTruthy()
 })
 
 it('reads the selected customer scope and notes from the submitted requirement version', async () => {

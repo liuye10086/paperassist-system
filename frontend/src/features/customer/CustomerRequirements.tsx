@@ -12,7 +12,7 @@ import '../research-intake/requirementLayout.css'
 import { useResearchRead } from '../research-results/api'
 import useResearchDraft from '../research-results/useResearchDraft'
 import {
-  analysisTypeChoices, analysisTypes, buildRequirementContent, deliveryChoices, mergeRequirementInput, readRequirementInput,
+  analysisTypeChoices, analysisTypes, buildRequirementContent, deliveryChoices, mergeRequirementInput, onlyExcelStatistics, readRequirementInput,
   sameRequirementInput, selectedSpecies, speciesChoices, toggleRequirementChoice, type Choice, type RequirementInput,
 } from './customerRequirementChoices'
 import { customerBase, type Progress } from './customerWorkspaceApi'
@@ -64,6 +64,8 @@ function RequirementsForm({ projectId, headingRef, onSubmitted, registerLeaveGua
     })),
   ]
   const selectedTypes = analysisTypes.filter(group => input.selected.includes(group.type.id))
+  const confirmation = root && buildRequirementContent(root, input, 'confirm', t)
+  const needsSpecies = !confirmation || !onlyExcelStatistics(confirmation)
   const standardWorkflows = selectedTypes.filter(group => group.standardSteps.length > 0)
   const conflict = needsReload || !!(draft && root && draft.revision !== root.revision)
   const busy = reading || working
@@ -173,18 +175,18 @@ function RequirementsForm({ projectId, headingRef, onSubmitted, registerLeaveGua
   }
 
   function save(operation: Operation) {
-    if (!root || busy || pending || conflict || request.current) return
+    if (!root || !confirmation || busy || pending || conflict || request.current) return
     // Preserve submissions from drafts that already contain notes.
     if (operation === 'confirm' && !selectedTypes.length && !input.notes.trim()) {
       setError('请选择至少一种分析类型。')
       return
     }
-    if (operation === 'confirm' && !selectedSpecies(input).length) {
+    if (operation === 'confirm' && needsSpecies && !selectedSpecies(input).length) {
       setError(speciesRequired)
       speciesField.current?.focus()
       return
     }
-    const content = buildRequirementContent(root, input, operation, t)
+    const content = operation === 'confirm' ? confirmation : buildRequirementContent(root, input, operation, t)
     if (Array.isArray(content.scope_items) && content.scope_items.length > 100) {
       setError('新选项与已有范围合计超过 100 项，请减少本次选择。')
       return
@@ -255,7 +257,7 @@ function RequirementsForm({ projectId, headingRef, onSubmitted, registerLeaveGua
         <span id={`${headingId}-species`}>{t('研究物种')}</span>
         <fieldset ref={speciesField} tabIndex={-1} aria-labelledby={`${headingId}-species`}
           aria-describedby={`${headingId}-species-help`} disabled={disabled}>
-          <p id={`${headingId}-species-help`}>{t('可多选，提交需求时至少填写一种。')}</p>
+          <p id={`${headingId}-species-help`}>{t(needsSpecies ? '可多选，提交需求时至少填写一种。' : '仅在数据涉及研究物种时填写。')}</p>
           <ChoiceGroup choices={speciesChoices} selected={input.species ?? []} onChange={(name, checked) => {
             const selected = new Set(input.species)
             if (checked) selected.add(name)

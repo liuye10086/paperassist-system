@@ -17,7 +17,10 @@ export function TaskStatus({projectId,task,href}:{projectId:string;task:Research
 export function Members({items,containsPdf=false,showDetails=true,title,zipLabel='复现资料'}:{items:Member[];containsPdf?:boolean;showDetails?:boolean;title?:string;zipLabel?:string}){
  const{t}=useI18n()
  return <ul className="research-member-list">{visibleMembers(items,containsPdf).filter(m=>!title||!['json','py'].includes(m.format)).map(m=>{
-  const label=m.format==='zip'?t(zipLabel):m.format==='xlsx'?t('分析结果表'):m.format==='json'?t('结果记录'):''
+  let label=m.format==='zip'?t(zipLabel):m.format==='xlsx'?t('分析结果表'):m.format==='json'?t('结果记录'):''
+  if (m.role==='figure' && m.key==='figure_'+m.format) label=t('研究成图')
+  const panel=m.role==='original_panel' && /^original_(\d+)$/.exec(m.key)
+  if (panel) label=t('原始面板 {number}',{number:panel[1]})
   const name=title?[title,label].filter(Boolean).join(' - ').replace(/[\\/]/g,'-')+'.'+m.format:m.key+'.'+m.format
   return <li key={m.id}><ProjectDownloadLink href={m.download_url} timeoutMs={RESEARCH_TIMEOUT_MS} filename={name}>{t('下载')} {name}</ProjectDownloadLink> · {m.size_bytes} bytes{showDetails&&(m.properties||m.properties_json)&&<ReadableDetails value={m.properties??m.properties_json} readerView={!!title}/>}</li>
  })}</ul>

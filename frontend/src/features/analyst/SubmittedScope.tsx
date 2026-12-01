@@ -1,4 +1,4 @@
-import { useI18n } from '../../shared/i18n'
+import { translateForLocale, useI18n } from '../../shared/i18n'
 import { analysisTypes, deliveryChoices, type Choice } from '../customer/customerRequirementChoices'
 import { WorkspaceIcon } from '../projects/WorkspaceShell'
 
@@ -24,6 +24,12 @@ export default function SubmittedScope({ scope }: { scope: ScopeEntry[] }) {
       const item = remaining.get(choice.id)
       if (!item) return []
       remaining.delete(choice.id)
+      // Generated choice titles can be in the customer's language. Preserve any custom title verbatim.
+      for (const locale of ['zh-CN', 'en'] as const) {
+        const label = translateForLocale(choice.label, locale)
+        const savedTitle = choice.parent ? translateForLocale(choice.parent.label, locale) + ' · ' + label : label
+        if (item.title === savedTitle) return [{...item, title:t(choice.label)}]
+      }
       return [item]
     })
   }

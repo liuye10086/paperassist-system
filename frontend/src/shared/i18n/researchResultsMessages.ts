@@ -1,4 +1,6 @@
 export const researchResultsMessages:Record<string,string> = {
+  '研究成图': 'Composed figure',
+  '原始面板 {number}': 'Original panel {number}',
   '正文沿用已保存的统计结果和解释。图像细节需结合原图人工核对。': 'The report uses saved statistics and interpretations. Check image details against the original figures.',
   '生成详细报告': 'Generate detailed report',
   '尚未生成详细报告。': 'No detailed report has been generated yet.',

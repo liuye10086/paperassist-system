@@ -86,11 +86,23 @@ def test_requested_statistics_figure_language_reaches_renderer(monkeypatch):
     source=frozen();captured=[]
     def render(value,*,language=None):
         captured.append(language);out=BytesIO();Image.new('RGB',(10,10)).save(out,format='PNG');return out.getvalue()
-    monkeypatch.setattr('app.domain.research_results.statistics_figures.render_statistics_figure',render)
+    monkeypatch.setattr('app.adapters.statistics_figure_process.render_statistics_panel',render)
     reader=SimpleNamespace(_read_source_in_phase=lambda *args,**kwargs:source)
     panel=ResearchFigurePanel(source={'source_kind':'analysis_run','source_id':'run'})
     read_figure_panel(reader,None,'project',panel,phase=None,figure_language='en')
     assert captured==['en']
+
+
+def test_english_statistics_figure_keeps_chinese_source_group_labels_legible():
+    import warnings
+    from app.domain.research_results.statistics_figures import render_statistics_figure
+
+    source = SimpleNamespace(content={'result': {
+        'selection': {}, 'groups': [{'label': '对照组', 'statistics': {'n': 2, 'mean': 1.0}}],
+    }})
+    with warnings.catch_warnings():
+        warnings.filterwarnings('error', message=r'Glyph .* missing from font')
+        assert render_statistics_figure(source, language='en').startswith(b'\x89PNG')
 
 @pytest.mark.parametrize('column,row,expected',[
     ('effect_value',{'effect_unit':'log2 relative expression'},'log2 relative expression'),

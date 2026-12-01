@@ -37,6 +37,11 @@ function analysisType(
 }
 
 export const analysisTypes = [
+  analysisType('excel_statistics', '普通 Excel 统计', [], [
+    ['descriptive', '描述统计'], ['comparison', '组间比较'],
+  ], [
+    ['boxplot', '箱线图'],
+  ]),
   analysisType('single_cell', '单细胞 RNA 测序数据分析', [
     '细胞与基因质控', '表达量标准化与对数转换', '高变基因筛选',
     '降维（PCA、UMAP）', '细胞聚类', '聚类标记基因识别',
@@ -92,6 +97,11 @@ export function selectedSpecies(input: RequirementInput) {
 const allChoices: Choice[] = [...analysisTypes.flatMap(group => [group.type, ...group.analyses, ...group.figures]), ...deliveryChoices]
 const managedIds = new Set(allChoices.map(choice => choice.id))
 const items = (content?: Content) => (content?.scope_items ?? []) as ScopeItem[]
+
+export function onlyExcelStatistics(content: Content) {
+  const types = items(content).filter(item => item.id.startsWith('customer.type.') && item.status !== 'not_included')
+  return types.length === 1 && types[0].id === 'customer.type.excel_statistics'
+}
 
 function validSelection(selected: Set<string>) {
   return allChoices.filter(choice => selected.has(choice.id) && (!choice.parent || selected.has(choice.parent.id)))

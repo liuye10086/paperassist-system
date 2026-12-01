@@ -26,6 +26,29 @@ def write(client, project, kind, body, key):
     return client.post(project + '/' + kind, json=body, headers={'Idempotency-Key': key})
 
 
+def test_excel_requirement_draft_and_confirm_without_species_are_scoped_to_customer_and_analyst(assignment):
+    customer, analyst, project = assignment
+    excel = {'id': 'customer.type.excel_statistics', 'title': '普通 Excel 统计', 'delivery_kind': 'analysis'}
+    bulk = {'id': 'customer.type.bulk', 'title': 'Bulk', 'delivery_kind': 'analysis'}
+    content = {'schema_version': 1, 'services': ['analysis'], 'scope_items': [excel]}
+    draft = write(customer, project, 'requirements', {
+        'expected_revision': 1, 'operation': 'save', 'content': content}, 'excel-draft')
+    assert draft.status_code == 201, draft.text
+    assert customer.get(project + '/research-intake').json()['current_requirement']['id'] == draft.json()['version']['id']
+    assert analyst.get(project + '/research-intake').json()['current_requirement'] is None
+    body = {'expected_revision': 2, 'operation': 'confirm', 'content': {**content, 'study_species': []}}
+    body['content']['scope_items'] = [excel, bulk]
+    mixed = write(customer, project, 'requirements', body, 'missing-species')
+    assert mixed.status_code == 422 and mixed.json()['detail']['code'] == 'research_requirement_invalid'
+    body['content']['scope_items'] = [excel, {**bulk, 'status': 'not_included'}]
+    confirmed = write(customer, project, 'requirements', body, 'excel-confirm')
+    assert confirmed.status_code == 201, confirmed.text
+    visible = analyst.get(project + '/research-intake').json()['current_requirement']
+    assert visible['id'] == confirmed.json()['version']['id']
+    assert visible['content']['scope_items'][0]['id'] == excel['id']
+    assert 'study_species' not in visible['content'] and 'sample_information' not in visible['content']
+
+
 def test_customer_maps_only_visible_files_and_submits_scoped_sample_references(assignment):
     customer, analyst, project = assignment
     book = workbook_bytes()

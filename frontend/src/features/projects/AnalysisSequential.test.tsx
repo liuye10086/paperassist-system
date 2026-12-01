@@ -41,6 +41,28 @@ it('focuses one saved task and separates existing analyses without new computati
 it('starts new table comparisons and validation with configuration rather than skipping to results',()=>{
  for(const kind of ['differential','validation'])expect(entryMethods(kind).find(m=>m.id==='table')?.navigation.view).toBe('setup')
 })
+
+it('offers the existing table workflow for the submitted Excel scope and each requested output',()=>{
+ const excel='customer.type.excel_statistics'
+ const scopes=[excel,'customer.analysis.excel_statistics.descriptive','customer.analysis.excel_statistics.comparison',
+   'customer.figure.excel_statistics.boxplot','customer.delivery.word']
+ const submitted:Version={...version,id:'excel-version',operation:'confirm',content:{schema_version:1,
+   scope_items:scopes.map(id=>({id,title:id,delivery_kind:'analysis',status:'planned'}))}}
+ const navigate=vi.fn()
+ const view=render(<AnalysisGuide {...props} assigned version={submitted} onNavigate={navigate}/>)
+ const panel=within(screen.getByRole('article',{name:'普通 Excel 统计'}))
+ expect(screen.queryByRole('button',{name:'进入 Bulk RNA-seq 工作流'})).toBeNull()
+ for(const [name,index,destination,intent] of [
+   ['配置表格统计',0,'setup','table'],['配置描述统计',1,'setup','table'],['配置组间比较',2,'setup','table'],
+   ['打开表格图表工作台',3,'figure','figure'],['打开表格报告',4,'report','report'],
+ ] as const){
+   fireEvent.click(panel.getByRole('button',{name}))
+   expect(navigate).toHaveBeenLastCalledWith({view:destination,intent,fileId:'',entry:{requirementVersionId:'excel-version',scopeItemId:scopes[index]}})
+ }
+ view.rerender(<AnalysisGuide {...props} assigned version={submitted} scopeId={scopes[1]} onNavigate={navigate}/>)
+ expect(screen.getByRole('button',{name:'配置描述统计'})).toBeTruthy()
+ expect(screen.queryByRole('button',{name:'配置组间比较'})).toBeNull()
+})
 it('asks for an analysis method before deciding that source material is missing',()=>{
  const differential={...version,content:{...version.content,scope_items:[{id:'questionnaire.analysis.differential',title:'差异分析',delivery_kind:'analysis' as const,status:'planned' as const}]}}
  render(<AnalysisGuide {...props} version={differential} onRequirements={vi.fn()}/>);

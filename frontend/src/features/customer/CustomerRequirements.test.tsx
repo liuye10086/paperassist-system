@@ -16,6 +16,7 @@ const base = `/api/v1/projects/${projectId}`
 const singleCell = '单细胞 RNA 测序数据分析'
 const bulk = 'RNA 转录组学分析'
 const spatial = '空间转录组分析'
+const excel = '普通 Excel 统计'
 
 type Write = { expected_revision: number; operation: Version['operation']; content: Content; material_refs: MaterialRef[] }
 function version(content: Content, operation: Version['operation'] = 'save', refs: MaterialRef[] = [], number = 1): Version {
@@ -115,6 +116,51 @@ it('shows the included workflow in English when reopening a previously saved cho
 
 const group = {id:'g1', experiment_id:'trial', name:'对照组'}
 const sample = {id:'s1', experiment_id:'trial', group_id:'g1', file_id:'csv'}
+
+it('saves and reopens Excel requirements across languages and submits without species or sample rows', async () => {
+  server()
+  const onSubmitted = vi.fn()
+  const first = await open(onSubmitted)
+  fireEvent.click(checkbox(excel))
+  fireEvent.click(checkbox('描述统计'))
+  fireEvent.click(checkbox('箱线图'))
+  expect(screen.getByText('仅在数据涉及研究物种时填写。')).toBeTruthy()
+  click('保存草稿')
+  await screen.findByText('草稿已保存。')
+  const scope = writes()[0].body.content.scope_items
+  expect(scope).toMatchObject([
+    {id:'customer.type.excel_statistics', title:excel},
+    {id:'customer.analysis.excel_statistics.descriptive', title:excel+' · 描述统计'},
+    {id:'customer.figure.excel_statistics.boxplot', title:excel+' · 箱线图'},
+  ])
+  first.unmount()
+  setLocale('en')
+  try {
+    render(<CustomerRequirements projectId={projectId} onSubmitted={onSubmitted}/>)
+    await screen.findByRole('checkbox', {name:'General Excel statistics'})
+    expect(checkbox('General Excel statistics').checked).toBe(true)
+    expect(checkbox('Descriptive statistics').checked).toBe(true)
+    expect(checkbox('Boxplot').checked).toBe(true)
+    click('Submit requirements')
+    await waitFor(() => expect(onSubmitted).toHaveBeenCalledOnce())
+    expect(writes()[1].body).toMatchObject({expected_revision:2, operation:'confirm', content:{scope_items:scope}})
+    expect(writes()[1].body.content.study_species).toBeUndefined()
+    expect(writes()[1].body.content.sample_information).toBeUndefined()
+  } finally {
+    cleanup()
+    setLocale('zh-CN')
+  }
+})
+
+it('requires species when Excel statistics is combined with a biological analysis type', async () => {
+  server()
+  await open()
+  fireEvent.click(checkbox(excel))
+  fireEvent.click(checkbox(bulk))
+  click('提交需求')
+  expect(screen.getByRole('alert').textContent).toContain('请至少选择或填写一种研究物种。')
+  expect(writes()).toHaveLength(0)
+})
 
 it('collects one or more study species before samples and restores them after saving', async () => {
   server()
@@ -219,7 +265,7 @@ it('shows five unfinished analysis types as disabled choices', async () => {
   server()
   await open()
   const types = within(screen.getByRole('group', { name: '分析类型' }))
-  expect(types.getAllByRole('checkbox')).toHaveLength(7)
+  expect(types.getAllByRole('checkbox')).toHaveLength(8)
   expect(checkbox(singleCell).matches(':enabled')).toBe(true)
   expect(checkbox(bulk).matches(':enabled')).toBe(true)
   for (const name of [spatial, '代谢组学分析', '基因组学分析', '多组学联合分析', '肠道菌群16S-rRNA分析']) {

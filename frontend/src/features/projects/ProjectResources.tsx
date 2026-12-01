@@ -107,9 +107,9 @@ function ResourceContent({ projectId, onSaved, section, onSectionChange, onUnava
   const [files, setFiles] = useState<ProjectFile[]>([])
   const imports=useEntryImports(projectId,Boolean(active)&&(section==='files'||section==='analysis')&&files.some(file=>file.parse_status==='stored'),section==='analysis'?analysis.view:navigation.view)
   const requestedTypes=current?analysisScopes(current).filter(scope=>scope.id.startsWith('customer.type.')):[]
-  const guidedRna=assigned && section==='analysis' && !analysis.entry && analysis.view==='overview' &&
-    requestedTypes.some(({id})=>id==='customer.type.single_cell'||id==='customer.type.bulk')
-  const guidedOverview=guidedRna&&requestedTypes.length===1
+  const assignedOverview=assigned && section==='analysis' && !analysis.entry && analysis.view==='overview'
+  const guidedRna=assignedOverview && requestedTypes.some(({id})=>id==='customer.type.single_cell'||id==='customer.type.bulk')
+  const guidedOverview=assignedOverview && requestedTypes.length===1 && (guidedRna||requestedTypes[0].id==='customer.type.excel_statistics')
   const linkedOriginal=analysis.entry&&entryAvailable&&['bio','single_cell_import'].includes(analysis.intent??'')&&
     fixedVersion?.material_refs?.some(ref=>ref.file_id===analysis.fileId&&ref.availability==='provided')&&
     files.some(file=>file.id===analysis.fileId&&file.parse_status==='stored')

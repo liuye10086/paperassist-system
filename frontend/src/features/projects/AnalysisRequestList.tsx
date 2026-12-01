@@ -6,7 +6,7 @@ import {useI18n} from '../../shared/i18n'
 import type {ProjectFile} from '../files/fileLibraryApi'
 import type {Version} from '../research-intake/contracts'
 import type {AnalysisNavigation} from './analysisViews'
-import {analysisScopes,entryMethods,entrySources,rnaRequestGroups,scopeKind,sourceNavigation,type AnalysisScope,type EntryMethod,type EntrySource,type EntryImport} from './analysisEntryState'
+import {analysisScopes,customerRequestGroups,entryMethods,entrySources,scopeKind,sourceNavigation,type AnalysisScope,type EntryMethod,type EntrySource,type EntryImport} from './analysisEntryState'
 
 type Props={guidedRna?:boolean;projectId?:string;focused?:boolean;version:Version;files:ProjectFile[];filesLoading?:boolean;filesError?:string;imports?:EntryImport[];importsUnknown?:boolean;onNavigate:(next:AnalysisNavigation)=>void;onFile?:(id:string)=>void;onRequirements?:(panel?:'materials')=>void;onUpload?:()=>void;onReloadFiles?:()=>void;onDeliveries?:()=>void;scopeId?:string;assigned?:boolean}
 const bulkSteps=[
@@ -19,8 +19,8 @@ export default function AnalysisRequestList(props:Props){
  return <RequestList key={`${getApiUserId()}:${props.projectId??props.version.project_id??'unscoped'}:${props.version.id}:${props.scopeId??'all'}`} {...props}/>
 }
 function RequestList(props:Props){
- const {t}=useI18n(),allScopes=analysisScopes(props.version),rna=rnaRequestGroups(allScopes,props.scopeId)
- const claimed=new Set(rna.flatMap(group=>[group.parent.id,...group.choices.map(item=>item.scope.id)]))
+ const {t}=useI18n(),allScopes=analysisScopes(props.version),groups=customerRequestGroups(allScopes,props.scopeId)
+ const claimed=new Set(groups.flatMap(group=>[group.parent.id,...group.choices.map(item=>item.scope.id)]))
  const delivery=props.onDeliveries&&allScopes.find(scope=>scope.id==='customer.delivery.package'&&(!props.scopeId||scope.id===props.scopeId))
  if(delivery)claimed.add(delivery.id)
  const scopes=allScopes.filter(scope=>(!props.scopeId||scope.id===props.scopeId)&&!claimed.has(scope.id))
@@ -33,8 +33,8 @@ function RequestList(props:Props){
   {!!scopes.length&&<p className="muted">{t('选择本次要执行的任务，核对来源后进入配置。')}</p>}
   {props.filesLoading&&<p role="status">{t('正在核对材料状态……')}</p>}
   {props.filesError&&<p role="alert">{t('材料读取失败，请重试。')} {props.onReloadFiles&&<button type="button" onClick={props.onReloadFiles}>{t('重新读取材料')}</button>}</p>}
-  {!scopes.length&&!rna.length&&!delivery&&<p>{t(props.scopeId?'该需求版本中没有此分析条目，请重新选择。':'还没有勾选分析项目。你也可以直接从下方的数据类型开始。')}</p>}
-  {!!rna.length&&<div className="analysis-assay-grid">{rna.map(group=>{const {assay,title,primary,choices}=group
+  {!scopes.length&&!groups.length&&!delivery&&<p>{t(props.scopeId?'该需求版本中没有此分析条目，请重新选择。':'还没有勾选分析项目。你也可以直接从下方的数据类型开始。')}</p>}
+  {!!groups.length&&<div className="analysis-assay-grid">{groups.map(group=>{const {assay,title,primary,choices}=group
     if(props.guidedRna&&assay==='single_cell'&&!props.scopeId)return <SingleCellExecutionGuide key={assay} group={group} files={props.files} imports={props.imports??[]}
       checking={Boolean(props.filesLoading||props.filesError||props.importsUnknown)} open={openScope}/>
     if(props.guidedRna&&assay==='bulk'&&!props.scopeId)return <article key={assay} className="rna-execution-guide" aria-label={t(title)}>

@@ -14,9 +14,18 @@ export function analysisScopes(version:Version):AnalysisScope[]{
 }
 export const scopeKind=(scope:AnalysisScope)=>scope.id.startsWith('questionnaire.analysis.')?scope.id.slice('questionnaire.analysis.'.length):scope.id.startsWith('customer.delivery.')?'delivery':'custom'
 
-type RnaAction = { label: string; navigation: AnalysisNavigation }
+type RequestAction = { label: string; navigation: AnalysisNavigation }
 const singleCellResults: AnalysisNavigation = {view:'bio-datasets',fileId:'',intent:'single_cell_results'}
-const rnaActions = {
+const requestActions = {
+ excel_statistics: {
+  primary: [{label:'配置表格统计',navigation:{view:'setup',fileId:'',intent:'table'}}],
+  choices: {
+   'customer.analysis.excel_statistics.descriptive':{label:'配置描述统计',navigation:{view:'setup',fileId:'',intent:'table'}},
+   'customer.analysis.excel_statistics.comparison':{label:'配置组间比较',navigation:{view:'setup',fileId:'',intent:'table'}},
+   'customer.figure.excel_statistics.boxplot':{label:'打开表格图表工作台',navigation:{view:'figure',fileId:'',intent:'figure'}},
+   'customer.delivery.word':{label:'打开表格报告',navigation:{view:'report',fileId:'',intent:'report'}},
+  },
+ },
  single_cell: {
   primary: [
    {label:'导入并核对单细胞矩阵',navigation:{view:'bio-datasets',fileId:'',intent:'single_cell_import'}},
@@ -44,16 +53,16 @@ const rnaActions = {
    'customer.delivery.word':{label:'准备 Bulk Word',navigation:bulkRoute('delivery')},
   },
  },
-} satisfies Record<string,{primary:RnaAction[];choices:Record<string,RnaAction>}>
+} satisfies Record<string,{primary:RequestAction[];choices:Record<string,RequestAction>}>
 
-export function rnaRequestGroups(scopes: AnalysisScope[], scopeId?: string) {
- return Object.entries(rnaActions).flatMap(([assay,{primary,choices}])=>{
+export function customerRequestGroups(scopes: AnalysisScope[], scopeId?: string) {
+ return Object.entries(requestActions).flatMap(([assay,{primary,choices}])=>{
   const parent=scopes.find(scope=>scope.id===`customer.type.${assay}`)
   if(!parent)return []
   const group=analysisTypes.find(item=>item.type.id===parent.id)
   const declared=[...(group?.analyses??[]),...(group?.figures??[]),...deliveryChoices]
   const matching=scopes.flatMap(scope=>{
-   const action=Object.hasOwn(choices,scope.id)?(choices as Record<string,RnaAction>)[scope.id]:undefined
+   const action=Object.hasOwn(choices,scope.id)?(choices as Record<string,RequestAction>)[scope.id]:undefined
    return action ? [{...action,scope,title:declared.find(choice=>choice.id===scope.id)?.label??scope.title}] : []
   })
   if(scopeId&&scopeId!==parent.id&&!matching.some(({scope})=>scope.id===scopeId))return []

@@ -1,5 +1,6 @@
 """Local publication plots from saved statistics or frozen included rows; never refit."""
 import io
+import re
 
 def render_statistics_figure(source,*,language=None):
     from matplotlib.figure import Figure
@@ -59,14 +60,18 @@ def render_statistics_figure(source,*,language=None):
         ax.set_title(f"{method} | {label('pairs')}={pairs}; {label('rows')}={rows}")
     else:ax.set_title(f"{method} | {label('n')}={n}")
     ax.grid(axis='y',alpha=.15)
-    if not en:
+    from matplotlib.text import Text
+    texts = fig.findobj(Text)
+    if en:
+        # Group names, terms and units remain in their source language.
+        texts = [text for text in texts if re.search(r'[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]', text.get_text())]
+    if texts:
         from pathlib import Path
         from matplotlib.font_manager import FontProperties
-        from matplotlib.text import Text
         candidates=('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc','/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc','C:/Windows/Fonts/msyh.ttc','C:/Windows/Fonts/simhei.ttf')
         font=next((p for p in candidates if Path(p).is_file()),None)
         if font is None:raise ValueError('Chinese statistics figure requires an installed CJK font')
         prop=FontProperties(fname=font)
-        for text in fig.findobj(Text):text.set_fontproperties(prop)
+        for text in texts:text.set_fontproperties(prop)
     fig.tight_layout()
     out=io.BytesIO();fig.savefig(out,format='png',metadata={'Software':'PaperAssist saved-statistics projection v1'});return out.getvalue()

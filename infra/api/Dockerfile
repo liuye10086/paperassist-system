@@ -4,6 +4,7 @@ ARG SOURCE_MANIFEST_SHA256
 LABEL io.paperassist.source-manifest=${SOURCE_MANIFEST_SHA256}
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/releaseapp
 ENV PAPERASSIST_SKILLS_DIR=/releaseapp/SKILLS
+ENV PAPERASSIST_STATISTICS_FIGURE_PYTHON=/opt/paperassist-bio/bin/python
 WORKDIR /releaseapp
 COPY backend/app ./app
 COPY SKILLS ./SKILLS
@@ -25,5 +26,6 @@ RUN mkdir -p /app && for lock in requirements-bio.lock.txt requirements-bio-insi
       ln -f "$PWD/$lock" "/app/$lock" || exit 1; \
     done
 USER paperassist
+RUN "$PAPERASSIST_STATISTICS_FIGURE_PYTHON" -I -c "from matplotlib.backends.backend_agg import FigureCanvasAgg; from matplotlib.ft2font import FT2Font; assert FT2Font('/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc').get_char_index(0x4e2d)"
 RUN python -m app.domain.runtime_skills
 CMD ["python", "release_web.py"]

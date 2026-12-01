@@ -1,10 +1,10 @@
 import {useI18n} from '../../shared/i18n'
 import type {ProjectFile} from '../files/fileLibraryApi'
 import {singleCellMtxFiles} from '../bioinformatics/singleCellMtxFiles'
-import type {AnalysisScope, EntryImport, rnaRequestGroups} from './analysisEntryState'
+import type {AnalysisScope, EntryImport, customerRequestGroups} from './analysisEntryState'
 import type {AnalysisNavigation} from './analysisViews'
 
-type Group = ReturnType<typeof rnaRequestGroups>[number]
+type Group = ReturnType<typeof customerRequestGroups>[number]
 type Props = {group:Group; files:ProjectFile[]; imports:EntryImport[]; checking:boolean; open:(scope:AnalysisScope, next:AnalysisNavigation)=>void}
 
 export default function SingleCellExecutionGuide({group,files,imports,checking,open}:Props) {
