@@ -32,7 +32,8 @@ def audit_reviews(db):
 
 
 def audit_live(db):
-    from app.domain.manuscript_writing.authorization import LiveWritingService
+    from app.domain.manuscript_writing.authorization import LiveWritingService, authorization_limits
+    from app.domain.manuscript_writing.frozen import bundle_contract
     from app.domain.literature.service import digest
     from app.domain.manuscript_writing.policy import MAX_POSTS
     checks=[]
@@ -47,7 +48,16 @@ def audit_live(db):
                     if version['id']!=row['base_version_id'] or version['snapshot_json']!=bundle['base_snapshot']: raise ValueError('Bundle base drift')
                 elif table=='manuscript_writing_authorizations':
                     auth=service.authorization(db,row['project_id'],row['id'])
-                    if auth['max_posts']!=auth['manifest_json']['max_posts'] or not 1<=auth['max_posts']<=MAX_POSTS or not 1<=len(auth['manifest_json']['tasks'])<=4: raise ValueError('Authorization policy drift')
+                    manifest = auth['manifest_json']
+                    if 'school_chapter_posts' in manifest:
+                        policies = [bundle_contract(service.bundle(db,row['project_id'],m['bundle_id'])) for m in manifest['materials']]
+                        limits = authorization_limits(policies, manifest['materials'])
+                        if any(manifest.get(k) != v for k,v in limits.items()):
+                            raise ValueError('Chapter authorization policy drift')
+                    elif not 1 <= auth['max_posts'] <= MAX_POSTS:
+                        raise ValueError('Authorization policy drift')
+                    if auth['max_posts'] != manifest['max_posts'] or not 1 <= len(manifest['tasks']) <= 4:
+                        raise ValueError('Authorization policy drift')
                     if auth['status']=='active' and auth['closed_at'] is not None or auth['status']!='active' and auth['closed_at'] is None: raise ValueError('Authorization state drift')
                 elif table=='manuscript_writing_authorized_tasks':
                     auth=service.authorization(db,row['project_id'],row['authorization_id'])

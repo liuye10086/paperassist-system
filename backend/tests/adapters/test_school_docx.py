@@ -206,6 +206,50 @@ def test_figures_tables_and_visible_references_follow_school_chapter_number_once
     assert any(sha256(b).digest()==sha256(png).digest() for n,b in parts(raw).items() if n.startswith('word/media/'))
 
 
+@pytest.mark.parametrize('pixels', [(800, 380), (200, 800)])
+def test_new_school_word_centers_the_figure_in_its_section_and_respects_the_caption_alignment(pixels):
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml.ns import qn
+    from docx.shared import Inches
+    from app.adapters.manuscript_docx import build_manuscript_docx, customer_renderer_version
+
+    value, analysis = fixture()
+    confirmation = value['thesis_context']['confirmation']
+    # These body margins leave less than the generic renderer's 6.3 inches.
+    analysis['sections'][-1]['page'].update(margin_left_cm=3.2, margin_right_cm=3.2)
+    confirmation['analysis_sha256'] = digest(analysis)
+    for role in ('body', 'figure_caption'):
+        confirmation['rules'].append(dict(id=role+'.first_line_chars', category=role, value='200',
+            source=dict(part='word/document.xml', path='/p/'+role, text='首行缩进两字符')))
+    value['thesis_context']['confirmation_sha256'] = digest(confirmation)
+    stream = BytesIO()
+    Image.new('RGB', pixels, 'white').save(stream, format='PNG')
+    png = stream.getvalue()
+    value['results_groups'][0]['figures'] = [dict(id='image', number=1, title='Width difference',
+        caption='Values in mm.', panels=[], sha256=sha256(png).hexdigest(), source_ids=['run'])]
+    school_plan = plan(value, analysis, include_toc=False)
+    def rendered(version):
+        return Document(BytesIO(build_manuscript_docx(value, {'image': png}, school_plan=school_plan,
+                                                       renderer_version=version)))
+
+    current = rendered(customer_renderer_version(value))
+    index = next(i for i, p in enumerate(current.paragraphs) if p._p.xpath('.//w:drawing'))
+    picture = current.inline_shapes[0]
+    section = current.sections[-1]
+    width = section.page_width - section.left_margin - section.right_margin
+    assert picture.width <= width and abs(picture.width / picture.height - pixels[0] / pixels[1]) < 1e-5
+    assert abs(picture.width - width) < 2 if pixels[0] > pixels[1] else picture.height == Inches(6)
+    assert all(picture._inline.get(key) == '0' for key in ('distT', 'distB', 'distL', 'distR'))
+    for p in current.paragraphs[index:index+3]:
+        assert (p.alignment or p.style.paragraph_format.alignment) == WD_ALIGN_PARAGRAPH.CENTER
+        assert p._p.pPr.ind.get(qn('w:firstLineChars')) == '0'
+    legacy = rendered('manuscript_docx_v8')
+    assert legacy.paragraphs[index]._p.pPr.ind is None
+    if pixels[0] > pixels[1]:
+        assert abs(legacy.inline_shapes[0].width - Inches(6.3)) <= 1
+
+
 def test_numbering_continues_across_result_subsections_of_one_chapter():
     value,analysis=fixture()
     first=value['results_groups'][0];first['figures']=[dict(id='figure-a',number=1)]

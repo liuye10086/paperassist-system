@@ -65,7 +65,8 @@ def wait(repository,lease,reason,code):
         task=repository.require_lease(db,lease);repository.require_owner(db,task);previous=checkpoint(db,task)
         revision=task['revision']
         task.update(status='waiting_confirmation',revision=revision+1,reason_code=reason,error_code=code,updated_at=max(repository.now(db),task['updated_at']))
-        append_checkpoint(db,task,'await_confirmation','await_confirmation',previous['state_json'],previous)
+        state = {k: v for k, v in previous['state_json'].items() if k not in ('school_chapter', 'school_chapter_retry')}
+        append_checkpoint(db,task,'await_confirmation','await_confirmation',state,previous)
         TaskStore.finish_attempt(db,task);TaskStore.update_task(db,task,revision)
         TaskStore.append_event(db,task,'waiting');persist_wait(db,task)
         return TaskStore.public_task(task)

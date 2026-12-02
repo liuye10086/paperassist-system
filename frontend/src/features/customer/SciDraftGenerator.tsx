@@ -11,6 +11,7 @@ import {emptyInput, manuscriptBase, validCandidates, validManuscript, type Candi
 import {defaultPaperFiles, preparePaperDraft, type DraftReference} from '../manuscripts/preparePaperDraft'
 import {findPaperDraft, isPaperDraftRejected, submitPaperDraft, type DraftSkillsReview} from '../manuscripts/submitPaperDraft'
 import SciLengthTarget from './SciLengthTarget'
+import ThesisLengthTarget from './ThesisLengthTarget'
 import CustomerWritingConfirm from '../manuscripts/CustomerWritingConfirm'
 import {validThesisInput, type SchoolPurpose} from '../manuscripts/thesisTypes'
 import {canonicalJson, frozenWritingEvidence, writableSchoolPurpose} from '../manuscripts/writingLiveTypes'
@@ -128,12 +129,14 @@ function Generator({project, settings, requirements, searchView, initialSearchId
   const [ticket, setTicket] = useResearchDraft<Ticket | null>(id, scope + 'submit', () => null)
   const [purposes, setPurposes] = useResearchDraft<Record<string,SchoolPurpose>>(id, 'thesis-chapter-purposes', () => ({}))
   const [resultTargets, setResultTargets] = useResearchDraft<Record<string,string>>(id, 'thesis-result-chapter', () => ({}))
+  const [tableRoles, setTableRoles] = useResearchDraft<Record<string,boolean>>(id, 'thesis-result-tables', () => ({}))
   const [omittedCitation, setOmittedCitation] = useResearchDraft(id, 'thesis-omitted-citation', () => '')
   const transfer = useAnalysisWritingTransfer()
   const [page, setPage] = useState(1), [selectedOnly, setSelectedOnly] = useState(false)
   const [readingReference, setReadingReference] = useState<Reference | null>(null)
   const [refresh, setRefresh] = useState(0), [projectRefresh, setProjectRefresh] = useState(0)
   const [busy, setBusy] = useState(''), [error, setError] = useState('')
+  const [needsEvidence, setNeedsEvidence] = useState(false)
   const [skillsReview, setSkillsReview] = useState<(DraftSkillsReview & {accept: () => void; cancel: () => void}) | null>(null)
   const [failedRecovery, setFailedRecovery] = useState('')
   const operation = useRef<AbortController | null>(null)
@@ -182,7 +185,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
   const resultTargetKey = (last?.id ?? '') + '/' + (candidates.data?.thesis?.confirmation_id ?? '')
   const resultChapter = resultTargets[resultTargetKey] ?? ''
   const thesisMaterial = school && candidates.data
-    ? thesisDraftMaterials(project, requirements ?? null, candidates.data, current, purposes, resultChapter, transfer?.pending) : null
+    ? thesisDraftMaterials(project, requirements ?? null, candidates.data, current, purposes, resultChapter, transfer?.pending, tableRoles) : null
   const citation = thesisMaterial?.input.citation_draft
   const citationKey = citation ? citation.id + '/' + citation.revision : ''
   const count = shortlist.data?.total
@@ -209,6 +212,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     requirements?.template && requirements.template.confirmation_id !== readiness.confirmation_id)
   const chapterInput = thesisMaterial?.input.thesis
   const missing = school && !requirements || !school && !settings ? '请先保存项目信息。'
+    : school && requirements?.length_conflict ? apiError({code:requirements.length_conflict_code ?? 'thesis_length_conflict'},'自定篇幅与学校要求冲突，请在毕业论文需求中调整。')
     : needsSciResources ? '请先在资源配置中核对并保存图件。'
     : tooManySciFigures ? '一版初稿最多使用 20 张图，请在资源配置中调整。'
     : !candidates.data || !history.data || count === undefined ? ''
@@ -236,7 +240,8 @@ function Generator({project, settings, requirements, searchView, initialSearchId
   const searchIssue = error || records.error || shortlist.error || search.error
   const issue = needsSciTemplate && !ticket ? searchIssue : searchIssue || candidates.error || history.error
   const issueNotice = issue && <p role="alert">{t(issue)} <button type="button" className="button-accent"
-    onClick={() => {setError(''); refreshPage(); setProjectRefresh(v => v + 1); search.refresh()}}>{t('刷新')}</button></p>
+    onClick={() => {setError(''); setNeedsEvidence(false); refreshPage(); setProjectRefresh(v => v + 1); search.refresh()}}>{t('刷新')}</button>
+    {needsEvidence && onOpenMaterials && <button type="button" className="button-accent" onClick={onOpenMaterials}>{t('管理上传材料')}</button>}</p>
   const emptyMessage = selectedOnly ? '此项目暂无已入选的文献。'
     : !searchId ? '此项目还没有保存的候选文献。'
     : savedSearch?.task.status === 'succeeded' ? '本次检索没有返回候选文献。请调整检索词后重试。' : ''
@@ -245,9 +250,14 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     if (operation.current) return
     const controller = new AbortController()
     operation.current = controller
-    setBusy(label); setError('')
+    setBusy(label); setError(''); setNeedsEvidence(false)
     try {await action(controller)}
-    catch (cause) {if (operation.current === controller && !controller.signal.aborted) setError(safeError(cause, '本次操作未确认，请重试。'))}
+    catch (cause) {
+      if (operation.current === controller && !controller.signal.aborted) {
+        setError(safeError(cause, '本次操作未确认，请重试。'))
+        setNeedsEvidence(cause instanceof TaskRequestError && cause.code === 'thesis_draft_materials_required')
+      }
+    }
     finally {if (operation.current === controller) {operation.current = null; setBusy('')}}
   }
   function startSearch(event: FormEvent) {
@@ -420,6 +430,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     {searchForm}
     {thesisMaterial && candidates.data && <ThesisDraftMaterials candidates={candidates.data} material={thesisMaterial}
       requirements={requirements ?? null} locked={!!ticket || !!busy} resultChapter={resultChapter}
+      onTableRole={(file,selected) => setTableRoles(old=>({...old,[file]:selected}))}
       onResultChapter={chapter => setResultTargets(old => ({...old,[resultTargetKey]:chapter}))}
       onChange={(key,purpose) => setPurposes(previous => ({...previous,[key]:purpose}))}/>}
     {citation && last && count === 0 && <div>
@@ -432,14 +443,15 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     </div>}
     {!school && literatureResults}
     <div className="sci-generate-panel">
+      {school && !skillsReview && !ticket && requirements?.length_target && <ThesisLengthTarget target={requirements.length_target}/>}
       {!school && lengthTarget && <p>{t('本次稿件篇幅要求')} · <SciLengthTarget target={lengthTarget}/></p>}
       {issueNotice}
       {busy && <p role="status">{t(busy)}</p>}
-      {!ticket && missing && <div><p>{t(missing)}</p>{school && requirements && onOpenOrganizer && (missingDirectory || needsThesisResources ||
+      {!ticket && missing && <div><p>{t(missing)}</p>{school && requirements && onOpenOrganizer && (missingDirectory || needsThesisResources || requirements.length_conflict_code === 'thesis_school_length_conflict' ||
         thesisMaterial?.unassignedResult && !thesisMaterial.resultChoices ||
         validThesisInput(chapterInput) && !chapterInput.chapter_mappings.some(c => writableSchoolPurpose(c.purpose))) &&
         <button type="button" className="button-accent" onClick={onOpenOrganizer}>{t('前往模板与资料整理')}</button>}
-        {school && onOpenProject && (!requirements || !missingDirectory && !plan) &&
+        {school && onOpenProject && (!requirements || requirements.length_conflict && requirements.length_conflict_code !== 'thesis_school_length_conflict' || !missingDirectory && !plan) &&
           <button type="button" className="button-accent" onClick={onOpenProject}>{t('填写毕业论文需求')}</button>}
         {school && onOpenMaterials && sourceCount > 50 && <button type="button" className="button-accent" onClick={onOpenMaterials}>{t('管理上传材料')}</button>}
         {(needsSciResources || tooManySciFigures) && onOpenResources && <button type="button" className="button-accent" onClick={onOpenResources}>{t('前往资源配置')}</button>}

@@ -69,6 +69,9 @@ class SchoolContract(NumericContract):
     schema_version:Literal[3]=3
     numeric_contract_version:Literal[2]
     school_content_version:Literal['school-live-v1']='school-live-v1'
+    school_draft_evidence_version: Literal[1, 2] | None = Field(default=None, exclude_if=lambda value: value is None)
+    school_draft_length: dict | None = Field(default=None, exclude_if=lambda value: value is None)
+    school_chapter_plan_version: Literal[1, 2, 3] | None = Field(default=None, exclude_if=lambda value: value is None)
     school_presentation_version:Literal['school-presentation-v1','school-presentation-v2']|None=Field(default=None,exclude_if=lambda value:value is None)
     skills_snapshot: WritingSkillsSnapshot | None = Field(default=None, exclude_if=lambda value: value is None)
     response_stream: DraftChatFlag = None
@@ -85,6 +88,7 @@ class ArticleContract(StrictContract):
     origin:Literal['installed','configuration']
     numeric_contract_version:Literal[2]=2
     document_kind:Literal['sci','thesis']
+    school_draft_length: dict | None = Field(default=None, exclude_if=lambda value: value is None)
     article_scope_version:Literal['article-scope-v1']='article-scope-v1'
     article_instruction_revision:Literal['sci-article-prose-v2','sci-article-figure-refs-v1','sci-initial-prose-v3','sci-review-prose-v4','sci-research-prose-v4','sci-review-prose-v5']=SCI_ARTICLE_PROSE_REVISION
     source_selection_version:Literal[2]|None=Field(default=None,exclude_if=lambda value:value is None)
@@ -142,6 +146,8 @@ def validate(value):
         raise ValueError('Academic figure titles require an SCI article')
     if value.get('sci_citation_placement_version') and value['document_kind'] != 'sci':
         raise ValueError('SCI citation placement requires an SCI article')
+    if value.get('school_draft_length') and value['schema_version'] == 4 and value['document_kind'] != 'thesis':
+        raise ValueError('A school draft length requires a thesis')
     if value.get('response_stream'):
         if value['schema_version'] == 4 and value['document_kind'] != 'sci':
             raise ValueError('Draft response streaming requires an SCI article or school contract')
@@ -176,6 +182,7 @@ def validate(value):
 
 def contract(version=None, *, schema_version=1, instruction_revision='numeric2-exact-v1', document_kind='sci',
              article_instruction_revision=None, source_selection_version=None, school_presentation_version=None,
+             school_draft_evidence_version=None, school_draft_length=None, school_chapter_plan_version=None,
              response_stream=None, scope_figure_input=None, skills_snapshot=None, sci_initial_capacity=None,
              sci_numeric_catalog_version=None, sci_citation_placement_version=None, sci_figure_title_version=None):
     if type(schema_version) is not int or schema_version not in (1, 2, 3, 4):
@@ -191,6 +198,9 @@ def contract(version=None, *, schema_version=1, instruction_revision='numeric2-e
         article_instruction_revision=article_instruction_revision if schema_version == 4 else None,
         source_selection_version=source_selection_version,
         school_presentation_version=school_presentation_version,
+        school_draft_evidence_version=school_draft_evidence_version,
+        school_draft_length=school_draft_length,
+        school_chapter_plan_version=school_chapter_plan_version,
         response_stream=response_stream,
         scope_figure_input=scope_figure_input,
         skills_snapshot=skills_snapshot,
@@ -291,6 +301,10 @@ def wire_parts(value,payload,*,inline_bindings=True):
         else:
             instruction = SCI_PROSE_INSTRUCTIONS if prose else INSTRUCTIONS
         instruction += ' ' + EXACT_INSTRUCTION
+        if value.get('school_draft_length'):
+            instruction += (' Follow length_target for the draft body in its specified language and unit. '
+                            'Exclude abstracts, headings, figures, tables, captions and references from the body count. '
+                            'Use the bounds to plan the writing, never as research evidence.')
         if value.get('sci_numeric_catalog_version'):
             instruction += (' For literature values, copy the exact catalog value into the text and binding, '
                             'including its decimal precision. Each /quote/spans/ path locates the original '
@@ -325,9 +339,31 @@ def wire_parts(value,payload,*,inline_bindings=True):
             raise ValueError('School response streaming requires a scoped draft revision')
         presentation_version = value.get('school_presentation_version')
         instruction = school_instruction + ' ' + INSTRUCTION
+        if value.get('school_draft_evidence_version'):
+            instruction = instruction.replace('Preserve missing facts explicitly.',
+                'Use the supplied records and selected sources to answer each research question. '
+                'Do not put material requests or search status in the manuscript. '
+                'Omit inessential missing details. State a limitation only where it changes the interpretation of '
+                'a reported finding. Never describe a supplied table as missing or infer unobserved results.')
+        if payload.get('length_target'):
+            instruction += (' Use the supplied length_target to plan the whole thesis in its specified scope, '
+                            'language and unit. Length bounds are editorial requirements, never research findings.')
+            if value.get('school_draft_evidence_version') and not ('chapter_plan' in payload or 'chapter_step' in payload):
+                instruction += (f" This single response has {value['policy']['max_output_tokens']} output tokens "
+                                "for all prose, numeric bindings, citations and JSON. Budget across the outline before "
+                                "writing and finish every requested chapter, all requested abstracts and the complete "
+                                "JSON object within that limit. Use compact JSON. When the whole-thesis target exceeds "
+                                "this response's capacity, keep each chapter's central argument and best evidence; "
+                                "summarize the paired or grouped findings and cite representative cells instead of "
+                                "transcribing every row. Keep the output limit and editorial process out of manuscript prose.")
+        if any(source.get('result_tables') for source in payload['sources']):
+            instruction += (' The selected result_tables contain author-supplied observations. Use their row labels, '
+                            'column headers and units to interpret them. For a quoted cell use the matching source_table '
+                            'context alias, cell path and value. These tables are source material, carry no manuscript '
+                            'table number, and do not establish any additional computed statistic.')
         name = 'manuscript_school_writing_v1'
         schema = output_schema(payload, presentation_version=presentation_version)
-        if presentation_version:
+        if presentation_version and not ('chapter_step' in payload and not payload['chapter_step']['final']):
             from .school_presentation import ALIAS_LIST_INSTRUCTIONS, INSTRUCTIONS as presentation_instruction
             instruction = instruction.replace('Never generate a title, manual chapter,',
                 'Never change the supplied thesis title. Never generate a manual chapter,')
@@ -336,6 +372,13 @@ def wire_parts(value,payload,*,inline_bindings=True):
             if presentation_version == PRESENTATION_ALIASES_VERSION:
                 instruction += ' ' + ALIAS_LIST_INSTRUCTIONS
                 name = 'manuscript_school_presentation_v2'
+        elif 'chapter_step' in payload:
+            from .school_presentation import CITATION_ANCHORS_INSTRUCTIONS
+            instruction += ' ' + CITATION_ANCHORS_INSTRUCTIONS
+            name = 'manuscript_school_chapter_v1'
+        if value.get('school_chapter_plan_version'):
+            from .school_chapter_plan import writing_instructions
+            instruction += ' ' + writing_instructions(payload)
         if scoped:
             from .school_presentation import CITATION_ANCHORS_INSTRUCTIONS
 
@@ -360,7 +403,11 @@ def wire_parts(value,payload,*,inline_bindings=True):
     if not advice and value['schema_version'] in (3, 4):
         from .numeric_contract import REPORTED_RESULTS_LOCATION, REPORTED_RESULTS_INSTRUCTION
         if any(row['location'] == REPORTED_RESULTS_LOCATION for row in payload['numeric_context']):
-            instruction += ' ' + REPORTED_RESULTS_INSTRUCTION
+            if value.get('school_chapter_plan_version') in (2, 3):
+                from .school_chapter_plan import REPORTED_OBSERVATIONS
+                instruction += ' ' + REPORTED_OBSERVATIONS
+            else:
+                instruction += ' ' + REPORTED_RESULTS_INSTRUCTION
         if 'paper_notes' in payload:
             from .paper_context import INSTRUCTIONS as paper_instruction, initial_note_instructions
             if value.get('article_instruction_revision') in SCI_INITIAL_PROSE_REVISIONS:

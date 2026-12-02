@@ -7,7 +7,7 @@ from app.domain.literature.service import digest
 from app.domain.manuscripts.service import now
 from app.domain.manuscripts.sources import require_visible_snapshot, writing_changes as changes
 from app.domain.dataset_preparation.service import require_key, append_checkpoint
-from .bundle import build_bundle, require_current_source_projection, validate_bundle
+from .bundle import build_bundle, chapter_quote, require_current_source_projection, validate_bundle
 from .live_contracts import PreviewRequest, AuthorizationRequest, LiveWritingRequest, WORKFLOW,preview_data,scoped_draft_revision
 from .policy import POLICY_VERSION, ENDPOINT, EXTERNAL_STORAGE_NOTICE, capabilities
 from .frozen import (INITIAL_DRAFT_STEP, SCI_ARTICLE_PROSE_REVISION, SCI_RESEARCH_INFERENCE_REVISION, SCI_REVIEW_SYNTHESIS_CITATION_REVISION, bundle_contract,
@@ -61,6 +61,9 @@ class LiveWritingService:
                     article_instruction_revision=frozen.get('article_instruction_revision'),
                     source_selection_version=frozen.get('source_selection_version'),
                     school_presentation_version=frozen.get('school_presentation_version'),
+                    school_draft_evidence_version=frozen.get('school_draft_evidence_version'),
+                    school_draft_length=frozen.get('school_draft_length'),
+                    school_chapter_plan_version=frozen.get('school_chapter_plan_version'),
                     response_stream=frozen.get('response_stream'),
                     scope_figure_input=frozen.get('scope_figure_input'),
                     skills_snapshot=frozen.get('skills_snapshot'),
@@ -138,6 +141,8 @@ class LiveWritingService:
         if snapshot.get('thesis_context'):
             if request['schema_version'] != 3:
                 raise StorageError('customer_operation_forbidden', '毕业论文须使用已确认学校章节的受控写作流程。', 403)
+            from .school_materials import require_initial_materials
+            require_initial_materials(snapshot, request)
             return
         kind = request.get('article_type')
         if request['schema_version'] != 4 or request.get('document_kind') != 'sci' or kind not in ('research', 'narrative_review'):
@@ -178,10 +183,17 @@ class LiveWritingService:
             raise StorageError('manuscript_writing_evidence_required', '请在项目信息中补充主要结果。', 422)
 
     @staticmethod
-    def bundle_view(bundle):
+    def bundle_view(db, bundle):
         hidden = ('base_snapshot', 'request_key', 'request_digest', 'user_id', 'revision_sections',
                   'revision_image_parent_sha256', 'revision_school_presentation')
-        return {k: v for k, v in bundle.items() if k not in hidden}
+        view = {k: v for k, v in bundle.items() if k not in hidden}
+        if bundle.get('school_chapter_posts'):
+            from .school_chapter_execution import reusable_prefix
+            resume, _ = reusable_prefix(db, bundle)
+            if resume:
+                view.update(school_chapter_resume=resume, reserved_micro_usd=chapter_quote(bundle['execution_contract'],
+                    resume['total_steps'] - resume['completed_steps']))
+        return view
 
     def preview(self,project,identity,request,key):
         require_key(key);body=preview_data(request)
@@ -194,7 +206,7 @@ class LiveWritingService:
             request_digest=digest(dict(manuscript_id=identity,input=body))
             if old:
                 if old['request_digest']!=request_digest: raise StorageError('task_idempotency_conflict','预览标识已用于其他材料。',409)
-                return self.bundle_view(self.bundle(db,project,old['id'])),200
+                return self.bundle_view(db, self.bundle(db,project,old['id'])),200
             version=self.manuscripts.version(db,project,identity,body['base_revision'])
             if root['current_revision']!=body['base_revision'] or self.store.require_task(db,version['task_id'])['status']!='succeeded': raise source_conflict()
             if changes(self.manuscripts,project,version['snapshot_json']): raise source_conflict()
@@ -248,11 +260,25 @@ class LiveWritingService:
             skills = None
             if workflow and is_enabled(workflow):
                 skills = load_step(workflow, INITIAL_DRAFT_STEP).freeze_writing()
+            initial_school = school and body['mode'] == 'full_draft' and not body.get('revision_of_request_id')
+            draft_length = None
+            if initial_school:
+                from app.domain.school_templates.thesis_length import initial_preview_length
+                draft_length = initial_preview_length(version['snapshot_json']['thesis_context'], body['output_language'])
+            planned_school = initial_school and presentation and self.manuscripts.assets.customer
+            if planned_school:
+                from .school_chapter_plan import abstract_length_guidance
+                guidance = abstract_length_guidance(version['snapshot_json']['thesis_context'])
+                if guidance:
+                    draft_length = dict(draft_length, abstract_length_guidance=guidance)
             try:
                 frozen = contract(
                     configuration, schema_version=schema_version, document_kind='thesis' if school else 'sci',
                     article_instruction_revision=prose_revision, source_selection_version=2,
                     school_presentation_version=presentation, response_stream=response_stream,
+                    school_draft_evidence_version=2 if initial_school and schema_version == 3 and self.manuscripts.assets.customer else None,
+                    school_draft_length=draft_length,
+                    school_chapter_plan_version=3 if planned_school else None,
                     scope_figure_input=True if figures else None, skills_snapshot=skills,
                     sci_initial_capacity=True if workflow and not school else None,
                     sci_figure_title_version=figure_title_version,
@@ -274,13 +300,13 @@ class LiveWritingService:
             db.execute('INSERT INTO manuscript_writing_bundles(id,project_id,user_id,manuscript_id,base_version_id,request_key,request_digest,bundle_sha256,bundle_json,created_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
                 (identity_id,project,self.store.user_id,identity,version['id'],key,request_digest,data['bundle_sha256'],Jsonb(data),timestamp))
             bind(db,kind='writing_bundle',object_id=identity_id,version=configuration)
-            return self.bundle_view(self.bundle(db,project,identity_id)),201
+            return self.bundle_view(db, self.bundle(db,project,identity_id)),201
 
     def get_preview(self,project,identity,bundle_id):
         with self.store.connection() as db:
             self.manuscripts.root(db,project,identity);bundle=self.bundle(db,project,bundle_id)
             if bundle['manuscript_id']!=identity: raise denied()
-            return self.bundle_view(bundle)
+            return self.bundle_view(db, bundle)
 
     def list_previews(self,project,identity,*,capabilities_only=False):
         with self.store.connection() as db:
@@ -294,7 +320,7 @@ class LiveWritingService:
             items=[]
             for row in rows:
                 try:
-                    items.append(self.bundle_view(self.bundle(db,project,row['id'])))
+                    items.append(self.bundle_view(db, self.bundle(db,project,row['id'])))
                 except StorageError as exc:
                     if exc.code!='manuscript_source_not_visible': raise
             return dict(items=items,capabilities=limits)
@@ -324,13 +350,20 @@ class LiveWritingService:
                     limits.append(frozen)
                     materials.append(dict(logical_task_id=task['logical_task_id'],bundle_id=bundle['id'],bundle_sha256=bundle['bundle_sha256'],
                         wire_bytes=bundle['wire_bytes'],input_token_allowance=bundle['input_token_allowance'],reserved_micro_usd=bundle['reserved_micro_usd'],policy=bundle['policy_json']))
+                    if bundle.get('school_chapter_posts'):
+                        materials[-1]['school_chapter_posts'] = bundle['school_chapter_posts']
+                        from .school_chapter_execution import reusable_prefix
+                        resume, _ = reusable_prefix(db, bundle)
+                        if resume:
+                            materials[-1].update(school_chapter_resume=resume,
+                                reserved_micro_usd=chapter_quote(frozen, resume['total_steps'] - resume['completed_steps']))
             if len(body['tasks'])!=4 and any(value['schema_version']==1 for value in limits):
                 raise StorageError('manuscript_writing_not_authorized','包含旧协议请求包时仍需四个明确逻辑任务；新数值协议可只选择实际需要的任务。',422)
-            caps={key:min(value[key] for value in limits) for key in ('batch_max_posts','max_corrections')}
+            caps=authorization_limits(limits, materials)
             manifest=dict(schema_version=2,confirmed=True,tasks=body['tasks'],materials=materials,
                 endpoint=ENDPOINT,background=True,store=True,service_tier='default',
                 external_storage_notice=EXTERNAL_STORAGE_NOTICE,
-                max_posts=caps['batch_max_posts'],max_corrections=caps['max_corrections'])
+                **caps)
             identity=str(uuid4());timestamp=now()
             # Historical tables require non-null cap columns. New grants use only the signed call counts.
             db.execute('INSERT INTO manuscript_writing_authorizations(id,project_id,user_id,request_key,request_digest,manifest_json,manifest_sha256,status,revision,max_posts,cap_micro_usd,created_at) VALUES (%s,%s,%s,%s,%s,%s,%s,\'active\',1,%s,%s,%s)',
@@ -385,7 +418,16 @@ class LiveWritingService:
                 if bundle['manuscript_id']!=identity: raise denied()
                 frozen=bundle_contract(bundle);expected_thesis=frozen['schema_version']==3 or (frozen['schema_version']==4 and frozen.get('document_kind')=='thesis')
                 if (resolve_document_context(db,project,self.store.user_id,manuscript_id=identity)['document_kind']=='thesis')!=expected_thesis:raise denied()
-                self.require_authorized(db,project,execution,bundle)
+                auth, _ = self.require_authorized(db,project,execution,bundle)
+                prefix = []
+                if bundle.get('school_chapter_posts'):
+                    material = next(m for m in auth['manifest_json']['materials'] if m['bundle_id'] == bundle['id']
+                                    and m['logical_task_id'] == execution['logical_task_id'])
+                    if authorized_resume := material.get('school_chapter_resume'):
+                        from .school_chapter_execution import reusable_prefix
+                        resume, prefix = reusable_prefix(db, bundle)
+                        if resume != authorized_resume:
+                            raise source_conflict()
                 request_id=str(uuid4());timestamp=now()
                 snap=dict(schema_version=2,project_id=project,workflow_version=WORKFLOW,input=bundle['request_json'],execution=execution,
                     base_snapshot=bundle['base_snapshot'],base_version_id=bundle['base_version_id'],manuscript_id=identity,
@@ -395,9 +437,43 @@ class LiveWritingService:
                 configuration=resolve(db,kind='writing_bundle',object_id=bundle['id'])
                 bind(db,kind='task',object_id=request_id,version=configuration)
                 db.execute('INSERT INTO manuscript_writing_requests(task_id,project_id,user_id,manuscript_id,base_version_id,request_json,input_snapshot,input_digest,created_at,updated_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(request_id,project,self.store.user_id,identity,bundle['base_version_id'],Jsonb(bundle['request_json']),Jsonb(snap),digest(snap),timestamp,timestamp))
-                append_checkpoint(db,task,'check','check',dict(schema_version=2,input_digest=task['input_digest']))
+                previous = append_checkpoint(db,task,'check','check',dict(schema_version=2,input_digest=task['input_digest']))
+                for step in prefix:
+                    previous = append_checkpoint(db, task, 'check', 'check',
+                        dict(input_digest=task['input_digest'], school_chapter=step), previous)
                 self.store.append_event(db,task,'created');self.store.enqueue(db,task);status=202
         return self.writing.get(project,identity,request_id),status
+
+def authorization_limits(policies, materials):
+    regular_limit = min(policy['batch_max_posts'] for policy in policies)
+    repairs = min(policy['max_corrections'] for policy in policies)
+    planned = {m['bundle_id']: m['school_chapter_posts'] for m in materials if 'school_chapter_posts' in m}
+    if not planned:
+        return dict(max_posts=regular_limit, max_corrections=repairs)
+    regular_tasks = {m['logical_task_id'] for m in materials if m['bundle_id'] not in planned}
+    chapter_calls = sum(m['school_chapter_posts'] - m.get('school_chapter_resume', {}).get('completed_steps', 0)
+                        for m in materials if 'school_chapter_posts' in m)
+    return dict(max_posts=chapter_calls + min(len(regular_tasks), regular_limit) + repairs,
+                max_corrections=repairs, school_chapter_posts=planned,
+                **({'regular_max_posts': regular_limit} if regular_tasks else {}))
+
+
+def check_plan_counts(manifest, rows, bundle_id, logical, call_key):
+    plan = manifest['school_chapter_posts']
+    if len(rows) >= manifest['max_posts']:
+        raise denied()
+    normal = [r for r in rows if r['bundle_id'] not in plan]
+    corrections = len(normal) - len({r['logical_task_id'] for r in normal})
+    corrections += sum(':repair:' in r['call_key'] for r in rows if r['bundle_id'] in plan)
+    if bundle_id in plan:
+        corrections += int(':repair:' in call_key)
+    else:
+        if len(normal) >= manifest['regular_max_posts']:
+            raise denied()
+        corrections += int(any(r['logical_task_id'] == logical for r in normal))
+    if corrections > manifest['max_corrections']:
+        raise denied()
+
 
 def usage(db,authorization_id):
     from app.domain.model_usage.accounting import accounting_projection
@@ -425,6 +501,24 @@ def admission_context(store,db,task):
 
 def reserve_admission(store,db,task,request):
     bundle,auth,grant=admission_context(store,db,task)
+    plan = auth['manifest_json'].get('school_chapter_posts', {})
+    if plan:
+        rows = list(db.execute("""SELECT a.logical_task_id, a.bundle_id, c.task_id, c.call_key
+            FROM manuscript_writing_call_admissions a JOIN model_calls c ON c.id=a.model_call_id
+            WHERE a.authorization_id=%s AND a.status<>'released'""", (auth['id'],)))
+        check_plan_counts(auth['manifest_json'], rows, bundle['id'], grant['logical_task_id'], request.call_key)
+        if bundle.get('school_chapter_posts'):
+            from .school_chapter_execution import authorized_call
+            expected, _ = authorized_call(db, task, bundle)
+            if (plan.get(bundle['id']) != bundle['school_chapter_posts'] or request != expected
+                    or any(r['bundle_id'] == bundle['id'] and r['logical_task_id'] == grant['logical_task_id']
+                           and r['task_id'] != task['id'] for r in rows)):
+                raise denied()
+        else:
+            if (request.policy.model_dump(mode='json') != bundle['policy_json'] or request.input_digest != bundle['gateway_digest']
+                    or request.input_token_allowance != bundle['input_token_allowance']):
+                raise denied()
+        return bundle,auth,grant
     expected=bundle['policy_json']
     if request.policy.model_dump(mode='json')!=expected or request.input_digest!=bundle['gateway_digest'] or request.input_token_allowance!=bundle['input_token_allowance']: raise denied()
     counts = {row['logical_task_id']: row['posts'] for row in db.execute(

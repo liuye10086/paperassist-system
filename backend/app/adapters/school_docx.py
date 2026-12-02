@@ -10,12 +10,12 @@ from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm, Pt
+from docx.shared import Cm, Inches, Pt
 from lxml import etree as E
 
 from app.core.exceptions import StorageError
 from app.domain.document_layout import LayoutOptions
-from app.domain.manuscripts.school import chapter_groups
+from app.domain.manuscripts.school import chapter_groups, project_school_figures, school_prose
 from app.domain.manuscripts.school_export import MANUAL_LABELS, validate_school_export
 from app.domain.school_templates import bsu_gs501
 from .document_layout.package import NS, encode, parse, read_package, write_package
@@ -226,14 +226,19 @@ class Footnotes:
         return write_package(parts)
 
 
-def _add_toc(content,plan,language,style_id):
+def _add_toc(content,plan,language,style_id,*,first_editable_block=0):
     from .document_layout.engine import Editor
-    editor=Editor(content,LayoutOptions(toc={'depth':plan['toc']['depth']}),language)
+    editor=Editor(content,LayoutOptions(toc={'depth':plan['toc']['depth']}),language,
+                  first_editable_block=first_editable_block)
     pending=editor.finish();parts=read_package(pending);root=parse(parts['word/document.xml']);body=root.find(qn('w:body'))
     marker=root.xpath('//w:bookmarkStart[@w:name="PA_SCHOOL_TOC"]',namespaces=NS)[0].getparent()
     title,node=body[0],body[1];body.remove(title);body.remove(node)
-    ppr=_prop(title,'pPr');_prop(ppr,'pStyle').set(qn('w:val'),style_id)
-    index=body.index(marker);body.insert(index,title);body.insert(index+1,node);body.remove(marker)
+    if marker.find('.//' + qn('w:t')) is not None:
+        # The school's own contents heading already has its live TOC target.
+        marker.addnext(node)
+    else:
+        ppr=_prop(title,'pPr');_prop(ppr,'pStyle').set(qn('w:val'),style_id)
+        index=body.index(marker);body.insert(index,title);body.insert(index+1,node);body.remove(marker)
     parts['word/document.xml']=encode(root)
     return write_package(parts)
 
@@ -265,10 +270,12 @@ CUSTOMER_SCHOOL_LAYOUT_VERSION = 'school_customer_layout_v1'
 
 
 def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_ids=frozenset(),customer_revision=False,
-                      school_template=None,draft_paragraphs=None,draft_edits=None):
+                      school_template=None,draft_paragraphs=None,draft_edits=None,clean_copy=False):
     from .manuscript_docx import _document,_table,_figure,_save_document
     validate_school_export(plan,snapshot)
     if not plan['report']['can_export']:raise StorageError('manuscript_review_blocked','学校导出存在一致性硬错误。',409)
+    if clean_copy:
+        snapshot = project_school_figures(snapshot)
     planned = bool(snapshot.get('paper_plan'))
     gs501=plan.get('format_profile')==bsu_gs501.PROFILE
     submission_forms='submission_forms_source_sha256' in plan
@@ -317,14 +324,14 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
         paragraph=document.add_paragraph(snapshot['thesis_context']['profile']['school'],style='Title')
         mark(paragraph,identity=True)
         document.add_paragraph(snapshot['title'],style='Title')
-        if not planned and not customer_revision:
+        if not planned and not customer_revision and not clean_copy:
             document.add_paragraph('School thesis engineering draft; verify synthetic materials and missing details.' if mapping and snapshot['output_language']=='en' else '学校论文工程稿  合成资料及缺失信息须核对')
         fields=plan['options'].get('manual_fields',{});profile=snapshot['thesis_context']['profile']
         for key,label in MANUAL_LABELS.items():
             value=fields.get(key) or profile.get(key) or ''
-            paragraph=document.add_paragraph(label+'：'+(value or '待填写'))
+            paragraph=document.add_paragraph(label+'：'+(value or ('' if clean_copy else '待填写')))
             mark(paragraph,identity=True)
-        if not customer_revision:
+        if not customer_revision and not clean_copy:
             if planned:
                 document.add_paragraph('Please review the cover details and required signatures.' if snapshot['output_language']=='en'
                                        else '请核对封面信息及所需签名。')
@@ -332,7 +339,7 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
                 document.add_paragraph('Only determined cover rules are applied; formal cover, identity and signatures require explicit user material.' if mapping and snapshot['output_language']=='en' else '封面仅应用可确定规则；原模板未确定的正式封面、身份和签名须人工补齐。')
     elif not submission_forms:
         document.add_paragraph(snapshot['title'],style='Title')
-        _front_fields(document,plan,None,sections['__cover__']['id'],mark=mark,section_settings=pagination.apply if pagination else None)
+        _front_fields(document,plan,None,sections['__cover__']['id'],mark=mark,section_settings=pagination.apply if pagination else None,clean_copy=clean_copy)
     capture()
     manual={i['chapter_id']:i['text'] for i in plan['options'].get('manual_chapters',[])}
     keywords={i['chapter_id']:i['values'] for i in plan['options'].get('keywords',[])}
@@ -344,9 +351,10 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
         chapter_title=draft_edits.chapter_titles.get(chapter['id'],chapter['title']) if draft_edits else chapter['title']
         toc_just_inserted=False
         pending_id = 'school:' + chapter['id'] + ':pending'
+        paragraphs = school_prose(chapter) if clean_copy else chapter['paragraphs']
         template_toc = (role == 'manual' and not manual.get(chapter['id'])
                         and re.sub(r'\s+', '', chapter['title']).casefold() in ('目录', 'contents', 'tableofcontents')
-                        and all(item['id'] == pending_id for item in chapter['paragraphs']))
+                        and (not paragraphs if clean_copy else all(item['id'] == pending_id for item in paragraphs)))
         if template_toc and (toc_inserted or not plan['toc']['enabled']):
             continue
         if plan['toc']['enabled'] and not toc_inserted and (template_toc or
@@ -361,6 +369,11 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
                 section=document.add_section(WD_SECTION_START.NEW_PAGE);_section_settings(document,section,sections['__toc__'])
             paragraph=document.add_paragraph();start=OxmlElement('w:bookmarkStart');start.set(qn('w:id'),'500000');start.set(qn('w:name'),'PA_SCHOOL_TOC')
             end=OxmlElement('w:bookmarkEnd');end.set(qn('w:id'),'500000');paragraph._p.append(start);paragraph._p.append(end);toc_inserted=True
+            if gs501 and clean_copy:
+                _prop(paragraph._p.get_or_add_pPr(),'pStyle').set(qn('w:val'),toc_style_id)
+                paragraph.add_run('目录' if snapshot['output_language'].startswith('zh') else 'Contents')
+                _prop(paragraph._p.get_or_add_pPr(),'outlineLvl').set(qn('w:val'),'0')
+                mark(paragraph,generated_field=True)
             toc_just_inserted=True
             if gs501:capture()
             if template_toc:
@@ -386,36 +399,44 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
         previous_spec=current_spec
         heading=document.add_paragraph(chapter_title,style=title_style)
         if chapter_page_break:heading.paragraph_format.page_break_before=True
-        # References/acknowledgements enter the TOC; front matter and manual
-        # declarations retain their school heading appearance without outline.
-        if role in ('references','acknowledgements') or starts_running_section and category.startswith('heading'):
+        # The GS501 template lists both abstracts, the TOC and all subsequent
+        # confirmed chapters, including its manually filled appendix and CV.
+        school_toc_heading=gs501 and clean_copy and (role=='abstract' or toc_inserted)
+        if school_toc_heading or role in ('references','acknowledgements') or starts_running_section and category.startswith('heading'):
             _prop(heading._p.get_or_add_pPr(),'outlineLvl').set(qn('w:val'),str(min(3,chapter['level'])-1))
         if role=='references':
             entry_style=GS501_TEXT_STYLES['reference_entry'] if gs501 else None
             for reference in snapshot['references']:document.add_paragraph('['+str(reference['number'])+'] '+reference['text'],style=entry_style)
-            if not snapshot['references']:document.add_paragraph('No verified references selected.' if en else '尚未选择已核实参考文献，待补充。')
+            if not snapshot['references'] and not clean_copy:
+                document.add_paragraph('No verified references selected.' if en else '尚未选择已核实参考文献，待补充。')
             if front is not None:
                 last=_front_fields(document,plan,chapter['id'],current_spec['id'],mark=lambda p,identity=False:mark(p,chapter,identity),
-                    section_settings=pagination.apply if pagination else None)
+                    section_settings=pagination.apply if pagination else None,clean_copy=clean_copy)
                 previous_spec=plan['front_matter_sections'][last]
             capture(chapter)
             continue
         if role=='abstract':
-            title=plan['options'].get('english_title') or (snapshot['title'] if snapshot['output_language']=='en' else '英文题名待填写') if en else snapshot['title']
+            title = snapshot['title']
+            if en:
+                fallback = title if snapshot['output_language'] == 'en' else ('' if clean_copy else '英文题名待填写')
+                title = plan['options'].get('english_title') or fallback
             document.add_paragraph(title,style=STYLE_NAMES['title_en' if en else 'title_zh'])
         supplied = manual.get(chapter['id'], '')
-        paragraphs = chapter['paragraphs']
         if (role == 'manual' and supplied) or (role == 'acknowledgements' and supplied.strip()):
             paragraphs = [dict(id='manual:'+chapter['id']+':'+str(index), text=line, citations=[], source_ids=[])
                           for index, line in enumerate(supplied.splitlines())]
+        elif clean_copy and not paragraphs:
+            # An editable body paragraph also retains the source bookmark for a returned Word copy.
+            notes.paragraph(dict(id=pending_id,text=''),bookmark+1,plan)
+            bookmark+=1
         for item in paragraphs:
-            if planned and role == 'manual' and item['id'] == pending_id:
+            if not clean_copy and planned and role == 'manual' and item['id'] == pending_id:
                 item = {**item, 'text': 'To be supplied by the author.' if en else '待作者填写。'}
             bookmark+=1;paragraph=notes.paragraph(item,bookmark,plan,(draft_paragraphs or {}).get(item['id']))
             if gs501 and role=='abstract' and en:paragraph.style=GS501_TEXT_STYLES['abstract_body_en']
         if front is not None:
             last=_front_fields(document,plan,chapter['id'],current_spec['id'],mark=lambda p,identity=False:mark(p,chapter,identity),
-                section_settings=pagination.apply if pagination else None)
+                section_settings=pagination.apply if pagination else None,clean_copy=clean_copy)
             previous_spec=plan['front_matter_sections'][last]
         if role=='abstract':
             values=keywords.get(chapter['id'],snapshot.get('keywords',[]) if chapter['output_language']==snapshot['output_language'] else [])
@@ -424,7 +445,10 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
                 paragraph.add_run('Key Words').bold=True
                 paragraph.add_run(': ')
             else:paragraph.add_run('Keywords: ' if en else '关键词：').bold=True
-            paragraph.add_run(('; ' if en else '；').join(values) if values else ('Pending user input' if en else '待用户提供'))
+            if values:
+                paragraph.add_run(('; ' if en else '；').join(values))
+            elif not clean_copy:
+                paragraph.add_run('Pending user input' if en else '待用户提供')
         for group in chapter_groups(snapshot, chapter):
             for table in group['tables']:
                 item=deepcopy(table)
@@ -443,17 +467,36 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
                 item=deepcopy(figure);item['number']=plan['label_map']['figures'].get(str(figure['number']),str(figure['number']))
                 if draft_edits:
                     item['title']=draft_edits.figure_titles.get(figure['id'],item['title'])
-                before=len(document.paragraphs);_figure(document,item,images,en)
+                before=len(document.paragraphs)
+                content_width=None
+                if clean_copy:
+                    section=document.sections[-1]
+                    width=section.page_width-section.left_margin-section.right_margin-(section.gutter or 0)
+                    content_width=width/Inches(1)
+                _figure(document,item,images,en,content_width_inches=content_width)
                 # Inline drawings need their actual height. A fixed body-text
                 # line height clips the bitmap in Word, WPS and LibreOffice.
-                document.paragraphs[before].paragraph_format.line_spacing=1
-                for paragraph in document.paragraphs[before+1:]:paragraph.style=STYLE_NAMES['figure_caption']
+                picture,*captions=document.paragraphs[before:]
+                picture.paragraph_format.line_spacing=1
+                for paragraph in captions:
+                    paragraph.style=STYLE_NAMES['figure_caption']
+                if clean_copy:
+                    # A centered line still inherits the school's body first-line indent.
+                    for paragraph in [picture,*captions]:
+                        if paragraph is picture or paragraph.style.paragraph_format.alignment==WD_ALIGN_PARAGRAPH.CENTER:
+                            ind=paragraph._p.get_or_add_pPr().get_or_add_ind()
+                            ind.set(qn('w:firstLine'),'0')
+                            ind.set(qn('w:firstLineChars'),'0')
         capture(chapter)
     if plan['toc']['enabled'] and not toc_inserted:
         # All remaining eligible headings are references/acknowledgements.
         raise StorageError('school_export_input_invalid','当前章节没有可放置目录的正文入口。',422)
     if mapping:
         for index,(node,metadata) in enumerate(language_nodes.items()):
+            # A bookmark makes an otherwise empty section break occupy a line in Writer.
+            # The language map emits entries only for paragraphs that contain text.
+            if clean_copy and not any(token.text for token in node.iter(qn('w:t'))):
+                continue
             start=OxmlElement('w:bookmarkStart');start.set(qn('w:id'),str(700000+index));start.set(qn('w:name'),'PA_LANGUAGE_'+str(index))
             end=OxmlElement('w:bookmarkEnd');end.set(qn('w:id'),str(700000+index));node.append(start);node.append(end)
     if submission_forms:
@@ -461,7 +504,10 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
 
         preserve_generated_body_style(document)
     content=notes.finish(_save_document(document))
-    content=_add_toc(content,plan,snapshot['output_language'],toc_style_id) if plan['toc']['enabled'] else content
+    if plan['toc']['enabled']:
+        # The school's signed forms own their table headers and page flow.
+        content=_add_toc(content,plan,snapshot['output_language'],toc_style_id,
+                         first_editable_block=len(forms) if clean_copy and submission_forms else 0)
     if source_map is not None:
         from io import BytesIO
         from zipfile import ZipFile
@@ -555,7 +601,7 @@ def _gs501_protected_field(field,source):
             or field['section_id']=='section-2' and label.startswith(('答辩委员会',*bsu_gs501.COMMITTEE_ROLES)))
 
 
-def _front_fields(document,plan,chapter_id,section_id,mark=None,section_settings=None):
+def _front_fields(document,plan,chapter_id,section_id,mark=None,section_settings=None,clean_copy=False):
     """Apply only the confirmed paragraph source's finite passive attributes."""
     for field in plan['front_matter']['fields']:
         if field['chapter_id']!=chapter_id:continue
@@ -567,7 +613,7 @@ def _front_fields(document,plan,chapter_id,section_id,mark=None,section_settings
         value=plan['options'].get('field_values',{}).get(field['id'],'').strip()
         source=plan['front_matter_sources'][field['source_id']]
         gs501=plan.get('format_profile')==bsu_gs501.PROFILE
-        paragraph=document.add_paragraph(field['label']+'：'+(value or '待填写'))
+        paragraph=document.add_paragraph(field['label']+'：'+(value or ('' if clean_copy else '待填写')))
         if mark:mark(paragraph,identity=gs501 and _gs501_protected_field(field,source) or field['kind'] in ('identity','signature','date'))
         spec=plan['front_matter_sources'][field['style_source_id']]['style'] if field['style_source_id'] else {}
         ppr=paragraph._p.get_or_add_pPr()

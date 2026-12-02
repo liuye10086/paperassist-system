@@ -130,7 +130,6 @@ it('words the earlier blind copy and the customer Word options in reviewed Ameri
   const { translate } = await import('../../shared/i18n')
   setLocale('en')
   expect(translate('历史盲审稿')).toBe('Earlier anonymized copy (read-only)')
-  expect(translate('盲评版请按学校要求交第三方处理。')).toBe('Ask a third party to prepare the anonymized copy for blind review, as your school requires.')
   expect(translate('封面与目录')).toBe('Cover and table of contents')
   expect(translate('按第 {revision} 版导出；封面等填写内容只用于这次 Word。', { revision: 3 })).toBe('Exports version 3. What you fill in for the cover and other pages is used only for this Word file.')
 })

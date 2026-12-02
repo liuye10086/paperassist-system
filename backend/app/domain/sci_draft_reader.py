@@ -107,9 +107,39 @@ def reader_references(snapshot, sections, references):
     return sorted((dict(references[ref], number=numbers[ref]) for ref in ordered), key=lambda r: r['number'])
 
 
+def thesis_chapter_counts(sections, plan):
+    from app.domain.journals.format_rules import count_text
+    from app.domain.manuscript_writing.school_live import chapter_aliases
+
+    allocations = {}
+    for stage in plan['steps']:
+        for alias in stage['aliases']:
+            allocations[alias] = allocations.get(alias, 0) + stage['target'] if stage['kind'] == 'body' else None
+    aliases = chapter_aliases(sections)
+    counts = []
+    body = 0
+    for section in sections:
+        alias = aliases[section['id']]
+        if alias not in allocations:
+            continue
+        english = section['output_language'] == 'en'
+        prose = '\n'.join(''.join(part['text'] for part in paragraph['parts']) for paragraph in section['paragraphs'])
+        count = count_text(prose, section['output_language'])['whitespace_words' if english else 'hanzi']
+        if section['purpose'] != 'abstract':
+            body += count
+        counts.append(dict(id=section['id'], heading=section['heading'], count=count,
+                           unit='words' if english else 'characters', purpose=section['purpose'], target=allocations[alias]))
+    return dict(body=body, unit=plan['unit'], body_target=plan['body_target'], sections=counts)
+
+
 def draft_content(snapshot, evidence):
+    from app.domain.manuscripts.school import project_school_figures, school_prose
+
     en = snapshot['output_language'] == 'en'
     school = bool(snapshot.get('thesis_context'))
+    clean_school_copy = school and not snapshot.get('writing_provenance', {}).get('language_review_id')
+    if clean_school_copy:
+        snapshot = project_school_figures(snapshot)
     plan = snapshot.get('paper_plan') or {}
     sci_template = plan.get('sci_template') or {}
     headings = {} if school else {sid: english if en else chinese
@@ -124,8 +154,9 @@ def draft_content(snapshot, evidence):
                 reference_heading = dict(heading=headings[sid], level=section.get('level', 1))
             continue
         role = section.get('purpose', sid)
+        prose = school_prose(section) if clean_school_copy else section['paragraphs']
         paragraphs = [dict(id=p['id'], parts=paragraph_parts(p, snapshot, evidence, references))
-                      for p in section['paragraphs'] if role != 'references']
+                      for p in prose if role != 'references']
         combined = sid == 'themes' and plan.get('combine_review_topics')
         illustrations = [dict(id=g['id'], title=headings[sid] if combined else g['title'], tables=g['tables'], figures=g['figures'])
                          for g in section_groups(snapshot, section) if g['tables'] or g['figures']]
@@ -217,8 +248,8 @@ class SciDraftReader:
             rows = db.execute("""SELECT r.manuscript_id, r.task_id FROM manuscript_writing_requests r
                 JOIN tasks t ON t.id=r.task_id AND t.project_id=r.project_id AND t.user_id=r.user_id
                 WHERE r.project_id=%s AND r.user_id=%s AND (r.request_json->>'draft_advice') IS DISTINCT FROM 'true'""" + scope + ' ORDER BY ' + published_first + """
-                         CASE WHEN t.status IN ('failed','cancelled') THEN 1 ELSE 0 END,
                          r.created_at DESC, r.task_id DESC""", tuple(params)).fetchall()
+            fallback = None
             for item in rows:
                 try:
                     row, task = self.writing.row(db, project, item['manuscript_id'], item['task_id'])
@@ -228,9 +259,35 @@ class SciDraftReader:
                     continue
                 if task['status'] == 'succeeded' and not row['candidate_json']:
                     continue
-                return dict(draft=dict(manuscript_id=item['manuscript_id'], revision=row['request_json']['base_revision'],
-                                       request_id=item['task_id']))
-            return dict(draft=None)
+                draft = dict(manuscript_id=item['manuscript_id'], revision=row['request_json']['base_revision'],
+                             request_id=item['task_id'])
+                if task['status'] not in ('failed', 'cancelled') or self.resumable_chapter_bundle(db, row, task):
+                    return dict(draft=draft)
+                fallback = fallback or draft
+            return dict(draft=fallback)
+
+    def resumable_chapter_bundle(self, db, row, task):
+        from app.domain.manuscript_writing.authorization import LiveWritingService
+        from app.domain.manuscript_writing.school_chapter_execution import reusable_prefix
+
+        if (task['status'] != 'failed' or task.get('error_code') != 'manuscript_writing_invalid'
+                or row['request_json'].get('schema_version') != 3 or row['request_json'].get('revision_of_request_id')):
+            return None
+        bundle_id = (task['input_snapshot'].get('execution') or {}).get('bundle_id')
+        if not bundle_id:
+            return None
+        live = LiveWritingService(self.writing.assets)
+        try:
+            bundle = live.bundle(db, row['project_id'], bundle_id)
+            resume, _ = reusable_prefix(db, bundle)
+            if not resume or resume['request_id'] != task['id']:
+                return None
+            live.current(db, bundle)
+        except StorageError as exc:
+            if exc.code not in ('task_source_conflict', 'manuscript_source_not_visible', 'manuscript_not_found'):
+                raise
+            return None
+        return bundle['id']
 
     def raw_content(self, db, project, manuscript, row, task):
         snapshot = row['candidate_json']
@@ -267,6 +324,11 @@ class SciDraftReader:
 
         draft = self.raw_content(db, project, manuscript, row, task)
         adjusted, _ = apply_export_edits(row['candidate_json'], draft, {}, self.school_edits(row))
+        provenance = row['candidate_json'].get('writing_provenance', {})
+        if plan := provenance.get('school_chapter_plan'):
+            adjusted['thesis_length'] = thesis_chapter_counts(adjusted['sections'], plan)
+            if target := provenance.get('school_draft_length'):
+                adjusted['thesis_length']['requirement'] = target
         return adjusted
 
     def save_school_edits(self, project, manuscript, request_id, revision, edits):
@@ -343,6 +405,32 @@ class SciDraftReader:
                 raise source_conflict() from exc
         return raw
 
+    def chapter_progress(self, db, row, task):
+        from app.domain.manuscript_writing.frozen import wire_payload
+
+        request = row['request_json']
+        execution = task['input_snapshot'].get('execution')
+        if not execution or request.get('schema_version') != 3 or request.get('mode') != 'full_draft' or request.get('revision_of_request_id'):
+            return None
+        bundle = db.execute("""SELECT bundle_json->>'wire_json' AS wire_json FROM manuscript_writing_bundles
+            WHERE id=%s AND project_id=%s AND manuscript_id=%s AND user_id=%s AND bundle_json ? 'school_chapter_posts'""",
+            (execution['bundle_id'], row['project_id'], row['manuscript_id'], self.store.user_id)).fetchone()
+        if not bundle:
+            return None
+        payload = wire_payload(bundle['wire_json'])
+        steps = payload['chapter_plan']['steps']
+        saved = db.execute("""SELECT count(*) AS count,
+                count(*) FILTER (WHERE state_json->'school_chapter' ? 'origin_request_id') AS reused
+            FROM task_checkpoints WHERE task_id=%s AND node='check' AND state_json ? 'school_chapter'""",
+            (task['id'],)).fetchone()
+        completed = saved['count']
+        titles = {c['alias']: c['title'] for c in payload['chapters']}
+        upcoming = steps[completed]['aliases'] if completed < len(steps) else []
+        progress = dict(completed=completed, total=len(steps), reused=saved['reused'], next=[titles[a] for a in upcoming])
+        if completed and (resumable := self.resumable_chapter_bundle(db, row, task)):
+            progress['bundle_id'] = resumable
+        return progress
+
     def detail(self, project, manuscript, request_id, revision):
         with self.store.connection() as db:
             row, task = self.exact_request(db, project, manuscript, request_id, revision)
@@ -359,6 +447,8 @@ class SciDraftReader:
             if scoped and task['status'] in ('queued', 'running'):
                 result['partial_reply'] = (row.get('draft_chat_json') or {}).get('preview', [])
             if task['status'] != 'succeeded':
+                if progress := self.chapter_progress(db, row, task):
+                    result['chapter_progress'] = progress
                 return result
             if advice:
                 from app.domain.manuscript_writing.live_contracts import DraftAdviceOutput
@@ -434,7 +524,7 @@ def school_draft_word(assets, snapshot, draft, images, options, analysis, *, edi
     parts = {p['id']: p['parts'] for s in draft['sections'] for p in s['paragraphs']
              if any(part['citations'] for part in p['parts']) or edits and p['id'] in edits.citations}
     content = build_school_docx(projected, images, plan, school_template=template, draft_paragraphs=parts,
-                                customer_revision=True, draft_edits=edits)
+                                customer_revision=True, draft_edits=edits, clean_copy=not provenance.get('language_review_id'))
     content, _ = complete_school_fields(content, plan)
     return content
 

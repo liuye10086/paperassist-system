@@ -2,6 +2,7 @@ import {webcrypto} from 'node:crypto'
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import WritingBundlePreview from './WritingBundlePreview'
+import CustomerWritingConfirm from './CustomerWritingConfirm'
 import WritingAuthorization from './WritingAuthorization'
 import WritingLive from './WritingLive'
 import ProjectManuscripts from './ProjectManuscripts'
@@ -10,6 +11,31 @@ import {manuscriptFixture,candidatesFixture,snapshotFixture} from './manuscriptF
 import type {ManuscriptVersion,Snapshot} from './manuscriptTypes'
 beforeEach(()=>vi.stubGlobal('crypto',webcrypto))
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
+it('shows the signed school chapter plan and last abstract step before submission', async () => {
+ const chapters = [{alias:'chapter1',title:'中文摘要'},{alias:'chapter2',title:'研究结果'}]
+ const chapter_plan = {version:1,unit:'characters',body_target:1800,steps:[
+  {kind:'body',aliases:['chapter2'],target:1800},{kind:'abstracts',aliases:['chapter1'],target:null}]}
+ const wire=JSON.stringify({input:JSON.stringify({chapters,chapter_plan})})
+ const bundle={...bundleFixture(),execution_contract:{school_chapter_plan_version:1,max_corrections:2},
+  wire_json:wire,bundle_sha256:hash(wire),wire_bytes:new TextEncoder().encode(wire).length}
+ render(<WritingBundlePreview bundle={bundle} readableSnapshot={snapshotFixture as Snapshot} materialsOnly/>)
+ fireEvent.click(await screen.findByText(/分章写作计划/))
+ expect(screen.getByText(/研究结果 · 1800 个汉字/)).toBeTruthy()
+ expect(screen.getByText(/根据已完成的正文撰写摘要/)).toBeTruthy()
+ expect(screen.getByText(/最多.*2 次/)).toBeTruthy()
+})
+it('shows the effective length frozen for this preview even on an old manuscript version', async () => {
+ const target = {scope:'body' as const, unit:'characters' as const, language:'zh-CN' as const,
+  minimum:null, maximum:15000, source_kind:'draft' as const, source:'初稿上限', school_minimum:null, school_maximum:null,
+  reference_requirements:[{scope:'body' as const, unit:'characters' as const, language:'zh-CN' as const,
+   minimum:30000, maximum:null, source_kind:'school' as const, source:'GS501 正文条款'}]}
+ const version = manuscriptFixture.versions[0] as unknown as ManuscriptVersion
+ render(<CustomerWritingConfirm bundle={{...bundleFixture(),execution_contract:{school_draft_length:target}}}
+  version={version} capabilities={null} customerThesis generated={false} edited={false} unknown={false}
+  previewUnknown={false} busy={false} onSubmit={vi.fn()}/>)
+ expect(await screen.findByText(/最多 15000/)).toBeTruthy()
+ expect(screen.getByText(/GS501 正文条款/)).toBeTruthy()
+})
 it('displays and downloads the complete exact wire, prices and hash, refusing a changed SHA',async()=>{
  const bundle=bundleFixture();const onVerified=vi.fn(),blobs:Blob[]=[];URL.createObjectURL=vi.fn((blob:Blob|MediaSource)=>{blobs.push(blob as Blob);return 'blob:test'});URL.revokeObjectURL=vi.fn();vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
  const view=render(<WritingBundlePreview bundle={bundle} onVerified={onVerified}/>);await screen.findByText('完整 wire 字节与 SHA 已核对。');expect(screen.getByText(bundle.wire_json)).toBeTruthy();expect(screen.getByText(/US\$2.500000 \/ US\$0.250000 \/ US\$15.000000/)).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'下载完整 wire'}));expect(blobs[0].size).toBe(bundle.wire_bytes);expect(onVerified).toHaveBeenCalledWith(bundle.bundle_sha256)
@@ -20,7 +46,8 @@ it('shows the customer the frozen outgoing passages, report, sources and illustr
  const wire=JSON.stringify({input:JSON.stringify({
   context:[{id:'materials_and_methods',paragraphs:[{text:'Fixed study method passage'}]}],
   acknowledgements:'Fixed acknowledgment',
-  sources:[{alias:'s1',report_text:'Fixed report passage',methods:[{title:'Recorded method',description:'Fixed method details'}]}],
+  sources:[{alias:'s1',report_text:'Fixed report passage',methods:[{title:'Recorded method',description:'Fixed method details'}],
+    result_tables:[{columns:['Pair','Difference (mm)'],rows:[['R12','+0.190']]}]}],
   numeric_context:[{origin:'user_provided',text:'Fixed reported results'}],
   illustrations:[{kind:'table',number:1,columns:['Group','Ratio'],rows:[['A','50.00%']]},
    {kind:'figure',number:1,title:'Fixed figure title',caption:'Fixed figure caption',panels:[{label:'B',description:'Fixed panel description'}]}],
@@ -31,6 +58,8 @@ it('shows the customer the frozen outgoing passages, report, sources and illustr
  await screen.findByText('已核对发送材料。此次预览未调用模型。')
  for(const text of ['Fixed study method passage','Fixed acknowledgment','Fixed report passage','Fixed method details','Fixed reported results','Fixed figure caption','Fixed panel description'])expect(screen.getByText(text)).toBeTruthy()
  expect(screen.getByRole('cell',{name:'50.00%'})).toBeTruthy()
+ expect(screen.getByRole('columnheader',{name:'Difference (mm)'})).toBeTruthy()
+ expect(screen.getByRole('cell',{name:'+0.190'})).toBeTruthy()
  fireEvent.click(screen.getByRole('button',{name:'未外发材料清单'}))
  expect(screen.getByText('文件附件')).toBeTruthy()
  fireEvent.click(screen.getByRole('button',{name:'完整请求原文'}))

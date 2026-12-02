@@ -1,6 +1,7 @@
 import type {Locale} from '../../shared/i18n'
 import type {Profile,Chapter} from '../school-templates/contracts'
 import type {Issue} from './reviewTypes'
+import type {ThesisLengthTarget} from '../customer/thesisProjectRequirements'
 export const schoolWritingPurposes=['abstract','introduction','materials_and_methods','results','discussion','conclusion'] as const
 export type SchoolWritingPurpose=typeof schoolWritingPurposes[number]
 export const isSchoolWritingPurpose=(value:unknown):value is SchoolWritingPurpose=>schoolWritingPurposes.includes(value as SchoolWritingPurpose)
@@ -10,7 +11,7 @@ export const purposeLabels:Record<SchoolPurpose,string>={abstract:'摘要',intro
 export type ChapterMapping={chapter_id:string;purpose:SchoolPurpose;output_language:Locale|'project';result_group_ids:string[]}
 export type ThesisInput={confirmation_id:string;profile_revision:number;chapter_mappings:ChapterMapping[]}
 export type SchoolChapter={id:string;title:string;level:number;purpose:SchoolPurpose;output_language:Locale;result_group_ids:string[]}
-export type ThesisContext={schema_version:1;profile:Profile;template_version_id:string;confirmation_id:string;confirmation_sha256:string;confirmation:Record<string,unknown>;source_files:Record<string,unknown>[];chapters:SchoolChapter[]}
+export type ThesisContext={schema_version:1;profile:Profile;template_version_id:string;confirmation_id:string;confirmation_sha256:string;confirmation:Record<string,unknown>;source_files:Record<string,unknown>[];chapters:SchoolChapter[];length_target?:ThesisLengthTarget|null}
 export type SchoolReport={rules_version:string;issues:Issue[];can_publish:boolean;scientifically_verified:false}
 export type ThesisReadiness={ready:boolean;blocking_reasons:string[];profile:Profile;confirmation_id:string|null;chapters:Chapter[];purposes:SchoolPurpose[];template_source_file_ids:string[];template_source_filenames?:string[];protected_chapter_purposes?:Record<string,'manual'|'acknowledgements'>}
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)

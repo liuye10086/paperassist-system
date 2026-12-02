@@ -70,6 +70,15 @@ def test_reference_checker_reports_number_target_and_panel_mismatch():
     assert all(i['kind']=='conflict' for i in issues)
 
 
+def test_represented_sample_count_and_a_real_table_reference_remain_distinct():
+    from app.domain.manuscripts.illustrations import BODY_REFERENCE
+    from app.domain.manuscript_writing.numeric_review import numbers
+
+    text = '这些数据代表12个假设复制体，具体测量见表3。'
+    assert [m.group() for m in BODY_REFERENCE.finditer(text)] == ['表3']
+    assert numbers(BODY_REFERENCE.sub('', text)) == ['12']
+
+
 def test_wrong_visible_reference_is_reported_even_with_valid_identity_metadata():
     from app.domain.manuscripts.illustrations import check_references
     snapshot=draft(source(),notes=[dict(figure_id='image',caption='Supplied',panels=[dict(label='A',description='Panel A')])])

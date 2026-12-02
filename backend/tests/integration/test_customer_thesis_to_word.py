@@ -26,6 +26,7 @@ from app.domain.school_templates.execution import run_school_template_task
 from app.domain.tasks.execution import run_task
 from app.domain.tasks.file_parse_execution import run_parse_file_task
 from app.main import app
+from tests.api.test_customer_sci_workflow import upload_docx
 from tests.api.test_customer_workspace import sign_in
 from tests.api.test_file_batches import register
 from tests.api.test_manuscript_writing_live import request_v2
@@ -195,6 +196,8 @@ def parse_template(client, project, item):
 def thesis_request(confirmation, profile, **materials):
     mappings = []
     groups = [group['id'] for group in materials.get('results_groups', [])]
+    if materials.get('reported_result'):
+        groups.append('reported-result')
     for chapter in confirmation['chapters']:
         purpose, language = CHAPTER_PURPOSES[chapter['title']]
         mappings.append(dict(chapter_id=chapter['id'], purpose=purpose, output_language=language,
@@ -202,6 +205,164 @@ def thesis_request(confirmation, profile, **materials):
     return dict(title=TITLE, output_language='zh-CN', sources=[], thesis=dict(
         confirmation_id=confirmation['id'], profile_revision=profile['revision'], chapter_mappings=mappings,
     )) | materials
+
+
+def observed_records(client, project):
+    text = '核验记录甲：表头完整。核验记录乙：缺少来源页。'
+    uploaded = upload_docx(client, project, 'audit-records.docx', text)
+    task = uploaded['task']
+    assert run_parse_file_task(task['id'], task['revision'], parser=parse_docx)['status'] == 'succeeded'
+    file_id = uploaded['id']
+    source = dict(kind='original', id=file_id, file_id=file_id, role='user_results')
+    return source, dict(text=text, source_ids=[file_id])
+
+
+@pytest.mark.parametrize('exhaust_repairs', [False, True], ids=['continue', 'renew-consent'])
+def test_thesis_customer_supplies_missing_records_before_generating_word(monkeypatch, exhaust_repairs):
+    from tests.api.test_customer_thesis_permissions import bind, thesis_project
+
+    monkeypatch.setattr('app.adapters.pdf_renderer.update_layout_fields', synthetic_layout_cache)
+    with TestClient(app) as client:
+        sign_in(client, 'supply-thesis-records@example.test', 'customer')
+        project = thesis_project(client)
+        template = parse_template(client, project, start_template(client, project, 'missing-records'))
+        confirmation = request(client, 'POST', project + '/school-templates/' + template['id'] + '/confirm',
+                               status=201, key='confirm', json=template_confirmation(template))
+        profile = bind(client, project, confirmation, 0)
+        sources, _ = upload_illustration(client, project)
+        project_input = dict(methods={'study_design': '计划整理8条示例记录。'},
+                             method_source_ids={'study_design': [sources[0]['id']]})
+        data = thesis_request(confirmation, profile, sources=sources, **project_input)
+        manuscript = request(client, 'POST', project + '/manuscripts', status=201, key='plan', json=data)
+        assert run_task(manuscript['versions'][0]['task_id'], 1)['status'] == 'succeeded'
+        root = project + '/manuscripts/' + manuscript['id']
+        selection = dict(schema_version=3, base_revision=1, mode='full_draft', output_language='zh-CN',
+                         document_context_version='selected-text-v1', selected_source_ids=[s['id'] for s in sources],
+                         selected_evidence_ids=[])
+        error = request(client, 'POST', root + '/writing-previews', status=422, key='preview', json=selection)['detail']
+        assert error['params']['missing'] == ['study_results'] and '3 结果' in error['params']['chapters']
+        assert not request(client, 'GET', root + '/writing-requests')['items']
+        assert not request(client, 'GET', project + '/draft-history')['items']
+
+        observed, summary = observed_records(client, project)
+        versions = request(client, 'GET', project + f"/files/{observed['file_id']}/document-versions")
+        observed = observed | dict(kind='document_version', id=versions['items'][0]['id'])
+        sources.append(observed)
+        supplemented = thesis_request(confirmation, profile, sources=sources, expected_revision=1, **project_input)
+        saved = request(client, 'POST', root + '/versions', status=201, key='supplied-records', json=supplemented)
+        current = next(version for version in saved['versions'] if version['revision'] == 2)
+        assert run_task(current['task_id'], 1)['status'] == 'succeeded'
+        selection.update(base_revision=2, selected_source_ids=[s['id'] for s in sources])
+        bundle = request(client, 'POST', root + '/writing-previews', status=201, key='preview', json=selection)
+        payload = json.loads(json.loads(bundle['wire_json'])['input'])
+        alias = next(key for key, identity in bundle['local_manifest']['sources'].items() if identity == observed['id'])
+        assert next(s for s in payload['sources'] if s['alias'] == alias)['document_excerpt'] == summary['text']
+        assert alias in next(ch for ch in payload['chapters'] if ch['purpose'] == 'results')['allowed_source_aliases']
+        reference = dict(bundle_id=bundle['id'], bundle_sha256=bundle['bundle_sha256'])
+        if exhaust_repairs:
+            old_consent = request(client, 'POST', project + '/writing-authorizations', status=201, key='old-allow',
+                json=dict(schema_version=2, confirmed=True, tasks=[dict(logical_task_id='task-0', bundles=[reference])]))
+            old_task = request(client, 'POST', root + '/writing-requests', status=202, key='old-write',
+                json=request_v2(bundle, old_consent))['task']
+            old_provider = ChapterFixture()
+            old_provider.reject_posts = set()
+            for _ in range(bundle['school_chapter_posts']):
+                old_task = run_manuscript_writing_task(old_task['id'], old_task['revision'], provider=old_provider)
+            assert old_task['status'] == 'succeeded'
+        auth = request(client, 'POST', project + '/writing-authorizations', status=201, key='allow', json=dict(
+            schema_version=2, confirmed=True, tasks=[dict(logical_task_id='task-0', bundles=[reference])]))
+        task = request(client, 'POST', root + '/writing-requests', status=202, key='write',
+                       json=request_v2(bundle, auth))['task']
+        provider = ChapterFixture()
+        provider.reject_posts = {2, 3, 4} if exhaust_repairs else {2}
+        assert bundle['school_chapter_posts'] == len(payload['chapter_plan']['steps'])
+        assert auth['manifest']['max_posts'] == bundle['school_chapter_posts'] + auth['manifest']['max_corrections']
+        old_revision = task['revision']
+        task = run_manuscript_writing_task(task['id'], old_revision, provider=provider)
+        assert task['status'] == 'running'
+        assert run_manuscript_writing_task(task['id'], old_revision, provider=provider) is None
+        assert len(provider.posts) == 1
+        # Lose the next POST's receipt. The previous chapter remains accepted, and only its successor can be recovered.
+        from app.adapters.task_execution_store import TaskExecutionStore
+        from app.domain.model_usage.service import ModelUsageService
+        from app.domain.manuscript_writing.school_chapter_execution import completed_steps
+        provider.unknown = True
+        waiting = run_manuscript_writing_task(task['id'], task['revision'], provider=provider)
+        assert waiting['reason_code'] == 'submission_unknown' and len(provider.posts) == 2
+        provider.unknown = False
+        repository = TaskExecutionStore()
+        assert repository.recover_expired() == 0
+        with database_connection() as db:
+            assert len(completed_steps(db, task['id'])) == 1
+            call = db.execute("SELECT * FROM model_calls WHERE task_id=%s AND call_key='school-chapter:1:base'",
+                              (task['id'],)).fetchone()
+        receipt = provider.receipt()
+        ModelUsageService(call['user_id']).record_response(call['id'], event_key='late-chapter-receipt',
+            request_id=receipt['request_id'], response_id=receipt['response_id'], model=receipt['model'],
+            status=receipt['status'], usage=receipt['usage'])
+        assert repository.recover_expired() == 1
+        task = request(client, 'GET', root + '/writing-requests/' + task['id'])['task']
+        assert task['status'] == 'queued' and len(provider.posts) == 2
+        # The recovered response falls short of the chapter target and prompts only that chapter's repair.
+        for _ in range(auth['manifest']['max_posts']):
+            task = run_manuscript_writing_task(task['id'], task['revision'], provider=provider)
+            if task['status'] != 'running':
+                break
+        paid_before_renewal = 0
+        if exhaust_repairs:
+            assert task['status'] == 'failed' and task['error_code'] == 'manuscript_writing_invalid'
+            current_url = project + '/sci-current-draft'
+            detail_url = root + '/writing-requests/' + task['id'] + '/draft-reader?revision=2'
+            assert request(client, 'GET', current_url)['draft']['request_id'] == task['id']
+            assert request(client, 'GET', detail_url)['chapter_progress']['bundle_id'] == bundle['id']
+            assert request(client, 'GET', project + '/draft-history')['items'][0]['request_id'] == old_task['id']
+            assert request(client, 'GET', root + '/writing-requests/' + old_task['id'] + '/draft-reader?revision=2')['draft']
+            with monkeypatch.context() as stale:
+                stale.setattr('app.domain.manuscript_writing.authorization.changes', lambda *args: ['newer_source_version'])
+                assert request(client, 'GET', current_url)['draft']['request_id'] == old_task['id']
+                assert 'bundle_id' not in request(client, 'GET', detail_url)['chapter_progress']
+            preview_url = root + '/writing-previews/' + bundle['id']
+            pending = request(client, 'GET', preview_url)
+            resume = pending['school_chapter_resume']
+            assert resume['request_id'] == task['id'] and resume['completed_steps'] == 1
+            assert pending['reserved_micro_usd'] < bundle['reserved_micro_usd']
+            changed = request(client, 'POST', root + '/writing-previews', status=201, key='changed-outline',
+                              json=dict(selection, instructions='Compare the observed records in the discussion.'))
+            assert changed['bundle_sha256'] != pending['bundle_sha256'] and 'school_chapter_resume' not in changed
+            eligible = request(client, 'POST', project + '/writing-authorizations', status=201, key='renew',
+                json=dict(schema_version=2, confirmed=True, tasks=[dict(logical_task_id='task-0', bundles=[reference])]))
+            assert eligible['manifest']['materials'][0]['school_chapter_resume'] == resume
+            assert eligible['manifest']['max_posts'] == auth['manifest']['max_posts'] - 1
+            paid_before_renewal = len(provider.posts)
+            assert request(client, 'GET', project + '/writing-authorizations/' + auth['id'])['occupied_posts'] == paid_before_renewal
+            task = request(client, 'POST', root + '/writing-requests', status=202, key='resume',
+                           json=request_v2(bundle, eligible))['task']
+            with database_connection() as db:
+                inherited = completed_steps(db, task['id'])
+                assert [s['origin_request_id'] for s in inherited] == [resume['request_id']]
+                assert not db.execute('SELECT 1 FROM model_calls WHERE task_id=%s', (task['id'],)).fetchone()
+            auth = eligible
+            for _ in range(eligible['manifest']['max_posts']):
+                task = run_manuscript_writing_task(task['id'], task['revision'], provider=provider)
+                if task['status'] != 'running':
+                    break
+        assert task['status'] == 'succeeded', task
+        assert 'school_chapter_resume' not in request(client, 'GET', root + '/writing-previews/' + bundle['id'])
+        assert provider.gets == [receipt['response_id']]
+        expected_new = bundle['school_chapter_posts'] - 1 if exhaust_repairs else bundle['school_chapter_posts'] + 1
+        assert len(provider.posts) - paid_before_renewal == expected_new
+        outgoing = [json.loads(json.loads(w)['input']) for w in provider.posts]
+        assert 'correction' not in outgoing[1]['chapter_step'] and 'correction' in outgoing[2]['chapter_step']
+        assert outgoing[1]['chapter_step']['aliases'] == outgoing[2]['chapter_step']['aliases']
+        assert outgoing[-1]['chapter_step']['kind'] == 'abstracts' and outgoing[-1]['completed_body']
+        latest_auth = request(client, 'GET', project + '/writing-authorizations/' + auth['id'])
+        assert latest_auth['occupied_posts'] == expected_new
+        with database_connection() as db:
+            assert len(completed_steps(db, task['id'])) == bundle['school_chapter_posts']
+            from app.maintenance.manuscript_writing_audit import audit_live
+            assert all(check['invalid'] == 0 for check in audit_live(db))
+        word = client.get(root + '/writing-requests/' + task['id'] + '/draft-reader/word?revision=2')
+        assert word.status_code == 200 and 'word/document.xml' in ZipFile(BytesIO(word.content)).namelist()
 
 
 def upload_illustration(client, project):
@@ -236,6 +397,22 @@ def upload_illustration(client, project):
     assert figure['sha256'] == parsed_image['sha256']
     return [source | dict(role='methods'), dict(kind='figure_language_version', id=figure['id'], file_id=file_id,
                                                 role='image_observation')], png
+
+
+class ChapterFixture(SchoolFixture):
+    def receipt(self):
+        receipt = super().receipt()
+        receipt['response_id'] += '_' + str(len(self.posts))
+        payload = json.loads(json.loads(self.posts[-1])['input'])
+        step = payload['chapter_step']
+        content = receipt['response']['output'][0]['content'][0]
+        output = json.loads(content['text'])
+        if not step['final']:
+            output.pop('presentation')
+        if step['kind'] == 'body' and len(self.posts) not in self.reject_posts:
+            output['sections'][0]['paragraphs'][0]['text'] = '文' * step['target'] + '。'
+        content['text'] = json.dumps(output)
+        return receipt
 
 
 class ThesisFixture(SchoolFixture):
@@ -561,6 +738,12 @@ def test_customer_confirms_writes_reviews_and_downloads_frozen_thesis(monkeypatc
             degree_type='学术学位', education_level='硕士', applicable_version='测试版',
         ))
         assert profile['revision'] == 1 and profile['bound_confirmation_id'] is None
+        if use_skills:
+            # This fixture verifies short-form review, revision, and the final layout on a single frozen POST.
+            profile = request(client, 'PUT', project + '/thesis-requirements', json=dict(
+                expected_revision=profile['revision'], expected_language='zh-CN', language='zh-CN',
+                basics=dict(school=SCHOOL, title=TITLE, education_level='硕士', keywords=['合成','工程','记录','核验'],
+                            length_override=dict(minimum=None, maximum=1000))))
         assert not request(client, 'GET', manuscripts + '/config')['thesis']['ready']
         template = start_template(client, project, 'v1')
         confirm = project + '/school-templates/' + template['id'] + '/confirm'
@@ -587,7 +770,9 @@ def test_customer_confirms_writes_reviews_and_downloads_frozen_thesis(monkeypatc
         sources, png = upload_illustration(client, project)
         draft, literature, search, reference, quote = selected_pubmed_reference(client, project, 'zh-CN')
         groups = [dict(id='fixture-figure', title='合成图片观察', analysis_run_ids=[], figure_ids=[sources[1]['id']])]
-        data = thesis_request(checked, profile, sources=sources, methods=dict(study_design=METHOD),
+        observed, summary = observed_records(client, project)
+        sources.append(observed)
+        data = thesis_request(checked, profile, sources=sources, methods=dict(study_design=METHOD), reported_result=summary,
                               method_source_ids=dict(study_design=[sources[0]['id']]),
                               citation_draft=draft, results_groups=groups)
         fact = request(client, 'POST', manuscripts, status=201, key='fact', json=data)
@@ -602,6 +787,15 @@ def test_customer_confirms_writes_reviews_and_downloads_frozen_thesis(monkeypatc
 
         selected = base['snapshot']['citation_snapshot']['paragraphs'][0]['fragments'][0]['bindings'][0]
         citation = (literature, search, reference, selected['metadata_source'], quote)
+        missing = request(client, 'POST', root + '/writing-previews', status=422, key='plan-and-schematic', json=dict(
+            schema_version=3, base_revision=1, mode='full_draft', output_language='zh-CN',
+            selected_source_ids=[source['id'] for source in sources[:-1]], selected_evidence_ids=[selected['evidence'][0]['id']],
+        ))['detail']
+        assert missing['code'] == 'thesis_draft_materials_required'
+        assert missing['params'] == dict(missing=['study_results'], chapters=[
+            '摘要', 'Abstract', '1.1 工程讨论', '3 结果', '4 结论'])
+        assert request(client, 'GET', root + '/writing-previews')['items'] == []
+        assert request(client, 'GET', root + '/writing-requests')['items'] == []
         path, context = write_candidate(client, root, sources, selected['evidence'][0], quote,
                                         use_skills=use_skills, monkeypatch=monkeypatch, tmp_path=tmp_path)
         reader = path + '/draft-reader'

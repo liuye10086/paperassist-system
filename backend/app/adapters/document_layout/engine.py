@@ -99,14 +99,14 @@ def catalog_docx(content: bytes) -> dict:
 
 
 class Editor:
-    def __init__(self, content, options, language):
+    def __init__(self, content, options, language, *, first_editable_block=0):
         self.parts = read_package(content)
         self.catalog = _catalog(content, self.parts)
         self.root = parse(self.parts['word/document.xml'])
         self.body = self.root.find(q('body'))
         self.original = list(self.body)
-        self.anchors = {a['id']: a for a in self.catalog['anchors']}
-        self.nodes = {a['id']: self.original[a['position']] for a in self.catalog['anchors']}
+        self.anchors = {a['id']: a for a in self.catalog['anchors'] if a['position'] >= first_editable_block}
+        self.nodes = {key: self.original[a['position']] for key, a in self.anchors.items()}
         self.options, self.language = options, language
         self.mark_id = max([int(n.get(q('id'))) for n in self.root.findall('.//' + q('bookmarkStart'))
                             if n.get(q('id'), '').isdigit()] or [0]) + 1

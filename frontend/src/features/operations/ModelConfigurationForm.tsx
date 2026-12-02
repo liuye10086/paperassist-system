@@ -33,7 +33,8 @@ export default function ModelConfigurationForm({bundle,catalog,onChange}:{bundle
  <label>{t('价格核实状态')}<select value={entry.price_status} onChange={e=>update({...entry,price_status:e.target.value as ModelEntry['price_status'],price_verified_on:null})}><option value="unverified">{t('来源尚未核实')}</option><option value="synthetic">{t('合成价格')}</option></select></label>
  <label>{t('价格核实日期')}<input type="date" disabled={entry.price_status==='unverified'} value={entry.price_verified_on??''} onChange={e=>update({...entry,price_verified_on:e.target.value||null})}/></label></div>
  </>}
- <div className="configuration-fields"><NumberField label="批次提交上限（次）" min={1} max={6} value={bundle.models.batch_max_posts} onChange={n=>onChange({...bundle,models:{...bundle.models,batch_max_posts:n}})}/><NumberField label="最多纠正次数" max={2} value={bundle.models.max_corrections} onChange={n=>onChange({...bundle,models:{...bundle.models,max_corrections:n}})}/></div>
+ <div className="configuration-fields"><NumberField label="常规写作批次提交上限（次）" min={1} max={6} value={bundle.models.batch_max_posts} onChange={n=>onChange({...bundle,models:{...bundle.models,batch_max_posts:n}})}/><NumberField label="最多纠正次数" max={2} value={bundle.models.max_corrections} onChange={n=>onChange({...bundle,models:{...bundle.models,max_corrections:n}})}/></div>
+ <p>{t('毕业论文分章写作按已确认的步骤数和最多纠正次数授权。')}</p>
  <ReadonlyField label="登记凭据引用" value={bundle.models.credential?bundle.models.credential.alias+' / '+bundle.models.credential.revision:'没有登记引用'}/><p>{t('只保存登记别名与修订，不接收秘密值。')}</p>
  </section>
 }

@@ -3,8 +3,9 @@ import {useI18n} from '../../shared/i18n'
 import VersionLabel from '../../shared/VersionLabel'
 import type {ManuscriptVersion} from './manuscriptTypes'
 import WritingBundlePreview from './WritingBundlePreview'
+import ThesisLengthTarget from '../customer/ThesisLengthTarget'
 import {intactBundle,materialsChanged} from './useCustomerWritingSubmit'
-import type {Bundle,WritingCapabilities} from './writingLiveTypes'
+import {estimatedWritingCost, type Bundle, type WritingCapabilities} from './writingLiveTypes'
 
 type Props={
  bundle:Bundle|null;version:ManuscriptVersion;capabilities:WritingCapabilities|null;customerThesis:boolean
@@ -22,8 +23,6 @@ type Props={
  onPreview?:()=>void;onSubmit:(bundle:Bundle)=>Promise<void>;onCheckResult?:()=>void
 }
 const articleNames:Record<string,string>={research:'研究型论文',brief:'简报',narrative_review:'综述',methods:'方法论文'}
-// Rounded up to the cent, so the displayed cost estimate is never lower than the server's.
-const estimatedCost=(micro:number)=>`US$${(Math.ceil(micro/10000)/100).toFixed(2)}`
 // The server names the receiver by its endpoint and the storage scope by an English notice. Only known values are
 // shown, as a service name and a localized sentence; anything else falls back to the generic wording.
 const providerNames:Record<string,string>={'https://api.openai.com/v1/responses':'OpenAI','OpenAI':'OpenAI'}
@@ -36,6 +35,7 @@ export default function CustomerWritingConfirm({bundle,version,capabilities,cust
  // oxlint-disable-next-line react/set-state-in-effect
  useEffect(()=>{setConfirmed(false);setCheck('checking');if(!bundle)return;let current=true;void intactBundle(bundle).then(ok=>{if(current)setCheck(ok?'ok':'failed')});return()=>{current=false}},[bundle])
  const enabled=!!capabilities?.real_calls_enabled
+ const lengthTarget=bundle?.execution_contract?.school_draft_length ?? version.snapshot.thesis_context?.length_target
  const request=bundle?.request_json,articleType=request?.schema_version===4?request.article_type:undefined
  const provider=providerNames[capabilities?.provider?.trim()??''],scopeKey=storageScopes[capabilities?.storage_scope?.trim()??''],scope=scopeKey&&t(scopeKey)
  const notice=provider?(scope?t('本次材料将发送给 {provider}，生成结果由服务商保存（{scope}）。',{provider,scope}):t('本次材料将发送给 {provider}，生成结果由服务商保存。',{provider}))
@@ -58,10 +58,14 @@ export default function CustomerWritingConfirm({bundle,version,capabilities,cust
    {onPreview&&<button type="button" disabled={busy} onClick={onPreview}>{t(previewUnknown?'重新准备写作材料预览':'更新写作材料预览')}</button>}
   </>:<>
    <h4>{t('本次将使用以下材料生成正文')}</h4>
+   {bundle.school_chapter_resume && <p>{t('沿用上次完成的 {count} 步',{count:bundle.school_chapter_resume.completed_steps})}</p>}
+   {customerThesis && lengthTarget && <ThesisLengthTarget target={lengthTarget}/>}
    <WritingBundlePreview bundle={bundle} customerThesis={customerThesis} readableSnapshot={version.snapshot} materialsOnly savedAt={version.created_at}/>
    {check==='failed'&&<p role="alert">{t(materialsChanged)}</p>}
    <p>{notice}</p>
-   <p>{t('生成正文会产生写作费用。')}{bundle.reserved_micro_usd!=null&&bundle.reserved_micro_usd>0&&t('预计费用 {amount}。',{amount:estimatedCost(bundle.reserved_micro_usd)})}{t('实际费用以用量记录为准。提交失败或结果未知时，不会自动重新提交。')}</p>
+   <p>{t('生成正文会产生写作费用。')}{bundle.reserved_micro_usd!=null&&bundle.reserved_micro_usd>0&&t('预计费用 {amount}。',{amount:estimatedWritingCost(bundle.reserved_micro_usd)})}{t(bundle.school_chapter_posts
+     ? '已完成的步骤会保存。局部修正计入本次授权，实际费用以用量记录为准。'
+     : '实际费用以用量记录为准。提交失败或结果未知时，不会自动重新提交。')}</p>
    {generated&&<p className="warning-panel">{t('这一版已经生成过正文。再次生成会产生新的写作费用，之前的生成结果仍可查看。')}</p>}
    <label><input type="checkbox" checked={confirmed} disabled={check!=='ok'||!enabled||busy||sending} onChange={e=>setConfirmed(e.target.checked)}/>{t('我确认用以上材料生成正文，接受本次写作费用和外部保存范围。')}</label>
    <div className="actions"><button type="button" className="button-primary" disabled={!canSubmit} onClick={()=>void submit()}>{t(action)}</button></div>

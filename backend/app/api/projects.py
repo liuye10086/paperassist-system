@@ -18,7 +18,8 @@ from app.domain.research_intake.sci_settings import (
     SciSettingsPayload, SciSettingsState, SciSettingsWrite, SciTemplateWrite, sci_settings, sci_template_settings,
 )
 from app.domain.school_templates.thesis_figure_resources import thesis_figure_resources
-from app.domain.school_templates.thesis_requirements import ThesisBasics, ThesisRequirementsWrite, thesis_requirements
+from app.domain.school_templates.thesis_requirements import ThesisBasics, ThesisRequirementsWrite, suggested_length, thesis_requirements
+from app.domain.school_templates.thesis_length import EducationLevel, ThesisLanguage, ThesisType
 from app.domain.workflow_state import WorkflowState, read_workflow_state
 from app.domain.files import (ProjectFile, FilePage, FileMetadata, FileDetails, FilePurposesInput,
                               query_files, read_file_details, assign_file_purposes)
@@ -115,7 +116,10 @@ def list_projects(
 @router.post("", status_code=201, response_model=Project)
 def create_project(project: ProjectInput, store: Store, response: Response,
                    idempotency_key: Annotated[str | None, Header(alias='Idempotency-Key')] = None):
-    result=store.create_project(**project.model_dump(),idempotency_key=idempotency_key)
+    data = project.model_dump()
+    if project.thesis_requirements is not None:
+        data['thesis_requirements'] = project.thesis_requirements.model_dump(exclude_unset=True)
+    result=store.create_project(**data,idempotency_key=idempotency_key)
     if result.pop('_creation_replayed',False):
         response.status_code=200
     return result
@@ -124,6 +128,12 @@ def create_project(project: ProjectInput, store: Store, response: Response,
 @router.get("/{project_id}/workflow-state", response_model=WorkflowState)
 def get_workflow_state(project_id: str, store: Store):
     return read_workflow_state(store, project_id)
+
+
+@router.get('/thesis-length-suggestion', dependencies=[Depends(require_customer_role)])
+def thesis_length_suggestion(store: Store, education_level: EducationLevel, thesis_type: ThesisType,
+                            language: ThesisLanguage, project_id: str | None = None):
+    return suggested_length(store, project_id, education_level, thesis_type, language)
 
 
 @router.get("/{project_id}", response_model=AssignedProject | CustomerPaperProject | Project)

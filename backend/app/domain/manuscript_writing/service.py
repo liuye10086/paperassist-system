@@ -71,6 +71,9 @@ class WritingService:
                     from .authorization import LiveWritingService
                     from .live_execution import validate_live_candidate
                     bundle=LiveWritingService(self.assets).bundle(db,project,snap['execution']['bundle_id'])
+                    if bundle.get('school_chapter_posts'):
+                        from .school_chapter_execution import check_completed_candidate
+                        check_completed_candidate(db, task, bundle, row['candidate_json']['writing_provenance'])
                     validate_live_candidate(row['candidate_json'],snap,bundle)
                 else: validate_candidate(row['candidate_json'],snap)
             except (ValueError,TypeError,KeyError) as exc: raise source_conflict() from exc

@@ -2,7 +2,7 @@ import {webcrypto} from 'node:crypto'
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {manuscriptFixture} from './manuscriptFixtures'
 import type {FrozenSource, ManuscriptVersion} from './manuscriptTypes'
-import {findPaperDraft, isPaperDraftRejected, submitPaperDraft} from './submitPaperDraft'
+import {continueThesisChapters, findPaperDraft, isPaperDraftRejected, submitPaperDraft} from './submitPaperDraft'
 import {TaskRequestError} from '../tasks/taskApi'
 import {authFixture, bundleFixture, liveRequest} from './writingLiveFixtures'
 import {validPreviewInput, type Authorization, type Bundle, type ExecutionGroup, type LiveRequest, type PreviewInput} from './writingLiveTypes'
@@ -90,11 +90,11 @@ it('submits the full frozen research draft with the selected files and distinct 
   expect(new Set(posts.map(p => p.key)).size).toBe(3)
 })
 
-it.each(['sci_research_article', 'thesis_initial_draft'])('waits for explicit confirmation of %s before authorizing the exact bundle', async (workflow) => {
-  const {posts} = server({changeBundle: bundle => ({...bundle,
-    execution_contract: {skills_snapshot: {trace: {workflow}}}})})
+it.each(['sci_research_article', 'thesis_initial_draft','school_chapter_plan'])('waits for explicit confirmation of %s before authorizing the exact bundle', async (workflow) => {
+  const {posts} = server({changeBundle: bundle => ({...bundle, ...(workflow === 'school_chapter_plan' && {school_chapter_posts:6}),
+    execution_contract: workflow === 'school_chapter_plan' ? {school_chapter_plan_version:1} : {skills_snapshot: {trace: {workflow}}}})})
   const school = {confirmation_id: 'confirmed', chapters: [{id: 'custom-methods', purpose: 'materials_and_methods'}]} as NonNullable<ManuscriptVersion['snapshot']['thesis_context']>
-  const draft = workflow === 'thesis_initial_draft' ?
+  const draft = workflow !== 'sci_research_article' ?
     {...version, snapshot: {...version.snapshot, thesis_context: school}} : version
   let approve: () => void = () => { throw new Error('Preview has not been shown') }
   const confirmSkills = vi.fn(async () => new Promise<void>(resolve => { approve = resolve }))
@@ -115,6 +115,31 @@ it('requires the confirmation step when a new writing skill is present', async (
     execution_contract: {skills_snapshot: {trace: {workflow: 'sci_research_article'}}}})})
   await expect(submitPaperDraft(options())).rejects.toThrow()
   expect(posts.map(post => post.endpoint)).toEqual(['writing-previews'])
+})
+
+it.each([true,false])('continues the same frozen thesis only with the quoted completed chapters (%s)', async same => {
+ const prefix={request_id:'failed-1',completed_steps:2,total_steps:6,prefix_sha256:'c'.repeat(64)}
+ const bundle={...bundleFixture(),school_chapter_posts:6,school_chapter_resume:prefix}
+ const posts:string[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+   if(init?.method!=='POST')return Response.json({items:[]})
+   posts.push(url.split('/').at(-1)!)
+   const body=JSON.parse(String(init.body))
+   if(url.endsWith('/writing-authorizations')){
+     const auth=authFixture([bundle])
+     return Response.json({...auth,occupied_posts:0,manifest:{...auth.manifest,tasks:body.tasks,
+       materials:[{bundle_id:bundle.id,school_chapter_resume:same?prefix:null}]}})
+   }
+   return Response.json({...liveRequest,input:bundle.request_json,execution:body,model_calls:[]})
+ }))
+ const work=continueThesisChapters({...options(),bundle,requestId:'failed-1'})
+ if(same){
+   await work
+   expect(posts).toEqual(['writing-authorizations','writing-requests'])
+ } else {
+   await expect(work).rejects.toThrow()
+   expect(posts).toEqual(['writing-authorizations'])
+ }
 })
 
 it('includes review literature and its planned illustrations while excluding original study results', async () => {

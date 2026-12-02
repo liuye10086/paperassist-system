@@ -5,14 +5,17 @@ from app.core.exceptions import StorageError
 from app.domain.literature.service import digest
 from app.domain.school_templates.front_matter import content_purposes, validate_content_purposes
 from app.domain.school_templates.service import SchoolTemplateService
+from app.domain.school_templates.thesis_length import length_policy, length_state
 from .contracts import SCHOOL_PURPOSES
 
 
-def readiness(service,db,project):
+def readiness(service,db,project,language=None):
     schools=SchoolTemplateService(service.assets)
-    profile=schools.profile_view(db,project)
+    profile=schools.profile_view(db,project,include_requirements=True)
+    requirements=profile.pop('requirements_json', None) or {}
     result=dict(ready=False,blocking_reasons=[],profile=profile,confirmation_id=profile['bound_confirmation_id'],
-                chapters=[],purposes=list(SCHOOL_PURPOSES),template_source_file_ids=[],template_source_filenames=[],protected_chapter_purposes={})
+                chapters=[],purposes=list(SCHOOL_PURPOSES),template_source_file_ids=[],template_source_filenames=[],protected_chapter_purposes={},
+                thesis_type=requirements.get('thesis_type','empirical'))
     if not profile['bound_confirmation_id']:
         result['blocking_reasons'].append('school_template_not_bound')
         return result
@@ -22,6 +25,11 @@ def readiness(service,db,project):
         return result
     row=schools.row(db,project,saved['template_version_id'])
     sources,task=schools.validate(db,row);confirmation=schools.confirmation(db,row)
+    language = language or service.require_project(db, project)['default_output_language']
+    length = length_state(profile, language, requirements, length_policy(confirmation, row['analysis_json']))
+    result['length_target'] = length['length_target']
+    if length['length_conflict']:
+        result['blocking_reasons'].append(length['length_conflict_code'])
     result['chapters']=confirmation['chapters']
     result['protected_chapter_purposes']=content_purposes(confirmation.get('front_matter'))
     result['template_source_file_ids']=[s['file_id'] for s in sources if s['role'] in ('template','supplement')]
@@ -37,7 +45,11 @@ def freeze_context(service,project,request,*,document_context=None,paper_plan=No
         project_row=service.require_project(db,project)
         if (document_context or {}).get('document_kind',project_row['project_type'])!='thesis' or request.thesis is None:
             raise StorageError('task_input_invalid','毕业论文必须选择固定学校确认版本及章节用途。',422)
-        current=readiness(service,db,project);selected=request.thesis
+        current=readiness(service,db,project,request.output_language);selected=request.thesis
+        if 'thesis_school_length_conflict' in current['blocking_reasons']:
+            raise StorageError('thesis_school_length_conflict', '学校篇幅条款互相冲突，请核对并重新确认学校规范。', 422)
+        if 'thesis_length_conflict' in current['blocking_reasons']:
+            raise StorageError('thesis_length_conflict', '请先调整与学校要求冲突的篇幅目标。', 422)
         if not current['ready'] or current['confirmation_id']!=selected.confirmation_id or current['profile']['revision']!=selected.profile_revision:
             raise StorageError('task_source_conflict','学校配置未就绪或已变化，请重新确认。',409)
         if any(len(c['id'])>200 for c in current['chapters']):raise StorageError('task_input_invalid','学校章节标识最长200字符，请建立新的确认版本。',422)
@@ -70,7 +82,8 @@ def freeze_context(service,project,request,*,document_context=None,paper_plan=No
         sources,_=schools.require_current(db,row);confirmation=schools.confirmation(db,row)
         try:validate_content_purposes(confirmation.get('front_matter'),chapters)
         except ValueError as exc:raise StorageError('task_input_invalid','前置内容要求须对应声明人工章节或致谢用途。',422) from exc
-        return deepcopy(dict(schema_version=1,profile=current['profile'],template_version_id=row['id'],confirmation_id=saved['id'],confirmation_sha256=saved['snapshot_sha256'],confirmation=confirmation,source_files=sources,chapters=chapters))
+        return deepcopy(dict(schema_version=1,profile=current['profile'],template_version_id=row['id'],confirmation_id=saved['id'],confirmation_sha256=saved['snapshot_sha256'],confirmation=confirmation,source_files=sources,chapters=chapters,
+                             thesis_type=current['thesis_type'],length_target=current['length_target']))
 
 
 def validate_frozen(service,db,row):

@@ -13,6 +13,7 @@ import DraftEvidenceCheck from './DraftEvidenceCheck'
 import { inProgress, useSciDraftRead, type Citation, type Draft, type DraftChange, type DraftRead, type DraftRequest, type Group, type Paragraph, type Section } from './useSciDraftRead'
 import './sciDraftReader.css'
 import SciLengthTarget from './SciLengthTarget'
+import ThesisLengthTarget from './ThesisLengthTarget'
 
 type Props = DraftRequest & { thesis?: boolean; onRevise?: () => void }
 type RevisionScope = {
@@ -112,6 +113,10 @@ export function SciDraftProgress({projectId, requestId, read, reply = false, sec
       : detail.status === 'queued' ? '初稿已排队，完成后将自动显示。' : '正在生成正文，完成后将自动显示。'
   const partials = reply ? detail.partial_reply ?? [] : []
   return <section className={reply ? 'sci-revision-reply sci-revision-progress' : 'manuscript-panel'}>
+    {detail.chapter_progress && <p>{t('已保存 {completed}/{total} 步',{
+      completed:detail.chapter_progress.completed,total:detail.chapter_progress.total})}
+      {!!detail.chapter_progress.reused && <> · {t('沿用上次完成的 {count} 步',{count:detail.chapter_progress.reused})}</>}
+      {detail.chapter_progress.next.length>0 && <> · {t('下一步 {name}',{name:detail.chapter_progress.next.join('、')})}</>}</p>}
     {inProgress(detail) ? <>
       <p role="status">{t(status)}</p>
       {partials.length > 0 && <SciDraftReplyStream key={requestId} parts={partials} sections={sections} onReveal={onReveal}/>}
@@ -153,6 +158,8 @@ export function SciDraftView({ projectId, manuscriptId, revision, requestId, the
   if (detail?.status !== 'succeeded' || !detail.draft) return <SciDraftProgress projectId={projectId} requestId={requestId} read={read}/>
   const draft = detail.draft
   const length = draft.length_summary
+  const thesisLength = draft.thesis_length
+  const thesisCount = (count:number,unit:'words'|'characters') => t(unit==='words' ? '{count} 词':'{count} 个汉字',{count})
   const en = draft.output_language === 'en'
   const changedIds = new Set(detail.changes.flatMap(change => change.paragraph_ids))
   const bibliography = draft.references.length > 0 && <ol className="sci-draft-references">{draft.references.map(ref =>
@@ -174,6 +181,16 @@ export function SciDraftView({ projectId, manuscriptId, revision, requestId, the
         {length.status && <> · {t({within:'符合范围', below:'低于下限', above:'高于上限'}[length.status])}</>}</summary>
       <p>{t('本次稿件篇幅要求')} · <SciLengthTarget target={length.target}/></p>
       <ul>{length.sections.map(s => <li key={s.id}>{s.heading} · {s.count}</li>)}</ul>
+    </details>}
+    {thesis && thesisLength && <details className="sci-draft-length">
+      <summary>{t('正文 {actual} · 分章计划 {target}',{actual:thesisCount(thesisLength.body,thesisLength.unit),
+        target:thesisCount(thesisLength.body_target,thesisLength.unit)})}</summary>
+      {thesisLength.requirement && <ThesisLengthTarget target={thesisLength.requirement}/>}
+      <table className="field-table"><thead><tr><th scope="col">{t('章节')}</th><th scope="col">{t('实际篇幅')}</th>
+        <th scope="col">{t('计划篇幅')}</th></tr></thead><tbody>
+        {thesisLength.sections.map(s=><tr key={s.id}><th scope="row">{s.heading}</th><td>{thesisCount(s.count,s.unit)}</td>
+          <td>{s.target==null?'—':thesisCount(s.target,s.unit)}</td></tr>)}
+      </tbody></table>
     </details>}
     <article lang={draft.output_language} className="sci-draft-body">
       {thesis && <h2>{draft.title}</h2>}

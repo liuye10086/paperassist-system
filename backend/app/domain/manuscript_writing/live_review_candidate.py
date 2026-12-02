@@ -61,7 +61,8 @@ def prepare(raw,snapshot,bundle,body,resolve_claim,*,numeric_version=NUMERIC_VER
     paper_sources = set(manifest.get('paper_context_source_ids', []))
     method_catalog = (bundle.get('execution_contract') or {}).get('sci_numeric_catalog_version') == 1
     paper_context_sources = {alias: row['source_ids'] for alias, row in manifest.get('numeric_context', {}).items()
-                             if 'source_ids' in row and (raw.get('paper_plan') or method_catalog and row.get('source_role') == 'methods')}
+                             if 'source_ids' in row and (raw.get('paper_plan') or row.get('origin') == 'source_table'
+                                                         or method_catalog and row.get('source_role') == 'methods')}
     fragments={}
     for section in candidate['sections']:
         for paragraph in section['paragraphs']:

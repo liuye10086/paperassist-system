@@ -54,7 +54,7 @@ def build_bundle(base, request, frozen, *, revision_sections=None, revision_figu
     from .context import paragraph_sources_selected
     from .frozen import initial_draft_workflow
     from .numeric_contract import add_literature_numbers,add_reported_results,text_facts
-    from .paper_context import add_illustration_context, add_notes, is_note, place_illustrations
+    from .paper_context import add_illustration_context, add_notes, add_school_result_tables, is_note, place_illustrations
     if (skills := frozen.get('skills_snapshot')) and initial_draft_workflow(request) != skills['trace']['workflow']:
         raise ValueError('Frozen skills do not match the initial draft workflow')
     school=layout(base,request)
@@ -89,12 +89,21 @@ def build_bundle(base, request, frozen, *, revision_sections=None, revision_figu
     safe['results_groups']=[dict(g,paragraphs=[]) for g in safe.get('results_groups',[])]
     legacy = {key: deepcopy(value) for key, value in frozen.items() if key not in (
         'origin', 'numeric_contract_version', 'school_content_version', 'source_selection_version',
-        'school_presentation_version', 'response_stream', 'scope_figure_input', 'skills_snapshot',
+        'school_presentation_version', 'school_draft_evidence_version', 'school_draft_length', 'school_chapter_plan_version', 'response_stream', 'scope_figure_input', 'skills_snapshot',
     )}
     legacy['schema_version'] = 1
     seed=common(safe,dict(request,schema_version=2,keywords=[],acknowledgements=''),execution_contract=legacy)
     payload=json.loads(json.loads(seed['wire_json'])['input']);local=seed['local_manifest']
     payload.update(schema_version=3,school_content_version=VERSION,numeric_contract_version=2,context=[],keywords=[],acknowledgements='')
+    thesis_context = base['thesis_context']
+    if target := frozen.get('school_draft_length') or thesis_context.get('length_target'):
+        length_fields = ('scope', 'language', 'unit', 'minimum', 'maximum')
+        payload['length_target'] = {key: target[key] for key in length_fields}
+        if target.get('additional_requirements'):
+            payload['length_target']['additional_requirements'] = [
+                {key: rule[key] for key in length_fields} for rule in target['additional_requirements']]
+    if 'thesis_type' in thesis_context:
+        payload['thesis_type'] = thesis_context['thesis_type']
     contexts={};sections={s['id']:s for s in base['sections']}
     selected_ids=set(request['selected_source_ids'])
     reviewed_sources=frozen.get('source_selection_version')==2
@@ -102,6 +111,8 @@ def build_bundle(base, request, frozen, *, revision_sections=None, revision_figu
         if c['purpose'] not in WRITABLE:continue
         paragraphs=[]
         for i,p in enumerate(sections[c['chapter_id']]['paragraphs']):
+            if frozen.get('school_chapter_plan_version') and p['id'] == 'school:'+c['chapter_id']+':pending':
+                continue
             if base.get('paper_plan') and is_note(p):continue
             if p.get('citations') or not paragraph_sources_selected(p,selected_ids,reviewed_sources=reviewed_sources):continue
             text=safe_text(p['text']);paragraphs.append(dict(text=text))
@@ -120,6 +131,7 @@ def build_bundle(base, request, frozen, *, revision_sections=None, revision_figu
     local.update(school=school,numeric_context=contexts,protected_identity=protected)
     payload['numeric_context']=[dict(alias=a,**row) for a,row in contexts.items()]
     add_reported_results(base,request,payload,local,safe_text)
+    add_school_result_tables(base, payload, local)
     if base.get('paper_plan'):
         writable_aliases={c['chapter_id']:alias for alias,c in school['chapters'].items() if c['purpose'] in WRITABLE}
         payload['keywords']=[safe_text(word) for word in base['keywords']]
@@ -127,10 +139,21 @@ def build_bundle(base, request, frozen, *, revision_sections=None, revision_figu
         place_illustrations(base, payload, writable_aliases)
         add_illustration_context(base, payload, local)
     add_literature_numbers(payload['evidence'])
+    if frozen.get('school_draft_evidence_version') == 2:
+        from .school_materials import selected_result_sources
+        local['school_result_sources'] = sorted(selected_result_sources(base, request))
     for alias,c in school['chapters'].items():
         c['allowed_source_aliases']=allowed_sources(base,local,c)
         c['allowed_context_aliases']=allowed_contexts(base,payload,contexts,c,wire_alias=alias)
     payload['chapters']=[dict(alias=a,title=safe_text(c['title']),level=c['level'],purpose=c['purpose'],output_language=c['output_language'],allowed_source_aliases=c['allowed_source_aliases'],allowed_context_aliases=c['allowed_context_aliases']) for a,c in school['chapters'].items() if a in school['writable_aliases']]
+    if frozen.get('school_chapter_plan_version') and payload['illustrations']:
+        for chapter in payload['chapters']:
+            if chapter['purpose'] == 'results':
+                groups = chapter_groups(base,school['chapters'][chapter['alias']])
+                owned = {(kind,item['number']) for group in groups for kind in ('figure','table')
+                         for item in group[kind+'s'] if 'number' in item}
+                chapter['illustrations'] = [dict(kind=i['kind'],number=i['number']) for i in payload['illustrations']
+                                            if (i['kind'],i['number']) in owned]
     if scoped:
         payload['draft_revision_scope'] = 'selected_sections'
         payload['context'] = [row for row in payload['context'] if row['id'] in writable]
@@ -146,6 +169,13 @@ def build_bundle(base, request, frozen, *, revision_sections=None, revision_figu
     if frozen.get('school_presentation_version'):
         from .school_presentation import add_presentation_input
         add_presentation_input(base,payload,local)
+    if frozen.get('school_chapter_plan_version'):
+        from .school_chapter_plan import add_chapter_plan
+        if frozen['school_chapter_plan_version'] >= 2:
+            payload['chapter_guidance_revision'] = frozen['school_chapter_plan_version']
+        if guidance := (frozen.get('school_draft_length') or {}).get('abstract_length_guidance'):
+            payload['abstract_length_guidance'] = deepcopy(guidance)
+        add_chapter_plan(payload, max_output_tokens=frozen['policy']['max_output_tokens'])
     omitted = seed['omitted_manifest'] + ['school_identity', 'manual_chapters', 'school_template']
     bundle = finish_bundle(payload, frozen, local, omitted, revision_sections=revision_sections,
                            revision_figures=revision_figures, figure_section_ids=school['writable_aliases'])
@@ -156,6 +186,14 @@ def allowed_sources(base,local,chapter):
     selected=set()
     for group in chapter_groups(base,chapter):
         for item in group.get('paragraphs',[])+group.get('tables',[])+group.get('figures',[]):selected.update(item.get('source_ids',[]))
+    result_sources = local.get('school_result_sources', base.get('thesis_result_tables', {}))
+    if result_sources:
+        # Sources explicitly tied to another results chapter stay there. A separately supplied
+        # source with no chapter binding remains available as evidence across the results.
+        assigned = {source_id for section in base['sections'] if section['purpose'] == 'results'
+                    for group in chapter_groups(base, section)
+                    for item in group['paragraphs'] + group['tables'] for source_id in item.get('source_ids', [])}
+        selected.update(set(result_sources) - assigned)
     return [a for a,identity in local['sources'].items() if identity in selected]
 
 def allowed_contexts(base,payload,contexts,chapter,*,wire_alias=None):
@@ -172,6 +210,12 @@ def allowed_contexts(base,payload,contexts,chapter,*,wire_alias=None):
     figures={f['number'] for g in chapter_groups(base,chapter) for f in g['figures']}
     result=[]
     for alias,row in contexts.items():
+        if row.get('origin') == 'source_table':
+            source_alias = row['location'].split('.', 1)[0]
+            if chapter['purpose'] in ('abstract', 'discussion', 'conclusion') or (
+                    chapter['purpose'] == 'results' and source_alias in chapter['allowed_source_aliases']):
+                result.append(alias)
+            continue
         note=accepts_note(row)
         if note is not None:
             if note:result.append(alias)
@@ -191,13 +235,14 @@ def allowed_contexts(base,payload,contexts,chapter,*,wire_alias=None):
 
 def output_schema(payload, *, presentation_version=None):
     from .numeric_contract import output_schema as numeric_schema
-    result=numeric_schema(payload);aliases=[c['alias'] for c in payload['chapters']]
+    result=numeric_schema(payload, inline_bindings=not ('chapter_plan' in payload or 'chapter_step' in payload));aliases=[c['alias'] for c in payload['chapters']]
     section_def = 'LiveSection'
     revision = payload.get('draft_revision_scope') == 'selected_sections'
     if revision or 'draft_presentation' in payload:
         from .school_presentation import PRESENTATION_ALIASES_VERSION, presentation_schema
         selection = payload['draft_presentation'] if presentation_version == PRESENTATION_ALIASES_VERSION else None
-        result = presentation_schema(result, revision=revision, selection=selection)
+        chapter_body = 'chapter_step' in payload and not payload['chapter_step']['final']
+        result = presentation_schema(result, revision=revision or chapter_body, selection=None if chapter_body else selection)
         section_def = 'PresentationSection'
     result['$defs'][section_def]['properties']['id']=dict(type='string',enum=aliases)
     result['properties']['sections'].update(minItems=len(aliases),maxItems=len(aliases))
@@ -259,12 +304,29 @@ def compose(output,snapshot,bundle,call_id,provenance,composition_version=2):
                     and old.get('suggested_citation_anchors', []) == p['citation_anchors']):
                 paragraphs[-1] = old
         original['paragraphs']=paragraphs
+    target = bundle['execution_contract'].get('school_draft_length') or result['thesis_context'].get('length_target') or {}
+    if target.get('draft_body_maximum') and snapshot['input']['mode'] == 'full_draft' and not snapshot['input'].get('revision_of_request_id'):
+        from app.domain.journals.format_rules import count_text
+        prose = '\n'.join(p['text'] for section in result['sections']
+                         if section['purpose'] in WRITABLE and section['purpose'] != 'abstract'
+                         for p in section['paragraphs'])
+        metric = 'whitespace_words' if target['unit'] == 'words' else 'hanzi'
+        maximum = min(target['maximum'], target['draft_body_maximum'])
+        size = count_text(prose, target['language'])[metric]
+        if size > maximum:
+            raise ValueError(f'School draft body length exceeds the maximum of {maximum} {target["unit"]}.')
+        if bundle['execution_contract'].get('school_chapter_plan_version') and size < (target.get('minimum') or 0):
+            raise ValueError(f'School draft body length is below the minimum of {target["minimum"]} {target["unit"]}.')
     if presented:
         result['school_presentation'] = project_presentation(output['presentation'],payload,local)
     if result.get('review_provenance'):result.setdefault('review_history',[]).append(dict(provenance=result.pop('review_provenance'),review=result.pop('review'),applies_to_current_text=False,status='historical_requires_recheck'))
     result['writing_provenance']=dict(schema_version=2,request_id=snapshot['request_id'],bundle_id=bundle['id'],bundle_sha256=bundle['bundle_sha256'],model_call_id=call_id,provider_provenance=provenance,verification_status='pending',raw_output=output,raw_output_sha256=digest(output),required_reviews=['scientific_claims','study_numeric_facts','complete_language','school_export'],base_version_id=snapshot['base_version_id'],composition_version=composition_version,numeric_contract_version=2,school_content_version=VERSION)
     if skills := bundle['execution_contract'].get('skills_snapshot'):
         result['writing_provenance']['skills_trace'] = deepcopy(skills['trace'])
+    if bundle['execution_contract'].get('school_chapter_plan_version'):
+        result['writing_provenance']['school_draft_length'] = deepcopy(target)
+        if payload.get('chapter_plan'):
+            result['writing_provenance']['school_chapter_plan'] = deepcopy(payload['chapter_plan'])
     update_notice(result,snapshot['input']);validate_preservation(result,snapshot['base_snapshot'],bundle)
     result['school_content_report']=school_content_report(result)
     return result

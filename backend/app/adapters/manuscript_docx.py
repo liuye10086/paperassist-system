@@ -20,9 +20,11 @@ RENDERER_VERSION = 'manuscript_docx_v7'
 CUSTOMER_RENDERER_VERSION = 'manuscript_docx_v8'
 CUSTOMER_NARRATIVE_REVIEW_RENDERER_VERSION = 'manuscript_docx_v9'
 CUSTOMER_ARTICLE_RENDERER_VERSION = 'manuscript_docx_v10'
+CUSTOMER_THESIS_RENDERER_VERSION = 'manuscript_docx_v11'
 COMPATIBLE_DEFAULT_FONTS_VERSION = 'default-word-fonts-v1'
 CUSTOMER_RENDERER_VERSIONS = (
     CUSTOMER_RENDERER_VERSION, CUSTOMER_NARRATIVE_REVIEW_RENDERER_VERSION, CUSTOMER_ARTICLE_RENDERER_VERSION,
+    CUSTOMER_THESIS_RENDERER_VERSION,
 )
 
 DEFAULT_FONT_PARTS = frozenset({'/word/styles.xml', '/word/stylesWithEffects.xml', '/word/fontTable.xml',
@@ -30,6 +32,8 @@ DEFAULT_FONT_PARTS = frozenset({'/word/styles.xml', '/word/stylesWithEffects.xml
 DEFAULT_FONT_REPLACEMENTS = {'Courier': 'Courier New', 'ＭＳ 明朝': 'MS Gothic'}
 
 def customer_renderer_version(snapshot):
+    if snapshot.get('thesis_context') and not snapshot.get('writing_provenance', {}).get('language_review_id'):
+        return CUSTOMER_THESIS_RENDERER_VERSION
     if snapshot.get('sections') and not snapshot.get('thesis_context'):
         return CUSTOMER_ARTICLE_RENDERER_VERSION
     if snapshot.get('article_type') == 'narrative_review' and not snapshot.get('thesis_context'):
@@ -155,7 +159,7 @@ def _table(document, item, *, caption=None):
     document.add_paragraph().paragraph_format.space_after = Pt(0)
 
 
-def _figure(document, figure, images, en):
+def _figure(document, figure, images, en, *, content_width_inches=None):
     raw = images.get(figure['id'])
     if raw is None:
         raise StorageError('figure_missing', '稿件引用的图片不可用。', 409)
@@ -170,12 +174,17 @@ def _figure(document, figure, images, en):
         try:raw=as_png(raw,figure['research_member_format'])
         except (ValueError,OSError) as exc:raise StorageError('figure_changed','研究图件无法按固定格式读取。',409) from exc
     image = Image.from_blob(raw)
-    scale = min(6.3 / image.px_width, 6.0 / image.px_height)
+    max_width = 6.3 if content_width_inches is None else min(6.3, content_width_inches)
+    scale = min(max_width / image.px_width, 6.0 / image.px_height)
     paragraph = document.add_paragraph()
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
     paragraph.paragraph_format.keep_with_next = True
-    paragraph.add_run().add_picture(BytesIO(raw), width=Inches(image.px_width * scale),
-                                   height=Inches(image.px_height * scale))
+    picture = paragraph.add_run().add_picture(BytesIO(raw), width=Inches(image.px_width * scale),
+                                              height=Inches(image.px_height * scale))
+    if content_width_inches is not None:
+        # Writer otherwise reserves default padding and offsets a full-width inline picture.
+        for distance in ('distT', 'distB', 'distL', 'distR'):
+            picture._inline.set(distance, '0')
     label = ('Figure ' if en else '图 ') + str(figure['number'])
     title, legend = figure['title'], figure['caption']
     if figure.get('sci_figure_title_version') == 1 and not title:
@@ -371,7 +380,8 @@ def build_manuscript_docx(snapshot, images, *, school_plan=None, source_map=None
         if school_plan is None:raise StorageError('school_export_input_invalid','学校导出缺少固定排版配置。',422)
         from .school_docx import build_school_docx
         return build_school_docx(snapshot,images,school_plan,source_map=source_map,excluded_chapter_ids=excluded_chapter_ids,
-                                 customer_revision=customer_revision,school_template=school_template)
+                                 customer_revision=customer_revision,school_template=school_template,
+                                 clean_copy=renderer_version == CUSTOMER_THESIS_RENDERER_VERSION)
     customer_view = customer_view or customer_revision
     document = _document()
     frontiers_layout = {}

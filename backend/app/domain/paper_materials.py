@@ -140,7 +140,7 @@ def thesis_targets(db, store, project_id):
     schools = SchoolTemplateService(store)
     try:
         profile = schools.profile_view(db, project_id, include_requirements=True)
-        template, row = bound_template(schools, db, project_id, profile)
+        template, row, _ = bound_template(schools, db, project_id, profile)
         if template is None:
             return [], [], []
         binding = template['confirmation_id']

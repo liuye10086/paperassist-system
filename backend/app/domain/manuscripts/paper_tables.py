@@ -192,8 +192,9 @@ def validate_worksheets(raw, filename, names):
     return [sheet.name for sheet in selected]
 
 
-def _excel_tables(raw, filename, names):
-    for sheet in select_worksheets(_visible_sheets(raw, filename), names):
+def _excel_tables(raw, filename, names, *, whole_file=False):
+    available = _visible_sheets(raw, filename)
+    for sheet in (available if whole_file else select_worksheets(available, names)):
         # Never publish formula caches or error cells as observed results.
         if not _values_ready(sheet):
             raise _values_required()
@@ -201,18 +202,20 @@ def _excel_tables(raw, filename, names):
         yield rows, dict(worksheet_name=sheet.name, numeric_cells=numeric_cells)
 
 
-def freeze_tables(service, project, source, worksheet_names=None):
+def freeze_tables(service, project, source, worksheet_names=None, *, result_source=False):
     """Freeze selected table text and keep the source precision separately."""
     file_id = source['file_id']
-    if source['kind'] != 'original' or source['id'] != file_id:
+    parsed = result_source and source['kind'] == 'document_version'
+    if not parsed and (source['kind'] != 'original' or source['id'] != file_id):
         raise source_conflict()
     with service.store.connection() as db:
         service.store.require_project(db, project)
         file = dict(require_file(db, project, file_id, material_filter=service.assets.material_filter))
     identity = source['content']['source']
-    if (source['sha256'] != file['sha256'] or identity['source_sha256'] != file['sha256']
-            or identity['file_id'] != file_id or identity['filename'] != file['filename']
-            or identity['file_type'] != file['file_type'] or identity['size_bytes'] != file['size_bytes']):
+    if (identity['source_sha256'] != file['sha256'] or identity['file_id'] != file_id or identity['file_type'] != file['file_type']
+            or (parsed and (identity['version_id'] != source['id'] or identity['sha256'] != source['sha256']))
+            or (not parsed and (identity['filename'] != file['filename'] or identity['size_bytes'] != file['size_bytes']
+                                or source['sha256'] != file['sha256']))):
         raise source_conflict()
     kind = file['file_type']
     if kind == 'docx':
@@ -227,7 +230,7 @@ def freeze_tables(service, project, source, worksheet_names=None):
         settings = get_excel_settings()
         if file['size_bytes'] > settings.max_upload_bytes:
             raise _limit()
-        matrices = _excel_tables(service.assets.original(file), file['filename'], worksheet_names)
+        matrices = _excel_tables(service.assets.original(file), file['filename'], worksheet_names, whole_file=result_source)
     else:
         raise StorageError('unsupported_file_type', '论文表格仅支持 Word 或 Excel 原件。', 422)
 
@@ -247,6 +250,21 @@ def freeze_tables(service, project, source, worksheet_names=None):
         if text_bytes > MAX_TEXT_BYTES:
             raise _limit()
         tables.append(dict(columns=matrix[0], rows=matrix[1:], **metadata))
-    if not tables:
+    if not tables and not result_source:
         raise StorageError('manuscript_table_empty', '原件中没有可入稿的正文表格或可见工作表，请检查所选文件。', 422)
     return tables
+
+
+def selected_result_tables(service, project, sources, plan):
+    """Keep separately supplied school result files available as source evidence."""
+    placed_files = {m['selection']['file_id'] for m in (plan or {}).get('materials', []) if m['kind'] == 'table'}
+    result = {}
+    for source in sources:
+        if (source['role'] != 'user_results' or source['kind'] not in ('original', 'document_version')
+                or source['file_id'] in placed_files
+                or source['content']['source']['file_type'] not in ('docx', 'xlsx')):
+            continue
+        tables = freeze_tables(service, project, source, result_source=True)
+        if tables:
+            result[source['id']] = tables
+    return result

@@ -6,18 +6,20 @@ import type {thesisDraftMaterials} from './thesisGenerationInput'
 import type {ThesisRequirements} from './thesisProjectRequirements'
 
 type Props = {candidates:Candidates; requirements:ThesisRequirements | null; material:ReturnType<typeof thesisDraftMaterials>;
+  onTableRole:(file:string,selected:boolean)=>void;
   onChange:(key:string,purpose:SchoolPurpose)=>void; resultChapter:string; onResultChapter:(id:string)=>void; locked:boolean}
 
-export default function ThesisDraftMaterials({candidates,requirements,material,onChange,resultChapter,onResultChapter,locked}:Props) {
+export default function ThesisDraftMaterials({candidates,requirements,material,onChange,onTableRole,resultChapter,onResultChapter,locked}:Props) {
   const {t} = useI18n()
   const school = candidates.thesis, plan = candidates.paper_plan
   const directory = school?.template_source_filenames?.length ? school.template_source_filenames :
     requirements?.template?.name ? [requirements.template.name] : []
-  const files = [...new Set([...material.sources.map(s => parsedMaterialLabel(s) ?? s.label), ...(plan?.materials.map(m => m.filename) ?? [])])]
+  const files = new Map(material.sources.map(s => [s.file_id, parsedMaterialLabel(s) ?? s.label]))
+  for (const item of plan?.materials ?? []) files.set(item.selection.file_id,item.filename)
   const notes = new Map(plan?.sections.map(s => [s.chapter_id,s.text]))
   const chapters = school?.ready ? material.input.thesis?.chapter_mappings : undefined
   const outlineLabel = chapters ? t('学校目录（{count} 个章节）', {count: chapters.length}) : t('学校模板')
-  const filesLabel = t('本次写作材料（{count} 份）', {count: files.length})
+  const filesLabel = t('本次写作材料（{count} 份）', {count: files.size})
   return <section className="thesis-generation-materials" aria-label={t('本次写作材料')}>
     <div className="thesis-generation-grid">
       {(directory.length > 0 || chapters) && <section className="thesis-generation-card">
@@ -29,9 +31,14 @@ export default function ThesisDraftMaterials({candidates,requirements,material,o
           </li>)}
         </ol>}
       </section>}
-      {files.length > 0 && <section className="thesis-generation-card">
+      {files.size > 0 && <section className="thesis-generation-card">
         <h3>{filesLabel}</h3>
-        <ul role="list" aria-label={filesLabel} tabIndex={0}>{files.map(name => <li key={name}>{name}</li>)}</ul>
+        <ul role="list" aria-label={filesLabel} tabIndex={0}>{Array.from(files, ([id,name]) => {
+          const selected = material.tableChoices.get(id)
+          return <li key={id}>{name}{selected !== undefined && <label><input type="checkbox" disabled={locked}
+            aria-label={t('{name} · 作为本研究结果表',{name})}
+            checked={selected} onChange={e=>onTableRole(id,e.target.checked)}/>{t('作为本研究结果表')}</label>}</li>
+        })}</ul>
       </section>}
     </div>
     {school && chapters?.map((chapter,index) => material.chapterQuestions.has(chapter.chapter_id) && <label className="thesis-purpose"

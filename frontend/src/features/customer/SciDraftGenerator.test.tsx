@@ -2,6 +2,7 @@ import {webcrypto} from 'node:crypto'
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {getApiUserId} from '../../shared/api/client'
+import {apiError} from '../../shared/i18n'
 import type {Reference} from '../literature/literatureApi'
 import {literatureTask} from '../literature/fixtures'
 import {manuscriptFixture} from '../manuscripts/manuscriptFixtures'
@@ -85,6 +86,35 @@ function mountThesis(onSubmitted = vi.fn(), onOpenOrganizer = vi.fn()) {
   return render(<ThesisDraftGenerator project={{...project,project_type:'thesis'}} requirements={thesisRequirements}
     onOpenMaterials={vi.fn()} onOpenProject={vi.fn()} onOpenOrganizer={onOpenOrganizer} onSubmitted={onSubmitted}/>)
 }
+it('takes a customer from a missing results notice back to their uploaded material', async () => {
+  serveThesis()
+  const code='thesis_draft_materials_required'
+  const notice=apiError({detail:{code,params:{missing:['study_results'],chapters:['摘要','结果','结论']}}},'请求失败，请重试。')
+  vi.mocked(submitPaperDraft).mockRejectedValueOnce(new TaskRequestError(notice,422,code))
+  const open=vi.fn(), done=vi.fn()
+  render(<ThesisDraftGenerator project={{...project,project_type:'thesis'}} requirements={thesisRequirements}
+    onOpenMaterials={open} onSubmitted={done}/>)
+  fireEvent.change(await screen.findByRole('combobox',{name:'独立专题'}),{target:{value:'discussion'}})
+  fireEvent.click(screen.getByRole('button',{name:'生成毕业论文初稿'}))
+  const alert=await screen.findByRole('alert')
+  expect(alert.textContent).toContain('摘要 · 结果 · 结论')
+  fireEvent.click(within(alert).getByRole('button',{name:'管理上传材料'}))
+  expect(open).toHaveBeenCalledOnce()
+  expect(done).not.toHaveBeenCalled()
+})
+it('uses an already uploaded table as a thesis result source without another upload', async () => {
+  serveThesis({...thesisCandidates, items:[{kind:'document_version',id:'paired',file_id:'paired-file',
+    label:'逐对测量.docx',version:1,allowed_roles:['methods','user_results'],download_url:null}]})
+  const submitted = vi.fn()
+  mountThesis(submitted)
+  fireEvent.click(await screen.findByRole('checkbox',{name:/逐对测量.*作为本研究结果表/}))
+  fireEvent.change(screen.getByRole('combobox',{name:'独立专题'}),{target:{value:'discussion'}})
+  fireEvent.click(screen.getByRole('button',{name:'生成毕业论文初稿'}))
+  await waitFor(()=>expect(submitted).toHaveBeenCalledOnce())
+  expect(vi.mocked(preparePaperDraft).mock.calls[0][0].input.sources).toEqual([
+    {kind:'document_version',id:'paired',file_id:'paired-file',role:'user_results'},
+  ])
+})
 it('uses the school outline, saved requirements and shortlisted abstracts and only asks about the ambiguous chapter', async () => {
   serveThesis()
   const done = vi.fn()

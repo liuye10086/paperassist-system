@@ -51,7 +51,7 @@ def thesis_template_landing(db, project, assets):
     schools = SchoolTemplateService(assets)
     profile = schools.profile_view(db, project['id'])
     try:
-        template, _ = bound_template(schools, db, project['id'], profile)
+        template, _, _ = bound_template(schools, db, project['id'], profile)
     except StorageError as exc:
         if exc.code not in ('source_conflict', 'task_source_conflict', 'manuscript_source_not_visible', 'not_found'):
             raise

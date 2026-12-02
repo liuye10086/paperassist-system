@@ -9,16 +9,19 @@ from app.domain.research_intake.paper_fields import ContentText, PaperKeywords, 
 from .contracts import PROFILE_FIELDS, StrictModel
 from .front_matter import content_purposes
 from .service import SchoolTemplateService
+from .thesis_length import EducationLevel, LengthOverride, ThesisType, length_policy, length_state, resolve_target, validate_new_override
 
 
 ThesisLanguage = Literal['zh-CN', 'en']
 
 
 class ThesisBasics(StrictModel):
-    education_level: Literal['本科', '硕士', '博士']
+    education_level: EducationLevel
     school: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
     title: ShortText
     keywords: PaperKeywords
+    thesis_type: ThesisType = 'empirical'
+    length_override: LengthOverride | None = None
 
 
 class ThesisSectionNeed(StrictModel):
@@ -46,32 +49,49 @@ class ThesisRequirementsWrite(StrictModel):
     chapter_plan: ThesisChapterPlan | None = None
 
 
-def initialize_thesis_requirements(db, store, project, basics):
+def initialize_thesis_requirements(db, store, project, basics, language):
     schools = SchoolTemplateService(store)
+    validate_new_override(language, basics.get('length_override'))
     values = dict.fromkeys(PROFILE_FIELDS, '') | {'school': basics['school'], 'education_level': basics['education_level']}
     requirements = {'title': basics['title'], 'keywords': basics['keywords'], 'chapter_plans': {}}
+    requirements.update({key: basics[key] for key in ('thesis_type', 'length_override') if key in basics})
     schools.write_profile(db, project, {'revision': 0}, values, None, requirements=requirements)
 
 
 def bound_template(schools, db, project, profile):
     if not profile['bound_confirmation_id']:
-        return None, None
+        return None, None, None
     saved = db.execute('''SELECT template_version_id FROM school_template_confirmations
         WHERE id=%s AND project_id=%s AND user_id=%s''', (profile['bound_confirmation_id'], project, schools.store.user_id)).fetchone()
     if not saved:
-        return None, None
+        return None, None, None
     row = schools.row(db, project, saved['template_version_id'])
     confirmation = schools.confirmation(db, row)
     template = {'name': row['name'], 'confirmation_id': confirmation['id'], 'chapters': confirmation['chapters'],
                 'protected_chapter_purposes': content_purposes(confirmation.get('front_matter'))}
-    return template, row
+    return template, row, confirmation
 
 
-def requirements_view(profile, language, stored, template):
+def requirements_view(profile, language, stored, template, confirmation):
     sections = stored.get('chapter_plans', {}).get(template['confirmation_id'], []) if template else []
     return dict(revision=profile['revision'], school=profile['school'], education_level=profile['education_level'],
                 language=language, title=stored.get('title', ''), keywords=stored.get('keywords', []),
-                template=template, sections=sections)
+                template=template, sections=sections, **length_state(profile, language, stored, confirmation))
+
+
+def suggested_length(store, project, education_level, thesis_type, language):
+    if not project:
+        return resolve_target(education_level, thesis_type, language)
+    schools = SchoolTemplateService(store)
+    with store.connection() as db:
+        if schools.project(db, project)['project_type'] != 'thesis':
+            raise StorageError('thesis_requirements_unavailable', '此需求表仅适用于毕业论文项目。', 403)
+        profile = schools.profile_view(db, project)
+        _, row, confirmation = bound_template(schools, db, project, profile)
+        if row is not None:
+            schools.validate(db, row)
+            confirmation = length_policy(confirmation, row['analysis_json'])
+        return resolve_target(education_level, thesis_type, language, confirmation, degree_type=profile['degree_type'])
 
 
 def thesis_requirements(store, project, changes: ThesisRequirementsWrite | None = None):
@@ -83,13 +103,14 @@ def thesis_requirements(store, project, changes: ThesisRequirementsWrite | None 
                               (project, store.owner_id)).fetchone()['default_output_language']
         profile = schools.profile_view(db, project, include_requirements=True)
         stored = profile.pop('requirements_json', None) or {}
-        template, row = bound_template(schools, db, project, profile)
+        template, row, confirmation = bound_template(schools, db, project, profile)
         if template is not None:
             sources, _ = schools.validate(db, row)
+            confirmation = length_policy(confirmation, row['analysis_json'])
             original = next(source for source in sources if source['role'] == 'template')
             template['source_file'] = dict(file_id=original['file_id'], filename=original['filename'])
         if changes is None:
-            return requirements_view(profile, language, stored, template)
+            return requirements_view(profile, language, stored, template, confirmation)
 
         basics = changes.basics
         plans = dict(stored.get('chapter_plans', {}))
@@ -110,11 +131,15 @@ def thesis_requirements(store, project, changes: ThesisRequirementsWrite | None 
             plans[template['confirmation_id']] = [sections[key] for key in chapter_ids if key in sections]
         values = profile | {'school': basics.school, 'education_level': basics.education_level}
         requirements = stored | {'title': basics.title, 'keywords': basics.keywords, 'chapter_plans': plans}
+        requirements.update(basics.model_dump(include={'thesis_type', 'length_override'}, exclude_unset=True))
         if (profile == values and requirements == stored and changes.language == language
                 and profile['revision'] in (changes.expected_revision, changes.expected_revision + 1)):
-            return requirements_view(profile, language, stored, template)
+            return requirements_view(profile, language, stored, template, confirmation)
         if changes.expected_revision != profile['revision'] or changes.expected_language != language:
             raise StorageError('thesis_requirements_changed', '毕业论文需求或学校资料已更新，请核对后继续。', 409)
+        validate_new_override(changes.language, requirements.get('length_override'),
+                              previous=stored.get('length_override') if changes.language == language else None)
+        length_state(values, changes.language, requirements, confirmation, enforce=True)
         if changes.chapter_plan is not None:
             _, task = schools.require_current(db, row)
             if task['status'] != 'succeeded':
@@ -127,4 +152,4 @@ def thesis_requirements(store, project, changes: ThesisRequirementsWrite | None 
                               requirements=requirements)
         if changes.language != language:
             store.update_project_language(project, changes.language, connection=db)
-        return requirements_view(values | {'revision': profile['revision'] + 1}, changes.language, requirements, template)
+        return requirements_view(values | {'revision': profile['revision'] + 1}, changes.language, requirements, template, confirmation)

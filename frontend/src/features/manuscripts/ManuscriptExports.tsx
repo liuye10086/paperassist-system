@@ -18,7 +18,7 @@ import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
 import { taskRequest,TaskRequestError } from '../tasks/taskApi'
 import {isWorkspace,isTask,sameInputVersion,type TaskWorkspace,type TaskView} from '../tasks/taskTypes'
 import { useDocumentVisible } from '../tasks/useDocumentVisible'
-import { manuscriptBase, validExport, type ManuscriptExport, type ManuscriptVersion } from './manuscriptTypes'
+import { isWordExport, manuscriptBase, validExport, type ManuscriptExport, type ManuscriptVersion } from './manuscriptTypes'
 import PaperPlanSummary from './PaperPlanSummary'
 import VersionLabel from '../../shared/VersionLabel'
 // `autoStart`: the customer's adopted current version; its Word is generated once when it has none (B03).
@@ -31,7 +31,10 @@ function markPreflight(key:string){try{sessionStorage.setItem(key,'1')}catch{/* 
 export default function ManuscriptExports(props:Props){return <Exports key={`${props.projectId}:${props.manuscriptId}:${props.version.id}`} {...props}/>}
 function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis=false,revisedResult=false,projectId,manuscriptId,version,versions,onOpenTask,active=true,registerLeaveGuard,onOpenMigration}:Props){
  const contextRegister=useContext(ManuscriptDraftContext),leaveRegister=registerLeaveGuard??contextRegister
- const {t,locale}=useI18n(),visible=useDocumentVisible();const [items,setItems]=useState(version.exports),[loaded,setLoaded]=useState(false),[error,setError]=useState(''),[actionError,setActionError]=useState(''),[busy,setBusy]=useState(false),[attempt,setAttempt]=useState(0),[sessionValid,setSessionValid]=useState(true)
+ const {t,locale}=useI18n(),visible=useDocumentVisible();const [allItems,setItems]=useState(version.exports),[loaded,setLoaded]=useState(false),[error,setError]=useState(''),[actionError,setActionError]=useState(''),[busy,setBusy]=useState(false),[attempt,setAttempt]=useState(0),[sessionValid,setSessionValid]=useState(true)
+ const items=customerThesis?allItems.filter(isWordExport):allItems
+ const identifiedItems=items.filter(item=>!historicalBlind(item.presentation?.binding))
+ const pending=identifiedItems.some(item=>item.status==='queued'||item.status==='running')
  const school=!!version.snapshot.thesis_context
  const customer=customerSci||customerThesis
  const paperPlan=version.snapshot.paper_plan
@@ -91,7 +94,7 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
  }catch(cause){if(mounted.current)setActionError(safeError(cause,'输出配置保存或预览失败，请核对后重试。'))}finally{if(request.current===controller)request.current=null;if(mounted.current)setBusy(false)}}
  async function submit(retry?:ManuscriptExport,recover=false,automatic=false){
   if(request.current||!sessionValid||intent.pending&&!recover)return
-  if(!recover&&!retry&&items.some(item=>item.status==='queued'||item.status==='running'))return
+  if(!recover&&!retry&&pending)return
   const controller=new AbortController();request.current=controller;setBusy(true);setActionError('');setMigrationTarget('')
   try{
    let fixed=recover?intent.pending:null,workspace:TaskWorkspace|undefined
@@ -124,10 +127,8 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
    if(cause instanceof TaskRequestError&&cause.status>=400&&cause.status<500&&cause.status!==408&&cause.status!==409)intent.complete();else intent.unknown();setActionError(safeError(cause,unconfirmed))}}
   finally{if(request.current===controller)request.current=null;if(mounted.current)setBusy(false)}
  }
- const pending=items.some(e=>e.status==='queued'||e.status==='running')
  // B04 task 10: a historical blind export is never this version's Word. Customers see the newest successful identified
  // Word as current, together with any newer attempt still running or failed; every other row is "earlier".
- const identifiedItems=items.filter(item=>!historicalBlind(item.presentation?.binding))
  const awaitingPublication=customer&&autoStart&&identifiedItems.length===0&&version.status!=='published'
  const currentIndex=identifiedItems.findIndex(item=>item.status==='succeeded')
  const currentItems=currentIndex<0?identifiedItems.slice(0,1):identifiedItems.slice(0,currentIndex+1)

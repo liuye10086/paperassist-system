@@ -9,9 +9,10 @@ import {taskRequest} from '../tasks/taskApi'
 import {SciDraftChanges, SciDraftProgress, SciDraftView, SciDraftWordDownload} from './SciDraftReader'
 import {resolveDraftChat, type DraftChatKind} from './sciDraftChatIntent'
 import {useSciDraftRead, type DraftChange, type DraftRead, type DraftRequest} from './useSciDraftRead'
+import ThesisChapterContinuation from './ThesisChapterContinuation'
 import './sciDraftRevision.css'
 
-type Props = DraftRequest & {thesis?: boolean; onAdjustSources?: () => void}
+type Props = DraftRequest & {thesis?: boolean; onAdjustSources?: () => void; onContinued?:(id:string)=>void}
 type Turn = {requestId: string; feedback: string; sectionIds?: string[]; kind?: DraftChatKind; advice?: string}
 type Scope = {kind: 'sections'; ids: string[]} | {kind: 'file'}
 type Draft = {feedback: string; attemptKey?: string; createdId?: string; history?: Turn[]; scope?: Scope; submittedSections?: string[];
@@ -39,7 +40,7 @@ function ArchivedRevisionReply({request, initial}: {request: DraftRequest; initi
     : <SciDraftProgress {...request} read={read} reply/>
 }
 
-function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onAdjustSources}: Props) {
+function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onAdjustSources, onContinued}: Props) {
   const {locale, t} = useI18n()
   const [draft, setDraft] = useResearchDraft<Draft>(projectId, 'sci-revision:' + manuscriptId + ':' + requestId, () => ({feedback: ''}))
   const [status, setStatus] = useState(''), [error, setError] = useState('')
@@ -201,6 +202,8 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
         </div>
       </header>
       <div className="sci-revision-scroll" data-sci-revision-single={choosing ? undefined : ''} onScroll={followPreview}>
+        {thesis && onContinued && visible.data?.chapter_progress?.bundle_id &&
+          <ThesisChapterContinuation {...visibleRequest} bundleId={visible.data.chapter_progress.bundle_id} onContinued={onContinued}/>}
         <SciDraftView {...visibleRequest} read={visible} thesis={thesis} bodyOnly revisionScope={{editable:editableIds,
           selected:scope?.kind === 'file' ? new Set() : targets, choosing:choosing && !scopeDisabled, toggle:toggleSection,
           focus:scopeDisabled || scope ? undefined : setReadingSection}}/>

@@ -226,7 +226,7 @@ class ProjectStore(MaterialVisibility):
                               creation_key=idempotency_key,creation_digest=creation_digest,sci_settings=sci_settings)
             if thesis_requirements is not None:
                 from app.domain.school_templates.thesis_requirements import initialize_thesis_requirements
-                initialize_thesis_requirements(db, self, project_id, thesis_requirements)
+                initialize_thesis_requirements(db, self, project_id, thesis_requirements, default_output_language)
         return self.project(project_id)
 
     def project_creation_request(self, key):

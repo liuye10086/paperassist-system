@@ -156,9 +156,65 @@ def place_illustrations(base, payload, section_aliases):
             item['section_id'] = owner
 
 
+def table_numeric_values(table):
+    from .numeric_review import value as numeric_value
+
+    cells = [(f'/columns/{c}', cell) for c, cell in enumerate(table['columns'])]
+    cells.extend((f'/rows/{r}/{c}', cell) for r, row in enumerate(table['rows']) for c, cell in enumerate(row))
+    numeric_paths = {(f"/rows/{cell['row'] - 1}/{cell['column']}" if cell['row'] else f"/columns/{cell['column']}")
+                     for cell in table.get('numeric_cells', [])}
+    values = []
+    for path, cell in cells:
+        percent = path in numeric_paths and cell.endswith('%')
+        try:
+            number = numeric_value(cell.removesuffix('%') if percent else cell)
+        except ValueError:
+            # Preserve labels, ranges and compound expressions as text in their cells.
+            continue
+        entry = dict(fact_path=path, value=number)
+        if percent:
+            entry['display_text'] = cell
+        values.append(entry)
+    return values
+
+
+def add_school_result_tables(base, payload, local):
+    from .bundle import safe_text
+    from .numeric_review import value as numeric_value
+
+    for source in payload['sources']:
+        alias = source['alias']
+        source_id = local['sources'][alias]
+        tables = base.get('thesis_result_tables', {}).get(source_id)
+        if not tables:
+            continue
+        remember_sources(local, [source_id])
+        source['result_tables'] = []
+        for index, table in enumerate(tables):
+            projected = dict(columns=[safe_text(c) for c in table['columns']],
+                             rows=[[safe_text(c) for c in row] for row in table['rows']])
+            if 'worksheet_name' in table:
+                projected['worksheet_name'] = safe_text(table['worksheet_name'])
+            values = table_numeric_values(table)
+            raw_cells = []
+            for cell in table.get('numeric_cells', []):
+                row, column = cell['row'], cell['column']
+                display = table['rows'][row - 1][column] if row else table['columns'][column]
+                if display != cell['value']:
+                    values.append(dict(fact_path=f'/raw_cells/{len(raw_cells)}/value', value=numeric_value(cell['value'])))
+                    raw_cells.append(dict(row=row, column=column, value=cell['value']))
+            if raw_cells:
+                projected['raw_cells'] = raw_cells
+            source['result_tables'].append(projected)
+            if values:
+                row = dict(kind='provided_context', origin='source_table', location=f'{alias}.result_tables[{index}]',
+                           text='Observed values in the supplied source table; units follow its column headers.',
+                           values=values)
+                add_context_row(payload, local, row, [source_id], [alias])
+
+
 def add_illustration_context(base, payload, local):
     """Bind selected native table cells and material captions to exact source aliases."""
-    from .numeric_review import value as numeric_value
     from .numeric_contract import text_facts
 
     plan = base.get('paper_plan')
@@ -200,25 +256,7 @@ def add_illustration_context(base, payload, local):
             continue
         if 'paper_table_index' not in original:
             continue
-        cells = [(f'/columns/{c}', cell) for c, cell in enumerate(item['columns'])]
-        cells.extend((f'/rows/{r}/{c}', cell) for r, row in enumerate(item['rows']) for c, cell in enumerate(row))
-        numeric_paths = {
-            (f"/rows/{cell['row'] - 1}/{cell['column']}" if cell['row'] else f"/columns/{cell['column']}")
-            for cell in original.get('numeric_cells', [])
-        }
-        values = []
-        for path, cell in cells:
-            percent = path in numeric_paths and cell.endswith('%')
-            try:
-                number = numeric_value(cell.removesuffix('%') if percent else cell)
-            except ValueError:
-                # Words, ranges and compound expressions stay in their exact
-                # cells; do not turn part of them into a numerical claim.
-                continue
-            entry = dict(fact_path=path, value=number)
-            if percent:
-                entry['display_text'] = cell
-            values.append(entry)
+        values = table_numeric_values(original)
         if values:
             row = dict(kind='provided_context', location=f'illustrations[{index}].table_cells',
                        origin='frozen_illustration', text=f"Table {item['number']}", values=values)

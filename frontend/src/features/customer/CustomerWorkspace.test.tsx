@@ -262,7 +262,10 @@ it('validates SCI inputs, creates a review project, and reads its saved SCI sett
 it('creates a thesis with its own requirements after switching away from an SCI draft', async () => {
   const thesis = { ...project, project_type: 'thesis' }
   const requirements = { education_level: '硕士', school: '合成大学', title: '单细胞表达特征', keywords: ['单细胞', '表达', '分群', '验证'] }
-  const fetch = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(thesis, { status: 201 }))
+  const fetch = vi.fn(async (url: string, _init?: RequestInit) => url.startsWith('/api/v1/projects/thesis-length-suggestion?')
+    ? Response.json({source:'按学位层次、论文类型和正文语种预填的产品建议',source_kind:'product',language:'en',unit:'words',
+      scope:'body',minimum:5000,maximum:7500,draft_body_maximum:7500,school_minimum:null,school_maximum:null})
+    : Response.json(thesis, { status: 201 }))
   const created = vi.fn()
   vi.stubGlobal('fetch', fetch)
   render(<CustomerProjectCreate onCreated={created} onClose={vi.fn()} />)
@@ -282,6 +285,8 @@ it('creates a thesis with its own requirements after switching away from an SCI 
   expect(fetch).not.toHaveBeenCalled()
   fireEvent.change(degree, { target: { value: requirements.education_level } })
   fireEvent.change(language, { target: { value: 'en' } })
+  expect(await screen.findByText(/5000–7500/)).toBeTruthy()
+  expect(screen.getByRole('spinbutton',{name:'篇幅下限'})).toHaveProperty('value','5000')
   fireEvent.change(screen.getByLabelText('学校名称'), { target: { value: requirements.school } })
   fireEvent.change(screen.getByLabelText('论文题目'), { target: { value: requirements.title } })
   for (const word of requirements.keywords) {
@@ -290,7 +295,9 @@ it('creates a thesis with its own requirements after switching away from an SCI 
   }
   fireEvent.click(screen.getByRole('button', { name: '创建项目' }))
   await waitFor(() => expect(created).toHaveBeenCalledWith(thesis))
-  const [, init] = fetch.mock.calls[0]
+  const posts = fetch.mock.calls.filter(([, init])=>init?.method === 'POST')
+  expect(posts).toHaveLength(1)
+  const [, init] = posts[0]
   expect(JSON.parse(String(init?.body))).toEqual({
     name: thesis.name, research_topic: thesis.research_topic, project_type: 'thesis', default_output_language: 'en',
     thesis_requirements: requirements,

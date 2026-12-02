@@ -23,6 +23,37 @@ def thesis_project(client, key='thesis'):
     return project_path(create(client, key, **project_body('thesis')))
 
 
+def test_draft_length_limit_on_creation_edit_and_legacy_project_reads():
+    with TestClient(app) as client:
+        sign_in(client, 'thesis-length@example.test', 'customer')
+        basics = dict(education_level='硕士', school='Synthetic university', title='Synthetic study',
+                      keywords=['study', 'sample', 'methods', 'findings'])
+        for language, cap in [('zh-CN', 15000), ('en', 7500)]:
+            old = dict(minimum=cap+1, maximum=cap*2)
+            body = project_body('thesis', default_output_language=language)
+            rejected = create(client, 'bad-'+language, **body, thesis_requirements=basics | {'length_override': old})
+            assert rejected.status_code == 422 and rejected.json()['detail']['code'] == 'thesis_draft_length_limit'
+            project = project_path(create(client, 'new-'+language, **body, thesis_requirements=basics))
+            url = project + '/thesis-requirements'
+            current = client.get(url).json()
+            update = dict(expected_revision=current['revision'], expected_language=language, language=language,
+                          basics=basics | {'length_override': old})
+            rejected = client.put(url, json=update)
+            assert rejected.status_code == 422 and rejected.json()['detail']['code'] == 'thesis_draft_length_limit'
+            with database_connection(write=True) as db:
+                db.execute("""UPDATE thesis_profiles SET requirements_json=jsonb_set(requirements_json,
+                    '{length_override}', %s::jsonb) WHERE project_id=%s""", (json.dumps(old), project.rsplit('/', 1)[-1]))
+            legacy = client.get(url).json()
+            assert legacy['length_override'] == old and not legacy['length_conflict']
+            assert legacy['length_target']['maximum'] == cap and legacy['length_target']['minimum'] is None
+            update['basics']['title'] = 'Revised title'
+            saved = client.put(url, json=update)
+            assert saved.status_code == 200 and saved.json()['length_target'] == legacy['length_target'], saved.text
+            update.update(expected_revision=saved.json()['revision'], basics=basics | {'length_override': {'maximum': cap-1000}})
+            lowered = client.put(url, json=update)
+            assert lowered.status_code == 200 and lowered.json()['length_target']['maximum'] == cap-1000
+
+
 def template_body(file_id, **extra):
     return dict(name='Synthetic school template', school='Synthetic university', template_file_id=file_id) | extra
 
@@ -158,7 +189,8 @@ def test_saved_thesis_chapter_content_reaches_its_confirmed_chapter_in_initial_w
         edited = client.put(requirements, json=dict(
             expected_revision=profile['revision'], expected_language='zh-CN', language='en',
             basics=dict(education_level='硕士', school='Synthetic university', title='Synthetic thesis',
-                        keywords=['cohort', 'sampling', 'observations', 'comparison']),
+                        keywords=['cohort', 'sampling', 'observations', 'comparison'],
+                        thesis_type='design', length_override={'minimum': 4800, 'maximum': 7000}),
             chapter_plan=dict(confirmation_id=confirmation['id'], sections=sections)))
         assert edited.status_code == 200, edited.text
         assert edited.json()['sections'] == sections
@@ -183,6 +215,18 @@ def test_saved_thesis_chapter_content_reaches_its_confirmed_chapter_in_initial_w
         version = root['versions'][0]
         assert run_task(version['task_id'], 1)['status'] == 'succeeded'
         snapshot = version['snapshot']
+        assert snapshot['thesis_context']['length_target'] == edited.json()['length_target']
+        suggested = client.get('/api/v1/projects/thesis-length-suggestion',
+                               params=dict(education_level='硕士', thesis_type='design', language='en'))
+        assert suggested.status_code == 200 and suggested.json() == edited.json()['length_default']
+        scoped = client.get('/api/v1/projects/thesis-length-suggestion',
+                            params=dict(education_level='硕士', thesis_type='design', language='en',
+                                        project_id=project.rsplit('/', 1)[-1]))
+        assert scoped.status_code == 200 and scoped.json() == suggested.json()
+        missing_project = client.get('/api/v1/projects/thesis-length-suggestion',
+                                     params=dict(education_level='硕士', thesis_type='review', language='en',
+                                                 project_id='unavailable'))
+        assert missing_project.status_code == 404
         assert [group['id'] for group in snapshot['results_groups']] == [groups['results']]
         for saved, (_, _, text) in zip(snapshot['sections'], content, strict=True):
             paragraph, = saved['paragraphs']
@@ -195,6 +239,8 @@ def test_saved_thesis_chapter_content_reaches_its_confirmed_chapter_in_initial_w
                        'author-writing-preview')
         assert preview.status_code == 201, preview.text
         payload = json.loads(json.loads(preview.json()['wire_json'])['input'])
+        assert preview.json()['execution_contract']['school_draft_length'] == edited.json()['length_target']
+        assert payload['length_target'] == dict(scope='body', language='en', unit='words', minimum=4800, maximum=7000)
         aliases = {row['purpose']: row['alias'] for row in payload['chapters']}
         assert payload['paper_notes'] == [dict(section_id=aliases[role], text=text, source_aliases=[])
                                           for role, _, text in content]

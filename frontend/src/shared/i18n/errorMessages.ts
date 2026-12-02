@@ -1,6 +1,10 @@
 // Public server codes only. Never render arbitrary server exception text.
 export const errorMessages: Record<string, {
  zh: string; en: string }> = {
+ thesis_draft_materials_required:{zh:'请补齐支撑主要结论的材料，再生成毕业论文初稿。',en:'Add the evidence for the main findings before generating the thesis draft.'},
+ thesis_length_conflict:{zh:'自定篇幅与学校要求冲突，请调整篇幅范围。',en:'The requested length conflicts with the school requirement. Adjust the range.'},
+ thesis_draft_length_limit:{zh:'请输入初稿正文上限以内的篇幅。中文最多 15,000 个汉字，英文最多 7,500 词。',en:'Choose a draft body length of at most 15,000 Chinese characters or 7,500 English words.'},
+ thesis_school_length_conflict:{zh:'学校模板内的篇幅规定互相冲突，请核对并确认适用的条款。',en:'The school template contains conflicting length requirements. Confirm the applicable clause.'},
  draft_feedback_incomplete:{zh:'未能完整读取意见，请粘贴原文或上传干净的意见文件。',en:'The feedback could not be read in full. Paste the text or upload a clean feedback file.'},
  draft_feedback_too_long:{zh:'意见超过一万字，请粘贴本次需要处理的内容。',en:'Feedback exceeds 10,000 characters. Paste the comments for this revision.'},
  blind_review_removed:{zh:'盲审已移出产品范围，请交第三方处理。',en:'Blind review is no longer part of the product. Have a third party handle it.'},

@@ -128,6 +128,111 @@ def test_customer_revised_school_keeps_template_front_matter_without_engineering
     assert snapshot == original
 
 
+def test_customer_school_word_and_reader_leave_unfilled_slots_editable_and_keep_author_prose():
+    from app.adapters.manuscript_docx import customer_renderer_version
+    from app.domain.sci_draft_reader import draft_content
+    from app.domain.manuscripts.school import pending
+
+    snapshot, analysis = school_fixture()
+    declaration = snapshot['sections'][0]
+    assert declaration['paragraphs'] == [pending(declaration)]
+    intro = next(s for s in snapshot['sections'] if s['purpose'] == 'introduction')
+    intro['paragraphs'][0]['text'] = 'The signed consent form contained the words “待填写”.'
+    saved = deepcopy(snapshot)
+    options = plan(snapshot, analysis, include_toc=False, manual_fields={'author':'范同学'})
+    result = build_manuscript_docx(snapshot, {}, school_plan=options, renderer_version=customer_renderer_version(snapshot))
+    lines = [p.text for p in Document(BytesIO(result)).paragraphs]
+    assert declaration['title'] in lines and declaration['paragraphs'][0]['text'] not in lines
+    assert not any('工程稿' in line or '待补齐' in line or '须人工补齐' in line or
+                   'No verified references selected' in line or line.endswith('：待填写') for line in lines)
+    assert intro['paragraphs'][0]['text'] in lines and any('范同学' in line for line in lines)
+    assert declaration['paragraphs'][0]['text'] in visible_text(build_manuscript_docx(
+        snapshot, {}, school_plan=options, renderer_version='manuscript_docx_v8'))
+    sections = {s['id']:s for s in draft_content(snapshot, {})['sections']}
+    assert not sections[declaration['id']]['paragraphs']
+    assert sections[intro['id']]['paragraphs'][0]['parts'][0]['text'] == intro['paragraphs'][0]['text']
+    assert snapshot == saved
+
+
+def test_customer_school_word_keeps_template_labels_user_declaration_and_bilingual_abstract_fields():
+    from app.adapters.manuscript_docx import customer_renderer_version
+    from app.domain.sci_draft_reader import draft_content
+    from tests.adapters.test_school_front_matter import configured
+
+    snapshot, analysis, _ = configured()
+    snapshot['output_language'] = 'zh-CN'
+    for chapters in (snapshot['sections'], snapshot['thesis_context']['chapters']):
+        next(c for c in chapters if c['id'] == 'background')['purpose'] = 'abstract'
+    declaration = next(c for c in snapshot['sections'] if c['purpose'] == 'manual')
+    signed = '本声明中的“待填写”是本人的原始文字。'
+    declaration['paragraphs'][0]['text'] = signed
+    options = plan(snapshot, analysis, include_toc=False, field_values={'degree':'已确认学位'})
+    actual = visible_text(build_manuscript_docx(snapshot, {}, school_plan=options,
+        renderer_version=customer_renderer_version(snapshot)))
+    assert '培养类型：已确认学位' in actual and '作者签名：\n' in actual
+    assert '作者签名：待填写' not in actual and signed in actual
+    assert 'Keywords: ' in actual and 'Pending user input' not in actual and '英文题名待填写' not in actual
+    view = draft_content(snapshot, {})
+    section = next(s for s in view['sections'] if s['id'] == declaration['id'])
+    assert section['paragraphs'][0]['parts'][0]['text'] == signed
+
+
+def test_school_uploaded_image_filename_and_explicit_titles_in_reader_and_word():
+    from hashlib import sha256
+    from zipfile import ZipFile
+
+    from PIL import Image
+    from app.adapters.manuscript_docx import customer_renderer_version
+    from app.adapters.school_docx import build_school_docx
+    from app.domain.manuscripts.school_draft_edits import SchoolDraftEdits, apply_export_edits
+    from app.domain.sci_draft_reader import draft_content
+
+    snapshot, analysis = school_fixture()
+    png = BytesIO()
+    Image.new('RGB', (12, 6), 'red').save(png, format='PNG')
+    data = png.getvalue()
+    name = r'附图\配对宽度差.v2.png'
+    snapshot['sources'].append(dict(id='upload', kind='original', role='image_observation', label=name,
+        content=dict(source=dict(file_type='png', filename=name))))
+    figure = dict(id='upload', title=name, number=1, sha256=sha256(data).hexdigest(), source_ids=['upload'],
+                  caption='蓝点为各组差值。', caption_status='supplied')
+    snapshot['results_groups'][0]['figures'].append(figure)
+    original = deepcopy(snapshot)
+    fixed_plan = plan(snapshot, analysis, include_toc=False)
+    images = {'upload': data}
+    def heading(draft):
+        return next(f['title'] for s in draft['sections'] for g in s['groups'] for f in g['figures'])
+
+    draft = draft_content(snapshot, {})
+    assert heading(draft) == '配对宽度差.v2'
+    actual = build_manuscript_docx(snapshot, images, school_plan=fixed_plan,
+                                   renderer_version=customer_renderer_version(snapshot))
+    assert 'Figure 4.1  配对宽度差.v2\n蓝点为各组差值。' in visible_text(actual)
+    with ZipFile(BytesIO(actual)) as archive:
+        assert data in [archive.read(p) for p in archive.namelist() if p.startswith('word/media/')]
+    # Returning an explicit, identical filename is a deliberate editorial choice.
+    edits = SchoolDraftEdits(figure_titles={'upload': name})
+    assert heading(apply_export_edits(snapshot, draft, {}, edits)[0]) == name
+    edited_word = build_school_docx(snapshot, images, fixed_plan, clean_copy=True, draft_edits=edits)
+    assert 'Figure 4.1  ' + name in visible_text(edited_word)
+    assert snapshot == original
+    figure['title'] = '附图 B.2.png'
+    assert heading(draft_content(snapshot, {})) == figure['title']
+    figure['title'] = name
+    snapshot['sources'][-1]['kind'] = 'figure'
+    assert heading(draft_content(snapshot, {})) == name
+    for status, message in (
+        ('missing', '图片图注待补充；未从图片推断统计值。'),
+        ('candidate', '候选来源图注（待核对）：模板扫描图'),
+    ):
+        figure.update(caption_status=status, caption=message)
+        view = draft_content(snapshot, {})
+        shown = next(f for s in view['sections'] for g in s['groups'] for f in g['figures'])
+        assert shown['caption'] == '' and figure['caption'] == message
+        current_plan = plan(snapshot, analysis, include_toc=False)
+        assert message not in visible_text(build_school_docx(snapshot, images, current_plan, clean_copy=True))
+
+
 def test_customer_response_formats_auto_citations_and_preserves_custom_wording():
     result = fixed_result()
     item = result['actual_changes'][0]

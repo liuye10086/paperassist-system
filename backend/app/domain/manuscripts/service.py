@@ -33,7 +33,7 @@ class ManuscriptService:
             value=self.require_project(db,project)
             from .school_binding import readiness
             from .paper_plan import current_plan
-            thesis=readiness(self,db,project) if value['project_type']=='thesis' else None
+            thesis=readiness(self,db,project,value['default_output_language']) if value['project_type']=='thesis' else None
             plan=current_plan(self,db,value,thesis)
         config=dict(project_id=project,project_type=value['project_type'],thesis=thesis,workflow_version=WORKFLOW,real_model_calls=False,output_languages=['zh-CN','en'])
         if plan is not None:
@@ -136,7 +136,7 @@ class ManuscriptService:
             return freeze(self,project,request)
         from .paper_plan import require_current_plan
         from .school_binding import readiness
-        school=readiness(self,db,project) if request.thesis else None
+        school=readiness(self,db,project,request.output_language) if request.thesis else None
         plan=require_current_plan(self,db,value,request,school)
         return freeze(self,project,request,paper_plan=plan)
 
@@ -704,8 +704,7 @@ class ManuscriptService:
         from app.adapters.manuscript_docx import RENDERER_VERSION, customer_renderer_version
 
         revised = not school_change and (manuscript.get('review_revision_provenance') or manuscript.get('user_return_provenance'))
-        planned_thesis = manuscript.get('thesis_context') and manuscript.get('paper_plan')
-        if self.assets.customer and (revised or planned_thesis or (
+        if self.assets.customer and (revised or manuscript.get('thesis_context') or (
                 plain and self.require_project(db, project)['project_type'] == 'sci')):
             return customer_renderer_version(manuscript)
         return RENDERER_VERSION

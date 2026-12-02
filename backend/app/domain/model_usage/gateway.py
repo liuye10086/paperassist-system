@@ -95,6 +95,11 @@ class ModelGateway:
             assets = scoped_store(task['user_id'], self.service.store.config)
             bundle = LiveWritingService(assets).bundle(db, task['project_id'], snapshot['execution']['bundle_id'])
             saved_wire = bundle['wire_json']
+            if bundle.get('school_chapter_posts'):
+                from app.domain.manuscript_writing.school_chapter_execution import authorized_call
+                expected, saved_wire = authorized_call(db, task, bundle)
+                if expected != request:
+                    raise ModelGatewayError('model_input_digest_mismatch')
             if wire_json != saved_wire:
                 raise ModelGatewayError('model_input_digest_mismatch')
         frozen = bundle_contract(bundle)

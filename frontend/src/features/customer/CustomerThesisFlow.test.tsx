@@ -51,6 +51,43 @@ it('downloads the original Word from a bookmarked saved school version, even aft
   expect(fetch.mock.calls.some(([url])=> url.includes('current-draft'))).toBe(false)
 })
 
+const versionPath = base + '/manuscripts/m1/versions/2'
+const archiveFile = (id:string, filename:string) => ({...exportFixture, id, version_id:second.id, filename,
+  download_url:base+'/manuscripts/m1/exports/'+id+'/download'})
+const olderCopy = {...archiveFile('blind-old','学校稿件.docx'), presentation:{binding:{
+  presentation_version_id:'old-config', language_view:'zh-CN', review_mode:'blind'}, checks:[]}}
+const ordinary = archiveFile('ordinary','毕业论文.DOCX')
+const oldPdf = archiveFile('old-layout','历史排版.pdf')
+
+it.each([
+  {description:'only an earlier blind Word', files:[olderCopy]},
+  {description:'only an old PDF', files:[oldPdf]},
+  {description:'both earlier files', files:[olderCopy, oldPdf]},
+])('offers to generate the ordinary school Word with $description', async ({files}) => {
+  const fetch = open({step:'word', manuscript:'m1', revision:'2'}, url =>
+    url === versionPath ? {...second, exports:files}
+    : url === versionPath+'/exports' ? {items:files} : undefined)
+  expect(await screen.findByRole('button',{name:'生成 Word'})).toBeTruthy()
+  await screen.findByText('当前版本尚未生成 Word。')
+  expect(screen.queryByText(/历史排版\.pdf/)).toBeNull()
+  if (files.includes(olderCopy)) {
+    const earlier = screen.getByRole('region',{name:'之前生成的 Word'})
+    expect(within(earlier).getByText('历史盲审稿')).toBeTruthy()
+    expect(within(earlier).getByRole('link').getAttribute('href')).toBe(olderCopy.download_url)
+  }
+  expect(fetch.mock.calls.every(([,init])=>!init?.method || init.method==='GET')).toBe(true)
+})
+
+it('reuses a saved ordinary Word alongside a labelled historical copy and omits PDF links', async () => {
+  open({step:'word', manuscript:'m1', revision:'2'}, url =>
+    url === versionPath ? {...second, exports:[olderCopy,oldPdf,ordinary]} : undefined)
+  expect((await screen.findByRole('link',{name:ordinary.filename})).getAttribute('href')).toBe(ordinary.download_url)
+  expect(screen.getByText('历史盲审稿')).toBeTruthy()
+  expect(screen.getByRole('link',{name:'历史盲审稿 '+olderCopy.filename}).getAttribute('href')).toBe(olderCopy.download_url)
+  expect(screen.queryByRole('link',{name:oldPdf.filename})).toBeNull()
+  expect(screen.queryByRole('button',{name:'生成 Word'})).toBeNull()
+})
+
 it('opens the chosen historical request when the original draft and the revision share the same version number', async () => {
   const versions = ['latest','original'].map(id=>({manuscript_id:'m1', revision:2, request_id:id, title:id,
     created_at:'2026-11-22T10:00:00Z', previous_request_id:id==='latest'?'original':null}))

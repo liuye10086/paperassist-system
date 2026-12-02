@@ -59,6 +59,21 @@ it('accepts historical blind exports and lists them read-only with download and 
  expect(screen.queryByRole('region',{name:/排版/})).toBeNull()
 })
 
+it('allows an ordinary school Word while an earlier anonymized export is still pending',async()=>{
+ const queuedBlind = {...failedBlind, status:'queued', error_code:null}
+ const exportPath='/api/v1/projects/p1/manuscripts/m1/versions/1/exports'
+ const fetcher=vi.fn(async(url:string, init?:RequestInit)=>url===exportPath && init?.method==='POST'
+  ?Response.json({...exportFixture,status:'queued',filename:null,download_url:null,sha256:null,size_bytes:null})
+  :Response.json({items:[queuedBlind]}))
+ vi.stubGlobal('fetch',fetcher)
+ render(<ManuscriptExports projectId="p1" manuscriptId="m1" version={thesisVersion()} customerThesis/>)
+ await screen.findByText('历史盲审稿')
+ const generate=screen.getByRole('button',{name:'生成 Word'}) as HTMLButtonElement
+ expect(generate.disabled).toBe(false)
+ fireEvent.click(generate)
+ await waitFor(()=>expect(fetcher.mock.calls.some(([url,init])=>url===exportPath&&init?.method==='POST')).toBe(true))
+})
+
 it('exports a saved configuration for staff without a review mode selector or payload field',async()=>{
  const version={...manuscriptFixture.versions[0],exports:[]} as unknown as ManuscriptVersion
  const saved={id:'p1',manuscript_id:'m1',revision:1,schema_version:1,base_version_id:version.id,peer_version_id:null,config:emptyPresentation(),checks:[],paragraph_groups:[],quality,can_export:true,stale:false,stale_version_ids:[]}
@@ -119,13 +134,13 @@ it('shows historical blind export details only as a read-only label without the 
  for(const text of ['独立盲审派生稿','盲审自动检查回执','明确身份词自动检查已完成','盲审检查等待实际 DOCX 完成。','Images require blind review'])expect(container.textContent).not.toContain(text)
 })
 
-it('tells GS501 users that the blind-review version goes to a third party',async()=>{
+it('keeps the GS501 cover form focused on the school Word for both roles',async()=>{
  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({items:[]})))
  const view=render(<ManuscriptExports projectId="p1" manuscriptId="m1" version={thesisVersion('bsu-gs501-academic-masters-2026')} customerThesis/>)
- expect(screen.getByText('盲评版请按学校要求交第三方处理。')).toBeTruthy()
+ expect(view.container.textContent).not.toMatch(/盲评|盲审/)
  view.unmount()
  render(<ManuscriptExports projectId="p1" manuscriptId="m1" version={thesisVersion('bsu-gs501-academic-masters-2026')}/>)
- expect(screen.getByText('盲评版请按学校要求交第三方处理。')).toBeTruthy()
+ expect(document.body.textContent).not.toMatch(/盲评|盲审/)
  cleanup()
  render(<ManuscriptExports projectId="p1" manuscriptId="m1" version={thesisVersion()} customerThesis/>)
  expect(screen.queryByText('盲评版请按学校要求交第三方处理。')).toBeNull()
@@ -133,7 +148,7 @@ it('tells GS501 users that the blind-review version goes to a third party',async
  cleanup()
  render(<ManuscriptExports projectId="p1" manuscriptId="m1" version={thesisVersion('bsu-gs501-academic-masters-2026')}/>)
  expect(document.body.textContent).not.toContain('盲评版请按学校要求交第三方处理。')
- expect(document.body.textContent).toMatch(/third party/i)
+ expect(document.body.textContent).not.toMatch(/third party|blind review/i)
 })
 
 it('maps blind_review_removed to the customer notice and drops the retired blind error codes',()=>{

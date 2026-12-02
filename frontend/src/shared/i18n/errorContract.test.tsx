@@ -22,6 +22,16 @@ it.each([
 
 afterEach(() => { cleanup(); setLocale('zh-CN') })
 
+it('lists all missing thesis materials and affected school chapter titles in one notice', () => {
+  const id = apiError({detail:{code:'thesis_draft_materials_required',message:'PRIVATE TRACE',
+    params:{missing:['study_results'],chapters:['中文摘要','3 核验结果','4 结论']}}}, fallback)
+  expect(translate(id)).toContain('实际结果表或逐项核验记录')
+  for (const title of ['中文摘要','3 核验结果','4 结论']) expect(translate(id)).toContain(title)
+  setLocale('en')
+  expect(translate(id)).toContain('results table')
+  expect(translate(id)).not.toContain('PRIVATE TRACE')
+})
+
 it.each(Object.keys(errorMessages))('retains the safe %s identifier and translates it at render time', code => {
   const requiredParams: Record<string, Record<string, string | number>> = {
     file_too_large: { max_bytes: 1048576 },

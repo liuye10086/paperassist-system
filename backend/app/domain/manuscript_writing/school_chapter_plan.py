@@ -1,0 +1,367 @@
+"""Freeze a thesis outline, write its body in chapters and derive the abstracts from it."""
+from collections import Counter
+import json
+from math import ceil
+import re
+
+from pydantic import ValidationError
+from app.adapters.models.openai_responses import canonical_payload
+from app.domain.journals.format_rules import count_text
+from app.domain.manuscripts.illustrations import unmatched_text_references
+from .numeric_contract import validate_bindings
+from .school_presentation import SchoolPresentationOutput, SchoolRevisionOutput, validate_anchors, validate_presentation
+
+
+WEIGHTS = {'introduction': 16, 'materials_and_methods': 22, 'results': 30, 'discussion': 24, 'conclusion': 8}
+REVIEW_HEADING = re.compile(r'文献综述|研究现状|literature review', re.I)
+PURPOSE = {
+    'introduction': 'Set up the specific research question, explain why the comparison matters, and end with the study aim. Reserve results for later chapters.',
+    'materials_and_methods': 'Describe the actual units of observation, selection, design, procedures, comparisons and calculation definitions in a reproducible sequence. Distinguish observations from assumptions.',
+    'results': 'Organize the observations around the research question. Locate each finding in the selected records, contrast representative values or cases, and explain their variation. Keep literature interpretation for the discussion.',
+    'discussion': 'Interpret the main findings, compare what the selected studies actually measured, and explain relevant alternative interpretations and the scope of the comparison.',
+    'conclusion': 'Answer the research question directly using the completed findings, state what follows for the defined study population and identify the most consequential remaining question.',
+}
+PROSE = ('Write directly as the authors for an academic reader. Describe what the study measured and found. '
+         'Keep upload, verification, customer reports and writing instructions out of the manuscript. '
+         'Express a genuine limitation by naming the measured endpoint and the inference it permits. '
+         'Use each paragraph to develop a different part of the argument using available evidence. '
+         'Never convert chapter targets, headings, or drafting metadata into scientific facts.')
+
+REPORTED_OBSERVATIONS = ('The reported_results context supplies observations from this study. Report the observations '
+                         'directly in the authors’ academic voice, preserving the sampling design, units and whether '
+                         'the work was synthetic or observed. Its source aliases and numeric tuples carry attribution. '
+                         'Keep the distinction between recorded values and separately computed estimates without '
+                         'narrating who supplied a report or how the writing material was assembled.')
+
+CHAPTER_FOCUS = {
+    'introduction': 'End with the aim. Reserve the inferential limitation and study findings for the later chapters.',
+    'materials_and_methods': 'Define the estimand, actual measurements and descriptive or inferential scope once. Do not turn these definitions into a discussion of what the study cannot establish.',
+    'results': 'State the measured direction, magnitude, distribution or observed categories directly. Describe variation within the records. Leave interpretation of precision, generalizability and study design to the discussion.',
+    'discussion': 'This is the place to explain the most consequential inferential limitation, in connection with the specific finding or literature comparison whose meaning it changes. Develop the comparison once.',
+    'conclusion': 'Answer the research question in one scoped finding before giving any supported implication. Do not repeat the discussion of statistical uncertainty or disadvantages of the design.',
+}
+
+class ChapterValidationError(ValueError):
+    """Public correction for one step. Messages must never contain uploaded text or model output."""
+
+
+def abstract_length_guidance(context):
+    """Read the already confirmed rule; the school template and its source quote stay local."""
+    languages = {c['output_language'] for c in context['chapters'] if c['purpose'] == 'abstract'}
+    for rule in context.get('confirmation', {}).get('rules', []):
+        if rule['id'] != 'abstract.word_count' or not isinstance(rule['value'], str):
+            continue
+        source = rule.get('source', {}).get('text', '')
+        named = {lang for label,lang in (('中文摘要','zh-CN'), ('英文摘要','en')) if label in source}
+        if not named and len(languages) != 1:
+            continue
+        return [dict(language=lang,value=rule['value']) for lang in sorted(languages & (named or languages))]
+    return []
+
+
+def _shares(total, weights):
+    """Integer allocations with an exact sum; avoid accumulating rounding error across chapters."""
+    denominator = sum(weights)
+    scaled = [total * weight / denominator for weight in weights]
+    result = [int(share) for share in scaled]
+    remainder = total - sum(result)
+    for i in sorted(range(len(result)), key=lambda i: scaled[i]-result[i], reverse=True)[:remainder]:
+        result[i] += 1
+    return result
+
+
+def add_chapter_plan(payload, *, max_output_tokens=12000):
+    rule = payload.get('length_target') or {}
+    chapters = payload['chapters']
+    body = [c for c in chapters if c['purpose'] != 'abstract']
+    abstracts = [c['alias'] for c in chapters if c['purpose'] == 'abstract']
+    words = rule.get('unit') == 'words'
+    upper = rule.get('maximum')
+    if not upper or upper <= (750 if words else 1500) or not body:
+        return
+    lower = rule.get('minimum')
+    if lower:
+        goal = (lower + upper) // 2
+    else:
+        rows = sum(len(table['rows']) for source in payload['sources'] for table in source.get('result_tables', ()))
+        records = len(payload['sources']) + len(payload['evidence']) + len(payload.get('paper_notes', ()))
+        # A ceiling-only order has no required floor. Size the working outline to its evidence.
+        estimate = 2700 + min(records, 20)*320 + min(rows, 60)*35
+        goal = min(round(upper*.85), estimate // (2 if words else 1))
+    frequency = Counter(c['purpose'] for c in body)
+    weights = [WEIGHTS[c['purpose']] / frequency[c['purpose']] for c in body]
+    aims = _shares(goal, weights)
+    lows = _shares(lower or int(goal*.62), weights)
+    highs = _shares(upper, weights)
+    # Budget room for JSON, evidence anchors and repeated numeric bindings as well as prose.
+    part_capacity = max(1, max_output_tokens // (6 if words else 4))
+    steps = []
+    for chapter, low, aim, high in zip(body, lows, aims, highs, strict=True):
+        parts = max(1, ceil(aim/part_capacity))
+        bounds = zip(*(_shares(total,[1]*parts) for total in (low,aim,high)), strict=True)
+        for i, (lo, target, hi) in enumerate(bounds, 1):
+            step = dict(kind='body', aliases=[chapter['alias']], minimum=lo, target=target, maximum=hi)
+            if parts > 1:
+                step.update(part=i,parts=parts)
+            steps.append(step)
+    if abstracts:
+        steps.append(dict(kind='abstracts', aliases=abstracts, minimum=None, target=None, maximum=None))
+    if len(steps) == 1:
+        return
+    plan = dict(version=1, unit=rule['unit'], body_target=goal, steps=steps)
+    revision = payload.get('chapter_guidance_revision', 1)
+    tight_total = lower is not None and upper-lower <= goal*.10
+    if lower and (revision >= 3 or revision == 2 and tight_total):
+        # A narrow total is an author requirement for the whole body. Individual
+        # chapters can give or take space, while retaining an allowance for each later part.
+        plan['allocation'] = 'remaining_body'
+        for step in steps:
+            if tight_total and step['kind'] == 'body':
+                margin = max(1,int(step['target']*.15))
+                step.update(minimum=max(1,step['target']-margin), maximum=step['target']+margin)
+    payload['chapter_plan'] = plan
+
+
+def _count(text, unit):
+    metric = 'whitespace_words' if unit == 'words' else 'hanzi'
+    return count_text(text, 'en' if unit == 'words' else 'zh-CN')[metric]
+
+
+def _completed_sections(outputs):
+    return [s for output in outputs for s in output['sections']]
+
+
+def _bindings(sections):
+    return {(b['source_alias'], b['fact_path'], b['value']) for section in sections
+            for paragraph in section['paragraphs'] for b in paragraph['study_numeric_bindings']}
+
+
+def step_payload(parent, step_index, completed_outputs, *, correction=None):
+    if len(completed_outputs) != step_index:
+        raise ValueError('A chapter can only follow its completed predecessors')
+    plan = parent['chapter_plan']
+    task = plan['steps'][step_index]
+    aliases = set(task['aliases'])
+    payload = {k: v for k, v in parent.items() if k != 'chapter_plan'}
+    payload['chapters'] = [c for c in parent['chapters'] if c['alias'] in aliases]
+    permitted_context = {a for c in payload['chapters'] for a in c['allowed_context_aliases']}
+    permitted_sources = {a for c in payload['chapters'] for a in c['allowed_source_aliases']}
+    payload['sources'] = [s for s in parent['sources'] if s['alias'] in permitted_sources]
+    payload['numeric_context'] = [c for c in parent['numeric_context'] if c['alias'] in permitted_context]
+    shared_design = {c['alias'] for c in parent['chapters'] if c['purpose'] in ('introduction','materials_and_methods')}
+    payload['context'] = [s for s in parent['context'] if s['id'] in aliases | shared_design]
+    prior = _completed_sections(completed_outputs)
+    final = step_index == len(plan['steps'])-1
+    step = dict(task, final=final, unit=plan['unit'])
+    if plan.get('allocation') == 'remaining_body' and step['kind'] == 'body':
+        written = sum(_count(' '.join(p['text'] for p in section['paragraphs']),plan['unit']) for section in prior)
+        future = [s for s in plan['steps'][step_index+1:] if s['kind']=='body']
+        left_min = parent['length_target']['minimum'] - written
+        left_max = parent['length_target']['maximum'] - written
+        available_low = max(1, left_min-sum(s['maximum'] for s in future))
+        available_high = left_max-sum(s['minimum'] for s in future)
+        low = max(step['minimum'], available_low)
+        high = min(step['maximum'], available_high)
+        portion = step['target'] / (step['target'] + sum(s['target'] for s in future))
+        aim = round((left_min+left_max)*portion/2)
+        step.update(minimum=low, maximum=high, target=min(high,max(low,aim)))
+        if parent.get('chapter_guidance_revision') == 3 and parent['length_target']['maximum']-parent['length_target']['minimum'] > plan['body_target']*.10:
+            # A chapter may finish its argument outside its suggested band. Accept it
+            # when the other planned chapters still have room to meet the author's total.
+            step.update(acceptance_minimum=available_low, acceptance_maximum=available_high)
+    if correction is not None:
+        step['correction'] = correction
+    payload['chapter_step'] = step
+    chapters = {c['alias']: c for c in parent['chapters']}
+    if task['kind'] == 'body':
+        chapter = payload['chapters'][0]
+        if parent.get('chapter_guidance_revision') == 3 and REVIEW_HEADING.search(chapter['title']):
+            step['separate_results_follow'] = any(chapters[alias]['purpose'] == 'results' and alias not in aliases
+                for later in plan['steps'][step_index+1:] for alias in later['aliases'])
+        if 'paper_notes' in payload and chapter['purpose'] not in ('discussion', 'conclusion'):
+            payload['paper_notes'] = [dict(n,location=f'paper_notes[{i}]') for i,n in enumerate(parent['paper_notes'])
+                                      if n['section_id'] in aliases | shared_design]
+    # For context across chapters use the author's actual accepted text. Only the
+    # abstract step needs all body paragraphs to select and translate its findings.
+    payload['completed_body'] = []
+    for section in prior:
+        paragraphs = [p['text'] for p in section['paragraphs']]
+        continuation = 'part' in task and section['id'] in aliases
+        if task['kind'] != 'abstracts' and not continuation:
+            paragraphs = [paragraphs[0][:420]] + ([paragraphs[-1][:420]] if len(paragraphs) > 1 else [])
+        payload['completed_body'].append(dict(alias=section['id'], title=chapters[section['id']]['title'],
+                                               purpose=chapters[section['id']]['purpose'], paragraphs=paragraphs))
+    if task['kind'] == 'abstracts':
+        used = _bindings(prior)
+        # The abstracts may cite only quantities already reported with these exact origins.
+        payload['abstract_numeric_facts'] = [dict(source_alias=a, fact_path=p, value=v) for a,p,v in sorted(used)]
+    return payload
+
+
+def writing_instructions(payload):
+    step = payload.get('chapter_step')
+    current_voice = payload.get('chapter_guidance_revision') in (2, 3)
+    abstract_guidance = (' Use abstract_length_guidance as the school’s advisory writing length for each named '
+                         'abstract language. The corresponding abstract in the other language should convey the same '
+                         'substantive information.' if payload.get('abstract_length_guidance') else '')
+    if not step:
+        return PROSE + abstract_guidance + (' Define the analytical scope in methods, state observations in results, discuss the main inferential limitation once in discussion, and end with a scoped finding.' if current_voice else '')
+    if step['kind'] == 'abstracts':
+        return (PROSE + ' Write the requested abstracts from completed_body. Give each language the same question, '
+                'design, actual main findings, direction, units and scope. Include the principal quantitative outcome '
+                'when the completed results give one. Select its exact (source_alias, fact_path, value) from '
+                'abstract_numeric_facts. Use identical numeric bindings in both languages. If findings are qualitative, '
+                'summarize the concrete observations in both languages. Do not invent numbers. Omit background literature '
+                'from the abstracts unless it is itself the subject of the thesis. Use academic prose in each language.'
+                + abstract_guidance + (' Preserve the main result and a concise scope qualifier in both languages. Reserve extended limitations for the discussion; a list of missing analyses does not belong in the abstract.' if current_voice else ''))
+    chapter = payload['chapters'][0]
+    role = chapter['purpose']
+    assignment = PURPOSE[role]
+    if payload.get('thesis_type') == 'review' and role in ('results','materials_and_methods'):
+        assignment = ('Describe the actual source selection and comparison approach without inventing a systematic search.'
+                      if role == 'materials_and_methods' else
+                      'Synthesize the selected literature by research question: compare populations, methods and findings across studies, with precise sentence-level references.')
+    elif REVIEW_HEADING.search(chapter['title']):
+        assignment = 'Compare the selected literature by its questions, methods and findings; identify the specific gap addressed by the present study.'
+    if 'separate_results_follow' in step:
+        assignment = ('Synthesize the selected earlier studies by research question, comparing their populations, '
+                      'measurements and findings. Explain which difference or gap leads to this study question. '
+                      'Follow this literature-review heading even when the broad outline purpose is discussion.')
+        if step['separate_results_follow']:
+            assignment += ' The outline has a later results chapter. Reserve this study’s exact observations for that chapter.'
+    elif current_voice:
+        assignment += ' ' + CHAPTER_FOCUS[role]
+    if 'part' in step:
+        assignment += (f' This is part {step["part"]} of {step["parts"]} in one continuous chapter. '
+                       'Use earlier paragraphs of this chapter in completed_body to continue with the next distinct '
+                       'evidence and argument; use an opening only in the first part and a conclusion only in the last. '
+                       'Do not insert a part heading or number in the manuscript.')
+    range_guidance = f'within {step["minimum"]} to {step["maximum"]}'
+    if 'acceptance_minimum' in step:
+        assignment += (' The chapter range is a planning guide. Develop its assigned argument fully. '
+                       'Use the evidence to decide the natural length of the chapter and avoid repeating points to fill space.')
+        range_guidance = f'with a suggested range of {step["minimum"]} to {step["maximum"]}'
+    return (f'{PROSE} Write just this chapter. {assignment} Aim for {step["target"]} {step["unit"]} '
+            f'of academic prose, {range_guidance}. '
+            'Chinese counts only Han characters; English counts whitespace-delimited words. Plan paragraphs across this '
+            'range before drafting. Use completed_body to build on earlier chapters without restating them. '
+            'Finish every paragraph and all its bindings. For a literature-supported sentence, reproduce the full '
+            'sentence exactly in its citation anchor. Keep counts and paragraph plans outside the prose.')
+
+
+def step_wire(parent_wire_json, frozen, step_index, completed_outputs, *, correction=None):
+    from .frozen import wire_parts, wire_payload
+    parent = json.loads(parent_wire_json)
+    payload = step_payload(wire_payload(parent_wire_json), step_index, completed_outputs, correction=correction)
+    def render():
+        return canonical_payload(dict(parent, input=canonical_payload(payload), **wire_parts(frozen, payload)))
+    wire = render()
+    budget = frozen['max_input_allowance'] - frozen['protocol_allowance']
+    if len(wire.encode()) <= budget:
+        return wire
+    if payload['chapter_step']['kind'] == 'abstracts':
+        # The accepted body is the source for its abstract. Keep the complete body
+        # and its exact numeric tuples before spending space on duplicate raw input.
+        used = _bindings(_completed_sections(completed_outputs))
+        for collection, field in (('sources','facts'),('numeric_context','values'),('evidence','numeric_facts')):
+            projected = []
+            for row in payload[collection]:
+                facts = [fact for fact in row[field] if (row['alias'],fact['fact_path'],fact['value']) in used]
+                material = {k:row[k] for k in ('alias','kind','role','location','reading_scope') if k in row}
+                projected.append(dict(material, **{field:facts}))
+            payload[collection] = projected
+        payload['illustrations'] = [dict(kind=i['kind'],number=i['number']) for i in payload['illustrations']]
+        payload['context'] = [s for s in payload['context'] if s['id'] in payload['chapter_step']['aliases']]
+        payload.pop('paper_notes',None)
+        wire = render()
+    if len(wire.encode()) > budget:
+        # Results and conclusions supply the scientific substance. Shorten context
+        # from other chapters first; the actual saved chapters are never modified.
+        for section in payload['completed_body']:
+            if section['purpose'] not in ('results','conclusion') or payload['chapter_step']['kind'] != 'abstracts':
+                section['paragraphs'] = [section['paragraphs'][0][:240],section['paragraphs'][-1][-240:]]
+        wire = render()
+    return wire
+
+
+def _check_abstracts(sections, prior, chapters):
+    body_facts = _bindings(prior)
+    outcomes = _bindings([s for s in prior if chapters[s['id']]['purpose'] in ('results','conclusion')])
+    study_outcomes = {fact for fact in outcomes if not fact[0].startswith('e')}
+    same_facts = None
+    for abstract in sections:
+        found = _bindings([abstract])
+        if found - body_facts:
+            raise ChapterValidationError('An abstract cites a numeric fact absent from the completed body. Use abstract_numeric_facts.')
+        if study_outcomes and not found.intersection(study_outcomes):
+            raise ChapterValidationError('An abstract omits the quantitative findings in the completed results. Include a principal study outcome.')
+        if same_facts is not None and found != same_facts:
+            raise ChapterValidationError('The abstracts report different numeric facts. Use matching values, units and bindings in each language.')
+        same_facts = found
+
+
+def step_output(parent_payload, step_index, raw_output, completed_outputs):
+    payload = step_payload(parent_payload, step_index, completed_outputs)
+    step = payload['chapter_step']
+    model = SchoolPresentationOutput if step['final'] and 'draft_presentation' in payload else SchoolRevisionOutput
+    try:
+        answer = model.model_validate(raw_output).model_dump(mode='json')
+    except ValidationError as exc:
+        raise ChapterValidationError('Return a complete JSON object matching the requested chapter schema.') from exc
+    sections = answer['sections']
+    if [s['id'] for s in sections] != step['aliases']:
+        raise ChapterValidationError('Return precisely the chapter aliases in chapter_step, in order.')
+    chapters = {c['alias']:c for c in parent_payload['chapters']}
+    evidence = {e['alias'] for e in payload['evidence']}
+    for section in sections:
+        chapter = chapters[section['id']]
+        illustrations = {(i['kind'],i['number']):i for i in payload['illustrations']}
+        if 'illustrations' in chapter:
+            illustrations = {(i['kind'],i['number']):illustrations[(i['kind'],i['number'])] for i in chapter['illustrations']}
+        if len({p['id'] for p in section['paragraphs']}) != len(section['paragraphs']):
+            raise ChapterValidationError('Each paragraph in a chapter needs a distinct ID.')
+        for p in section['paragraphs']:
+            if any(unmatched_text_references(p['text'],illustrations)):
+                raise ChapterValidationError('A figure or table reference does not identify a supplied illustration or panel for this chapter.')
+            if (not set(p['source_aliases']) <= set(chapter['allowed_source_aliases']) or not set(p['evidence_aliases']) <= evidence
+                    or len(set(p['source_aliases'])) != len(p['source_aliases']) or len(set(p['evidence_aliases'])) != len(p['evidence_aliases'])):
+                raise ChapterValidationError('Use the available source and evidence aliases once per paragraph.')
+            try:
+                bindings = validate_bindings(p,payload)
+            except ValueError as exc:
+                raise ChapterValidationError('Bind each numeric expression to its exact source alias, path and value; remove unused bindings.') from exc
+            if any(b['source_alias'] not in chapter['allowed_context_aliases'] for b in bindings['context']):
+                raise ChapterValidationError('A numeric fact is outside its chapter scope.')
+            try:
+                validate_anchors(p)
+            except ValueError as exc:
+                raise ChapterValidationError('Copy each complete literature sentence exactly once into citation_anchors, with the matching evidence aliases.') from exc
+    if 'presentation' in answer:
+        try:
+            validate_presentation(answer['presentation'], parent_payload, chapters)
+        except ValueError as exc:
+            raise ChapterValidationError('Use exactly the requested keyword, heading and figure aliases; provide an English title and English keywords for the English abstract.') from exc
+    if step['kind'] == 'abstracts':
+        _check_abstracts(sections, _completed_sections(completed_outputs), chapters)
+    else:
+        size = _count(' '.join(p['text'] for s in sections for p in s['paragraphs']), step['unit'])
+        low = step.get('acceptance_minimum', step['minimum'])
+        high = step.get('acceptance_maximum', step['maximum'])
+        if not low <= size <= high:
+            raise ChapterValidationError(f'This chapter contains {size} counted {step["unit"]}; write {low}–{high}, aiming for {step["target"]}.')
+    return answer
+
+
+def assemble_outputs(payload, outputs):
+    if len(outputs) != len(payload['chapter_plan']['steps']):
+        raise ValueError('All thesis chapter steps must complete before assembly.')
+    paragraphs = {}
+    for section in _completed_sections(outputs):
+        paragraphs.setdefault(section['id'],[]).extend(section['paragraphs'])
+    # Response-local paragraph aliases are restored to one ordered namespace per chapter.
+    sections = [dict(id=c['alias'], paragraphs=[dict(p, id=f"{c['alias']}-p{i}")
+                     for i,p in enumerate(paragraphs[c['alias']],1)]) for c in payload['chapters']]
+    result = dict(sections=sections)
+    if 'presentation' in outputs[-1]:
+        result['presentation'] = outputs[-1]['presentation']
+    return result

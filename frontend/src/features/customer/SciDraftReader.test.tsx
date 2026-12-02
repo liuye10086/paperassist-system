@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { SciDraftReader } from './SciDraftReader'
+import ThesisChapterContinuation from './ThesisChapterContinuation'
+import {bundleFixture} from '../manuscripts/writingLiveFixtures'
 
 const props = { projectId: 'project1', manuscriptId: 'paper1', requestId: 'first', revision: 2, onRevise: vi.fn() }
 const url = '/api/v1/projects/project1/manuscripts/paper1/writing-requests/first/draft-reader'
@@ -14,6 +16,45 @@ const detail = { project_id: props.projectId, manuscript_id: props.manuscriptId,
   ], keywords: [], acknowledgements: '', references: [{ number: 2, project_reference_id: 'ref2', text: 'Full bibliographic entry.' }] } }
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks() })
+
+it('displays saved stages while a thesis is being written', async () => {
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...detail,status:'running',draft:null,
+    chapter_progress:{completed:2,total:4,next:['结果']}})))
+  render(<SciDraftReader {...props} thesis/>)
+  expect(await screen.findByText(/已保存 2\/4 步/)).toBeTruthy()
+  expect(screen.getByText(/结果/)).toBeTruthy()
+})
+
+it('quotes only the remaining steps for the same failed request before a customer can continue',async()=>{
+  const bundle={...bundleFixture(),reserved_micro_usd:42400,school_chapter_posts:6,
+    school_chapter_resume:{request_id:'failed',completed_steps:4,total_steps:6,prefix_sha256:'1'.repeat(64)}}
+  const fetcher=vi.fn(async()=>Response.json(bundle))
+  vi.stubGlobal('fetch',fetcher)
+  const input={projectId:bundle.project_id,manuscriptId:bundle.manuscript_id,requestId:'failed',revision:1,
+    bundleId:bundle.id,onContinued:vi.fn()}
+  const view=render(<ThesisChapterContinuation {...input}/>)
+  expect(await screen.findByRole('button',{name:'确认费用并续写'})).toBeTruthy()
+  expect(screen.getByText(/已保存 4 步.*US\$0\.05/)).toBeTruthy()
+  expect(fetcher.mock.calls).toHaveLength(1)
+  view.rerender(<ThesisChapterContinuation {...input} requestId="another-draft"/>)
+  expect(screen.queryByRole('button',{name:'确认费用并续写'})).toBeNull()
+})
+
+it('shows thesis body counts and separately measured Chinese and English abstracts', async () => {
+  const sections = [
+    {id:'zh',heading:'中文摘要',count:310,unit:'characters',purpose:'abstract'},
+    {id:'en',heading:'Abstract',count:221,unit:'words',purpose:'abstract'},
+    {id:'r',heading:'研究结果',count:1020,unit:'characters',purpose:'results',target:1100}]
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...detail,draft:{...detail.draft,
+    thesis_length:{body:1020,unit:'characters',body_target:1100,sections,
+      requirement:{scope:'body',unit:'characters',minimum:900,maximum:1300,source_kind:'customer'}}}})))
+  render(<SciDraftReader {...props} thesis/>)
+  fireEvent.click(await screen.findByText(/正文 1020 个汉字/))
+  expect(screen.getByText(/900–1300.*客户自定/)).toBeTruthy()
+  expect(screen.getByText('中文摘要').closest('tr')?.textContent).toContain('310 个汉字')
+  expect(screen.getByText('Abstract').closest('tr')?.textContent).toContain('221 词')
+  expect(screen.getByText('研究结果').closest('tr')?.textContent).toContain('1100 个汉字')
+})
 
 it('shows the frozen body target beside the independent abstract and chapter counts', async () => {
   const length_summary = {target:{scope:'body', unit:'words', min:1800, max:2100}, body:1780, abstract:201,

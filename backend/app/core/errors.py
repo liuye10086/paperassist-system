@@ -23,7 +23,7 @@ bio_parse_resource_limit bio_input_limit bio_archive_invalid bio_matrix_invalid 
 bio_isolation_unavailable bio_analysis_timeout bio_resource_exceeded bio_analysis_not_found bio_recipe_not_found bio_mapping_not_found bio_annotation_not_found bio_figure_not_found bio_processed_not_found bio_request_not_found bio_input_integrity_changed bio_recipe_invalid bio_mapping_invalid bio_annotation_invalid bio_confirmation_stale bio_result_not_ready bio_h5_unsupported bio_h5_matrix_mismatch bio_insufficient_observations
 manuscript_source_limit manuscript_exists
 manuscript_table_empty manuscript_table_limit manuscript_table_values_required manuscript_table_worksheets_required
-thesis_chapter_unavailable thesis_chapter_protected manuscript_review_heading_language manuscript_finding_figure_reference
+thesis_chapter_unavailable thesis_chapter_protected thesis_draft_materials_required manuscript_review_heading_language manuscript_finding_figure_reference
 paper_materials_unavailable paper_material_revision_conflict paper_material_target_unavailable
 paper_material_file_unsupported paper_material_file_kind_changed paper_material_file_in_use
 service_maintenance service_unavailable
@@ -40,7 +40,7 @@ project_assignment_revision_conflict project_assignment_analyst_invalid project_
 account_disabled account_pending_review account_review_rejected account_review_required customer_operation_forbidden
 customer_project_type_forbidden materials_not_requested material_file_invalid
 project_assignment_type_invalid sci_settings_required sci_settings_revision_conflict sci_settings_unavailable sci_template_unavailable sci_template_outline_invalid sci_resources_invalid
-thesis_requirements_changed thesis_requirements_unavailable thesis_template_changed thesis_template_required thesis_figure_resources_invalid
+thesis_requirements_changed thesis_requirements_unavailable thesis_template_changed thesis_template_required thesis_figure_resources_invalid thesis_length_conflict thesis_school_length_conflict thesis_draft_length_limit
 account_delete_protected account_delete_blocked account_delete_incomplete
 registration_rate_limited registration_not_found registration_already_reviewed registration_unavailable auth_content_too_large
 school_change_invalid school_change_preview_conflict school_change_blocked
@@ -119,6 +119,16 @@ def safe_params(code, params=None):
     if not isinstance(params, dict):
         return {}
     result = {}
+    if code == 'thesis_draft_materials_required':
+        missing = params.get('missing')
+        chapters = params.get('chapters')
+        if isinstance(missing, list) and all(item in ('study_results', 'review_evidence') for item in missing):
+            result['missing'] = missing
+        if isinstance(chapters, list) and len(chapters) <= 300 and all(
+            isinstance(title, str) and 0 < len(title) <= 500 for title in chapters
+        ):
+            result['chapters'] = chapters
+        return result
     if code == 'paper_figure_original_in_use':
         file_ids = params.get('file_ids')
         if isinstance(file_ids, list) and 1 <= len(file_ids) <= 6 and all(

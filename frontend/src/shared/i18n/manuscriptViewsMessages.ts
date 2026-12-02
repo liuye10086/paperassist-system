@@ -89,7 +89,6 @@ export const manuscriptViewsMessages:Record<string,string>={
  '）。':').',
  // B04 task 0.5f: blind review removed; historical blind Word files stay read-only.
  '历史盲审稿':'Earlier anonymized copy (read-only)',
- '盲评版请按学校要求交第三方处理。':'Ask a third party to prepare the anonymized copy for blind review, as your school requires.',
  '本配置语言确认绑定当前语言；其他语言视图须移除确认后另存配置。':'Language confirmation binds this language. To use another language view, remove the confirmation and save a new configuration.',
  // B04 task 10: customer Word rows show the version time and the Word's own generation time.
  '（生成于 {time}）':' (generated {time})',

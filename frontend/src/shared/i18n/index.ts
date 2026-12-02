@@ -138,6 +138,16 @@ export function apiError(payload: unknown, fallback: string): string {
   if (!payload || typeof payload !== 'object') return fallback
   const outer = payload as Record<string, unknown>
   const detail = (outer.detail && typeof outer.detail === 'object' ? outer.detail : outer) as Record<string, unknown>
+  if (detail.code === 'thesis_draft_materials_required' && detail.params && typeof detail.params === 'object') {
+    const {missing, chapters} = detail.params as Record<string,unknown>
+    if (Array.isArray(missing) && Array.isArray(chapters) && chapters.length && chapters.every(title=>typeof title === 'string')) {
+      const results = missing.includes('study_results'), literature = missing.includes('review_evidence')
+      const source = results && literature ? '请补充实际结果表或逐项核验记录，以及支撑综述的文献摘录。受影响章节为{chapters}。补齐后可生成整稿。'
+        : results ? '请补充实际结果表或逐项核验记录，定性研究可提供已确认的观察记录。受影响章节为{chapters}。补齐后可生成整稿。'
+        : literature ? '请补充支撑综述的文献摘录。受影响章节为{chapters}。补齐后可生成整稿。' : null
+      if (source) return message(source, {chapters:chapters.join(' · ')})
+    }
+  }
   if(detail.code==='figure_projection_invalid'&&detail.params&&typeof detail.params==='object'&&'reason' in detail.params&&typeof detail.params.reason==='string'){
     const code='figure_projection_'+detail.params.reason
     if(Object.hasOwn(errorMessages,code))return errorPrefix+JSON.stringify({code,params:{},fallback})

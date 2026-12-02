@@ -123,6 +123,8 @@ def _cm(value):
 
 
 def _interpret_requirements(sections, rules, notes):
+    from app.domain.school_templates.thesis_length import count_rules, rule_label
+
     proposed = {}
 
     def offer(identity, value, source):
@@ -133,6 +135,8 @@ def _interpret_requirements(sections, rules, notes):
     sizes = {'小一': 24, '一': 26, '小二': 18, '二': 22, '小三': 15, '三': 16, '小四': 12, '四': 14, '小五': 9, '五': 10.5}
     for note in notes:
         text, source = note['text'], note['source']
+        for identity, value, clause in count_rules(text):
+            offer(identity, value, dict(source, text=clause))
         margin_matches = [(m[1], float(m[2])) for m in re.finditer(r'([上下左右][^，。,;\n]{0,15}?)(?:留边|留|边距|[:：])\s*(\d+(?:\.\d+)?)\s*(?:cm|厘米)', text, re.I)]
         margin_matches += [(m[1], float(m[2])) for m in re.finditer(r'([上下左右])(?:边距|侧|方)?\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:cm|厘米)', text, re.I)]
         for directions, value in margin_matches:
@@ -172,14 +176,14 @@ def _interpret_requirements(sections, rules, notes):
                 options.append({'id': 'text-' + str(len(options)+1), 'value': value, 'source': source})
         if actual is None and options:
             target = existing or {'id': identity, 'category': 'text_requirement',
-                                  'label': '摘要字数' if identity == 'abstract.word_count' else identity,
+                                  'label': '摘要字数' if identity == 'abstract.word_count' else rule_label(identity),
                                   'origin': 'text_requirement'}
             target.update(value=options[0]['value'] if len(options) == 1 else None, source=options[0]['source'])
             if existing is None:
                 rules.append(target)
         if len(options) > 1:
             conflicts.append({'id': f'conflict-{len(conflicts)+1}', 'rule_id': identity,
-                              'label': actual['label'] if actual else '摘要字数' if identity == 'abstract.word_count' else identity,
+                              'label': actual['label'] if actual else '摘要字数' if identity == 'abstract.word_count' else rule_label(identity),
                               'message': '实际属性与文字规范或多处文字表述不同，需确认适用要求。', 'options': options})
     return conflicts
 
@@ -313,7 +317,7 @@ def inspect_school_template(content: bytes, filename: str, *, heading_aliases=()
                     prior_parts[key][kind] = part
         sections.append(section)
     notes, seen_notes, paragraphs = [], set(), []
-    normative = re.compile(r'字体|字号|号字|行距|间距|页边距|页面设置|留边|留\d|字数|关键词.{0,10}\d|关键字|编号|图的题注|图的环绕|表的标题|脚注|参考文献\d|签名|注意|全文中|图片缩放|自绘图|截图、照片|摘要[^。！？\n]{0,100}\d+\s*[-—至~～]\s*\d+\s*字')
+    normative = re.compile(r'字体|字号|号字|行距|间距|页边距|页面设置|留边|留\d|字数|(?:正文|全文|全篇|main text|thesis length)[^。！？\n]{0,100}\d|关键词.{0,10}\d|关键字|编号|图的题注|图的环绕|表的标题|脚注|参考文献\d|签名|注意|全文中|图片缩放|自绘图|截图、照片|摘要[^。！？\n]{0,100}\d+\s*[-—至~～]\s*\d+\s*字', re.I)
     for node in root.xpath('/w:document/w:body/w:p', namespaces=NS):
         text = _text(node)
         if text:

@@ -16,6 +16,26 @@ from tests.integration.test_customer_sci_to_word import (
 )
 
 
+def test_chapter_counts_follow_frozen_plan_and_exclude_protected_chapters_and_citations():
+    from app.domain.sci_draft_reader import thesis_chapter_counts
+
+    sections = [dict(id=alias, heading=name, purpose=purpose, output_language=lang,
+        paragraphs=[dict(parts=[dict(text=part, citations=[{'number': 1}]) for part in text])])
+        for alias, name, purpose, lang, text in [
+            ('a', '摘要', 'abstract', 'zh-CN', ['测量数据。']),
+            ('b', 'Abstract', 'abstract', 'en', ['Paired ', 'observations agree.']),
+            ('r', '研究结果', 'results', 'zh-CN', ['实测', '差值为零。']),
+            ('m', '声明', 'manual', 'zh-CN', ['签名及日期'])]]
+    plan = dict(unit='characters', body_target=8,
+        steps=[dict(kind='body', aliases=['chapter3'], part=1, parts=2, target=5),
+               dict(kind='body', aliases=['chapter3'], part=2, parts=2, target=3),
+               dict(kind='abstracts', aliases=['chapter1','chapter2'], target=None)])
+    counted = thesis_chapter_counts(sections, plan)
+    assert (counted['body'], counted['body_target']) == (6, 8)
+    assert [(s['id'],s['count'],s['unit'],s.get('target')) for s in counted['sections']] == [
+        ('a',4,'characters',None), ('b',3,'words',None), ('r',6,'characters',8)]
+
+
 def test_review_images_follow_first_in_section_mention_in_reader_and_docx():
     from hashlib import sha256
     from PIL import Image

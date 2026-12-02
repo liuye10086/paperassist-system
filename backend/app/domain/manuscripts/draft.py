@@ -287,6 +287,9 @@ def freeze(service,project,request,*,frozen_sources=None,frozen_citation=None,pa
             snapshot=seed_review_sections(snapshot)
     if getattr(request, 'thesis', None) is not None:
         from .school import seed_school_snapshot
+        from .paper_tables import selected_result_tables
+        if tables := selected_result_tables(service, project, sources, paper_plan):
+            snapshot['thesis_result_tables'] = tables
         options={'paper_plan':paper_plan} if paper_plan is not None else {}
         snapshot = seed_school_snapshot(snapshot, service.freeze_school_context(project, request, **options))
     return snapshot

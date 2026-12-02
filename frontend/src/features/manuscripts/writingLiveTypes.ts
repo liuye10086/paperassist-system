@@ -1,4 +1,5 @@
 import type {SchoolExportOptions} from './schoolExportTypes'
+import type {ThesisLengthTarget} from '../customer/thesisProjectRequirements'
 import {isTask,type TaskView} from '../tasks/taskTypes'
 import {object,identifier,integer,text,language,validEvidence} from '../literature/evidenceApi'
 import {validSnapshot,sectionIds,type Snapshot,type SectionId} from './manuscriptTypes'
@@ -41,7 +42,7 @@ const chapterId=(v:unknown):v is string=>text(v)&&v.length>0&&v.length<=200
 export const schoolWritablePurposes=['abstract','introduction','materials_and_methods','results','discussion','conclusion'] as const
 export const writableSchoolPurpose=(purpose:unknown)=>schoolWritablePurposes.includes(purpose as typeof schoolWritablePurposes[number])
 export type LocalManifest={school?:SchoolManifest;protected_identity?:{sha256:string};sources:Record<string,string>;evidence:Record<string,{evidence_id:string;binding:ResolvedBinding}>;numeric_context?:Record<string,NumericContext>}
-export type Bundle={id:string;project_id:string;manuscript_id:string;base_version_id:string;request_json:PreviewInput;wire_json:string;bundle_sha256:string;wire_sha256:string;wire_bytes:number;input_token_allowance:number;reserved_micro_usd?:number|null;gateway_digest:string;policy_version:string;policy_json:{model:string;max_output_tokens:number;price:{version:string;input_micro_usd_per_million:number;cached_input_micro_usd_per_million:number;output_micro_usd_per_million:number}};omitted_manifest:unknown;local_manifest:LocalManifest;execution_contract?:unknown}
+export type Bundle={id:string;project_id:string;manuscript_id:string;base_version_id:string;request_json:PreviewInput;wire_json:string;bundle_sha256:string;wire_sha256:string;wire_bytes:number;input_token_allowance:number;reserved_micro_usd?:number|null;gateway_digest:string;policy_version:string;policy_json:{model:string;max_output_tokens:number;price:{version:string;input_micro_usd_per_million:number;cached_input_micro_usd_per_million:number;output_micro_usd_per_million:number}};omitted_manifest:unknown;local_manifest:LocalManifest;school_chapter_posts?:number;school_chapter_resume?:{request_id:string;completed_steps:number;total_steps:number;prefix_sha256:string};execution_contract?:{school_draft_length?:ThesisLengthTarget;[key:string]:unknown}|null}
 
 export function writingSkillsWorkflow(bundle: Bundle) {
   const contract = bundle.execution_contract
@@ -128,3 +129,5 @@ export const jsonDigest=(value:unknown)=>wireDigest(canonicalJson(value))
 export function bodyProjection(candidate:Snapshot,edits:Record<string,string>){return candidate.sections?.filter(s=>candidate.thesis_context?writableSchoolPurpose(s.purpose):s.id!=='references').map(s=>({id:s.id,paragraphs:s.paragraphs.map(p=>({id:p.id,text:edits[p.id]??p.text}))}))??[]}
 export const codepointRange=(textValue:string,start:number,end:number)=>({start:Array.from(textValue.slice(0,start)).length,end:Array.from(textValue.slice(0,end)).length})
 export const dollars=(micro:number)=>`US$${(micro/1000000).toFixed(6)}`
+// Round the customer-facing estimate up to the cent, including for a resumed draft.
+export const estimatedWritingCost = (micro: number) => `US$${(Math.ceil(micro / 10000) / 100).toFixed(2)}`

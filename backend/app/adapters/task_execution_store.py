@@ -52,7 +52,9 @@ RECOVERY_CALL_KEY_SQL = """CASE t.task_type
         WHEN 'analysis_recommendation_v4' THEN 'analysis_recommendation:v4'
         WHEN 'analysis_recommendation_v5' THEN 'analysis_recommendation:v5' END
     WHEN 'manuscript_writing' THEN CASE WHEN t.workflow_version='manuscript_writing_v2'
-        THEN 'manuscript-writing-v2' ELSE 'manuscript-writing-v1' END
+        THEN COALESCE((SELECT latest.call_key FROM model_calls latest WHERE latest.task_id=t.id
+            AND starts_with(latest.call_key,'school-chapter:') ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1),
+            'manuscript-writing-v2') ELSE 'manuscript-writing-v1' END
     WHEN 'reader_report_narrative' THEN CASE WHEN t.workflow_version='reader_report_narrative_v1' THEN 'reader-report-narrative-v1' END
     WHEN 'school_rule_suggestion' THEN CASE WHEN t.workflow_version='school_rule_suggestion_v1' THEN 'school-rule-suggestion-v1' END
     WHEN 'literature_assistance' THEN 'literature-assistance-v1'

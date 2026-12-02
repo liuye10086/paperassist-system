@@ -180,7 +180,7 @@ export async function submitPaperDraftRevision(submission: DraftAttempt & {
 async function submitPreparedInput({projectId, manuscriptId}: DraftAttempt, attempt: Awaited<ReturnType<typeof writingAttempt>>,
   baseVersionId: string, input: PreviewInput, capabilities?: WritingCapabilities,
   confirmSkills?: (bundle: Bundle, capabilities: WritingCapabilities) => Promise<void>) {
-  const {logical, requestUrl, previewUrl, live, request} = attempt
+  const {logical, previewUrl, request} = attempt
   const available = capabilities ?? await attempt.getCapabilities()
   if (!available.real_calls_enabled) throw new DraftNotSubmitted('写作服务暂未开启，暂时不能生成正文。')
   const bundle = await request(previewUrl, (v): v is Bundle => validBundle(v, projectId, manuscriptId),
@@ -189,10 +189,28 @@ async function submitPreparedInput({projectId, manuscriptId}: DraftAttempt, atte
     throw new DraftNotSubmitted(materialsChanged)
   }
   const workflow = writingSkillsWorkflow(bundle)
-  if (workflow === 'sci_research_article' || workflow === 'thesis_initial_draft') {
+  if (workflow === 'sci_research_article' || workflow === 'thesis_initial_draft' || bundle.school_chapter_posts) {
     if (!confirmSkills) throw new DraftNotSubmitted('请先核对并确认本次写作材料。')
     await confirmSkills(bundle, available)
   }
+  return authorizeAndWrite(projectId, attempt, bundle)
+}
+
+/** Continue a failed thesis using the accepted source and chapter plan displayed to the customer. */
+export async function continueThesisChapters(submission: DraftAttempt & {requestId: string; bundle: Bundle}) {
+  const {bundle, projectId, manuscriptId, requestId} = submission
+  const attempt = await writingAttempt(submission)
+  const previous = await attempt.find()
+  if (previous) return previous
+  if (bundle.project_id !== projectId || bundle.manuscript_id !== manuscriptId ||
+      bundle.school_chapter_resume?.request_id !== requestId || !await intactBundle(bundle)) {
+    throw new DraftNotSubmitted(materialsChanged)
+  }
+  return authorizeAndWrite(projectId, attempt, bundle)
+}
+
+async function authorizeAndWrite(projectId: string, attempt: Awaited<ReturnType<typeof writingAttempt>>, bundle: Bundle) {
+  const {logical, requestUrl, live, request} = attempt
   const ref = {bundle_id: bundle.id, bundle_sha256: bundle.bundle_sha256}
   const tasks = [{logical_task_id: logical, bundles: [ref]}]
   const auth = await request(authorizationsUrl(projectId), (v): v is Authorization => validAuthorization(v, projectId),
@@ -201,9 +219,16 @@ async function submitPreparedInput({projectId, manuscriptId}: DraftAttempt, atte
   if (auth.status !== 'active' || canonicalJson(auth.manifest.tasks) !== canonicalJson(tasks)) {
     throw new DraftNotSubmitted(materialsChanged)
   }
+  if (bundle.school_chapter_posts) {
+    const material = auth.manifest.materials.find(item => object(item) && item.bundle_id === bundle.id)
+    const granted = object(material) ? material.school_chapter_resume : null
+    if (canonicalJson(granted ?? null) !== canonicalJson(bundle.school_chapter_resume ?? null)) {
+      throw new DraftNotSubmitted(materialsChanged)
+    }
+  }
   const execution = {authorization_id: auth.id, logical_task_id: logical, ...ref}
   const result = await request(requestUrl, live, jsonRequest({schema_version: 2, ...execution}, logical + '-write'))
-  if (result.task.input_version.kind !== 'manuscript_writing' || result.task.input_version.base_version_id !== baseVersionId ||
-      canonicalJson(result.input) !== canonicalJson(input) || !requestUsesGroup(result, execution)) throw new Error(unknownResult)
+  if (result.task.input_version.kind !== 'manuscript_writing' || result.task.input_version.base_version_id !== bundle.base_version_id ||
+      canonicalJson(result.input) !== canonicalJson(bundle.request_json) || !requestUsesGroup(result, execution)) throw new Error(unknownResult)
   return result
 }

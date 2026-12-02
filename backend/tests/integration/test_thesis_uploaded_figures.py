@@ -11,19 +11,36 @@ from app.domain.manuscript_writing.frozen import wire_payload
 from app.domain.research_results.execution import run_research_figure_task
 from app.domain.tasks.execution import run_task
 from app.main import app
-from tests.api.test_customer_thesis_permissions import bind, drain_document_parse, thesis_project
+from tests.api.test_customer_project_types import create, project_body, project_path
+from tests.api.test_customer_thesis_permissions import bind, drain_document_parse
 from tests.api.test_customer_sci_workflow import upload_docx
 from tests.api.test_customer_workspace import sign_in
 from tests.api.test_manuscript_writing_live import LiveFixture, request_v2
-from tests.api.test_school_writing_live import SchoolFixture
 from app.domain.manuscript_writing.execution import run_manuscript_writing_task
 from tests.domain.test_school_writing_live import synthetic_layout_cache
 from tests.integration.test_customer_sci_draft_revision import ChatStreamFixture, queue_write
 from tests.integration.test_customer_sci_to_word import request
 from tests.integration.test_customer_thesis_to_word import (
-    export_word, parse_template, school_options, start_template, template_confirmation, thesis_request,
+    ChapterFixture, export_word, parse_template, school_options, start_template, template_confirmation, thesis_request,
 )
 from tests.integration.test_review_uploaded_figures import image_upload
+
+
+def design_project(client):
+    basics = dict(thesis_type='design', school='合成学校', title='组合图设计说明', education_level='本科',
+                  keywords=['设计', '配图', '版式', '章节'])
+    return project_path(create(client, 'design', **project_body('thesis', thesis_requirements=basics)))
+
+
+def write_illustrated_chapters(task, bundle):
+    provider = ChapterFixture()
+    provider.reject_posts = set()
+    steps = wire_payload(bundle['wire_json'])['chapter_plan']['steps']
+    assert len(steps) == bundle['school_chapter_posts'] > 1
+    for step in steps:
+        task = run_manuscript_writing_task(task['id'], task['revision'], provider=provider)
+        assert wire_payload(provider.posts[-1])['chapter_step']['aliases'] == step['aliases']
+    assert len(provider.posts) == len(steps) and task['status'] == 'succeeded', task
 
 
 class ThesisFigureChatFixture(ChatStreamFixture):
@@ -43,7 +60,7 @@ def test_thesis_composed_figure_uses_the_school_chapter_and_replaces_its_raw_pan
     monkeypatch.setattr('app.domain.manuscript_writing.draft_chat.monotonic', lambda: 1)
     with TestClient(app) as client:
         sign_in(client, 'thesis-composed-word@example.test', 'customer')
-        project = thesis_project(client)
+        project = design_project(client)
         panels = [image_upload(client, project, 'panel-a.png', 'PNG')[0],
                   image_upload(client, project, 'panel-b.jpg', 'JPEG')[0]]
         other, _ = image_upload(client, project, 'independent.tiff', 'TIFF')
@@ -65,7 +82,7 @@ def test_thesis_composed_figure_uses_the_school_chapter_and_replaces_its_raw_pan
         template = parse_template(client, project, start_template(client, project, 'assembled-figure'))
         confirmation = request(client, 'POST', project + '/school-templates/' + template['id'] + '/confirm',
                                status=201, key='confirm', json=template_confirmation(template))
-        bind(client, project, confirmation, 0)
+        bind(client, project, confirmation, 1)
         current = request(client, 'GET', resources_url)
         assert current['template_id'] == confirmation['id']
         target = next(row for row in current['chapters'] if row['label'] == '2 研究方法')
@@ -102,8 +119,7 @@ def test_thesis_composed_figure_uses_the_school_chapter_and_replaces_its_raw_pan
             schema_version=2, confirmed=True, tasks=[dict(logical_task_id='task-0', bundles=[bundle_ref])]))
         task = request(client, 'POST', base + '/writing-requests', status=202, key='draft',
                        json=request_v2(bundle, authorization))['task']
-        result = run_manuscript_writing_task(task['id'], task['revision'], provider=SchoolFixture())
-        assert result['status'] == 'succeeded', result
+        write_illustrated_chapters(task, bundle)
         original_path = base + '/writing-requests/' + task['id']
         reader = original_path + '/draft-reader'
         initial = request(client, 'GET', reader + '?revision=1')
@@ -250,7 +266,7 @@ def test_thesis_figures_use_adopted_body_chapters_without_preregistering_results
     monkeypatch.setattr('app.adapters.pdf_renderer.update_layout_fields', synthetic_layout_cache)
     with TestClient(app) as client:
         owner = sign_in(client, 'thesis-placement@manuscript.test', 'customer')
-        project = thesis_project(client)
+        project = design_project(client)
         notes = project + '/paper-materials'
         auto, _ = image_upload(client, project, 'overview.png', 'PNG')
         specific, _ = image_upload(client, project, 'flow.jpg', 'JPEG')
@@ -261,7 +277,7 @@ def test_thesis_figures_use_adopted_body_chapters_without_preregistering_results
         template = parse_template(client, project, start_template(client, project, 'figure-test'))
         confirmation = request(client, 'POST', project + '/school-templates/' + template['id'] + '/confirm',
                                status=201, key='confirm', json=template_confirmation(template))
-        profile = bind(client, project, confirmation, 0)
+        profile = bind(client, project, confirmation, 1)
         view = request(client, 'GET', notes)
         assert view['template_source_file_ids'] == [template['sources'][0]['file_id']]
         targets = {row['label']: row['id'] for row in view['figure_targets']}
@@ -300,7 +316,7 @@ def test_thesis_figures_use_adopted_body_chapters_without_preregistering_results
             schema_version=2, confirmed=True, tasks=[dict(logical_task_id='task-0', bundles=[bundle_ref])]))
         task = request(client, 'POST', base + '/writing-requests', status=202, key='draft',
                        json=request_v2(bundle, authorization))['task']
-        assert run_manuscript_writing_task(task['id'], task['revision'], provider=SchoolFixture())['status'] == 'succeeded'
+        write_illustrated_chapters(task, bundle)
         reader = base + '/writing-requests/' + task['id'] + '/draft-reader'
         view = request(client, 'GET', reader + '?revision=1')['draft']
         assert view['english_title'] == 'Synthetic Thesis with Paired Expression'

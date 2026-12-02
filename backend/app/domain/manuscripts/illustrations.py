@@ -64,7 +64,8 @@ def check_bindings(groups, language):
     return issues
 
 
-BODY_REFERENCE = re.compile(r'(?<![A-Za-z])(?P<kind>Figure|Fig\.?|Table|图|表)\s*(?P<number>[0-9]+)(?:\s*\(?(?P<panel>[A-Za-z])\)?)?(?![A-Za-z0-9])',re.I)
+# “代表12个样本” reports a count. Only a table label such as “见表12” consumes the number.
+BODY_REFERENCE = re.compile(r'(?<![A-Za-z])(?P<kind>Figure|Fig\.?|Table|图|(?<!代)表)\s*(?P<number>[0-9]+)(?:\s*\(?(?P<panel>[A-Za-z])\)?)?(?![A-Za-z0-9])',re.I)
 
 
 def bind_finding_figures(paragraph, figures, position, language, *, use_global_numbers=False):
@@ -105,6 +106,16 @@ def bind_finding_figures(paragraph, figures, position, language, *, use_global_n
     paragraph.update(text=text, cross_references=references)
 
 
+def unmatched_text_references(text, targets):
+    for index, match in enumerate(BODY_REFERENCE.finditer(text)):
+        kind = 'table' if match['kind'].lower() in ('table','表') else 'figure'
+        number = int(match['number'])
+        panel = match['panel'].upper() if match['panel'] else None
+        target = targets.get((kind, number))
+        if target is None or panel and (kind != 'figure' or panel not in (panel_labels(target) or [])):
+            yield index, match
+
+
 def check_references(groups, language, extra_paragraphs=()):
     """Report explicit textual references without rewriting user prose or guessing a target."""
     issues=check_bindings(groups,language)
@@ -116,12 +127,7 @@ def check_references(groups, language, extra_paragraphs=()):
             if figure.get('caption_origin')=='user_provided': texts.append(('caption:'+figure['id'],figure['caption']))
             texts.extend((f'panel:{figure["id"]}:{i}',p['description']) for i,p in enumerate(figure.get('panels',[])))
     for field,text in texts:
-        for index, match in enumerate(BODY_REFERENCE.finditer(text)):
-            kind='table' if match['kind'].lower() in ('table','表') else 'figure'
-            number=int(match['number']);panel=match['panel'].upper() if match['panel'] else None
-            target=targets.get((kind,number))
-            if target is not None and (panel is None or kind=='figure' and panel in (panel_labels(target) or [])):
-                continue
+        for index, match in unmatched_text_references(text, targets):
             issues.append(dict(id=f'body-reference:{field}:{index}',kind='conflict',field=field,values=[match.group()],
                 message=(f'Unmatched body or caption reference: {match.group()}. Verify the number and supplied panel; original text retained.'
                     if language=='en' else f'正文或图注引用无法对应：{match.group()}。请核对编号和已提供分面；原文保留。')))

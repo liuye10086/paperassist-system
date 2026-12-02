@@ -10,6 +10,49 @@ const requirements: ThesisRequirements = {revision:2, language:'zh-CN',school:'�
       {id:'discussion',title:'讨论',level:1}]},
   sections:[{chapter_id:'methods',purpose:'materials_and_methods',content:'先说明入组要求。'}]}
 const common = {projectId:'p1',registerLeaveGuard:vi.fn(() => () => {})}
+it('distinguishes the capped school draft from the complete thesis and saves a shorter draft', async () => {
+  const target = {scope:'body' as const,unit:'characters' as const,language:'zh-CN' as const,minimum:null,maximum:15000,
+    school_minimum:30000,school_maximum:null,source_kind:'draft' as const,source:'初稿上限',draft_body_maximum:15000,
+    reference_requirements:[{scope:'body' as const,language:'zh-CN' as const,unit:'characters' as const,minimum:30000,
+      maximum:null,source_kind:'school' as const,source:'GS501 正文条款'}]}
+  const state = {...requirements,thesis_type:'empirical' as const,length_default:target,length_target:target,length_override:null}
+  const writes = serve(state)
+  const page = render(<ThesisTemplateOrganizer {...common} onOpenTemplate={vi.fn()}/>)
+  expect(await screen.findByText(/GS501 正文条款/)).toBeTruthy()
+  expect(screen.getByText(/学校完整论文要求/)).toBeTruthy()
+  expect(screen.getByText(/最多 15000/)).toBeTruthy()
+  page.unmount()
+  render(<CustomerThesisRequirements {...common} onLanguageChanged={vi.fn()}/>)
+  fireEvent.click(await screen.findByRole('button',{name:'编辑资料'}))
+  const upper = screen.getByRole('spinbutton',{name:'篇幅上限'})
+  expect(upper).toHaveProperty('value','15000')
+  fireEvent.change(upper,{target:{value:'11000'}})
+  fireEvent.click(screen.getByRole('button',{name:'保存并继续 上传资料'}))
+  await waitFor(()=>expect(writes()[0]?.basics.length_override).toEqual({minimum:null,maximum:11000}))
+})
+it('prefills English word counts when switching a project with a custom Chinese length', async () => {
+  const chinese = {scope:'body',unit:'characters',language:'zh-CN',minimum:10000,maximum:15000,
+    source_kind:'product',source:'产品建议',draft_body_maximum:15000}
+  const custom = {minimum:11000,maximum:13000}
+  const english = {...chinese,unit:'words',language:'en',minimum:5000,maximum:7500,draft_body_maximum:7500}
+  const project = {...requirements,length_default:chinese,length_target:{...chinese,...custom},length_override:custom}
+  const api = vi.fn(async (url:string,init?:RequestInit) => {
+    if (url.startsWith('/api/v1/projects/thesis-length-suggestion?')) return Response.json(english)
+    return Response.json(init?.method === 'PUT' ? {...project,language:'en',length_override:null,
+      length_default:english,length_target:english,revision:3} : project)
+  })
+  vi.stubGlobal('fetch',api)
+  render(<CustomerThesisRequirements {...common} onLanguageChanged={vi.fn()}/>)
+  fireEvent.click(await screen.findByRole('button',{name:'编辑资料'}))
+  const upper = screen.getByRole('spinbutton',{name:'篇幅上限'})
+  expect(upper).toHaveProperty('value','13000')
+  fireEvent.change(screen.getByRole('combobox',{name:'论文语种'}),{target:{value:'en'}})
+  await waitFor(()=>expect(upper).toHaveProperty('value','7500'))
+  fireEvent.click(screen.getByRole('button',{name:'保存并继续 上传资料'}))
+  await waitFor(()=>expect(api.mock.calls.find(([,init])=>init?.method==='PUT')).toBeTruthy())
+  const put = api.mock.calls.find(([,init])=>init?.method==='PUT')!
+  expect(JSON.parse(String(put[1]?.body))).toMatchObject({language:'en',basics:{length_override:null}})
+})
 function serve(input:ThesisRequirements) {
   let saved = structuredClone(input)
   const api = vi.fn(async (url:string, init?:RequestInit) => {

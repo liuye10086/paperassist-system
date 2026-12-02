@@ -80,6 +80,23 @@ def test_school_output_rejects_reordered_or_protected_chapters():
         with pytest.raises(ValueError):compose_live_candidate(changed,snapshot,bundle,'call','synthetic_fixture')
 
 
+@pytest.mark.parametrize(('language', 'cap', 'word'), [('zh-CN', 15000, '字'), ('en', 7500, 'a ')])
+def test_initial_school_word_body_cannot_exceed_its_frozen_cap(language, cap, word):
+    snapshot, _, output, _ = fixture(language == 'zh-CN')
+    base = snapshot['base_snapshot']
+    base['thesis_context']['length_target'] = dict(scope='body', language=language, unit='words' if language == 'en' else 'characters',
+                                                   minimum=None, maximum=cap, draft_body_maximum=cap)
+    bundle = build_bundle(base, snapshot['input'], execution_contract=contract(schema_version=3))
+    bundle['id'] = 'capped-school-draft'
+    for section in output['sections']:
+        chapter = bundle['local_manifest']['school']['chapters'][section['id']]
+        section['paragraphs'][0]['text'] = '独立摘要' if chapter['purpose'] == 'abstract' else word * (cap // 4)
+    compose_live_candidate(output, snapshot, bundle, 'call', 'synthetic_fixture')
+    output['sections'][-1]['paragraphs'][0]['text'] += word
+    with pytest.raises(ValueError, match='body length'):
+        compose_live_candidate(output, snapshot, bundle, 'call', 'synthetic_fixture')
+
+
 def test_new_school_presentation_freezes_exact_aliases_without_changing_v1():
     from app.domain.manuscript_writing.school_live import output_schema
 
@@ -112,6 +129,18 @@ def test_new_school_presentation_freezes_exact_aliases_without_changing_v1():
     assert values['chapter_titles']['items']['properties']['id']['enum'] == ['chapter3']
     assert values['figure_titles']['items']['properties']['id']['enum'] == ['figure1', 'figure2']
     assert values['figure_titles']['minItems'] == values['figure_titles']['maxItems'] == 2
+
+
+def test_single_call_school_plans_chapter_space_within_its_actual_output_budget():
+    base, request, _ = material(True)
+    base['thesis_context']['length_target'] = dict(scope='body', language='zh-CN', unit='characters', minimum=None, maximum=15000)
+    frozen = contract(schema_version=3, school_draft_evidence_version=1)
+    wire = json.loads(build_bundle(base, request, execution_contract=frozen)['wire_json'])
+    assert json.loads(wire['input'])['length_target']['maximum'] == 15000
+    assert f"{wire['max_output_tokens']} output tokens" in wire['instructions']
+    assert 'finish every requested chapter' in wire['instructions']
+    historical = json.loads(build_bundle(base, request, execution_contract=contract(schema_version=3))['wire_json'])
+    assert 'finish every requested chapter' not in historical['instructions']
 
 
 def test_customer_school_presentation_is_frozen_and_uses_exact_citation_sentences():

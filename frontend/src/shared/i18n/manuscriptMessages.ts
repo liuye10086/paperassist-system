@@ -38,7 +38,7 @@ export const manuscriptMessages:Record<string,string>={
 '发送材料已变化，请重新预览。':'The selected material changed. Preview it again.',
 '当前预览的基础版本不可用。':'The base version of this preview is unavailable.',
 '可选择 1–4 个实际写作任务。只授权有材料的任务。':'Select 1–4 writing tasks. Only tasks with selected material are authorized.',
-'最多可提交 6 次写作请求，包含失败、状态未知和最多 2 次修正。':'Submit up to 6 writing requests, including failed and unconfirmed requests and up to 2 corrections.',
+'常规写作按配置的批次上限执行，毕业论文按确认的分章步骤执行。每次授权的提交上限含局部修正。':'Standard writing uses the configured batch limit. Thesis chapters follow the confirmed plan. Each authorization includes its allowed corrections.',
 '选择本次写作所需的材料和已准备的修正材料。':'Select material for this task and any prepared correction material.',
 '我已核对所选写作材料、费用和外部保存范围，明确授权此批请求。':'I have reviewed the selected writing material, costs, and external storage scope and authorize this batch.',
 '我确认使用所选材料提交写作；提交失败或状态未知时不会自动重发。':'I confirm this writing submission using the selected material. Failed or unconfirmed submissions will not be sent again automatically.',

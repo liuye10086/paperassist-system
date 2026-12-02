@@ -114,7 +114,9 @@ def manuscript_service(monkeypatch,context):
     db=ReadOnlyDB(saved);service=object.__new__(ManuscriptService)
     service.assets=SimpleNamespace(customer=True);service.store=SimpleNamespace(connection=lambda **k:nullcontext(db),user_id='synthetic')
     service.require_project=lambda *a:dict(id='project',project_type='thesis')
-    monkeypatch.setattr(binding,'readiness',lambda *a:dict(ready=True,confirmation_id=context['confirmation_id'],profile=context['profile'],chapters=context['confirmation']['chapters'],template_source_file_ids=[]))
+    monkeypatch.setattr(binding,'readiness',lambda *a:dict(ready=True,blocking_reasons=[],confirmation_id=context['confirmation_id'],
+        profile=context['profile'],chapters=context['confirmation']['chapters'],template_source_file_ids=[],
+        thesis_type='empirical',length_target=None))
     fake=SimpleNamespace(row=lambda *a:dict(id=context['template_version_id']),require_current=lambda *a:(context['source_files'],{}),confirmation=lambda *a:context['confirmation'])
     monkeypatch.setattr(binding,'SchoolTemplateService',lambda *a:fake)
     return service,db
@@ -158,5 +160,5 @@ def test_legacy_without_front_matter_keeps_mapping_and_serialized_context(monkey
     before=deepcopy(context);validate_chapters(context,{'evidence'})
     service,_=manuscript_service(monkeypatch,context)
     request=ManuscriptRequest.model_validate(dict(title='Synthetic legacy',output_language='en',results_groups=[dict(id='evidence',title='Synthetic results')],thesis=dict(confirmation_id=context['confirmation_id'],profile_revision=context['profile']['revision'],chapter_mappings=[dict(chapter_id=c['id'],purpose=c['purpose'],output_language='project',result_group_ids=c['result_group_ids']) for c in context['chapters']])))
-    assert freeze_context(service,'project',request)==before
+    assert freeze_context(service,'project',request)==dict(before,thesis_type='empirical',length_target=None)
     assert digest(context)==digest(before)

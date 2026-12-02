@@ -1,5 +1,6 @@
 """Adapt confirmed school chapters to the common frozen manuscript, never its facts."""
 from copy import deepcopy
+from pathlib import PureWindowsPath
 from typing import Literal, get_args
 
 SchoolWritablePurpose = Literal['abstract', 'introduction', 'materials_and_methods', 'results', 'discussion', 'conclusion']
@@ -28,6 +29,36 @@ def pending(chapter):
                 if chapter['output_language'] == 'en' else '人工内容待补充；身份、声明、签名和目录域不由系统编造。')
     return dict(id='school:' + chapter['id'] + ':pending', text=text, origin='user_provided',
                 source_ids=[], citations=[], numeric_bindings=[])
+
+
+def school_prose(chapter):
+    """Omit the system's original empty-slot text, preserving edits made under its bookmark."""
+    placeholder = pending(chapter)
+    return [p for p in chapter['paragraphs'] if p['id'] != placeholder['id'] or p['text'] != placeholder['text']]
+
+
+def project_school_figures(snapshot):
+    """Use supplied titles and captions in the reading copy, keeping original image metadata frozen."""
+    originals = {source['id']: source for source in snapshot['sources']
+                 if source['kind'] == 'original' and source['role'] == 'image_observation'}
+    presentation = (snapshot.get('school_presentation') or {}).get('figure_titles', {})
+    groups = []
+    for group in snapshot['results_groups']:
+        figures = []
+        for figure in group['figures']:
+            title = figure['title']
+            if figure['id'] in presentation:
+                title = presentation[figure['id']]
+            elif source := originals.get(figure['id']):
+                filename = source['content'].get('source', {}).get('filename') or source.get('label')
+                if title == filename:
+                    path = PureWindowsPath(title)
+                    if path.suffix.lower() in ('.png', '.jpg', '.jpeg', '.tif', '.tiff'):
+                        title = path.stem
+            caption = '' if figure.get('caption_status') in ('missing', 'candidate') else figure['caption']
+            figures.append(dict(figure, title=title, caption=caption))
+        groups.append(dict(group, figures=figures))
+    return dict(snapshot, results_groups=groups)
 
 
 def validate_chapters(context, groups):

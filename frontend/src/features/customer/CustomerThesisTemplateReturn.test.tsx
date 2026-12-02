@@ -46,6 +46,10 @@ function serveRequirements(template: Parameters<typeof requirements>[0], fail = 
   let saved = requirements(template)
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === base) return Response.json(project)
+    if (url.startsWith('/api/v1/projects/thesis-length-suggestion?')) return Response.json({
+      scope: 'body', language: 'zh-CN', unit: 'characters', minimum: 10000, maximum: 15000,
+      draft_body_maximum: 15000, source_kind: 'product', source: '产品建议', school_minimum: null, school_maximum: null,
+    })
     if (url === base + '/thesis-requirements') {
       if (init?.method === 'PUT') {
         if (fail) return Response.json({ code: 'internal_error', message: '保存失败' }, { status: 500 })
@@ -79,7 +83,7 @@ it('stays on the thesis details with the input kept when saving fails', async ()
   fireEvent.click(await screen.findByRole('button', { name: '编辑资料' }))
   fireEvent.change(screen.getByLabelText('论文题目'), { target: { value: '运动干预与血脂' } })
   fireEvent.click(screen.getByRole('button', { name: '保存并继续 上传资料' }))
-  expect(await screen.findByRole('alert')).toBeTruthy()
+  expect((await screen.findByRole('alert')).textContent).toBe('服务暂时无法完成请求，请稍后重试。')
   expect(window.location.hash).toBe(`#customer-project=${project.id}&step=details`)
   expect(screen.getByLabelText('论文题目')).toHaveProperty('value', '运动干预与血脂')
 })

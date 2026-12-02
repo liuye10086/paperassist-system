@@ -68,6 +68,7 @@ CUSTOMER_OPERATIONS = frozenset({
     ('POST', '/api/v1/auth/change-password'),
     ('PATCH', '/api/v1/auth/preferences'),
     ('GET', '/api/v1/projects'),
+    ('GET', '/api/v1/projects/thesis-length-suggestion'),
     ('POST', '/api/v1/projects'),
     ('GET', '/api/v1/project-create-requests/{key}'),
     ('GET', PROJECT_PATH),

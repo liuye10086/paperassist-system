@@ -139,7 +139,6 @@ export const writingLiveMessages: Record<string, string> = {
   '请求未确认；请刷新核对。不会自动重试或重新调用。': 'The request outcome is unconfirmed. Refresh to check. No automatic retry or additional call will be made.',
   '外发材料 SHA 已变化，请重新预览。': 'The outgoing material SHA has changed. Generate a new preview.',
   '四任务批次授权': 'Four-task batch authorization',
-  '最多 6 次 POST（含失败、未知与最多 2 次明确修正）。': 'At most 6 POST requests, including failed or unknown outcomes and up to 2 explicit corrections.',
   '读取同项目稿件与授权': 'Load manuscripts and authorizations from this project',
   '读取其他稿件的冻结预览': 'Load frozen previews from another manuscript',
   '读取所选稿件的冻结预览': 'Load frozen previews for the selected manuscript',

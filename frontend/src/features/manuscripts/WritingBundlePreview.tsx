@@ -59,6 +59,9 @@ function ReadableWritingBundle({bundle,snapshot,wire,verified,failed,materialsOn
  const sectionTitle=(id:unknown)=>typeof id==='string'?(headings.get(id)??plannedSectionTitle(snapshot,id)):undefined
  const targetIds=object(input.writing_scope)?strings(input.writing_scope.output_section_ids):typeof input.target_section==='string'?[input.target_section]:[...headings.keys()]
  const names=targetIds.map(sectionTitle).filter((name):name is string=>!!name)
+ const chapterPlan=object(input.chapter_plan) && input.chapter_plan.version===1 ? input.chapter_plan : null
+ const steps=records(chapterPlan?.steps)
+ const corrections=bundle.execution_contract?.max_corrections
  const keywords=strings(input.keywords)
  const sources=records(input.sources)
  const sourceLabels=new Map(snapshot.sources.map(source=>[source.id,source.label]))
@@ -91,7 +94,16 @@ function ReadableWritingBundle({bundle,snapshot,wire,verified,failed,materialsOn
   {activeView==='rules'&&<pre className="paper-plan-note" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{rules}</pre>}
   {activeView==='content'&&<>
   {imageCount>0&&<p>{t('本次会随写作材料发送 {count} 张图片。',{count:imageCount})}</p>}
-  {names.length>0&&<p><strong>{t('写作章节')}</strong> · {names.join(' · ')}</p>}
+  {steps.length>0 ? <details>
+    <summary>{t('分章写作计划 · {count} 步',{count:steps.length})}</summary>
+    <ol>{steps.map((step,i)=><li key={i}>
+      {strings(step.aliases).map(sectionTitle).join('、')}{typeof step.part==='number' && typeof step.parts==='number' &&
+        <> · {t('第 {part}/{parts} 段',{part:step.part,parts:step.parts})}</>}{typeof step.target==='number' &&
+        <> · {t(chapterPlan?.unit==='words' ? '{count} 词':'{count} 个汉字',{count:step.target})}</>}
+    </li>)}</ol>
+    {steps.some(step=>step.kind==='abstracts') && <p>{t('系统根据已完成的正文撰写摘要。')}</p>}
+    {typeof corrections==='number' && corrections>0 && <p>{t('预计费用覆盖整稿，含最多 {count} 次局部修正。',{count:corrections})}</p>}
+  </details> : names.length>0&&<p><strong>{t('写作章节')}</strong> · {names.join(' · ')}</p>}
   {keywords.length>0&&<p><strong>{t('关键词')}</strong> · {keywords.join(' · ')}</p>}
   {typeof input.instructions==='string'&&input.instructions&&<p className="paper-plan-note"><strong>{t('写作要求')}</strong> · {input.instructions}</p>}
   {typeof input.acknowledgements==='string'&&input.acknowledgements&&<><h5>{t('致谢')}</h5><WireText value={input.acknowledgements}/></>}
@@ -107,6 +119,10 @@ function ReadableWritingBundle({bundle,snapshot,wire,verified,failed,materialsOn
     const facts=records(source.facts),labels=records(source.labels),methods=records(source.methods)
     return <article key={index}>
      <h6>{label??t('来源 {number}',{number:index+1})}</h6>
+     {records(source.result_tables).map((table,position)=><details key={position}>
+       <summary>{t('结果表 {number}',{number:position+1})}{typeof table.worksheet_name==='string' && <> · {table.worksheet_name}</>}</summary>
+       <WireTable columns={strings(table.columns)} rows={Array.isArray(table.rows)?table.rows.map(strings):[]}/>
+     </details>)}
      <WireText value={source.report_text}/>
      {source.report_text_truncated===true&&<p>{t('发送的是固定报告摘录。')}</p>}
      <WireText value={source.document_excerpt}/>

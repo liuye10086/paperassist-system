@@ -108,7 +108,8 @@ export default function CustomerSciWorkflow({ project, params, headingRef, onDet
     if (!thesis && view === 'body') {
       content = <>{currentButton}<SciDraftReader key={props.requestId} {...props}/></>
     } else {
-      content = <SciDraftRevision key={props.requestId} {...props} onAdjustSources={adjustSources} />
+      content = <SciDraftRevision key={props.requestId} {...props} onAdjustSources={adjustSources}
+        onContinued={id=>show(props.manuscriptId,props.revision,id)}/>
     }
   } else if (current.error) {
     content = <p role="alert" className="error-panel">{t(current.error)} <button onClick={current.refresh}>{t('重试')}</button></p>

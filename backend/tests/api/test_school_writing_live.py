@@ -175,6 +175,12 @@ def test_thesis_writing_executes_authorized_request_without_a_budget(client):
     preview=post(client,base+'/writing-previews',dict(schema_version=3,base_revision=1,mode='full_draft',output_language='zh-CN',selected_source_ids=[],selected_evidence_ids=[]),'budget-preview')
     assert preview.status_code==201,preview.text
     bundle=preview.json();assert bundle['execution_contract']['schema_version']==3
+    staff=post(client,base+'/writing-previews',dict(schema_version=4,base_revision=1,mode='full_draft',
+        article_type='research',document_kind='thesis',output_language='zh-CN',
+        selected_source_ids=[],selected_evidence_ids=[]),'general-school-preview')
+    assert staff.status_code == 201, staff.text
+    assert staff.json()['execution_contract']['school_draft_length'] == bundle['execution_contract']['school_draft_length']
+    assert json.loads(json.loads(staff.json()['wire_json'])['input'])['length_target']['maximum'] == 15000
     ref=dict(bundle_id=bundle['id'],bundle_sha256=bundle['bundle_sha256'])
     auth=post(client,path+'/writing-authorizations',dict(schema_version=2,confirmed=True,tasks=[dict(logical_task_id='thesis-budget',bundles=[ref])]),'budget-auth')
     assert auth.status_code==201,auth.text

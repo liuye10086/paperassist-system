@@ -154,7 +154,8 @@ def run_manuscript_task(task_id,task_revision,*,config=None,directory=None):
                     if sha256(content).hexdigest()!=provenance['school_docx_sha256']:raise source_conflict()
                     field_update=receipt['field_update']
                 else:
-                    content=build_manuscript_docx(snapshot,images,school_plan=school_plan,customer_revision=customer_revision,school_template=template)
+                    content=build_manuscript_docx(snapshot,images,school_plan=school_plan,customer_revision=customer_revision,
+                        school_template=template,renderer_version=renderer)
                     from app.adapters.school_docx import complete_school_fields
                     content,field_update=complete_school_fields(content,school_plan)
                 expected='updated' if school_plan['toc']['enabled'] else 'not_requested'
@@ -180,7 +181,7 @@ def run_manuscript_task(task_id,task_revision,*,config=None,directory=None):
             # Historical blind exports keep their stored metadata filename.
             if customer_revision:
                 metadata['filename'] = revised_manuscript_filename(rendered)
-            elif customer_view and school_plan is not None and rendered.get('paper_plan'):
+            elif customer_view and school_plan is not None:
                 metadata['filename'] = 'Thesis.docx' if rendered['output_language']=='en' else '毕业论文.docx'
             elif customer_view:
                 metadata['filename'] = 'Manuscript.docx' if rendered['output_language'] == 'en' else 'SCI论文.docx'

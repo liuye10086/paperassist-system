@@ -127,16 +127,18 @@ def document_text_items(source):
         yield index, text
 
 
-def document_excerpt(source):
+def document_excerpt(source, *, include_item=None):
     """Read only the text of selected frozen material; retain source metadata locally."""
     excerpt = []
     length = 0
     truncated = False
-    for _, text in document_text_items(source):
-        room = DOCUMENT_EXCERPT_LIMIT - length - bool(excerpt)
+    for index, text in document_text_items(source):
+        room = DOCUMENT_EXCERPT_LIMIT - length - bool(length)
         if room > 0:
-            excerpt.append(text[:room])
-            length += len(excerpt[-1]) + (len(excerpt) > 1)
+            fragment = text[:room]
+            if include_item is None or include_item(source['content']['items'][index]):
+                excerpt.append(fragment)
+            length += len(fragment) + bool(length)
         if len(text) > room:
             truncated = True
             break
@@ -274,6 +276,12 @@ def build_bundle(base, request, *, execution_contract=None, include_reported_res
         local_manifest=local,omitted_manifest=['attachments','binary_images','local_paths','private_configuration','unselected_sources','prior_reviews'],
         policy_version=POLICY_VERSION)
 
+def chapter_quote(frozen, steps_to_write):
+    # Subsequent steps include accepted prose. Their frozen input ceiling bounds the total estimate.
+    policy = ModelPolicy.model_validate(frozen['policy'])
+    return (steps_to_write + frozen['max_corrections']) * reserve_micro_usd(policy, frozen['max_input_allowance'])
+
+
 def finish_bundle(payload, frozen, local, omitted, *, revision_sections=None, revision_figures=(), figure_section_ids=()):
     from .frozen import figure_context_key, input_allowance, wire_input, wire_parts
 
@@ -308,10 +316,13 @@ def finish_bundle(payload, frozen, local, omitted, *, revision_sections=None, re
         document = '学校' if frozen['schema_version'] == 3 else '文章'
         raise StorageError('manuscript_writing_input_limit', f'{document}完整外发包超过冻结输入上限，请减少所选材料。', 422)
     sha = hashlib.sha256(wire.encode()).hexdigest()
+    steps = payload.get('chapter_plan', {}).get('steps')
+    quote = chapter_quote(frozen, len(steps)) if steps else reserve_micro_usd(policy, allowance, 0)
     return dict(**({'revision_sections': revision_sections} if revision_sections is not None else {}),
+                **({'school_chapter_posts': len(steps)} if steps else {}),
                 execution_contract=frozen, wire_json=wire, wire_sha256=sha, bundle_sha256=sha, wire_bytes=size,
                 gateway_digest=input_digest(instructions=parts['instructions'], payload={'input': material} if urls else payload),
-                input_token_allowance=allowance, reserved_micro_usd=reserve_micro_usd(policy, allowance, 0),
+                input_token_allowance=allowance, reserved_micro_usd=quote,
                 policy_json=policy.model_dump(mode='json'), local_manifest=local, omitted_manifest=omitted,
                 policy_version=POLICY_VERSION)
 

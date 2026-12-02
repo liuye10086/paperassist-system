@@ -5,7 +5,8 @@ import type {Project} from '../projects/projectTypes'
 import type {ThesisRequirements} from './thesisProjectRequirements'
 
 export function thesisDraftMaterials(project:Project, requirements:ThesisRequirements | null, candidates:Candidates,
-  current:Manuscript | undefined, purposes:Record<string, SchoolPurpose>, resultChapter:string, analysis?:AnalysisSelection | null) {
+  current:Manuscript | undefined, purposes:Record<string, SchoolPurpose>, resultChapter:string, analysis?:AnalysisSelection | null,
+  tableRoles:Record<string,boolean> = {}) {
   const latest = current?.versions.find(v => v.revision === current.current_revision)
   const language = requirements?.language ?? project.default_output_language ?? 'zh-CN'
   let base = validInput(latest?.input) ? {...latest.input, output_language:language} : emptyInput(project.name, language)
@@ -13,6 +14,18 @@ export function thesisDraftMaterials(project:Project, requirements:ThesisRequire
   const {input,chapterQuestions} = paperDraftMaterials(candidates, base, {omittedFiles:[],chapterPurposes:purposes}, current?.current_revision ?? 0)
   const previous = new Map(latest?.snapshot.sources.map(s => [sourceKey(s),s]))
   const labels = new Map(candidates.items.map(s => [sourceKey(s),s]))
+  const fixedRoles = new Set([...Object.values(input.method_source_ids).flat(), ...(input.reported_result?.source_ids ?? [])])
+  const tableChoices = new Map<string, boolean>()
+  input.sources = input.sources.map(source => {
+    const candidate = labels.get(sourceKey(source))
+    const document = source.kind === 'document_version' ||
+      source.kind === 'original' && /\.(docx|xlsx)$/i.test(candidate?.label ?? '')
+    if (!document || fixedRoles.has(source.id) || !['methods','user_results'].includes(source.role) ||
+        !candidate?.allowed_roles.includes('user_results') || !candidate.allowed_roles.includes('methods')) return source
+    const selected = tableRoles[source.file_id] ?? (source.role === 'user_results')
+    tableChoices.set(source.file_id, selected)
+    return {...source, role:selected ? 'user_results' : 'methods'}
+  })
   const sources = input.sources.flatMap(s => {
     const item = labels.get(sourceKey(s)) ?? previous.get(sourceKey(s))
     return item ? [item] : []
@@ -29,5 +42,5 @@ export function thesisDraftMaterials(project:Project, requirements:ThesisRequire
   const chosen = needsPlacement ? results.find(c => c.chapter_id === resultChapter) : undefined
   if (chosen) chosen.result_group_ids.push('reported-result')
   const resultChoices = needsPlacement && results.length > 1 ? new Set(results.map(c => c.chapter_id)) : null
-  return {input, sources, parsing, unassignedResult:needsPlacement && !chosen,chapterQuestions,resultChoices}
+  return {input, sources, parsing, tableChoices, unassignedResult:needsPlacement && !chosen,chapterQuestions,resultChoices}
 }

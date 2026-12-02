@@ -158,6 +158,9 @@ def execute_live(repository,lease,provider):
         progress = DraftReplyProgress(repository, lease, snapshot['input'], row.get('draft_chat_json'),
                                       call and call.get('provider_response_id'), section_ids=section_ids)
     try:
+        if bundle.get('school_chapter_posts'):
+            from .school_chapter_execution import execute_chapters
+            return execute_chapters(repository, lease, task, service, snapshot, bundle, gateway, provenance)
         if call and call.get('provider_response_id'):
             output = (gateway.resume_frozen_writing(call['id'], starting_after=progress.cursor, on_delta=progress.record)
                       if progress else gateway.refresh(call['id']))

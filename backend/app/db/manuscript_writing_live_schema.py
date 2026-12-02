@@ -24,7 +24,7 @@ def define_manuscript_writing_live_tables(metadata):
         sa.UniqueConstraint('id','project_id','user_id',name='mwl_auth_scope'),
         sa.UniqueConstraint('project_id','user_id','request_key',name='mwl_auth_key'),
         sa.ForeignKeyConstraint(['project_id','user_id'],['projects.id','projects.owner_id'],name='mwl_auth_owner'),
-        sa.CheckConstraint("status IN ('active','closed','revoked') AND revision>=1 AND max_posts>=1 AND max_posts<=6 AND cap_micro_usd>=0 AND cap_micro_usd<=12000000 AND manifest_sha256 ~ '^[0-9a-f]{64}$' AND jsonb_typeof(manifest_json)='object'",name='mwl_auth_check'))
+        sa.CheckConstraint("status IN ('active','closed','revoked') AND revision>=1 AND max_posts>=1 AND (max_posts<=6 OR manifest_json ? 'school_chapter_posts') AND cap_micro_usd>=0 AND cap_micro_usd<=12000000 AND manifest_sha256 ~ '^[0-9a-f]{64}$' AND jsonb_typeof(manifest_json)='object'",name='mwl_auth_check'))
     tasks=sa.Table('manuscript_writing_authorized_tasks',metadata,
         sa.Column('authorization_id',sa.Text,primary_key=True),sa.Column('logical_task_id',sa.Text,primary_key=True),
         sa.Column('project_id',sa.Text,nullable=False),sa.Column('user_id',sa.Text,nullable=False),

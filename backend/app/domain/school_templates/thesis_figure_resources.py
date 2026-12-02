@@ -47,7 +47,7 @@ def resolve_thesis_figures(db, assets, project, requirements, school):
 
 def _ready_template(schools, db, project_id, profile):
     try:
-        template, row = bound_template(schools, db, project_id, profile)
+        template, row, _ = bound_template(schools, db, project_id, profile)
         if template and schools.require_current(db, row)[1]['status'] == 'succeeded':
             return template
     except StorageError as exc:

@@ -1,7 +1,8 @@
 import { useI18n } from '../../shared/i18n'
 import ManuscriptExports from '../manuscripts/ManuscriptExports'
 import ManuscriptPreview from '../manuscripts/ManuscriptPreview'
-import { isAdoptedSnapshot, manuscriptBase, manuscriptVersionPath, validManuscript, type Manuscript, type ManuscriptVersion } from '../manuscripts/manuscriptTypes'
+import { isAdoptedSnapshot, isDownloadableWord, manuscriptBase, manuscriptVersionPath, validManuscript, type Manuscript, type ManuscriptVersion } from '../manuscripts/manuscriptTypes'
+import { historicalBlind } from '../manuscripts/presentationTypes'
 import type { Round } from '../reviews/reviewTypes'
 import { projectBase, useResearchRead } from '../research-results/api'
 import CustomerDownloadLink from './CustomerDownloadLink'
@@ -11,8 +12,14 @@ type PastDraft = { manuscript_id: string; revision: number; request_id: string; 
 type Props = { projectId: string; update: UpdatePaperRoute }
 
 function Exports({ version }: { version: ManuscriptVersion }) {
-  return <>{version.exports.filter(file => file.status === 'succeeded' && file.download_url && file.filename).map(file =>
-    <CustomerDownloadLink key={file.id} href={file.download_url!} filename={file.filename!}>{file.filename}</CustomerDownloadLink>)}</>
+  const {t} = useI18n()
+  // Present ordinary downloads first even if the earlier anonymized file was created later.
+  const files = version.exports.filter(isDownloadableWord).sort((a,b) =>
+    Number(historicalBlind(a.presentation?.binding)) - Number(historicalBlind(b.presentation?.binding)))
+  return <>{files.map(file => <CustomerDownloadLink key={file.id} href={file.download_url} filename={file.filename}>
+    {historicalBlind(file.presentation?.binding) && <span className="status-badge">{t('历史盲审稿')} </span>}
+    {file.filename}
+  </CustomerDownloadLink>)}</>
 }
 
 export function ThesisHistory({ projectId, update }: Props) {
@@ -20,7 +27,7 @@ export function ThesisHistory({ projectId, update }: Props) {
   const requests = useResearchRead<{items: PastDraft[]}>(projectBase(projectId) + '/draft-history', true)
   const manuscripts = useResearchRead<{items: Manuscript[]}>(manuscriptBase(projectId), true)
   const saved = (manuscripts.data?.items ?? []).filter(m => validManuscript(m, projectId)).flatMap(m => m.versions
-    .filter(v => isAdoptedSnapshot(v.snapshot, v.parent_version_id) || v.exports.some(e => e.status === 'succeeded'))
+    .filter(v => isAdoptedSnapshot(v.snapshot, v.parent_version_id) || v.exports.some(isDownloadableWord))
     .map(v => ({m, v})))
   return <section className="sci-draft-history" aria-label={t('历史版本')}>
     <h2>{t('历史版本')}</h2>
@@ -48,7 +55,7 @@ export function SavedThesisVersion({ projectId, manuscript, revision, update }: 
   if (read.error || (read.data && !version)) return <p role="alert">{t(read.error || '指定固定稿件版本不可用。')} <button onClick={read.refresh}>{t('重试')}</button></p>
   if (!version) return <p role="status">{t('正在读取稿件……')}</p>
   const adopted = isAdoptedSnapshot(version.snapshot, version.parent_version_id)
-  const hasWord = version.exports.some(e => e.status === 'succeeded' && e.download_url)
+  const hasWord = version.exports.some(file => isDownloadableWord(file) && !historicalBlind(file.presentation?.binding))
   return <section>{adopted && !hasWord
       ? <ManuscriptExports projectId={projectId} manuscriptId={manuscript} version={version} customerThesis active/>
       : <Exports version={version}/>}

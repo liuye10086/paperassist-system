@@ -206,13 +206,13 @@ it('tells the customer when the school check blocks the Word',async()=>{
  expect((await screen.findByText('有必须修改的项，暂时不能生成 Word。')).getAttribute('role')).toBe('alert')
  expect((screen.getByRole('button',{name:'生成 Word'}) as HTMLButtonElement).disabled).toBe(true)
 })
-it('keeps GS501 identity fields for the identified Word and the third-party notice without hiding wording',async()=>{
+it('shows the GS501 cover fields in the ordinary school Word form',async()=>{
  const front={schema_version:1,cover_section_id:'section-1',fields:[{id:'author',label:'论文作者',kind:'identity',required:true,source_id:'author',style_source_id:null,section_id:'section-1',chapter_id:null}],content_requirements:[]}
  vi.stubGlobal('fetch',customerServer(true))
  const {container}=render(<ManuscriptExports customerThesis projectId="p1" manuscriptId="m1" version={customerVersion({front_matter:front,format_profile:'bsu-gs501-academic-masters-2026'})}/>)
  await screen.findByText('当前版本尚未生成 Word。')
  const panel=screen.getByRole('heading',{name:'封面与目录'}).parentElement!
- expect(within(panel).getByText('盲评版请按学校要求交第三方处理。')).toBeTruthy()
+ expect(panel.textContent).not.toMatch(/盲评|盲审/)
  expect(screen.getByLabelText('论文作者 · 必填')).toBeTruthy()
  for(const text of ['盲审稿会隐去','隐去','工程'])expect(container.textContent).not.toContain(text)
 })

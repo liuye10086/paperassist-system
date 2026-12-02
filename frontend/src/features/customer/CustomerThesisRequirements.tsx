@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import CustomerDownloadLink from './CustomerDownloadLink'
 import type { Locale } from '../../shared/i18n'
-import { safeError, useI18n } from '../../shared/i18n'
+import { apiError, safeError, useI18n } from '../../shared/i18n'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import { IntakeError, intakeRequest, projectBase } from '../research-intake/api'
 import { useResearchRead } from '../research-results/api'
 import useResearchDraft from '../research-results/useResearchDraft'
 import ThesisBasicsFields from './ThesisBasicsFields'
+import ThesisLengthTarget from './ThesisLengthTarget'
 import ThesisChapterRequirements from './ThesisChapterRequirements'
-import { prepareThesisBasics, thesisBasicsDraft, thesisLanguages, type ThesisBasicsDraft, type ThesisRequirements, type ThesisSection } from './thesisProjectRequirements'
+import { prepareThesisBasics, thesisBasicsDraft, thesisLanguages, thesisTypes, type ThesisBasicsDraft, type ThesisRequirements, type ThesisSection } from './thesisProjectRequirements'
 
 type CommonProps = {
   projectId: string
@@ -168,6 +169,10 @@ function RequirementsEditor(props: Props & {
     <button type="button" onClick={() => change(baseline)}>{t('使用最新毕业论文需求')}</button>
   </div>
   const errorNotice = error && <p role="alert" className="error-panel">{t(error)}</p>
+  const lengthSummary = current.length_target && <>
+    <ThesisLengthTarget target={current.length_target}/>
+    {current.length_conflict && <p role="alert">{t(apiError({code:current.length_conflict_code ?? 'thesis_length_conflict'},'自定篇幅与学校要求冲突，请在毕业论文需求中调整。'))}</p>}
+  </>
   if (organizer) return <>
     {template ? <>
       <header className="thesis-template-heading">
@@ -183,6 +188,7 @@ function RequirementsEditor(props: Props & {
           <button type="button" className="button-accent" disabled={busy} onClick={() => props.onOpenTemplate(true)}>{t('更换模板')}</button>
         </div>
       </header>
+      {lengthSummary}
       <form className="thesis-requirements-edit" aria-busy={busy} noValidate onSubmit={event => void save(event)}>
         {stale ? staleNotice : <ThesisChapterRequirements key={template.confirmation_id} template={template}
           sections={edit?.sections ?? current.sections} disabled={busy || syncingFigures}
@@ -211,15 +217,17 @@ function RequirementsEditor(props: Props & {
     {(!edit || stale) && <>
       <dl className="sci-settings-summary">
         <dt>{t('学位层次')}</dt><dd>{current.education_level ? t(current.education_level) : t('未填写')}</dd>
+        <dt>{t('论文类型')}</dt><dd>{t(thesisTypes[current.thesis_type ?? 'empirical'])}</dd>
         <dt>{t('论文语种')}</dt><dd>{t(thesisLanguages[current.language])}</dd>
         <dt>{t('学校名称')}</dt><dd>{current.school || t('未填写')}</dd>
         <dt>{t('论文题目')}</dt><dd>{current.title || t('未填写')}</dd>
         <dt>{t('关键词')}</dt><dd>{current.keywords.join(' · ') || t('未填写')}</dd>
       </dl>
+      {lengthSummary}
     </>}
     {edit && <form className="thesis-requirements-edit" aria-busy={busy} noValidate onSubmit={event => void save(event)}>
       {stale ? staleNotice :
-        <ThesisBasicsFields draft={edit.basics} disabled={busy} onChange={basics => change({ ...edit, basics })} onError={setError} />}
+        <ThesisBasicsFields draft={edit.basics} saved={current} projectId={projectId} disabled={busy} onChange={basics => change({ ...edit, basics })} onError={setError} />}
       {errorNotice}
       <div className="sci-inline-controls">
         <button type="submit" className="button-primary" disabled={busy || stale}>{t(busy ? '正在保存……' : '保存并继续 上传资料')}</button>

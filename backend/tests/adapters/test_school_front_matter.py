@@ -217,6 +217,35 @@ def bsu_material():
     return value, analysis
 
 
+def test_customer_gs501_toc_links_abstracts_directory_and_manual_back_matter_in_order():
+    import json
+    from lxml import etree as E
+    from app.adapters.school_docx import build_school_docx
+
+    value, analysis = bsu_material()
+    context = value['thesis_context']
+    for identity, title in [('appendix', '附  录'), ('cv', '个人简历')]:
+        chapter = dict(id=identity, title=title, level=1, purpose='manual', output_language='zh-CN', result_group_ids=[])
+        context['chapters'].append(chapter)
+        value['sections'].append(dict(chapter, paragraphs=[]))
+        analysis['chapters'].append(dict(id=identity, title=title, level=1,
+            source=dict(part='word/document.xml', path='/w:body/w:p[90]', text=title)))
+        context['confirmation']['chapters'].append(dict(id=identity, title=title, level=1))
+    context['confirmation']['analysis_sha256'] = digest(analysis)
+    context['confirmation_sha256'] = digest(context['confirmation'])
+    raw = parts(build_school_docx(value, {}, plan(value, analysis), clean_copy=True))
+    xml = E.fromstring(raw['word/document.xml'])
+    targets = json.loads(E.fromstring(raw['customXml/paperassist-layout.xml']).text)['toc_targets']
+    def title(target):
+        p, = xml.xpath('//w:p[w:bookmarkStart[@w:name=$name]]', namespaces=NS, name=target['bookmark'])
+        return ''.join(p.xpath('.//w:t/text()', namespaces=NS))
+    titles = [title(target) for target in targets]
+    front_titles = ['摘  要', 'ABSTRACT', '目录']
+    assert [entry for entry in titles if entry in front_titles] == front_titles
+    assert 'Declaration' not in titles
+    assert titles[-2:] == ['附  录', '个人简历']
+
+
 def test_gs501_format_uses_english_roles_and_live_section_headers():
     from app.adapters.school_docx import build_school_docx, final_school_source_map
     from lxml import etree as E
@@ -379,6 +408,35 @@ def test_gs501_submission_forms_reuse_original_layout_and_fill_only_known_slots(
 
     with pytest.raises(StorageError):
         build_school_docx(value, {}, planned, school_template=template + b'changed')
+
+
+def test_customer_toc_preserves_the_official_cover_and_declaration_form_layout():
+    from lxml import etree as E
+    from app.adapters.school_docx import build_school_docx
+    from app.adapters.bsu_gs501_docx import END_OF_FRONT_MATTER
+    from app.domain.manuscripts.school_export import compile_school_export
+
+    source_path = environ.get('PAPERASSIST_TEST_GS501_SOURCE')
+    if not source_path:
+        pytest.skip('Requires the locally retained official GS501 upload.')
+    template = Path(source_path).read_bytes()
+    value, analysis = bsu_material()
+    plan = compile_school_export(value, analysis, dict(include_toc=True), submission_forms=True)
+    result = build_school_docx(value, {}, plan, school_template=template, clean_copy=True, source_map=[])
+
+    def form_layout(docx):
+        body = E.fromstring(parts(docx)['word/document.xml']).find(qn('w:body'))
+        return [(i, E.QName(prop).localname) for i, node in enumerate(body[:END_OF_FRONT_MATTER])
+                for prop in node.xpath('.//w:tblHeader | .//w:keepNext', namespaces=NS)]
+
+    assert form_layout(result) == form_layout(template)
+    body = E.fromstring(parts(result)['word/document.xml']).find(qn('w:body'))
+    last_form_paragraph = body[END_OF_FRONT_MATTER - 1]
+    assert last_form_paragraph.find('w:pPr/w:sectPr', NS) is not None
+    for node in body[:END_OF_FRONT_MATTER]:
+        empty_anchors = node.xpath('descendant-or-self::w:p[not(.//w:t/text())]'
+                                   '/w:bookmarkStart[starts-with(@w:name,"PA_LANGUAGE_")]', namespaces=NS)
+        assert not empty_anchors
 
 
 @pytest.mark.parametrize('entered, expected', [

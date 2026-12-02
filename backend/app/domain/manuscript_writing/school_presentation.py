@@ -152,12 +152,11 @@ def _by_alias(rows, expected, key):
     return result
 
 
-def project_presentation(presentation, payload, local):
+def validate_presentation(presentation, payload, chapters):
     requested = payload['draft_presentation']
-    chapters = local['school']['chapters']
     keywords = _by_alias(presentation['keywords'], (r['id'] for r in requested['abstracts']), 'values')
     titles = _by_alias(presentation['chapter_titles'], requested['chapter_titles'], 'title')
-    figures = _by_alias(presentation['figure_titles'], local['presentation_figures'], 'title')
+    figures = _by_alias(presentation['figure_titles'], (r['id'] for r in requested['figure_titles']), 'title')
     english_title = presentation['english_title']
     if (not re.search(r'[A-Za-z]', english_title) or HAN.search(english_title)
             or any(HAN.search(word) for a, words in keywords.items()
@@ -166,8 +165,14 @@ def project_presentation(presentation, payload, local):
     if (any(re.match(r'^\s*\d+(?:\.\d+)*[.、\s]', value) or PLACEHOLDER.fullmatch(value) for value in titles.values())
             or any(value in PLACEHOLDER_FIGURES for value in figures.values())):
         raise ValueError('Draft presentation requires descriptive, unnumbered titles')
+    return keywords, titles, figures
+
+
+def project_presentation(presentation, payload, local):
+    chapters = local['school']['chapters']
+    keywords, titles, figures = validate_presentation(presentation, payload, chapters)
     return dict(
-        english_title=english_title,
+        english_title=presentation['english_title'],
         keywords=[dict(chapter_id=chapters[a]['chapter_id'], values=words) for a, words in keywords.items()],
         chapter_titles={chapters[a]['chapter_id']: ((PLACEHOLDER.fullmatch(chapters[a]['title'])['number'] or '').strip()
                                                   + ' ' + title).strip() for a, title in titles.items()},
