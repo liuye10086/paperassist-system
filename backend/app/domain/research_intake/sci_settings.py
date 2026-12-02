@@ -47,8 +47,23 @@ class LegacySciProjectSettings(SciIntent):
     figure_plan: list[FigurePlan] = Field(min_length=1, max_length=30)
 
 
+class BodyLength(SciInput):
+    unit: Literal['words', 'hanzi']
+    min: int | None = Field(default=None, gt=0, exclude_if=lambda value: value is None)
+    max: int | None = Field(default=None, gt=0, exclude_if=lambda value: value is None)
+
+    @model_validator(mode='after')
+    def ordered_bounds(self):
+        if self.min is None and self.max is None:
+            raise ValueError('A body length needs at least one bound.')
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError('The minimum body length exceeds the maximum.')
+        return self
+
+
 class SciRequirements(SciIntent):
     target_journal: JournalIntent | None = None
+    body_length: BodyLength | None = Field(default=None, exclude_if=lambda value: value is None)
     proposed_title: ShortText
     keywords: PaperKeywords
 

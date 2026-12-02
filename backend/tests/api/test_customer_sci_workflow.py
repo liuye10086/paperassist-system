@@ -147,7 +147,8 @@ def test_research_preview_carries_reported_results_with_current_fixed_sources():
         approved = article_request('research', selected_source_ids=[file_id])
         preview = post(client, url, approved, 'research-preview')
         assert preview.status_code == 201, preview.text
-        assert preview.json()['execution_contract']['article_instruction_revision'] == 'sci-article-prose-v2'
+        assert preview.json()['execution_contract']['article_instruction_revision'] == 'sci-research-prose-v4'
+        assert preview.json()['execution_contract']['sci_numeric_catalog_version'] == 1
         wire = json.loads(preview.json()['wire_json'])
         paragraphs = wire['text']['format']['schema']['$defs']['LiveSection']['properties']['paragraphs']
         assert paragraphs.get('minItems') == 1

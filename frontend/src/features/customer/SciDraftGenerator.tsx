@@ -10,6 +10,7 @@ import {useAnalysisWritingTransfer} from '../manuscripts/analysisWritingTransfer
 import {emptyInput, manuscriptBase, validCandidates, validManuscript, type Candidates, type Manuscript, type ManuscriptInput} from '../manuscripts/manuscriptTypes'
 import {defaultPaperFiles, preparePaperDraft, type DraftReference} from '../manuscripts/preparePaperDraft'
 import {findPaperDraft, isPaperDraftRejected, submitPaperDraft, type DraftSkillsReview} from '../manuscripts/submitPaperDraft'
+import SciLengthTarget from './SciLengthTarget'
 import CustomerWritingConfirm from '../manuscripts/CustomerWritingConfirm'
 import {validThesisInput, type SchoolPurpose} from '../manuscripts/thesisTypes'
 import {canonicalJson, frozenWritingEvidence, writableSchoolPurpose} from '../manuscripts/writingLiveTypes'
@@ -191,10 +192,13 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     candidates.data ? draftMaterials(project, candidates.data, current) : null
   const kind = candidates.data?.paper_plan?.kind ?? settings?.article_type
   const plan = candidates.data?.paper_plan
+  const lengthTarget = skillsReview ? skillsReview.version.snapshot.paper_plan?.length_requirement :
+    ticket ? undefined : plan?.length_requirement
   const needsSciTemplate = !school && !!onOpenOrganizer && !plan?.sci_template
   const needsSciResources = !school && plan?.sci_figures_need_configuration === true
   const needsThesisResources = school && plan?.thesis_figures_need_configuration === true
   const formalFigures = school ? plan?.thesis_figures : plan?.sci_figures
+  const academicFigureTitles = plan?.sci_figure_title_version === 1
   const tooManySciFigures = !school && (formalFigures?.length ?? 0) > maxSciFigures
   const reviewFigures = !formalFigures && !needsSciResources && plan?.kind === 'narrative_review' ? plan.materials.filter(material => material.kind === 'figure') : []
   const sourceCount = new Set([...(materials?.input.sources.map(source => source.id) ?? []),
@@ -428,6 +432,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     </div>}
     {!school && literatureResults}
     <div className="sci-generate-panel">
+      {!school && lengthTarget && <p>{t('本次稿件篇幅要求')} · <SciLengthTarget target={lengthTarget}/></p>}
       {issueNotice}
       {busy && <p role="status">{t(busy)}</p>}
       {!ticket && missing && <div><p>{t(missing)}</p>{school && requirements && onOpenOrganizer && (missingDirectory || needsThesisResources ||
@@ -445,14 +450,15 @@ function Generator({project, settings, requirements, searchView, initialSearchId
         <button type="button" className="button-accent" onClick={() => setProjectRefresh(v => v + 1)}>{t('刷新文件状态')}</button></div>}
       {!ticket && reviewFigures.length > 0 && <details className="sci-planned-figures">
         <summary>{t('本次配图（{count} 张）', {count:reviewFigures.length})}</summary>
-        <ul>{reviewFigures.map(figure => <li key={figure.selection.id}>{figure.filename} · {plan?.sections.find(section =>
+        <ul>{reviewFigures.map((figure, i) => <li key={figure.selection.id}>{academicFigureTitles
+          ? [`${t('图')} ${i+1}`,figure.result].filter(Boolean).join(' ') : figure.filename} · {plan?.sections.find(section =>
           section.id === figure.section_id)?.label ?? articleHeading('narrative_review', figure.section_id, project.default_output_language ?? 'zh-CN')}</li>)}</ul>
       </details>}
       {!ticket && !!formalFigures?.length && <section className="sci-planned-figures" aria-label={t('本次配图（{count} 张）', {count:formalFigures.length})}>
         <h3>{t('本次配图（{count} 张）', {count:formalFigures.length})}</h3>
-        <ul>{formalFigures.map(figure => <li key={figure.figure_id}>
-          <strong>{figure.title}</strong> · <span>{figure.chapter_label}</span>
-          {!!figure.caption && <p>{figure.caption}</p>}
+        <ul>{formalFigures.map((figure, i) => <li key={figure.figure_id}>
+          <strong>{figure.title || [`${t('图')} ${i+1}`,figure.caption].filter(Boolean).join(' ')}</strong> · <span>{figure.chapter_label}</span>
+          {!!figure.title && !!figure.caption && (!academicFigureTitles || figure.caption !== figure.title) && <p>{figure.caption}</p>}
         </li>)}</ul>
       </section>}
       {skillsReview ? <>

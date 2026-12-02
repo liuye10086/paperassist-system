@@ -118,6 +118,29 @@ def test_reviewed_narrative_claim_can_use_the_same_source_cardinal_as_the_draft(
         prepare(raw, snapshot, bundle, body, resolve)
 
 
+def test_science_review_uses_the_literature_number_policy_of_its_frozen_bundle():
+    raw, snapshot, bundle, body, _ = sample()
+    paragraph = raw['sections'][2]['paragraphs'][0]
+    paragraph['text'] = 'Body weight changed by -4.2 kg.'
+    decision = body['paragraphs'][2]
+    decision.update(classification='literature_claim', text_sha256=digest(paragraph['text']),
+                    numeric_bindings=[dict(occurrence=0, value='-4.2', kind='literature',
+                                           evidence_id='new-evidence', source_alias=None, fact_path=None)])
+    body['candidate_sha256'] = digest(raw)
+    body['consistency']['body_sha256'] = body_digest(raw)
+
+    def resolve(_decision, text):
+        return dict(kind='claim', text=text, bindings=[dict(evidence=[dict(
+            id='new-evidence', quote='Body weight (early group: -4·2 kg; 95 % CI, -5·6, -2·7).')])])
+
+    bundle['execution_contract'] = dict(schema_version=4, numeric_contract_version=2)
+    with pytest.raises(ValueError, match='Literature number lacks'):
+        prepare(raw, snapshot, bundle, body, resolve)
+    bundle['execution_contract']['sci_numeric_catalog_version'] = 1
+    candidate, _ = prepare(raw, snapshot, bundle, body, resolve)
+    assert candidate['sections'][2]['paragraphs'][0]['numeric_bindings'] == decision['numeric_bindings']
+
+
 @pytest.mark.parametrize('reference',['Figure 1A','Figure 2','Figure 1B','Table 1'])
 def test_figure_identity_is_checked_separately_from_study_and_context_occurrences(reference):
     raw,snap,bundle,body,resolve=context_case()

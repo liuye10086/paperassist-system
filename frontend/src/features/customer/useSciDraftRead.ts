@@ -13,6 +13,8 @@ export type Paragraph = { id: string; parts: {text: string; citations: Citation[
 export type Section = { id: string; heading: string; level: number; purpose?: string; output_language?: 'zh-CN' | 'en'
   paragraphs: Paragraph[]; groups: Group[]; keywords?: string[] }
 export type Draft = {
+  length_summary?: {target: import('./sciProjectSettings').LengthRequirement; unit: 'words' | 'hanzi'; body: number;
+    abstract: number; status: 'within' | 'below' | 'above' | null; sections: {id: string; heading: string; count: number}[]}
   title: string; english_title?: string; output_language: 'en' | 'zh-CN'; sections: Section[]; keywords: string[]; acknowledgements: string
   title_fields?: string[]
   references: {number: number; project_reference_id: string; text: string}[]

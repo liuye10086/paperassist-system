@@ -411,6 +411,18 @@ it('lists configured SCI figures and sends recovery to resources while a placeme
   expect(resources).toHaveBeenCalledOnce()
 })
 
+it('previews a numbered SCI legend once when an upload has no academic title', async () => {
+  serve('narrative_review', url => url.endsWith('/manuscripts/candidates') ? Response.json({
+    project_type:'sci', methods_fields:[...methodFields], citation_drafts:[], items:[],
+    paper_plan:{kind:'narrative_review', title:'Review', keywords:[], sections:[], materials:[],
+      token:'a'.repeat(64), omitted_count:0, sci_figure_title_version:1,
+      sci_figures:[{figure_id:'f', chapter_id:'discussion', chapter_label:'Synthesis', title:'', caption:'Dots show complete pairs.'}]},
+  }) : undefined)
+  render(<SciDraftGenerator project={project} settings={settings} onSubmitted={vi.fn()}/>)
+  const area = within(await screen.findByRole('region',{name:'本次配图（1 张）'}))
+  expect(area.getAllByText('图 1 Dots show complete pairs.')).toHaveLength(1)
+})
+
 it('uses the frozen plan for selected SCI figures without including unassigned original images as writing sources', async () => {
   serve('narrative_review', url => {
     if (url.endsWith('/manuscripts/candidates')) return Response.json({project_type:'sci', methods_fields:[...methodFields], citation_drafts:[],
@@ -418,11 +430,13 @@ it('uses the frozen plan for selected SCI figures without including unassigned o
         allowed_roles:['methods','image_observation'], download_url:null},
       {kind:'document_version', id:'notes', file_id:'document', label:'Notes.docx', version:1, allowed_roles:['methods'], download_url:null}],
       paper_plan:{kind:'narrative_review', title:'Review', keywords:[], sections:[], token:'a'.repeat(64), omitted_count:0,
+        length_requirement:{scope:'body', unit:'words', min:1300, max:1550},
         materials:[], sci_figures:[{figure_id:'fixed-figure', chapter_id:'discussion', chapter_label:'Synthesis', title:'Panel', caption:'Description'}]}})
     if (url.includes('selection=shortlisted')) return Response.json({project_id:'p1', total:1, page:1, page_size:10,
       items:[{...item, selection:{...item.selection,status:'shortlisted'}}]})
   })
   render(<SciDraftGenerator project={project} settings={settings} onSubmitted={vi.fn()} />)
+  expect(await screen.findByText(/本次稿件篇幅要求.*1300–1550/)).toBeTruthy()
   const generate = screen.getByRole('button', {name:'生成初稿'})
   await waitFor(() => expect(generate).toHaveProperty('disabled', false))
   fireEvent.click(generate)

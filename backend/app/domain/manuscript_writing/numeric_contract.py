@@ -57,20 +57,27 @@ def written_cardinal_values(text):
 
 
 def includes_written_literature_counts(frozen):
+    from .frozen import SCI_INITIAL_PROSE_REVISIONS
+
+    if frozen.get('article_instruction_revision') in SCI_INITIAL_PROSE_REVISIONS:
+        return True
     skills = (frozen.get('skills_snapshot') or {}).get('trace', {}).get('skills', ())
     return any(skill['name'] == 'narrative-review' and skill['version'] in ('1.1.0', '1.1.1', '1.1.2') for skill in skills)
 
 
-def add_literature_numbers(evidence, *, include_written_cardinals=False):
+def add_literature_numbers(evidence, *, include_written_cardinals=False, localized_notation=False):
     for excerpt in evidence:
         quote = excerpt['quote']
-        try:
-            excerpt['numeric_facts'] = text_facts(quote, '/quote/numbers')
-        except ValueError:
-            # Keep the exact published excerpt for qualitative citation. An ambiguous
-            # sign or instrument name cannot authorize a numerical claim from it.
-            excerpt['numeric_facts'] = []
-            continue
+        if localized_notation:
+            from .literature_numbers import literature_number_facts
+            excerpt['numeric_facts'] = literature_number_facts(quote)
+        else:
+            try:
+                excerpt['numeric_facts'] = text_facts(quote, '/quote/numbers')
+            except ValueError:
+                # Preserve the original projection when reproducing a frozen request.
+                excerpt['numeric_facts'] = []
+                continue
         if include_written_cardinals:
             excerpt['numeric_facts'].extend(dict(fact_path=f'/quote/cardinals/{i}', value=value)
                                             for i, value in enumerate(written_cardinal_values(quote)))

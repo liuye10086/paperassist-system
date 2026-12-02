@@ -8,6 +8,19 @@ from .numeric_review import NUMERIC_VERSION,validation_version,numbers as signed
 from .numeric_contract import REPORTED_RESULTS_LOCATION, is_numeric_v2, context_facts, written_cardinal_values
 from .frozen import wire_payload
 
+
+def reviewed_literature_values(quote, bundle, strict, narrative):
+    if not strict:
+        return NUMBER.findall(quote)
+    if bundle.get('execution_contract', {}).get('sci_numeric_catalog_version'):
+        from .literature_numbers import literature_number_facts
+        values = [fact['value'] for fact in literature_number_facts(quote)]
+    else:
+        values = signed_numbers(quote)
+    if narrative:
+        values.extend(written_cardinal_values(quote))
+    return values
+
 def body_digest(candidate):
     """JSON digest of exact pre-citation prose, including title and abstract."""
     from .school_live import WRITABLE
@@ -46,8 +59,9 @@ def prepare(raw,snapshot,bundle,body,resolve_claim,*,numeric_version=NUMERIC_VER
     report_sources = {alias: row['source_ids'] for alias, row in manifest.get('numeric_context', {}).items()
                       if row['location'] == REPORTED_RESULTS_LOCATION}
     paper_sources = set(manifest.get('paper_context_source_ids', []))
+    method_catalog = (bundle.get('execution_contract') or {}).get('sci_numeric_catalog_version') == 1
     paper_context_sources = {alias: row['source_ids'] for alias, row in manifest.get('numeric_context', {}).items()
-                             if raw.get('paper_plan') and 'source_ids' in row}
+                             if 'source_ids' in row and (raw.get('paper_plan') or method_catalog and row.get('source_role') == 'methods')}
     fragments={}
     for section in candidate['sections']:
         for paragraph in section['paragraphs']:
@@ -107,9 +121,8 @@ def prepare(raw,snapshot,bundle,body,resolve_claim,*,numeric_version=NUMERIC_VER
                     source_ids.extend(paper_context_sources.get(bound['source_alias'], []))
                 elif bound['kind']=='literature':
                     evidence=[e for b in fragment.get('bindings',[]) for e in b['evidence'] if e['id']==bound['evidence_id']]
-                    values = (signed_numbers if strict else NUMBER.findall)(evidence[0]['quote']) if evidence else []
-                    if evidence and strict and raw.get('article_type') == 'narrative_review':
-                        values.extend(written_cardinal_values(evidence[0]['quote']))
+                    values = reviewed_literature_values(evidence[0]['quote'], bundle, strict,
+                        raw.get('article_type') == 'narrative_review') if evidence else []
                     if not literature or bound['source_alias'] is not None or bound['fact_path'] is not None or value not in values:
                         raise ValueError('Literature number lacks exact new-claim reviewed evidence')
                 else:
@@ -117,6 +130,10 @@ def prepare(raw,snapshot,bundle,body,resolve_claim,*,numeric_version=NUMERIC_VER
             paragraph.update(verification_status='scientific_reviewed',numeric_bindings=deepcopy(bindings),
                 citations=deepcopy(fragment.get('bindings',[])),science_review=dict(classification=decision['classification'],basis=decision['scientific_basis'],text_sha256=digest(text)),
                 source_ids=list(dict.fromkeys(source_ids)))
+            if bundle.get('execution_contract', {}).get('sci_citation_placement_version'):
+                # An explicit science decision supersedes the model's earlier suggestions.
+                paragraph.pop('suggested_citation_anchors', None)
+                paragraph['suggested_evidence_aliases'] = []
     if body_digest(candidate)!=body['consistency']['body_sha256']: raise ValueError('Title and abstract decisions bind a different body')
     if school:
         abstracts={s['id'] for s in candidate['sections'] if s['purpose']=='abstract'}

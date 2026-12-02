@@ -27,7 +27,9 @@ export type LegacySciContent = {
 }
 
 export type LegacySciSettings = SciIntent & LegacySciContent & { article_type: ArticleType }
-type SciRequirements = SciIntent & { proposed_title: string } & (
+export type BodyLength = {unit: 'words' | 'hanzi'; min?: number; max?: number}
+export type LengthRequirement = (BodyLength & {scope: 'body'}) | {text: string}
+type SciRequirements = SciIntent & { proposed_title: string; body_length?: BodyLength } & (
   | { article_type: 'research'; figure_findings: FigureFinding[] }
   | { article_type: 'narrative_review'; review_sections: ReviewSection[] }
 )
@@ -38,6 +40,7 @@ type SciDraftIntent = PaperKeywordDraft & {
 }
 export type SciSettingsDraft = SciDraftIntent & {
   proposed_title: string
+  body_length?: {unit: BodyLength['unit']; min: string; max: string}
   target_journal: JournalDraft
   figure_findings: FigureFinding[]
   legacy_draft?: LegacySciContent
@@ -66,9 +69,11 @@ function journalDraft(journal?: { choice: JournalChoice | ''; name: string | nul
 
 export function sciSettingsDraft(settings: SciSettings | null = null): SciSettingsDraft {
   const requirements = settings && !isLegacySciSettings(settings) ? settings : null
+  const length = requirements?.body_length
   return {
     article_type: settings?.article_type ?? '',
     proposed_title: requirements?.proposed_title ?? '',
+    ...(length && {body_length: {unit: length.unit, min: String(length.min ?? ''), max: String(length.max ?? '')}}),
     target_journal: journalDraft(settings?.target_journal),
     keywords: settings?.keywords ?? [],
     figure_findings: requirements?.article_type === 'research' ? requirements.figure_findings : [],
@@ -104,7 +109,18 @@ export function prepareSciSettings(draft: SciSettingsDraft, savedReviewSections:
   const name = selection === 'other' ? customName.trim() : selection
   if (!name) return { error: '请填写具体期刊名称。' }
   const journal: JournalIntent = selection === 'Science' ? { choice: 'science', name: null } : { choice: 'other', name }
-  const intent = { proposed_title, target_journal: journal, keywords: prepared.keywords }
+  const intent: Pick<SciRequirements, 'proposed_title' | 'target_journal' | 'keywords' | 'body_length'> =
+    {proposed_title, target_journal: journal, keywords: prepared.keywords}
+  const length = draft.body_length
+  if (length && (length.min || length.max)) {
+    const min = length.min ? Number(length.min) : undefined
+    const max = length.max ? Number(length.max) : undefined
+    if ([min, max].some(n => n !== undefined && (!Number.isSafeInteger(n) || n <= 0)) ||
+        (min !== undefined && max !== undefined && min > max)) {
+      return {error: '请填写正整数，正文下限不能高于上限。'}
+    }
+    intent.body_length = {unit: length.unit, ...(min !== undefined && {min}), ...(max !== undefined && {max})}
+  }
   if (article_type === 'research') {
     const figure_findings = draft.figure_findings.map(({ id, finding }) => ({ id, finding: finding.trim() })).filter(item => item.finding)
     return { settings: { ...intent, article_type, figure_findings } }

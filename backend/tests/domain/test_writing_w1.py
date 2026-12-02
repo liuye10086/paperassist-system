@@ -18,6 +18,30 @@ def base():
                 notice='Engineering fixture')
 
 
+def test_new_sci_source_numbers_and_previous_frozen_previews_replay_separately():
+    from app.domain.manuscript_writing.bundle import build_bundle, validate_bundle
+    from app.domain.manuscript_writing.frozen import contract, wire_payload
+    from tests.domain.test_writing_live_candidates import fixture
+
+    snapshot, _, _ = fixture()
+    draft = dict(base(), citation_snapshot=snapshot['base_snapshot']['citation_snapshot'])
+    quote = 'Body weight (early group: -4·2 kg; 95 % CI, -5·6, -2·7).'
+    draft['citation_snapshot']['paragraphs'][0]['fragments'][0]['bindings'][0]['evidence'][0]['quote'] = quote
+    selection = request(selected_evidence_ids=['local-evidence'])
+    for options in ({}, {'sci_numeric_catalog_version': 1}):
+        frozen = contract(schema_version=4, document_kind='sci', **options)
+        bundle = build_bundle(draft, selection, execution_contract=frozen)
+        row = dict(bundle, base_snapshot=draft, request_json=selection)
+        assert validate_bundle(row) == row
+        evidence = wire_payload(bundle['wire_json'])['evidence'][0]
+        assert evidence['quote'] == quote
+        values = [fact['value'] for fact in evidence['numeric_facts']]
+        if options:
+            assert values == ['-4.2', '95', '-5.6', '-2.7']
+        else:
+            assert values == ['-4', '2', '95', '-5', '6', '-2', '7']
+
+
 def request(kind='research', **changes):
     from app.domain.manuscript_writing.live_contracts import preview_data
     return preview_data(dict(schema_version=4,base_revision=1,mode='full_draft',article_type=kind,
@@ -36,9 +60,110 @@ def prepared(kind='research', draft=None, **changes):
     return snapshot,bundle,json.loads(json.loads(bundle['wire_json'])['input'])
 
 
+@pytest.mark.parametrize('language,expected', [
+    ('en', 'Figure 1, Figure 2, Figure 2A, Figure 2B'),
+    ('zh-CN', '图 1, 图 2, 图 2A, 图 2B'),
+])
+def test_new_illustrated_drafts_list_only_registered_figure_references(language, expected):
+    from app.domain.manuscript_writing.frozen import contract, wire_parts
+    _, _, payload = prepared()
+    payload.update(output_language=language, illustrations=[
+        dict(kind='figure', number=1, panels=[]),
+        dict(kind='figure', number=2, panels=[dict(label='A'), dict(label='B')]),
+        dict(kind='table', number=3),
+    ])
+    options = dict(schema_version=4, document_kind='sci', source_selection_version=2, scope_figure_input=True)
+    previous = contract(**options, article_instruction_revision='sci-article-prose-v2')
+    assert 'Registered figure references:' not in wire_parts(previous, payload)['instructions']
+    for revision in ('sci-article-figure-refs-v1', 'sci-initial-prose-v3'):
+        current = contract(**options, article_instruction_revision=revision)
+        instructions = wire_parts(current, payload)['instructions']
+        assert f'Registered figure references: {expected}.' in instructions
+        if revision == 'sci-initial-prose-v3':
+            assert 'For figure citations' in instructions
+
+
+@pytest.mark.parametrize('kind', ['research', 'narrative_review'])
+def test_new_initial_prose_omits_unrelated_modes_and_replays_older_requests(kind):
+    from app.domain.manuscript_writing.bundle import build_bundle, validate_bundle
+    from app.domain.manuscript_writing.frozen import contract, wire_payload
+
+    draft, selection = base(), request(kind)
+    fields = {'validation_source_aliases', 'validation_available', 'validation_gap', 'brief_limits'}
+    for revision in ('sci-article-prose-v2', 'sci-initial-prose-v3'):
+        frozen = contract(schema_version=4, document_kind='sci', article_instruction_revision=revision)
+        bundle = build_bundle(draft, selection, execution_contract=frozen)
+        validate_bundle(dict(bundle, base_snapshot=draft, request_json=selection))
+        payload = wire_payload(bundle['wire_json'])
+        instructions = json.loads(bundle['wire_json'])['instructions']
+        if revision == 'sci-article-prose-v2':
+            assert fields <= payload.keys()
+            assert 'Methods validation' in instructions
+        else:
+            assert fields.isdisjoint(payload)
+            assert all(text not in instructions for text in ('Methods validation', 'Briefs must', 'Polish changes'))
+            assert ('shared' if kind == 'research' else 'between-group') in instructions
+            if kind == 'narrative_review':
+                assert 'only the selected literature' in instructions
+                assert 'search or screening' in instructions
+
+
 def generated(payload):
     return dict(sections=[dict(id=sid,paragraphs=[dict(id='p:'+sid,text='Not provided; requires verification.',
         source_aliases=[],evidence_aliases=[],study_numeric_bindings=[])]) for sid in payload['writing_scope']['output_section_ids']])
+
+
+@pytest.mark.parametrize('with_skills', [False, True])
+def test_review_interval_interpretation_is_frozen_independently_of_skills_and_length(with_skills, monkeypatch):
+    from app.domain.manuscript_writing.bundle import build_bundle, validate_bundle
+    from app.domain.manuscript_writing.frozen import contract
+    from app.domain.runtime_skills.runtime import load_step, PROJECT_ROOT, SCI_NARRATIVE_REVIEW
+
+    draft, selected = base(), request('narrative_review')
+    monkeypatch.setenv('PAPERASSIST_SKILL_WORKFLOWS', SCI_NARRATIVE_REVIEW if with_skills else '')
+    monkeypatch.setenv('PAPERASSIST_SKILLS_DIR', str(PROJECT_ROOT / 'SKILLS'))
+    skills = load_step(SCI_NARRATIVE_REVIEW, 'initial_draft').freeze_writing() if with_skills else None
+    def rendered(revision):
+        cfg = contract(schema_version=4, article_instruction_revision=revision, skills_snapshot=skills)
+        bundle = build_bundle(draft, selected, execution_contract=cfg)
+        validate_bundle(dict(bundle, base_snapshot=draft, request_json=selected))
+        return json.loads(bundle['wire_json'])
+
+    old, new = rendered('sci-initial-prose-v3'), rendered('sci-review-prose-v4')
+    assert old['input'] == new['input'] and old['text'] == new['text']
+    for guidance in ('interval includes the null', 'prespecified margins', 'scope to the material read'):
+        assert guidance in new['instructions'] and guidance not in old['instructions']
+    with_synthesis_citations = rendered('sci-review-prose-v5')
+    assert new['input'] == with_synthesis_citations['input'] and new['text'] == with_synthesis_citations['text']
+    assert 'prespecified margins' in with_synthesis_citations['instructions']
+    assert 'every contributing study' in with_synthesis_citations['instructions']
+    assert 'every contributing study' not in new['instructions']
+
+
+@pytest.mark.parametrize('with_skills', [False, True])
+def test_research_estimate_citation_and_sample_scope_are_versioned_for_new_initial_drafts(with_skills, monkeypatch):
+    from app.domain.manuscript_writing.bundle import build_bundle, validate_bundle
+    from app.domain.manuscript_writing.frozen import contract
+    from app.domain.runtime_skills.runtime import load_step, PROJECT_ROOT, SCI_RESEARCH_ARTICLE
+
+    monkeypatch.setenv('PAPERASSIST_SKILL_WORKFLOWS', SCI_RESEARCH_ARTICLE if with_skills else '')
+    monkeypatch.setenv('PAPERASSIST_SKILLS_DIR', str(PROJECT_ROOT / 'SKILLS'))
+    skills = load_step(SCI_RESEARCH_ARTICLE, 'initial_draft').freeze_writing() if with_skills else None
+    draft, selected = base(), request('research')
+    wires = []
+    for revision in ('sci-initial-prose-v3', 'sci-research-prose-v4'):
+        frozen = contract(schema_version=4, article_instruction_revision=revision, skills_snapshot=skills)
+        bundle = build_bundle(draft, selected, execution_contract=frozen)
+        validate_bundle(dict(bundle, base_snapshot=draft, request_json=selected))
+        wires.append(json.loads(bundle['wire_json']))
+    previous, current = wires
+    assert current['input'] == previous['input'] and current['text'] == previous['text']
+    for phrase in ('sentence reporting the quantitative estimate', 'name that sample and time period',
+                   'distribution, direction and exceptions'):
+        assert phrase in current['instructions'] and phrase not in previous['instructions']
+    with pytest.raises(ValueError, match='require a research first draft'):
+        build_bundle(draft, request('narrative_review'), execution_contract=contract(
+            schema_version=4, article_instruction_revision='sci-research-prose-v4'))
 
 
 def test_legacy_article_wire_reconstructs_its_original_schema_and_sha():

@@ -176,11 +176,15 @@ def _figure(document, figure, images, en):
     paragraph.paragraph_format.keep_with_next = True
     paragraph.add_run().add_picture(BytesIO(raw), width=Inches(image.px_width * scale),
                                    height=Inches(image.px_height * scale))
-    caption = document.add_paragraph(
-        ('Figure ' if en else '图 ') + str(figure['number']) + '  ' + figure['title'], style='Caption')
-    caption.paragraph_format.keep_with_next = bool(figure['caption'])
-    if figure['caption']:
-        document.add_paragraph(figure['caption'], style='Caption')
+    label = ('Figure ' if en else '图 ') + str(figure['number'])
+    title, legend = figure['title'], figure['caption']
+    if figure.get('sci_figure_title_version') == 1 and not title:
+        document.add_paragraph(label + ('  ' + legend if legend else ''), style='Caption')
+    else:
+        caption = document.add_paragraph(label + '  ' + title, style='Caption')
+        caption.paragraph_format.keep_with_next = bool(legend)
+        if legend:
+            document.add_paragraph(legend, style='Caption')
     for panel in figure.get('panels', []):
         document.add_paragraph(panel['label'] + '  ' + panel['description'], style='Caption')
 

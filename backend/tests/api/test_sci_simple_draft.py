@@ -22,10 +22,52 @@ from tests.api.test_manuscripts import body
 from tests.integration.test_customer_sci_to_word import SciFixtureProvider, create_fact, selected_pubmed_reference, submit_candidate
 
 
+def test_sci_plan_uses_confirmed_free_text_length_until_customer_sets_a_body_range():
+    from app.adapters.storage import ProjectStore
+    from app.core.config import get_data_dir
+    from app.domain.research_intake.contracts import RequirementWrite
+    from app.domain.research_intake.service import write_version
+
+    with TestClient(app) as owner:
+        owner_id = sign_in(owner, 'length-intake@example.test', 'customer')
+        paper = sci_project(owner)
+        project_id = paper.rsplit('/', 1)[-1]
+        store = ProjectStore(get_data_dir(), owner_id=owner_id)
+        revision = owner.get(paper + '/research-intake').json()['revision']
+
+        def write_length(operation, value):
+            nonlocal revision
+            content = dict(schema_version=1, services=['sci_draft'], sci_request=dict(length=dict(state='known', value=value)))
+            # Seed a historical general-intake version. Current SCI customers edit /sci-settings.
+            request = RequirementWrite(operation=operation, expected_revision=revision, content=content)
+            saved = write_version(store, project_id, 'requirements', request, f'length-{operation}-{revision}')
+            revision = saved['revision']
+
+        def current_target():
+            return owner.get(paper + '/manuscripts/candidates').json()['paper_plan'].get('length_requirement')
+
+        write_length('save', 'Provisional range')
+        assert current_target() is None
+        agreed = 'Up to 2,500 words, including the abstract under the journal counting rule.'
+        write_length('confirm', agreed)
+        write_length('save', 'Later unconfirmed request')
+        assert current_target() == dict(text=agreed)
+        settings = owner.get(paper + '/sci-settings').json()
+        changed = owner.put(paper + '/sci-settings', json=dict(expected_revision=settings['revision'],
+                            settings=dict(settings['settings'], body_length=dict(unit='hanzi', min=1200))))
+        assert changed.status_code == 200, changed.text
+        assert current_target() == dict(scope='body', unit='hanzi', min=1200)
+
+
 def test_sci_template_confirmation_freezes_edited_chapter_names_and_order_in_new_draft():
     with TestClient(app) as owner:
         sign_in(owner, 'template-writer@example.test', 'customer')
         paper = sci_project(owner)
+        current = owner.get(paper + '/sci-settings').json()
+        target = dict(unit='words', min=10, max=60)
+        saved_length = owner.put(paper + '/sci-settings', json=dict(expected_revision=current['revision'],
+                                 settings={**current['settings'], 'body_length': target}))
+        assert saved_length.status_code == 200, saved_length.text
         path = paper + '/sci-template'
         before = owner.get(paper + '/manuscripts/candidates').json()['paper_plan']
         response = owner.get(path)
@@ -75,6 +117,10 @@ def test_sci_template_confirmation_freezes_edited_chapter_names_and_order_in_new
         preview = post(owner, preview_url, article_request('research'), 'template-preview')
         assert preview.status_code == 201, preview.text
         payload = json.loads(json.loads(preview.json()['wire_json'])['input'])
+        assert payload['length_requirement'] == dict(target, scope='body')
+        assert sum(payload['section_length_plan'].values()) == (target['min'] + target['max']) // 2
+        assert {'abstract', 'title', 'references'}.isdisjoint(payload['section_length_plan'])
+        assert payload['section_paragraph_plan'].keys() == payload['section_length_plan'].keys()
         headings = [section['heading'] for section in payload['article_structure']]
         assert headings.index('Principal findings') < headings.index('Materials and Methods')
         assert payload['article_structure'][-2] == dict(id=custom_id, heading='Data availability', level=3)
@@ -82,6 +128,10 @@ def test_sci_template_confirmation_freezes_edited_chapter_names_and_order_in_new
         provider = SciFixtureProvider({sid: dict(text='Synthetic template test prose.')
                                        for sid in payload['writing_scope']['output_section_ids']})
         reader, candidate = submit_candidate(owner, paper, paper + '/manuscripts/' + root['id'], preview.json(), provider)
+        measured = owner.get(reader, params={'revision': 1}).json()['draft']['length_summary']
+        assert measured['target'] == payload['length_requirement']
+        assert measured['body'] == sum(row['count'] for row in measured['sections'] if row['id'] != 'abstract')
+        assert measured['abstract'] == 4 and measured['status'] == 'within'
         assert [section['id'] for section in candidate['sections']] == [section['id'] for section in sections]
         assert next(section for section in candidate['sections'] if section['id'] == custom_id)['level'] == 3
         assert owner.get(reader, params={'revision': 1}).json()['draft']['reference_heading'] == dict(heading='Works cited', level=2)

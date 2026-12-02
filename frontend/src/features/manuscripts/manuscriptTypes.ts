@@ -17,7 +17,8 @@ export type PaperPlanMaterial={section_id:string;chapter_id?:string;filename:str
 export type SciPlanFigure={figure_id:string;chapter_id:string;chapter_label:string;title:string;caption:string}
 type ThesisPlanFigure=SciPlanFigure&{panel_file_ids?:string[]}
 export type PaperPlan={kind:'research'|'narrative_review'|'thesis';title:string;keywords:string[];sections:PaperPlanSection[];materials:PaperPlanMaterial[];
- sci_template?:SciTemplate;combine_review_topics?:true;sci_figures?:SciPlanFigure[];sci_figures_need_configuration?:boolean;
+ length_requirement?:import('../customer/sciProjectSettings').LengthRequirement;
+ sci_template?:SciTemplate;combine_review_topics?:true;sci_figures?:SciPlanFigure[];sci_figures_need_configuration?:boolean;sci_figure_title_version?:1;
  thesis_figures?:ThesisPlanFigure[];thesis_figures_need_configuration?:boolean}
 export type PaperPlanCandidate=PaperPlan&{token:string;omitted_count:number}
 export type Candidates={project_type?:'sci'|'thesis';thesis?:ThesisReadiness|null;paper_plan?:PaperPlanCandidate;items:SourceCandidate[];citation_drafts:{id:string;revision:number;title:string;usable:boolean}[];methods_fields:MethodField[]}
@@ -65,10 +66,10 @@ export function isNativeReviewFigure(section:unknown, kind:unknown, source:Sourc
  return kind==='figure'&&source.kind==='original'&&source.role==='image_observation'&&
    (section==='introduction'||section==='discussion'||section==='conclusion')
 }
-function validPlanFigures(value:unknown, thesis:boolean){
+function validPlanFigures(value:unknown, thesis:boolean, allowUntitled=false){
  return Array.isArray(value)&&value.every(figure=>record(figure)&&id(figure.figure_id)&&
    (thesis?text(figure.chapter_id)&&!!figure.chapter_id.trim():id(figure.chapter_id))&&
-   text(figure.chapter_label)&&!!figure.chapter_label.trim()&&text(figure.title)&&!!figure.title.trim()&&text(figure.caption)&&
+   text(figure.chapter_label)&&!!figure.chapter_label.trim()&&text(figure.title)&&(allowUntitled||!!figure.title.trim())&&text(figure.caption)&&
    (!thesis||figure.panel_file_ids===undefined||Array.isArray(figure.panel_file_ids)&&figure.panel_file_ids.every(id)))&&
    new Set(value.map(figure=>figure.figure_id)).size===value.length
 }
@@ -77,7 +78,8 @@ function validPaperPlan(v:unknown):v is PaperPlan {
  if(v.sci_template!==undefined&&(!validSciTemplate(v.sci_template)||v.sci_template.article_type!==v.kind))return false
  if(v.combine_review_topics!==undefined&&(v.combine_review_topics!==true||v.kind!=='narrative_review'||!v.sci_template))return false
  if(v.sci_figures_need_configuration!==undefined&&(v.kind==='thesis'||typeof v.sci_figures_need_configuration!=='boolean'))return false
- if(v.sci_figures!==undefined&&(v.kind==='thesis'||!validPlanFigures(v.sci_figures,false)))return false
+ if(v.sci_figure_title_version!==undefined&&(v.kind==='thesis'||v.sci_figure_title_version!==1))return false
+ if(v.sci_figures!==undefined&&(v.kind==='thesis'||!validPlanFigures(v.sci_figures,false,v.sci_figure_title_version===1)))return false
  if(v.thesis_figures_need_configuration!==undefined&&(v.kind!=='thesis'||typeof v.thesis_figures_need_configuration!=='boolean'))return false
  if(v.thesis_figures!==undefined&&(v.kind!=='thesis'||!validPlanFigures(v.thesis_figures,true)))return false
  const sectionIds=new Set(v.sections.map(s=>s.id))

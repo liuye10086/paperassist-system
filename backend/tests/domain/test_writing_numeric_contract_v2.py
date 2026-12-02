@@ -147,6 +147,12 @@ def test_review_prose_revision_preserves_frozen_literature_cardinal_projection(v
     assert includes_written_literature_counts(frozen) is expected
 
 
+def test_new_review_prose_keeps_written_counts_without_optional_skills():
+    from app.domain.manuscript_writing.numeric_contract import includes_written_literature_counts
+
+    assert includes_written_literature_counts({'article_instruction_revision': 'sci-initial-prose-v3'})
+
+
 def test_old_quote_numeric_exemption_and_wrong_path_rejection_are_unchanged():
     snapshot, bundle, output = legacy_fixture()
     output['sections'][2]['paragraphs'][0].update(text='The published study reports 42 observations.', evidence_aliases=['e1'])

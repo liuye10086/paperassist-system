@@ -139,7 +139,11 @@ def draft_content(snapshot, evidence):
         sections.append(view)
     template_name = sci_template.get('name')
     title_fields = [field['en' if en else 'zh'] for field in sci_template.get('title_fields', ())]
-    return dict(title=snapshot['title'], output_language=snapshot['output_language'], sections=sections,
+    length_info = {}
+    if not school and (target := plan.get('length_requirement')):
+        from app.domain.manuscripts.sci_length import length_summary
+        length_info['length_summary'] = length_summary(target, sections, snapshot['output_language'])
+    return dict(title=snapshot['title'], output_language=snapshot['output_language'], sections=sections, **length_info,
                 keywords=snapshot.get('keywords', []), acknowledgements=snapshot.get('acknowledgements', ''),
                 references=reader_references(snapshot, sections, references),
                 **({'sci_template_name': template_name} if template_name else {}),

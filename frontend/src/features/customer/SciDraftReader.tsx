@@ -12,6 +12,7 @@ import SciDraftReplyStream from './SciDraftReplyStream'
 import DraftEvidenceCheck from './DraftEvidenceCheck'
 import { inProgress, useSciDraftRead, type Citation, type Draft, type DraftChange, type DraftRead, type DraftRequest, type Group, type Paragraph, type Section } from './useSciDraftRead'
 import './sciDraftReader.css'
+import SciLengthTarget from './SciLengthTarget'
 
 type Props = DraftRequest & { thesis?: boolean; onRevise?: () => void }
 type RevisionScope = {
@@ -22,10 +23,12 @@ type RevisionScope = {
 type FigureView = {reader: string; revision: number; english: boolean}
 
 function DraftFigure({figure, reader, revision, english}: FigureView & {figure: Group['figures'][number]}) {
+  const number = `${english ? 'Figure' : '图'} ${figure.number}`
+  const captionAsHeading = 'sci_figure_title_version' in figure && figure.sci_figure_title_version === 1 && !figure.title
   return <figure className="sci-review-figure">
-    <ManuscriptImage url={`${reader}/figures/${figure.number}?revision=${revision}`} title={figure.title} timeoutMs={RESEARCH_TIMEOUT_MS}/>
-    <figcaption><strong>{english ? 'Figure' : '图'} {figure.number} {figure.title}</strong>
-      <p>{figure.caption}</p>{figure.panels?.map((panel, i) => <p key={i}><b>{panel.label}</b> {panel.description}</p>)}
+    <ManuscriptImage url={`${reader}/figures/${figure.number}?revision=${revision}`} title={figure.title || number} timeoutMs={RESEARCH_TIMEOUT_MS}/>
+    <figcaption><strong>{number} {captionAsHeading ? figure.caption : figure.title}</strong>
+      {!captionAsHeading && figure.caption && <p>{figure.caption}</p>}{figure.panels?.map((panel, i) => <p key={i}><b>{panel.label}</b> {panel.description}</p>)}
     </figcaption>
   </figure>
 }
@@ -149,6 +152,7 @@ export function SciDraftView({ projectId, manuscriptId, revision, requestId, the
   const { base, data: detail } = read
   if (detail?.status !== 'succeeded' || !detail.draft) return <SciDraftProgress projectId={projectId} requestId={requestId} read={read}/>
   const draft = detail.draft
+  const length = draft.length_summary
   const en = draft.output_language === 'en'
   const changedIds = new Set(detail.changes.flatMap(change => change.paragraph_ids))
   const bibliography = draft.references.length > 0 && <ol className="sci-draft-references">{draft.references.map(ref =>
@@ -163,6 +167,13 @@ export function SciDraftView({ projectId, manuscriptId, revision, requestId, the
       <SciDraftChanges changes={detail.changes}/>
       <a href={'#' + new URLSearchParams({'customer-project': projectId, step:'manuscripts', view:'writing',
         manuscript: manuscriptId, revision: String(revision), writingRequest: detail.previous_request_id})}>{t('阅读修改前的全文')}</a>
+    </details>}
+    {!bodyOnly && length && <details className="sci-draft-length">
+      <summary>{t('正文 {body}，摘要 {abstract}（{unit}）', {body:length.body, abstract:length.abstract,
+        unit:t(length.unit === 'words' ? '英文词数' : '中文汉字数')})}
+        {length.status && <> · {t({within:'符合范围', below:'低于下限', above:'高于上限'}[length.status])}</>}</summary>
+      <p>{t('本次稿件篇幅要求')} · <SciLengthTarget target={length.target}/></p>
+      <ul>{length.sections.map(s => <li key={s.id}>{s.heading} · {s.count}</li>)}</ul>
     </details>}
     <article lang={draft.output_language} className="sci-draft-body">
       {thesis && <h2>{draft.title}</h2>}

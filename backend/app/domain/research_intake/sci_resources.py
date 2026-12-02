@@ -24,6 +24,7 @@ class SciFigurePlacement(FigurePlacement):
     model_config = SciInput.model_config
 
     chapter_id: ShortText
+    title: ShortText | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class FigureResourcesWrite(SciInput):
@@ -172,7 +173,7 @@ def ordered_placements(chapters, placements):
     return sorted(placements, key=lambda row: positions.get(row['chapter_id'], len(positions)))
 
 
-def resolve_placements(chapters, figures, placements):
+def resolve_placements(chapters, figures, placements, *, sci_titles=False):
     labels = {chapter['id']: chapter['label'] for chapter in chapters}
     sources = {figure['id']: figure for figure in figures}
     rows = []
@@ -181,8 +182,13 @@ def resolve_placements(chapters, figures, placements):
         chapter_id = placement['chapter_id']
         if source is None or chapter_id not in labels:
             continue
-        row = dict(**placement, chapter_label=labels[chapter_id], **{key: source[key] for key in (
-            'title', 'source_kind', 'sha256', 'preview_url')})
+        row = dict(placement, chapter_label=labels[chapter_id], **{key: source[key] for key in (
+            'source_kind', 'sha256', 'preview_url')})
+        if sci_titles:
+            from app.domain.manuscripts.sci_figure_titles import placement_title
+            row['title'] = placement_title(placement, source)
+        else:
+            row['title'] = source['title']
         if source['source_kind'] == 'research_figure_version':
             row.update(figure_id=source['version_id'], member_id=source['member_id'], panels=source['panels'])
         rows.append(row)
@@ -199,7 +205,7 @@ def resolve_sci_figures(db, assets, project, settings, template):
     placements = normalize_figure_placements(db, project, placements)
     chapters = _chapters(project, template)
     figures = _figures(db, assets, project, placements, include_catalog=False)
-    rows = resolve_placements(chapters, figures, ordered_placements(chapters, placements))
+    rows = resolve_placements(chapters, figures, ordered_placements(chapters, placements), sci_titles=True)
     return rows, len(rows) != len(placements)
 
 
@@ -240,7 +246,7 @@ def sci_resources(store, project_id, changes: SciResourcesWrite | None = None):
         if changes is not None and revision == expected:
             if template is None:
                 raise StorageError('sci_template_unavailable', '请先确认 SCI 模板。', 422)
-            resolved = resolve_placements(chapters, figures, placements)
+            resolved = resolve_placements(chapters, figures, placements, sci_titles=True)
             if len(resolved) != len(placements):
                 raise StorageError('sci_resources_invalid', '请核对选中的图件和所属章节。', 422)
             if not unchanged:

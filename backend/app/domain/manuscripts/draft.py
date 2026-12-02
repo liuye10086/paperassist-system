@@ -279,6 +279,9 @@ def freeze(service,project,request,*,frozen_sources=None,frozen_citation=None,pa
         snapshot['analysis_handoff_run_ids']=request.analysis_handoff_run_ids
     if paper_plan is not None:
         snapshot.update(paper_plan=paper_plan,keywords=paper_plan['keywords'])
+        if paper_plan.get('sci_figure_title_version') == 1:
+            from .sci_figure_titles import project_figure_titles
+            snapshot = project_figure_titles(snapshot)
         if paper_plan['kind']=='narrative_review':
             from app.domain.manuscript_writing.article_contract import seed_review_sections
             snapshot=seed_review_sections(snapshot)

@@ -107,14 +107,11 @@ def evidence_catalog(base):
 DOCUMENT_EXCERPT_LIMIT = 12000
 
 
-def document_excerpt(source):
-    """Read only the text of selected frozen material; retain source metadata locally."""
+def document_text_items(source):
+    """Yield readable frozen text with its original item index, in excerpt order."""
     if source['kind'] not in ('document_version', 'ocr_review_version', 'external_evidence_version'):
-        return {}
-    excerpt = []
-    length = 0
-    truncated = bool(source['content'].get('text_truncated'))
-    for item in source['content'].get('items', []):
+        return
+    for index, item in enumerate(source['content'].get('items', [])):
         if item.get('review_action') == 'unreadable' or 'unreadable' in item.get('uncertainties', []):
             continue
         if item['kind'] == 'text':
@@ -127,6 +124,15 @@ def document_excerpt(source):
             continue
         if not isinstance(text, str) or not text.strip():
             continue
+        yield index, text
+
+
+def document_excerpt(source):
+    """Read only the text of selected frozen material; retain source metadata locally."""
+    excerpt = []
+    length = 0
+    truncated = False
+    for _, text in document_text_items(source):
         room = DOCUMENT_EXCERPT_LIMIT - length - bool(excerpt)
         if room > 0:
             excerpt.append(text[:room])
@@ -136,7 +142,8 @@ def document_excerpt(source):
             break
     if not excerpt:
         return {}
-    return dict(document_excerpt=safe_text('\n'.join(excerpt)), document_excerpt_truncated=truncated,
+    return dict(document_excerpt=safe_text('\n'.join(excerpt)),
+                document_excerpt_truncated=truncated or bool(source['content'].get('text_truncated')),
                 document_excerpt_scope='user_provided_context')
 
 def _share_bibliography(evidence, bindings):

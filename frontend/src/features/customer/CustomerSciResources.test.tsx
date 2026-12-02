@@ -36,6 +36,19 @@ function open(initial: Placement[], conflict = false, projectType: 'sci' | 'thes
 
 afterEach(() => {cleanup(); vi.unstubAllGlobals()})
 
+it('saves an academic figure title separately from the original asset name and caption', async () => {
+  const {fetcher} = open([{figure_id:'f1', chapter_id:'results', caption:'每个点为一次测量。'}])
+  const field = await screen.findByLabelText('图题 主图甲')
+  fireEvent.change(field, {target:{value:'不同季节的体质量'}})
+  fireEvent.click(screen.getByRole('button', {name:'保存资源配置'}))
+  await waitFor(() => expect(fetcher.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true))
+  const [, init] = fetcher.mock.calls.find(([, options]) => options?.method === 'PUT')!
+  expect(JSON.parse(String(init?.body)).placements).toEqual([
+    {figure_id:'f1', chapter_id:'results', title:'不同季节的体质量', caption:'每个点为一次测量。'},
+  ])
+  expect(screen.getByRole('heading', {name:'主图甲'})).toBeTruthy()
+})
+
 function pointer(element: HTMLElement, type: string, clientY: number) {
   const event = new MouseEvent(type, {bubbles:true, cancelable:true, button:0, clientY})
   Object.defineProperty(event, 'pointerId', {value:1})

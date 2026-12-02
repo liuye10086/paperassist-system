@@ -104,12 +104,15 @@ def test_sci_composed_figure_is_frozen_in_the_confirmed_chapter_and_word(article
         preview = request(client, 'POST', root + '/writing-previews', status=201, key='preview',
                           json=article_request(article_type, selected_source_ids=[figure['id']], selected_evidence_ids=evidence))
         assert preview['execution_contract']['sci_initial_capacity'] is True
+        expected_revision = 'sci-review-prose-v5' if article_type == 'narrative_review' else 'sci-research-prose-v4'
+        assert preview['execution_contract']['article_instruction_revision'] == expected_revision
         assert preview['execution_contract']['max_input_allowance'] == 200_000
         payload = wire_payload(preview['wire_json'])
         assert [(image['number'], image['section_id']) for image in payload['illustrations']] == [(1, custom_id)]
         [figure_context] = payload['initial_figure_context']
         assert (figure_context['number'], figure_context['section_ids']) == (1, [custom_id])
-        assert figure_context['caption'] == (caption or 'Author-supplied illustration.')
+        assert figure_context['title'] == 'Combined illustration'
+        assert figure_context['caption'] == (caption or '')
         [message] = json.loads(preview['wire_json'])['input']
         [visual] = [part for part in message['content'] if part['type'] == 'input_image']
         media, pixels = visual['image_url'].split(',', 1)
@@ -129,7 +132,11 @@ def test_sci_composed_figure_is_frozen_in_the_confirmed_chapter_and_word(article
             assert response.status_code == 200, response.text
             doc, embedded_sections = word_image_section(response.content)
             assert embedded_sections == ['Image record']
-            assert any((caption or 'Author-supplied illustration.') in paragraph.text for paragraph in doc.paragraphs)
+            legends = [p.text for p in doc.paragraphs if p.style.name == 'Caption']
+            assert 'Figure 1  Combined illustration' in legends
+            assert 'Author-supplied illustration.' not in legends
+            if caption:
+                assert legends.count(caption) == 1
             assert [part.blob for part in doc.part.related_parts.values() if part.content_type == 'image/png'] == [composed_png]
 
         read_word()

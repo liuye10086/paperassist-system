@@ -1,4 +1,5 @@
 import { useI18n } from '../../shared/i18n'
+import SciLengthTarget from './SciLengthTarget'
 import { articleTypes, isLegacySciSettings, journalChoices, type LegacySciContent, type SciSettings } from './sciProjectSettings'
 
 function LegacySciFields({ settings }: { settings: LegacySciContent }) {
@@ -29,6 +30,7 @@ export default function SciSettingsSummary({ settings }: { settings: SciSettings
   return <dl className="sci-settings-summary">
     <dt>{t('论文类型')}</dt><dd>{t(articleTypes[settings.article_type])}</dd>
     {requirements && <><dt>{t('拟定论文题目')}</dt><dd>{requirements.proposed_title}</dd></>}
+    {requirements?.body_length && <><dt>{t('正文篇幅目标')}</dt><dd><SciLengthTarget target={requirements.body_length}/></dd></>}
     {settings.target_journal && <><dt>{t('目标期刊')}</dt><dd>{settings.target_journal.name ?? t(journalChoices[settings.target_journal.choice])}</dd></>}
     <dt>{t('关键词')}</dt><dd>{settings.keywords.join(' · ')}</dd>
     {isLegacySciSettings(settings) && <LegacySciFields settings={settings} />}

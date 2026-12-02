@@ -12,7 +12,9 @@ from app.core.exceptions import StorageError
 from app.domain.literature.service import digest
 from app.domain.research_intake.sci_templates import MAX_SCI_SECTIONS
 from .contracts import Strict
+from .frozen import SCI_INITIAL_PROSE_REVISIONS
 from .live_contracts import LiveParagraph, scoped_draft_revision
+from .sci_citations import CitedParagraph, ordered_anchors
 
 VERSION='article-scope-v1'
 COMMON={
@@ -47,6 +49,45 @@ SCI_PROSE_INSTRUCTIONS=(
     'When evidence is missing for a section, use the supplied aim, observations or methods to state the specific scope '
     'or limitation relevant to that section. Never invent results, methods, citations or literature claims.'
 )
+
+
+def initial_prose_instructions(kind, *, with_skills):
+    common = (
+        'Write the complete first draft as ordinary manuscript prose in output_language. '
+        'Follow article_structure and return exactly writing_scope.output_section_ids in order. '
+        'Give each requested section at least one substantive paragraph with a unique ID and the title exactly one paragraph. '
+        'Attribute claims to the study or source that supports them. References are supplied by the server. '
+        'Keep editorial questions, workflow labels and requests for missing material out of the manuscript. '
+        'Never invent results, methods, citations or literature claims. '
+    )
+    if kind == 'research':
+        guidance = (
+            'Trace the observations entering the primary analysis. Discuss the most relevant measured result '
+            'of a cited study with its quantitative contrast, units and population when available. '
+            'Identify documented shared data and explain how the analyses differ.'
+        )
+        if not with_skills:
+            guidance += (' In the discussion, place the external estimate alongside the finding it helps interpret. '
+                         'Keep the introduction focused on the question. Attribute the estimates in Methods '
+                         'to their documented source, then present the observations directly in Results. '
+                         'When describing a direction shared by every observation, keep the cohort or analysis '
+                         'period attached to the finding, including in the abstract and discussion.')
+        return common + guidance
+    if not with_skills:
+        return common + (
+            'Synthesize only the selected literature, with the study designs and outcomes each source reports. '
+            'Describe the literature scope once. Report search or screening procedures only when documented. '
+            'Attribute experiments and their results to their investigators. Organize themes around scientific '
+            'questions. Where studies address the same outcome, put their comparators and findings in dialogue '
+            'from the first evidence paragraph. In controlled studies distinguish '
+            'within-group changes from between-group effects and give the relevant estimates and uncertainty. '
+            'Discuss each important limitation where it changes the inference. Close with the answer for each outcome.'
+        )
+    return common + (
+        'Build each theme around the scientific comparison. Keep within-group changes distinct from '
+        'between-group effects. Describe the literature coverage once in the scope section. '
+        'Discuss design limits where they change the interpretation of a result.'
+    )
 
 
 def theme_sections(snapshot):
@@ -221,6 +262,14 @@ class ArticleOutput(Strict):
     sections:list[ArticleSection]=Field(min_length=1,max_length=MAX_SCI_SECTIONS)
 
 
+class CitedArticleSection(ArticleSection):
+    paragraphs: list[CitedParagraph] = Field(min_length=1, max_length=200)
+
+
+class CitedArticleOutput(ArticleOutput):
+    sections: list[CitedArticleSection] = Field(min_length=1, max_length=MAX_SCI_SECTIONS)
+
+
 def structure(base,request):
     from .context import normalize_sections
     old=normalize_sections(base)
@@ -339,6 +388,9 @@ def build_bundle(base,request,frozen,*,include_reported_results=True,revision_se
     school=bool(base.get('thesis_context'))
     if (request['document_kind']=='thesis')!=school or frozen['document_kind']!=request['document_kind']:raise ValueError('Frozen document kind mismatch')
     scoped = scoped_draft_revision(request)
+    if frozen.get('sci_figure_title_version') == 1:
+        from app.domain.manuscripts.sci_figure_titles import project_figure_titles
+        base = project_figure_titles(base)
     if bool(revision_figures) != bool(frozen.get('scope_figure_input')) or revision_figures and school:
         raise ValueError('Figure input does not match the SCI writing contract')
     if revision_figures and not scoped:
@@ -358,7 +410,8 @@ def build_bundle(base,request,frozen,*,include_reported_results=True,revision_se
         return _advice_bundle(base, request, frozen, sections, editing, revision_figures)
     seed_contract={k:deepcopy(v) for k,v in frozen.items()
                    if k not in ('document_kind','article_scope_version','numeric_contract_version','article_instruction_revision',
-                                'response_stream','scope_figure_input','skills_snapshot','sci_initial_capacity')}
+                                'response_stream','scope_figure_input','skills_snapshot','sci_initial_capacity',
+                                'sci_numeric_catalog_version','sci_citation_placement_version','sci_figure_title_version')}
     seed_contract['schema_version']=3 if school else 2
     seed_request=dict(request,mode='full_draft',target_section=None,keywords=writing_keywords(base,request))
     if school:seed_contract.update(numeric_contract_version=2,school_content_version='school-live-v1')
@@ -369,10 +422,13 @@ def build_bundle(base,request,frozen,*,include_reported_results=True,revision_se
     if include_reported_results and not school and request['article_type']=='research':
         from .numeric_contract import add_reported_results
         add_reported_results(base,request,payload,local,safe_text)
+    from .numeric_contract import add_literature_numbers, includes_written_literature_counts
+    source_numbers = bool(frozen.get('sci_numeric_catalog_version'))
+    initial_prose = frozen.get('article_instruction_revision') in SCI_INITIAL_PROSE_REVISIONS
+    cardinals = request['article_type'] == 'narrative_review' and not school and includes_written_literature_counts(frozen)
+    if source_numbers or cardinals:
+        add_literature_numbers(payload['evidence'], include_written_cardinals=cardinals, localized_notation=source_numbers)
     if request['article_type']=='narrative_review' and not school:
-        from .numeric_contract import add_literature_numbers, includes_written_literature_counts
-        if includes_written_literature_counts(frozen):
-            add_literature_numbers(payload['evidence'], include_written_cardinals=True)
         allowed = review_material_ids(base)
         prohibited=[s for s in payload['sources']
                     if local['sources'][s['alias']] not in allowed
@@ -408,6 +464,9 @@ def build_bundle(base,request,frozen,*,include_reported_results=True,revision_se
         add_notes(base, request, payload, local, mapping)
         place_illustrations(base, payload, mapping)
         add_illustration_context(base, payload, local)
+        if source_numbers and request['article_type'] == 'research':
+            from .method_document_numbers import add_method_document_context
+            add_method_document_context(base, payload, local)
         if revision_figures and not scoped:
             payload.pop('review_figure_guidance', None)
     output_ids=[mapping[sid] for sid in editing['target_section_ids']]
@@ -415,7 +474,10 @@ def build_bundle(base,request,frozen,*,include_reported_results=True,revision_se
         payload['draft_revision_scope'] = 'selected_sections'
         payload['original_draft'] = [dict(id=s['id'], paragraphs=[
             dict(id=aliases[p['id']], text=safe_text(p['text']), source_aliases=p.get('suggested_source_aliases', []),
-                 evidence_aliases=p.get('suggested_evidence_aliases', [])) for p in s['paragraphs']])
+                 evidence_aliases=p.get('suggested_evidence_aliases', []),
+                 **({'citation_anchors': p['suggested_citation_anchors']}
+                    if frozen.get('sci_citation_placement_version') and 'suggested_citation_anchors' in p else {}))
+                 for p in s['paragraphs']])
             for s in sections if s['id'] in output_ids]
         payload['context'] = [row for row in payload['context'] if row['id'] in output_ids]
     elif request.get('revision_of_request_id'):
@@ -423,15 +485,30 @@ def build_bundle(base,request,frozen,*,include_reported_results=True,revision_se
             raise ValueError('Missing original draft or changed article structure')
         payload['original_draft'] = revision_sections
     payload.update(schema_version=4,article_scope_version=VERSION,document_kind=request['document_kind'],article_type=request['article_type'],
-        mode=request['mode'],target_section=mapping.get(request['target_section']),brief_limits=request['brief_limits'])
+        mode=request['mode'],target_section=mapping.get(request['target_section']))
+    if not initial_prose:
+        payload['brief_limits'] = request['brief_limits']
     wire_scope=dict(output_section_ids=output_ids,mode=request['mode'],
         target_paragraph_ids=[aliases[p] for p in editing['target_paragraph_ids']],
         paragraph_plan=[dict(id=aliases.get(r['id'],r['id']),section_id=mapping[r['section_id']],source_paragraph_ids=[aliases[p] for p in r['source_paragraph_ids']]) for r in editing['paragraph_plan']])
     payload['writing_scope']=wire_scope
+    if initial_prose and (length_target := (base.get('paper_plan') or {}).get('length_requirement')):
+        if 'text' in length_target:
+            safe_text(length_target['text'])
+        payload['length_requirement'] = length_target
     headings={sid:en if request['output_language']=='en' else zh for sid,en,zh in labels(request['article_type'],base)}
     payload['article_structure']=[dict(id=mapping[s['id']],heading=safe_text(s['title'] if school else headings[s['id']]),
         **({key: s[key] for key in ('parent_id', 'level') if key in s} if not school else {}))
         for s in sections if s['id'] in mapping and (not school or mapping[s['id']] in local['school']['writable_aliases'])]
+    guidance = (base.get('paper_plan') or {}).get('section_length_guidance_version')
+    if initial_prose and guidance:
+        from app.domain.manuscripts.sci_length import section_length_plan
+        payload['section_length_plan'] = section_length_plan(payload['length_requirement'], request['article_type'],
+                                                             payload['article_structure'])
+        if guidance == 2:
+            # Roughly one developed point per 100 English words in the customer Word samples.
+            payload['section_paragraph_plan'] = {sid: max(1, (words + 50) // 100)
+                                                 for sid, words in payload['section_length_plan'].items()}
     if school:
         # Add paragraph aliases only to eligible text already projected by school.
         for context in payload['context']:
@@ -467,14 +544,15 @@ def build_bundle(base,request,frozen,*,include_reported_results=True,revision_se
             context['paragraphs'].append(dict(id=aliases[paragraph['id']],text=text))
     local['citation_context']=citation_context
     validation_ids=request.get('validation_source_ids',[])
-    validation_aliases=[alias for alias,sid in local['sources'].items() if sid in validation_ids]
-    computed={s['alias'] for s in payload['sources'] if s.get('role')=='computed_results' and s.get('kind')=='analysis_run' and s.get('facts')}
-    if len(validation_aliases)!=len(validation_ids) or not set(validation_aliases)<=computed:
-        raise ValueError('Validation requires explicitly selected computed study sources with facts')
     local['validation_source_ids']=deepcopy(validation_ids)
-    payload['validation_source_aliases']=validation_aliases
-    payload['validation_available']=has_validation(payload)
-    payload['validation_gap']=validation_gap(request['output_language'])
+    if not initial_prose:
+        validation_aliases=[alias for alias,sid in local['sources'].items() if sid in validation_ids]
+        computed={s['alias'] for s in payload['sources'] if s.get('role')=='computed_results' and s.get('kind')=='analysis_run' and s.get('facts')}
+        if len(validation_aliases)!=len(validation_ids) or not set(validation_aliases)<=computed:
+            raise ValueError('Validation requires explicitly selected computed study sources with facts')
+        payload['validation_source_aliases']=validation_aliases
+        payload['validation_available']=has_validation(payload)
+        payload['validation_gap']=validation_gap(request['output_language'])
     return finish_bundle(payload, frozen, local, seed['omitted_manifest'], revision_sections=revision_sections,
                          revision_figures=revision_figures, figure_section_ids=editing['target_section_ids'])
 
@@ -530,7 +608,9 @@ def compose(output,snapshot,bundle,call_id,provenance,composition_version):
     from .frozen import wire_payload
     from app.domain.manuscripts.illustrations import check_references,rendered_groups
     from .numeric_review import numbers
-    parsed=ArticleOutput.model_validate(output).model_dump(mode='json');request=snapshot['input'];base=snapshot['base_snapshot']
+    citation_placement = bundle['execution_contract'].get('sci_citation_placement_version')
+    output_type = CitedArticleOutput if citation_placement else ArticleOutput
+    parsed=output_type.model_validate(output).model_dump(mode='json');request=snapshot['input'];base=snapshot['base_snapshot']
     payload=wire_payload(bundle['wire_json']);local=bundle['local_manifest'];editing=local['writing_scope'];school=bool(base.get('thesis_context'))
     if [s['id'] for s in parsed['sections']]!=payload['writing_scope']['output_section_ids']:raise ValueError('Wrong output section scope')
     scoped = scoped_draft_revision(request)
@@ -538,6 +618,9 @@ def compose(output,snapshot,bundle,call_id,provenance,composition_version):
     if digest(original)!=editing['base_sections_sha256']:raise ValueError('Frozen edit base mismatch')
     aliases=local.get('writing_paragraph_aliases',{})
     result=deepcopy(base);proposed={};seen=set()
+    if bundle['execution_contract'].get('sci_figure_title_version') == 1:
+        from app.domain.manuscripts.sci_figure_titles import project_figure_titles
+        result = project_figure_titles(result)
     if school:
         result=school_compose(parsed,snapshot,bundle,call_id,provenance,composition_version)
         for rendered,raw in zip((s for s in result['sections'] if s['id'] in editing['target_section_ids']),parsed['sections']):
@@ -556,6 +639,8 @@ def compose(output,snapshot,bundle,call_id,provenance,composition_version):
                 paragraphs.append(dict(id=pid,text=p['text'],origin='model_generated',source_ids=[local['sources'][a] for a in p['source_aliases']],
                     citations=[],numeric_bindings=[],suggested_source_aliases=p['source_aliases'],suggested_evidence_aliases=p['evidence_aliases'],
                     study_numeric_bindings=bindings['study'],context_numeric_bindings=bindings['context'],literature_numeric_bindings=bindings['literature'],verification_status='pending'))
+                if citation_placement:
+                    paragraphs[-1]['suggested_citation_anchors'] = ordered_anchors(p)
             proposed[section['id']]=paragraphs
         result.update(article_type=request['article_type'],article_structure_version=VERSION)
         if request['mode']=='full_draft':
@@ -580,7 +665,10 @@ def compose(output,snapshot,bundle,call_id,provenance,composition_version):
                 if set(re.findall(certainty,p['text'],re.I))-set(re.findall(certainty,prior['text'],re.I)):raise ValueError('Polish cannot strengthen conclusions')
                 if prior.get('citations') and p['text']!=prior['text'] and not p.get('suggested_evidence_aliases'):raise ValueError('Polishing cited prose requires selected literature evidence and new review')
                 if cited and not set(cited['required_evidence_aliases'])<=set(p.get('suggested_evidence_aliases',[])):raise ValueError('Polishing cited prose must trace its explicitly selected evidence')
-            if p['id'] in old and p['text']==old[p['id']]['text'] and p['source_ids']==old[p['id']].get('source_ids',[]):
+            if (p['id'] in old and p['text']==old[p['id']]['text'] and p['source_ids']==old[p['id']].get('source_ids',[])
+                    and (not citation_placement or
+                         (p['suggested_evidence_aliases'] == old[p['id']].get('suggested_evidence_aliases', [])
+                          and p['suggested_citation_anchors'] == old[p['id']].get('suggested_citation_anchors', [])))):
                 saved=deepcopy(old[p['id']]);p.clear();p.update(saved)
     final=[]
     for section in original:
@@ -612,6 +700,8 @@ def compose(output,snapshot,bundle,call_id,provenance,composition_version):
         required_reviews=['scientific_claims','study_numeric_facts','complete_language']+(['school_export'] if school else []),base_version_id=snapshot['base_version_id'],composition_version=composition_version,
         numeric_contract_version=2,writing_scope_version=1,mode=request['mode'],target_section_ids=editing['target_section_ids'],target_paragraph_ids=[p['id'] for s in final for p in s['paragraphs'] if p['id'] in seen],
         preserved_paragraph_ids=editing['preserved_paragraph_ids'],paragraph_lineage=deepcopy(editing['paragraph_plan']))
+    if citation_placement:
+        result['writing_provenance']['sci_citation_placement_version'] = citation_placement
     if skills := bundle['execution_contract'].get('skills_snapshot'):
         result['writing_provenance']['skills_trace'] = deepcopy(skills['trace'])
     if school:

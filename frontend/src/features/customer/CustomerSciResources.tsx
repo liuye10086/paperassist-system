@@ -9,7 +9,7 @@ import {RESEARCH_TIMEOUT_MS, useResearchRead} from '../research-results/api'
 import {useSciListDrag} from './useSciListDrag'
 import './sciFigures.css'
 
-type SciPlacement = {figure_id: string; chapter_id: string; caption: string}
+type SciPlacement = {figure_id: string; chapter_id: string; caption: string; title?: string}
 type ResourceFigure = {id: string; title: string; preview_url: string}
 type SciResources = {
   revision: number
@@ -21,7 +21,8 @@ type SciResources = {
 
 function samePlacements(left: SciPlacement[], right: SciPlacement[]) {
   return left.length === right.length && left.every((item, index) =>
-    item.figure_id === right[index].figure_id && item.chapter_id === right[index].chapter_id && item.caption === right[index].caption)
+    item.figure_id === right[index].figure_id && item.chapter_id === right[index].chapter_id &&
+    item.caption === right[index].caption && (item.title ?? '') === (right[index].title ?? ''))
 }
 
 type Props = {projectId: string; registerLeaveGuard: RegisterLeaveGuard; onFigures: () => void} & (
@@ -63,7 +64,7 @@ export default function CustomerSciResources(props: Props) {
   const chapterPositions = new Map(chapters.map((chapter, index) => [chapter.id, index]))
   const chosen = entries.filter(item => item.chapter_id).sort((left, right) =>
     (chapterPositions.get(left.chapter_id) ?? chapters.length) - (chapterPositions.get(right.chapter_id) ?? chapters.length))
-  const payload = chosen.map(item => ({...item, caption:item.caption.trim()}))
+  const payload = chosen.map(item => ({...item, title:item.title?.trim() || undefined, caption:item.caption.trim()}))
   const figureById = new Map(figures.map(figure => [figure.id, figure]))
   const chapterById = new Map(chapters.map(chapter => [chapter.id, chapter.label]))
   const rowIds = [...new Set([...chosen.map(item => item.figure_id), ...figures.map(figure => figure.id)])]
@@ -175,6 +176,7 @@ export default function CustomerSciResources(props: Props) {
           <h3>{t('最新已保存配置')}</h3>
           {planned.length > 0 ? <ul>{planned.map(item => <li key={item.figure_id}>
             {figureById.get(item.figure_id)?.title ?? t('原配图已不可用')} · {chapterById.get(item.chapter_id) ?? t('原章节已失效')}
+            {item.title && <p>{item.title}</p>}
             {item.caption && <p>{item.caption}</p>}
           </li>)}</ul> : <p>{t('暂无已选用的图件。')}</p>}
           <button type="button" className="button-quiet" disabled={locked} onClick={() => {
@@ -214,6 +216,10 @@ export default function CustomerSciResources(props: Props) {
                     {figure && chapters.map(chapter => <option value={chapter.id} key={chapter.id}>{chapter.label}</option>)}
                   </select>
                 </label>
+                {!thesis && placement.chapter_id && <label>{t('学术图题（选填）')}
+                  <input aria-label={t('图题 {name}', {name})} disabled={locked || !figure} maxLength={200}
+                    value={placement.title ?? ''} onChange={event => update({...placement, title:event.target.value})}/>
+                </label>}
                 {placement.chapter_id && <label>{t('图注（选填）')}
                   <textarea rows={1} aria-label={t('图注 {name}', {name})} disabled={locked || !figure} maxLength={20000}
                     value={placement.caption} onChange={event => update({...placement, caption:event.target.value})} />

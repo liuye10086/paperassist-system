@@ -15,6 +15,18 @@ const detail = { project_id: props.projectId, manuscript_id: props.manuscriptId,
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks() })
 
+it('shows the frozen body target beside the independent abstract and chapter counts', async () => {
+  const length_summary = {target:{scope:'body', unit:'words', min:1800, max:2100}, body:1780, abstract:201,
+    unit:'words', status:'below', sections:[{id:'discussion', heading:'Discussion', count:640}]}
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({...detail, draft:{...detail.draft, length_summary}})))
+  render(<SciDraftReader {...props}/>)
+  const toggle = await screen.findByText(/正文 1780，摘要 201（英文词数）.*低于下限/)
+  fireEvent.click(toggle)
+  const counts = within(toggle.closest('details')!)
+  expect(counts.getByText(/1800–2100/)).toBeTruthy()
+  expect(counts.getByText('Discussion · 640')).toBeTruthy()
+})
+
 it('renders school headings and bibliography in template order and offers draft revision', async () => {
   const thesis = {...detail.draft, sections: [
     {id:'cn-ref', purpose:'references', heading:'学校参考书目', level:1, output_language:'zh-CN', paragraphs:[], groups:[]},

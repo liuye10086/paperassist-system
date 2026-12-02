@@ -156,6 +156,11 @@ def current_plan(service, db, project, school=None):
             plan.update(thesis_figures=thesis_figures, thesis_figures_need_configuration=thesis_figures_need_configuration)
     if project['project_type'] == 'sci':
         plan['target_journal'] = settings.get('target_journal')
+        from .sci_length import length_requirement
+        if target := length_requirement(db, project_id, settings):
+            plan['length_requirement'] = target
+            if target.get('scope') == 'body':
+                plan['section_length_guidance_version'] = 2 if target['unit'] == 'words' and 'min' in target else 1
         if sci_template is not None:
             plan['sci_template'] = sci_template
             if review and settings.get('combine_review_topics'):
@@ -165,6 +170,8 @@ def current_plan(service, db, project, school=None):
 
             figures, needs_configuration = resolve_sci_figures(db, service.assets, project, settings, sci_template)
             plan.update(sci_figures=figures, sci_figures_need_configuration=needs_configuration)
+        if plan.get('sci_figures') or any(m['kind'] == 'figure' for m in materials):
+            plan['sci_figure_title_version'] = 1
     if file_descriptions:
         plan['file_descriptions'] = file_descriptions
     return dict(**plan, token=digest(plan), omitted_count=omitted_count)

@@ -51,10 +51,16 @@ class SciFixtureProvider(LiveFixture):
     def receipt(self):
         result = super().receipt()
         payload = wire_payload(self.posts[0])
+        paragraph_schema = json.loads(self.posts[0])['text']['format']['schema']['$defs']['LiveParagraph']
+        uses_anchors = 'citation_anchors' in paragraph_schema['properties']
         sections = []
         for section_id in payload['writing_scope']['output_section_ids']:
             paragraph = dict(id=f'{section_id}:1', source_aliases=[], evidence_aliases=[], study_numeric_bindings=[])
-            sections.append(dict(id=section_id, paragraphs=[paragraph | self.paragraphs[section_id]]))
+            paragraph.update(self.paragraphs[section_id])
+            if uses_anchors and 'citation_anchors' not in paragraph:
+                aliases = paragraph['evidence_aliases']
+                paragraph['citation_anchors'] = [dict(sentence=paragraph['text'], evidence_aliases=aliases)] if aliases else []
+            sections.append(dict(id=section_id, paragraphs=[paragraph]))
         result['response']['output'][0]['content'][0]['text'] = json.dumps(dict(sections=sections))
         return result
 
@@ -184,14 +190,14 @@ def test_customer_research_freezes_uploaded_result_numeric_context_and_figure_in
             assert [ref['name'] for ref in skills['trace']['skills']] == [
                 'scientific-writing', 'research-article', 'citation-verification',
             ]
-            assert skills['trace']['skills'][1]['version'] == '1.1.3'
-            objective_rule = 'End the introduction with the study objective and its scope.'
-            assert objective_rule in skills['instructions']
+            assert skills['trace']['skills'][1]['version'] == '1.2.2'
+            comparison_rule = 'In the Discussion passage that interprets the comparison'
+            assert comparison_rule in skills['instructions']
             baseline = {name: value for name, value in frozen.items() if name != 'skills_snapshot'}
             original = build_bundle(base_snapshot, bundle['request_json'], execution_contract=baseline)
             original_wire = json.loads(original['wire_json'])
             skill_wire = json.loads(bundle['wire_json'])
-            assert objective_rule in skill_wire['instructions']
+            assert comparison_rule in skill_wire['instructions']
             assert original_wire.pop('instructions') != skill_wire.pop('instructions')
             assert original_wire == skill_wire
             assert original['bundle_sha256'] != bundle['bundle_sha256']
@@ -313,10 +319,12 @@ def test_customer_narrative_review_exports_suggested_excerpts_and_review_structu
             assert [skill['name'] for skill in skills['trace']['skills']] == [
                 'scientific-writing', 'narrative-review', 'citation-verification',
             ]
+            assert skills['trace']['skills'][1]['version'] == '1.2.1'
             assert skills['instructions_sha256'] == sha256(skills['instructions'].encode()).hexdigest()
             original_wire = json.loads(original['wire_json'])
             skills_wire = json.loads(bundle['wire_json'])
-            assert skills_wire.pop('instructions') == original_wire.pop('instructions') + '\n\n' + skills['instructions']
+            assert 'only the selected literature' in original_wire.pop('instructions')
+            assert skills_wire.pop('instructions').endswith('\n\n' + skills['instructions'])
             assert skills_wire == original_wire
             assert bundle['bundle_sha256'] != original['bundle_sha256']
             assert bundle['bundle_sha256'] == sha256(bundle['wire_json'].encode()).hexdigest()

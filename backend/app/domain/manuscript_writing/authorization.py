@@ -10,7 +10,7 @@ from app.domain.dataset_preparation.service import require_key, append_checkpoin
 from .bundle import build_bundle, require_current_source_projection, validate_bundle
 from .live_contracts import PreviewRequest, AuthorizationRequest, LiveWritingRequest, WORKFLOW,preview_data,scoped_draft_revision
 from .policy import POLICY_VERSION, ENDPOINT, EXTERNAL_STORAGE_NOTICE, capabilities
-from .frozen import (INITIAL_DRAFT_STEP, SCI_ARTICLE_PROSE_REVISION, bundle_contract,
+from .frozen import (INITIAL_DRAFT_STEP, SCI_ARTICLE_PROSE_REVISION, SCI_RESEARCH_INFERENCE_REVISION, SCI_REVIEW_SYNTHESIS_CITATION_REVISION, bundle_contract,
                      contract, execution_settings, initial_draft_workflow)
 from app.domain.admin_configuration.bindings import resolve,bind
 from app.domain.manuscripts.delivery_context import resolve_document_context
@@ -65,6 +65,9 @@ class LiveWritingService:
                     scope_figure_input=frozen.get('scope_figure_input'),
                     skills_snapshot=frozen.get('skills_snapshot'),
                     sci_initial_capacity=frozen.get('sci_initial_capacity'),
+                    sci_numeric_catalog_version=frozen.get('sci_numeric_catalog_version'),
+                    sci_figure_title_version=frozen.get('sci_figure_title_version'),
+                    sci_citation_placement_version=frozen.get('sci_citation_placement_version'),
                 )
                 if execution_settings(frozen) != execution_settings(bound):
                     raise ValueError('Bundle binding mismatch')
@@ -111,7 +114,9 @@ class LiveWritingService:
             raise source_conflict()
         def paragraph(p):
             return dict(text=safe_text(p['text']), source_aliases=p.get('suggested_source_aliases', []),
-                        evidence_aliases=p.get('suggested_evidence_aliases', []))
+                        evidence_aliases=p.get('suggested_evidence_aliases', []),
+                        **({'citation_anchors': p['suggested_citation_anchors']} if not school and
+                           'suggested_citation_anchors' in p else {}))
         if scoped_draft_revision(request):
             from .article_contract import editable_draft_section_ids
             if not set(request['target_sections']) <= set(editable_draft_section_ids(candidate)):
@@ -205,11 +210,15 @@ class LiveWritingService:
             sections = None
             revision_school_presentation = None
             figures = []
+            figure_title_version = None
             workflow = initial_draft_workflow(body) if self.manuscripts.assets.customer else None
             if body.get('revision_of_request_id'):
                 parent = self.writing.row(db, project, identity, body['revision_of_request_id'])
                 sections = self.revision_sections(db, project, identity, version['id'], body, parent=parent)
                 row, task = parent
+                if not school and any(f.get('sci_figure_title_version') == 1 for g in row['candidate_json']['results_groups']
+                                      for f in g['figures']):
+                    figure_title_version = 1
                 if response_stream and school:
                     revision_school_presentation = row['candidate_json'].get('school_presentation') or {}
                 if response_stream and any(group.get('figures') for group in row['candidate_json'].get('results_groups', [])):
@@ -227,8 +236,15 @@ class LiveWritingService:
                             figure['section_ids'] = [aliases[sid] for sid in figure['section_ids']]
             elif workflow and not school:
                 from .revision_figures import freeze_initial_figures
-
-                figures = freeze_initial_figures(self.manuscripts, project, version['snapshot_json'], body['selected_source_ids'])
+                from app.domain.manuscripts.sci_figure_titles import project_figure_titles
+                source_snapshot = version['snapshot_json']
+                if any(s['role'] == 'image_observation' and s['id'] in body['selected_source_ids']
+                       for s in source_snapshot['sources']):
+                    figure_title_version = 1
+                    source_snapshot = project_figure_titles(source_snapshot)
+                figures = freeze_initial_figures(self.manuscripts, project, source_snapshot, body['selected_source_ids'])
+                prose_revision = (SCI_REVIEW_SYNTHESIS_CITATION_REVISION if body['article_type'] == 'narrative_review'
+                                  else SCI_RESEARCH_INFERENCE_REVISION)
             skills = None
             if workflow and is_enabled(workflow):
                 skills = load_step(workflow, INITIAL_DRAFT_STEP).freeze_writing()
@@ -239,6 +255,12 @@ class LiveWritingService:
                     school_presentation_version=presentation, response_stream=response_stream,
                     scope_figure_input=True if figures else None, skills_snapshot=skills,
                     sci_initial_capacity=True if workflow and not school else None,
+                    sci_figure_title_version=figure_title_version,
+                    sci_numeric_catalog_version=1 if schema_version == 4 and not school
+                        and body['article_type'] in ('research', 'narrative_review') else None,
+                    sci_citation_placement_version=1 if schema_version == 4 and not school and self.manuscripts.assets.customer
+                        and body['article_type'] in ('research', 'narrative_review') and body['mode'] == 'full_draft'
+                        and body['selected_evidence_ids'] and not body.get('draft_advice') else None,
                 )
                 data=build_bundle(version['snapshot_json'],body,execution_contract=frozen,revision_sections=sections,
                                   revision_figures=figures,revision_school_presentation=revision_school_presentation)

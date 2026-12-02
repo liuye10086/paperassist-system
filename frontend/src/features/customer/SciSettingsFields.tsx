@@ -19,6 +19,7 @@ export default function SciSettingsFields({ draft, disabled, onChange, onError }
   const journal = draft.target_journal
   const customJournal = journal.selection === 'other'
   const findings = draft.figure_findings
+  const length = draft.body_length ?? {unit: 'words', min: '', max: ''}
   return <fieldset className="sci-settings-fields" disabled={disabled}>
     <label>{t('论文类型')}<select required value={draft.article_type}
       onChange={event => onChange({ ...draft, article_type: event.target.value as SciSettingsDraft['article_type'] })}>
@@ -28,6 +29,18 @@ export default function SciSettingsFields({ draft, disabled, onChange, onError }
     <label className="sci-settings-title">{t('拟定论文题目')}<input required maxLength={200} value={draft.proposed_title}
       onChange={event => onChange({ ...draft, proposed_title: event.target.value })} /></label>
     <PaperKeywordFields draft={draft} onChange={value => onChange({ ...draft, ...value })} onError={onError} />
+    <fieldset><legend>{t('正文篇幅目标（可选）')}</legend>
+      <div className="sci-inline-controls">
+        <label>{t('计数单位')}<select value={length.unit} onChange={e => onChange({...draft,
+          body_length: {...length, unit: e.target.value as typeof length.unit}})}>
+          <option value="words">{t('英文词数')}</option><option value="hanzi">{t('中文汉字数')}</option>
+        </select></label>
+        <label>{t('正文下限')}<input type="number" min={1} step={1} value={length.min}
+          onChange={e => onChange({...draft, body_length: {...length, min:e.target.value}})}/></label>
+        <label>{t('正文上限')}<input type="number" min={1} step={1} value={length.max}
+          onChange={e => onChange({...draft, body_length: {...length, max:e.target.value}})}/></label>
+      </div><p>{t('可只填一项。正文不含摘要、标题、图表、致谢和参考文献。')}</p>
+    </fieldset>
     <div className="sci-journal-field">
       <span id={journalLabel}>{t('目标期刊')}</span>
       <div className="sci-journal-options" role="group" aria-labelledby={journalLabel}>
