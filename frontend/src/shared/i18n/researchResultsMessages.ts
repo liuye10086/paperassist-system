@@ -3,6 +3,8 @@ export const researchResultsMessages:Record<string,string> = {
   '原始面板 {number}': 'Original panel {number}',
   '正文沿用已保存的统计结果和解释。图像细节需结合原图人工核对。': 'The report uses saved statistics and interpretations. Check image details against the original figures.',
   '生成详细报告': 'Generate detailed report',
+  '委托问题': 'Commissioned question',
+  '比较对象': 'Comparison requested',
   '尚未生成详细报告。': 'No detailed report has been generated yet.',
   '历史 Word 报告': 'Historical Word report',
   '下载历史 Word 报告': 'Download historical Word report',

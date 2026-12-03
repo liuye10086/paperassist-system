@@ -99,6 +99,41 @@ def test_frozen_word_route_recovers_after_renderer_upgrade(client, cloud, writer
     assert client.get(member['download_url']).status_code == 200
 
 
+def test_revised_question_gets_a_new_word_on_the_same_result(client, cloud, writer, tmp_path, monkeypatch):
+    from docx import Document
+    from app.domain.tasks.execution import run_word_task
+
+    monkeypatch.setenv('PAPERASSIST_RESEARCH_STAGING_DIR', str(tmp_path / 'research-staging'))
+    _, _, result, figure, explanation, url = report_ready(client)
+    project_url = url.partition('/files/')[0]
+    request = dict(expected_revision=result['setup_revision'], figure_id=figure['id'], explanation_id=explanation['id'])
+    versions = []
+    for question in ('指标的中位数是多少？', '指标的均值是多少？'):
+        assert client.patch(project_url, json={'research_topic': question}).status_code == 200
+        state = client.get(url).json()
+        assert state['report_question'] == dict(source='project_goal', question=question, comparisons='')
+        assert not state['report_matches_question'] and state['task'] is None
+        if versions:
+            assert state['report']['id'] == versions[-1][1]['id']
+            assert state['report_request_key'] != versions[-1][0]
+        key = state['report_request_key']
+        submitted = client.post(url, json=request, headers={'Idempotency-Key': key})
+        assert submitted.status_code == 202, submitted.text
+        task = submitted.json()['task']
+        assert run_word_task(task['id'], task['revision'])['status'] == 'succeeded'
+        current = client.get(url).json()
+        assert current['report_matches_question'] and current['task']['id'] == task['id']
+        report = current['report']
+        raw = client.get(url + '/' + report['id'] + '/download').content
+        assert question in '\n'.join(p.text for p in Document(BytesIO(raw)).paragraphs)
+        versions.append((key, report, raw))
+    first_key, first, original = versions[0]
+    assert first['id'] != versions[1][1]['id']
+    replay = client.post(url, json=request, headers={'Idempotency-Key': first_key}).json()
+    assert replay['report']['id'] == first['id'] and not replay['report_matches_question']
+    assert client.get(url + '/' + first['id'] + '/download').content == original
+
+
 def test_original_word_route_publishes_atomic_governed_members(client, cloud, writer, tmp_path, monkeypatch):
     from app.domain.tasks.execution import run_word_task
     monkeypatch.setenv('PAPERASSIST_RESEARCH_STAGING_DIR', str(tmp_path/'research-staging'))

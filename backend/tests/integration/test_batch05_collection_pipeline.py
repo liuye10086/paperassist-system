@@ -49,7 +49,7 @@ def test_pending_figure_intent_keeps_exact_configuration_and_advances_only_after
 
 
 
-def complete_collection(client,monkeypatch):
+def complete_collection(client,monkeypatch,*,while_waiting=None):
     import json
     from app.domain.figure_workbench.contracts import GenerateFigure
     from app.domain.figure_workbench.tasks import submit
@@ -61,6 +61,8 @@ def complete_collection(client,monkeypatch):
     from tests.integration.test_batch05_figure_execution import frozen_policy
     from app.domain.report_collections.execution import run_collection_word_task
     repository,workbench,project,result,config_id,task,state=pending_collection(client,monkeypatch)
+    if while_waiting:
+        while_waiting(repository, project, state)
     provider=IndependentLineProvider(result,pending=False)
     for _ in range(5):
         task=run_figure_workbench_task(task['id'],task['revision'],provider_factory=lambda:provider)

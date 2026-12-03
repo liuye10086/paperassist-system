@@ -36,6 +36,83 @@ def test_prepare_requires_a_project_owned_existing_run(client):
     assert response.status_code == 404 and response.json()['detail']['code'] == 'research_source_not_found'
 
 
+def test_report_question_is_frozen_for_local_and_authorized_model_inputs(client, cloud, writer, reader_policy):
+    base, file, result, figure, explanation, _ = report_ready(client)
+    project, selection = selection_for(base, file, result, figure, explanation)
+    scope = f'/api/v1/projects/{project}'
+    initial = prepare(client, project, selection, key='goal').json()
+    goal = client.get(scope).json()['research_topic']
+    assert initial['report_question'] == dict(question=goal, source='project_goal', comparisons='',
+                                              requirement_version_id=None, requirement_sha256=None)
+
+    def write(operation, question, key):
+        revision = client.get(scope + '/research-intake').json()['revision']
+        request = {name: dict(state='known', value=value) for name, value in
+                   [('core_question', question), ('comparisons', 'A 对 B')]}
+        response = client.post(scope + '/requirements', headers={'Idempotency-Key': key}, json=dict(
+            expected_revision=revision, operation=operation, material_refs=[],
+            content=dict(schema_version=1, services=['analysis'], analysis_request=request, notes='内部联络备注')))
+        assert response.status_code == 201, response.text
+        return response.json()['version']
+
+    question = '两组的浓度分布如何？'
+    version = write('confirm', question, 'first-confirmation')
+    write('save', '尚在拟定的委托问题', 'pending-question')
+    no_image = selection | dict(figure_id=None, explanation_id=None)
+    focused = prepare(client, project, no_image, key='confirmed').json()
+    assert focused['report_question'] == dict(question=question, source='confirmed_requirement', comparisons='A 对 B',
+                                              requirement_version_id=version['id'], requirement_sha256=version['sha256'])
+    assert not focused['local_reuse']['available']
+    preview = client.post(scope + '/research-report-narratives/preview', json=focused['report'])
+    assert preview.status_code == 200, preview.text
+    facts = preview.json()['facts']
+    assert facts['report_question'] == dict(question=question, comparisons='A 对 B', source='confirmed_requirement')
+    assert '分析01' in facts['statistics_findings']['key_findings']
+    assert '内部联络备注' not in json.dumps(facts, ensure_ascii=False)
+    with database_connection() as db:
+        row = db.execute('SELECT requirement_version_id FROM research_finding_versions WHERE id=%s',
+                         (focused['report']['finding_version_id'],)).fetchone()
+        assert row['requirement_version_id'] == version['id']
+    updated = write('confirm', '两组变异程度如何？', 'next-confirmation')
+    assert prepare(client, project, no_image, key='confirmed').json() == focused
+    assert prepare(client, project, selection, key='goal').json() == initial
+    next_version = prepare(client, project, no_image, key='updated').json()
+    assert next_version['id'] != focused['id']
+    assert next_version['report_question']['requirement_version_id'] == updated['id']
+
+
+def test_historical_statistics_contexts_replay_without_reading_todays_question(client, cloud, writer, reader_policy, monkeypatch):
+    from app.domain.statistics_reader_reports import service
+
+    base, file, result, figure, explanation, _ = report_ready(client)
+    project, selection = selection_for(base, file, result, figure, explanation)
+    scope = f'/api/v1/projects/{project}'
+    current_builder = service.StatisticsReaderReportService._build
+    history = []
+    for version in (1, 2):
+        def historical_builder(self, db, project_id, request, *, phase, progress=None, **kwargs):
+            return current_builder(self, db, project_id, request, phase=phase, progress=progress,
+                                   context_schema_version=version)
+        with monkeypatch.context() as prior_release:
+            prior_release.setattr(service.StatisticsReaderReportService, '_build', historical_builder)
+            reply = prepare(client, project, selection, key=f'earlier-{version}')
+            assert reply.status_code == 201, reply.text
+            history.append(reply.json())
+
+    def unexpected_lookup(*args):
+        pytest.fail('Historical reports must not read current project requirements')
+    monkeypatch.setattr(service, 'current_report_question', unexpected_lookup)
+    for previous in history:
+        reread = client.get(scope + '/statistics-reader-reports/' + previous['id'])
+        assert reread.status_code == 200, reread.text
+        assert reread.json() == previous
+        assert 'report_question' not in previous
+        preview = client.post(scope + '/research-report-narratives/preview', json=previous['report'])
+        assert preview.status_code == 200, preview.text
+        assert 'report_question' not in preview.json()['facts']
+        assert 'statistics_findings' not in preview.json()['facts']
+
+
 def test_saved_explanation_exports_exact_png_without_creating_a_model_call(client, cloud, writer, tmp_path):
     from app.adapters.research_report_render import render_report
     from app.domain.research_results.execution import run_research_report_task
@@ -92,8 +169,14 @@ def test_saved_explanation_exports_exact_png_without_creating_a_model_call(clien
             assert displayed.size == original.size
             assert displayed.convert('RGB').tobytes() == original.convert('RGB').tobytes()
     from docx import Document
-    prose = '\n'.join(paragraph.text for paragraph in Document(BytesIO(members['docx'].content)).paragraphs)
-    assert '复用已核对引用的历史图解' in prose
+    paragraphs = [paragraph.text for paragraph in Document(BytesIO(members['docx'].content)).paragraphs]
+    prose = '\n'.join(paragraphs)
+    abstract = paragraphs[paragraphs.index('摘要') + 1]
+    assert '中位数' in abstract and 'mg/L' in abstract
+    assert '分析01 总体摘要' in abstract and '图 1' in abstract
+    assert '图内语言与图注语言：沿用原图标注 / 中文' in prose
+    assert '尚未明确采用文字结论' not in prose and '冲突与待复核内容' not in paragraphs
+    assert '复用已核对引用的历史图解' not in prose
     for token in ('field_path', 'setup_revision', 'execution_contract', result['id'], file['sha256']):
         assert token not in prose
     from openpyxl import load_workbook
@@ -102,6 +185,7 @@ def test_saved_explanation_exports_exact_png_without_creating_a_model_call(clien
         sheets = {sheet.title: list(sheet.values) for sheet in workbook}
         workbook.close()
     assert ('指标或项目', '数值或内容', '单位', '可用性') == sheets['分析01 总体摘要'][0]
+    assert sheets['Figures'][1][3:5] == ('沿用原图标注', '中文')
     assert any(value[0] == '最小值' and value[1] == '0.0' and value[2] == 'mg/L' for value in sheets['分析01 总体摘要'])
     assert any(value[1] == 'NA' and value[3] for value in sheets['分析01 分组结果'][1:])
     assert ('分析类型', '描述统计与箱线图', None, None) in sheets['分析01 分析选项']
@@ -247,6 +331,8 @@ def test_six_statistics_types_and_both_languages_reuse_exact_saved_material(clie
     assert report.status_code == 201, report.text
     snapshot = report.json()['content']
     assert snapshot['language'] == language
+    assert snapshot['reader_report']['source_linked_tables'] is True
+    assert snapshot['figures'][0]['config']['figure_language'] == ('Original image labels' if language == 'en' else '沿用原图标注')
     assert snapshot['figures'][0]['document_image']['sha256'] == figure['sha256']
     assert snapshot['reader_report']['sources'][0]['explanation_id'] == explanation['id']
     assert all(snapshot['reader_report']['narrative'].values())
@@ -379,6 +465,47 @@ def test_collection_without_resolved_dependencies_creates_no_context_or_model_ca
     with database_connection() as db:
         assert db.execute('SELECT count(*) AS n FROM statistics_report_context_versions').fetchone()['n'] == 0
     assert call_count() == before
+
+
+def test_pending_collection_preserves_question_from_export_request(client, monkeypatch, tmp_path):
+    from tests.integration.test_batch05_collection_pipeline import complete_collection
+
+    monkeypatch.setenv('PAPERASSIST_RESEARCH_STAGING_DIR', str(tmp_path / 'research-staging'))
+    new_question = 'What is the requested comparison after the order was placed?'
+
+    def change_requirement(repository, project, state):
+        from app.maintenance.figure_report_audit import audit_figure_reports
+        assert state['versions'][0]['requests'][0]['status'] == 'waiting'
+        with repository.store.connection() as db:
+            checks = audit_figure_reports(db)
+            assert next(item for item in checks if item['table'] == 'report_build_requests')['invalid'] == 0
+        scope = f'/api/v1/projects/{project}'
+        revision = client.get(scope + '/research-intake').json()['revision']
+        reply = client.post(scope + '/requirements', headers={'Idempotency-Key': 'later-question'}, json=dict(
+            expected_revision=revision, operation='confirm', material_refs=[], content=dict(
+                schema_version=1, services=['analysis'], analysis_request=dict(core_question=dict(state='known', value=new_question)))))
+        assert reply.status_code == 201, reply.text
+        with repository.store.connection() as db:
+            pending = db.execute('SELECT input_json FROM report_build_requests WHERE id=%s',
+                                 (state['versions'][0]['requests'][0]['id'],)).fetchone()
+            assert pending['input_json']['report_question']['source'] == 'project_goal'
+
+    repository, project, _, state, _, _ = complete_collection(client, monkeypatch, while_waiting=change_requirement)
+    original = state['versions'][0]['requests'][0]
+    assert original['status'] == 'succeeded'
+    updated = repository.export(project, state['id'], state['current_version_id'], 'new-question')
+    with repository.store.connection(write=True) as db:
+        legacy = repository.insert_request(db, project, state['current_version_id'], 'stored-before-upgrade')
+        db.execute('UPDATE report_build_requests SET input_json=NULL,input_sha256=NULL WHERE id=%s', (legacy['id'],))
+    repository.advance(project, legacy['id'])
+    with repository.store.connection() as db:
+        def source_for(build_id):
+            row = db.execute('SELECT r.content_json FROM research_report_versions r '
+                             'JOIN report_build_requests b ON b.task_id=r.task_id WHERE b.id=%s', (build_id,)).fetchone()
+            return row['content_json']['finding']['content']['sources'][0]['content']
+        assert source_for(original['id'])['report_question']['source'] == 'project_goal'
+        assert source_for(updated['id'])['report_question']['question'] == new_question
+        assert 'report_question' not in source_for(legacy['id'])
 
 
 def test_file_retention_owner_erasure_and_customer_permission(client, cloud, writer):

@@ -13,6 +13,8 @@ from app.domain.explanation_guards import unsafe_modern_prose
 
 KINDS = {
     'boxplot': ('箱线图', 'a box plot'), 'scatter': ('散点图', 'a scatter plot'),
+    'group_boxplot': ('分组箱线图', 'a grouped box plot'),
+    'paired_connected': ('配对连线图', 'a paired connected plot'),
     'correlation_heatmap': ('相关热图', 'a correlation heatmap'),
     'forest': ('森林图', 'a forest plot of saved model estimates'),
     'roc_curve': ('ROC曲线图', 'a frozen-score ROC curve'),

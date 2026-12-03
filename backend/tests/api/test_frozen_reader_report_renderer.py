@@ -1,4 +1,4 @@
-"""Reader reports queued on 07c91a3 retain their rendering code and saved Word."""
+"""Queued reader reports retain their rendering code and saved Word."""
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -13,10 +13,16 @@ from tests.api.test_research_findings import client, selected_cell
 
 BASE_LF = '3ae2c176d6924c528ae59a4e0a32b14dec0f5cdb84c9b0dbd11318dd88782b1e'
 BASE_CRLF = '9a06e9ae035f1323fe614ae50f4b3883af0b9d1ea56841b6100063d6bbdb6704'
+PREVIOUS_BASE_LF = 'ec81c24e6a1923650da64356b59e57614892d7b4872f7b79314ef4cfbd36f864'
+PREVIOUS_BASE_CRLF = '1919d9853a835a73306dc0c12c6ac9cb18cdcaa2e930ddf3e7d6f9915d472fda'
+BATCH1_BASE_LF = '2574c86440ea6b092a09c2dd46778939a4b1b29d337ed068535a02fe3beb498f'
+BATCH1_BASE_CRLF = 'c060a667f5cffb3d610c83b3a567f2f87c93e8b5a1853a44d41a5d196b283d09'
 
 
 @pytest.mark.skipif(sys.platform != 'linux', reason='The frozen renderer runs as a Linux subprocess')
-@pytest.mark.parametrize('old_digest,needs_retry', [(BASE_LF, False), (BASE_CRLF, True)])
+@pytest.mark.parametrize('old_digest,needs_retry', [(BASE_LF, False), (BASE_CRLF, True),
+                                                    (PREVIOUS_BASE_LF, False), (PREVIOUS_BASE_CRLF, True),
+                                                    (BATCH1_BASE_LF, False), (BATCH1_BASE_CRLF, True)])
 def test_queued_reader_finishes_with_original_sources_and_download(client, research_reader_narrative, tmp_path,
                                                                    monkeypatch, old_digest, needs_retry):
     from app.adapters import research_report_render
@@ -93,6 +99,10 @@ def test_unknown_hash_and_changed_historical_dependencies_are_rejected():
 @pytest.mark.parametrize('digest,adapter', [
     (BASE_LF, '64a1253b15b7e8ea5e65c8dd564e8829fc19103aac6ed18f733771a2b3ca15e9'),
     (BASE_CRLF, '85f8d22e8f8891f0afb4e1f69d8252b1e90e3ba253f4eb791d6d86107e558dfb'),
+    (PREVIOUS_BASE_LF, 'b5f6adfba1b3119c0d67e7d0801aad22b7ddb25a5cfdb825e1cda291e42dfd63'),
+    (PREVIOUS_BASE_CRLF, '5e56529c3c1d843ad08336374d18eeae0aac4b8a274f163b9630dac3df86dba9'),
+    (BATCH1_BASE_LF, 'b5f6adfba1b3119c0d67e7d0801aad22b7ddb25a5cfdb825e1cda291e42dfd63'),
+    (BATCH1_BASE_CRLF, '5e56529c3c1d843ad08336374d18eeae0aac4b8a274f163b9630dac3df86dba9'),
 ])
 def test_frozen_statistics_wrapper_uses_its_original_base_and_labels(tmp_path, digest, adapter):
     from app.adapters.research_report_render import renderer_identity, stage_report_payload

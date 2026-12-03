@@ -136,6 +136,7 @@ def resolve_bulk(builder, raw):
         sensitivity=sensitivity, evidence=evidence, include_images=True)
     if requested_digest is not None and facts['facts_digest'] != requested_digest:
         raise invalid('bio_insight_source_conflict', 409)
+    source_observations = {}
     # Include the exact primary comparison and ordered native attachment closure,
     # not any unrelated source tables encountered while checking their lineage.
     for identifier in [request.comparison_version_id, *facts['result_version_ids']]:
@@ -147,8 +148,13 @@ def resolve_bulk(builder, raw):
                 source = dict(source_kind='bio_insight_result_member', source_id=member['id'], result_version_id=identifier)
                 builder.add_table(member, service.objects, source)
                 if identifier == request.comparison_version_id and member['key'] == 'comparison_results':
+                    from app.domain.reader_reports.bulk_findings import selected_bulk_observations
                     from .materials import tsv
                     raw = service.objects.read(member)
+                    # Keep the requested original rows even when the workbook cell budget later omits this table.
+                    source_observations = selected_bulk_observations(
+                        facts['contrasts'], raw, builder.report_question,
+                        figure_inputs=[{'caption_facts': [figure]} for figure in facts['figures'] if figure.get('png')])
                     source_blob, columns = builder.blobs[-1], builder.tables[-1]['columns']
                     for contrast in facts['contrasts']:
                         selected = contrast['selection']
@@ -185,4 +191,5 @@ def resolve_bulk(builder, raw):
     builder.selection = dict(kind='bulk', delivery=delivery)
     builder.supporting.append(dict(kind='bulk', delivery=delivery, facts=facts))
     return dict(summary={key: value for key, value in facts.items() if key not in ('references', 'figures')},
-                study_design=facts['design'], methods=facts['comparison_methods'], limitations=facts['limitations'], assay='bulk_rna_counts', observation_level='sample')
+                study_design=facts['design'], methods=facts['comparison_methods'], limitations=facts['limitations'],
+                bulk_source_observations=source_observations, assay='bulk_rna_counts', observation_level='sample')

@@ -131,22 +131,33 @@ def context(store, project_id, file_id, run_id, *, archive=False):
         store.figure_png(figure)
     if figure and explanation:
         validate_sources(result, figure, explanation)
-    from app.domain.statistics_reader_reports.legacy_exports import RENDERER as reader_renderer
-    historical_report = ReportStore(store).saved(explanation['id'],saved_report_version(explanation)) if explanation else None
-    if historical_report:ReportStore(store).content(historical_report)
-    report = ReportStore(store).saved(explanation['id'],reader_renderer) if explanation else None
+    from app.domain.statistics_reader_reports.legacy_exports import word_request_key
+    from app.domain.reader_reports.question import current_report_question
+    project = store.project(project_id)
+    repository = ReportStore(store)
+    report = historical_report = word_key = question_view = None
+    matches = False
+    if explanation:
+        with store.connection() as db:
+            question = current_report_question(db, project_id, project['research_topic'])
+            question_view = {key: question[key] for key in ('source', 'question', 'comparisons')}
+            word_key = word_request_key(explanation['id'], result['setup_revision'], question)
+            report, matches = repository.reader_for_question(db, project_id, explanation['id'], word_key)
+            historical_report = repository.cached(db, explanation['id'], saved_report_version(explanation))
+    if historical_report:repository.content(historical_report)
     if report:
         if 'source' in result:
-            report = ReportStore(store).by_id(project_id, file_id, run_id, report['id'])
-        ReportStore(store).content(report)
-    project = store.project(project_id)
+            report = repository.by_id(project_id, file_id, run_id, report['id'])
+        repository.content(report)
     snapshot = {'project': {key: project[key] for key in ('id', 'name', 'research_topic', 'project_type', 'created_at')},
                 'result': result, 'figure': figure, 'explanation': explanation,
                 **({'source': result['source']} if 'source' in result else {})}
     from app.domain.dataset_processing import load_processing
     processing = load_processing(store, project_id, result.get('source', {}))
     if processing is not None: snapshot['processing'] = processing
-    return snapshot, {**state, 'ready': not issues, 'issues': issues, 'report': report, 'historical_report': historical_report, 'output_policy': 'statistics_reader_export_v1'}
+    return snapshot, {**state, 'ready': not issues, 'issues': issues, 'report': report, 'historical_report': historical_report,
+                      'report_question': question_view, 'report_request_key': word_key, 'report_matches_question': matches,
+                      'output_policy': 'statistics_reader_export_v1'}
 
 
 def get_report(project_id: str, file_id: str, run_id: str, store: ProjectStore):

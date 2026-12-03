@@ -16,7 +16,8 @@ import StatisticsReportDownloads from './StatisticsReportDownloads'
 import { hasReaderProjection, statisticsReaderEngine, statisticsReaderPolicy, statisticsReportTaskHref, validStatisticsReaderExport } from './statisticsReaderExport'
 type Report = {schema_version?:2|3|4; source?: DatasetAnalysisSource; id: string; analysis_run_id: string; figure_id: string; explanation_id: string; setup_revision: number; source_sha256: string; figure_sha256: string; created_at: string; filename: string; size_bytes: number; sha256: string; language: 'zh-CN' | 'en'; engine: { id: string; python_docx: string }; input_sha256: string }
 type Task = { id: string; status: 'queued' | 'running' | 'succeeded' | 'failed' | 'waiting_input' | 'waiting_confirmation'; revision: number; error_code: string | null; result_report_id: string | null }
-type State = {generation_compatible?:boolean; current_revision: number | null; is_current: boolean; ready: boolean; issues: string[]; report: Report | null; historical_report?: Report | null; task?: Task | null; output_policy?: string }
+type ReportQuestion = { source: 'confirmed_requirement' | 'project_goal'; question: string; comparisons: string }
+type State = {generation_compatible?:boolean; current_revision: number | null; is_current: boolean; ready: boolean; issues: string[]; report: Report | null; historical_report?: Report | null; task?: Task | null; output_policy?: string; report_question?: ReportQuestion | null; report_request_key?: string; report_matches_question?: boolean }
 type Props = {artifactVersion?:4;figureSha?:string;comparison?:boolean;outputLanguage?:'zh-CN'|'en';modern?:boolean; source?: DatasetAnalysisSource; filename?: string; base: string; runId: string; revision: number; figureId: string; explanationId: string; canGenerate: boolean; disabled: boolean; onBusyChange: (busy: boolean) => void }
 export default function WordReport(props: Props) { return <ReportPanel key={`${props.base}:${props.runId}:${props.figureId}:${props.explanationId}:${props.revision}:${props.outputLanguage}:${props.modern}:${props.comparison}:${props.figureSha}`} {...props} /> }
 function ReportPanel({ base, runId, revision, figureId, explanationId, canGenerate, disabled, onBusyChange, source, filename: sourceFilename, outputLanguage='zh-CN',modern=false,comparison=false,artifactVersion,figureSha }: Props) {
@@ -38,8 +39,9 @@ function ReportPanel({ base, runId, revision, figureId, explanationId, canGenera
   const task = state?.task
   const reader = state?.output_policy === statisticsReaderPolicy
   const detailed = validStatisticsReaderExport(report, projectId, 'word_report', undefined, 1) ? report : null
+  const currentDetailed = detailed && state?.report_matches_question !== false
   const reports = [
-    ...(report ? [{ report, historical: reader && !detailed }] : []),
+    ...(report ? [{ report, historical: reader && !currentDetailed }] : []),
     ...(state?.historical_report && state.historical_report.id !== report?.id ? [{ report: state.historical_report, historical: true }] : []),
   ]
   const pending = task?.status === 'queued' || task?.status === 'running'
@@ -49,7 +51,7 @@ function ReportPanel({ base, runId, revision, figureId, explanationId, canGenera
     && saved.figure_id === figureId && saved.explanation_id === explanationId
   const current = !!state?.is_current && state.current_revision === revision && (!report || reader || sameSelection(report))
   const allowed = sessionValid && !!state?.ready && current && !!figureId && !!explanationId && canGenerate && !disabled
-    && !loading && !submitting && !pending && !needsReport && !error && (!detailed || failed)
+    && !loading && !submitting && !pending && !needsReport && !error && (!currentDetailed || failed)
   useAnalysisLeaveGuard(unconfirmed, submitting)
   useEffect(() => { active.current = true; return () => { active.current = false; action.current?.abort() } }, [])
   useEffect(() => onApiSessionChanged(() => {
@@ -130,7 +132,7 @@ function ReportPanel({ base, runId, revision, figureId, explanationId, canGenera
         ? { ...state!, task: await request<Task>(controller, `/api/v1/tasks/${encodeURIComponent(task.id)}/retry`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expected_revision: task.revision }) }) }
         : await request<State>(controller, endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json',
-          'Idempotency-Key': `word-report-r3:${explanationId}:${revision}` },
+          'Idempotency-Key': state?.report_request_key ?? `word-report-r3:${explanationId}:${revision}` },
           body: JSON.stringify({ expected_revision: revision, figure_id: figureId, explanation_id: explanationId }) })
       if (active.current && !controller.signal.aborted) { setState(value); setError(''); setUnconfirmed(false) }
     }
@@ -144,7 +146,11 @@ function ReportPanel({ base, runId, revision, figureId, explanationId, canGenera
     {!canGenerate && <p className="warning-panel">{t("请保存当前配置并完成对应统计、图表和解释后生成报告。")}</p>}
     {report && (!current) && <p className="warning-panel">{t('以下报告对应旧配置或旧来源，可继续下载历史报告。')}</p>}
     {!sessionValid && <p role="alert">{t('会话已失效，请重新登录。')}</p>}
-    <div className="analysis-actions">{(!detailed || failed) && <button type="button" disabled={!allowed} onClick={() => void generate()}>{t(failed ? '重试生成 Word 报告' : reader ? '生成详细报告' : '生成 Word 报告')}</button>}<button type="button" disabled={!sessionValid || loading || submitting || disabled} onClick={() => { setLoading(true); setAttempt(value => value + 1) }}>{t("重新读取报告")}</button>
+    {state?.report_question && !currentDetailed && <dl>
+      <dt>{t(state.report_question.source === 'project_goal' ? '研究目标' : '委托问题')}</dt><dd>{state.report_question.question}</dd>
+      {state.report_question.comparisons && <><dt>{t('比较对象')}</dt><dd>{state.report_question.comparisons}</dd></>}
+    </dl>}
+    <div className="analysis-actions">{(!currentDetailed || failed) && <button type="button" disabled={!allowed} onClick={() => void generate()}>{t(failed ? '重试生成 Word 报告' : reader ? '生成详细报告' : '生成 Word 报告')}</button>}<button type="button" disabled={!sessionValid || loading || submitting || disabled} onClick={() => { setLoading(true); setAttempt(value => value + 1) }}>{t("重新读取报告")}</button>
     {reader && projectId && task && <a href={statisticsReportTaskHref(projectId, task.id, failed ? 'actions' : 'result')}>{t('查看任务')}</a>}</div>
     {(loading || (needsReport && !error)) && <p role="status">{t("正在读取报告……")}</p>}{submitting && <p role="status">{t("正在提交 Word 报告任务……")}</p>}
     {pending && <p role="status">{t(task?.status === 'queued' ? '等待生成 Word 报告……' : '正在生成 Word 报告……')}{t('可以离开页面，回来后继续查看。')}</p>}

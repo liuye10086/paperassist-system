@@ -12,6 +12,7 @@ from app.domain.bioinformatics.contracts import digest
 from .contracts import MAX_DELIVERY_BYTES
 from .native_artifacts import artifact_provenance
 from .reader_files import analysis_member_filenames, research_member_filename, safe_filename
+from .report_figures import read_report_figures, report_figure_candidates
 from .report_sources import reader_report_analysis_digest
 
 
@@ -106,6 +107,12 @@ def _selection_filename(service, db, project, selection, position):
         row = db.execute('SELECT filename FROM files WHERE id=%s AND project_id=%s',
                          (selection.file_id, project)).fetchone()
         return safe_filename(row['filename'], fallback) if row else fallback
+    if selection.kind == 'research_report_figure':
+        row = db.execute('SELECT content_json FROM research_report_versions WHERE id=%s AND project_id=%s AND user_id=%s',
+                         (selection.version_id, project, service.store.user_id)).fetchone()
+        if row:
+            return next((f['name'] for f in report_figure_candidates(row['content_json'])
+                         if f['id'] == selection.member_id), fallback)
     if selection.kind in ('research_report_member', 'research_figure_member'):
         family, config = ('report', 'content_json') if selection.kind == 'research_report_member' else ('figure', 'config_json')
         row = db.execute(f"""SELECT m.format,v.{config}->>'title' AS title FROM research_{family}_members m
@@ -133,6 +140,14 @@ def _read_selected_research_member(service, obj, *, analysis_delivery):
         raise
 
 
+def _report_originals(service, obj, content, wanted):
+    figures = {f['id']: f for f in report_figure_candidates(content) if f['id'] in wanted}
+    if not figures:
+        return {}
+    archive = _read_selected_research_member(service, obj, analysis_delivery=True)
+    return {key: (figures[key], raw) for key, raw in read_report_figures(archive, figures.values()).items()}
+
+
 def _require_same_analysis(service, db, project, delivery, mode, findings, members):
     if len(findings) <= 1:
         return
@@ -157,6 +172,7 @@ def _require_same_analysis(service, db, project, delivery, mode, findings, membe
 
 def resolve_members(service,db,project,delivery,selections,mode,progress=None,*,frozen_members=None):
     members=[];raws=[];source_files=set();validated={};seen=set();total=0
+    report_images = {}
     frozen_by_id={m['id']:m for m in frozen_members or []}
     report_ids=set();findings={}
     analysis_delivery = delivery.get('kind') == 'analysis'
@@ -170,15 +186,22 @@ def resolve_members(service,db,project,delivery,selections,mode,progress=None,*,
                 frozen=frozen_by_id.get(digest(value)[:24])
                 if frozen_members is not None and frozen is None:raise invalid()
                 frozen_proof=frozen['source_metadata'] if frozen is not None else None
-                if kind in ('research_report_member','research_figure_member'):
-                    family='report' if kind=='research_report_member' else 'figure';token=(family,selection.version_id)
+                if kind in ('research_report_member','research_report_figure','research_figure_member'):
+                    family='figure' if kind=='research_figure_member' else 'report';token=(family,selection.version_id)
                     table='research_'+family+'_members'
-                    row=db.execute('SELECT * FROM '+table+' WHERE id=%s AND project_id=%s AND user_id=%s',(selection.member_id,project,service.store.user_id)).fetchone()
+                    if kind == 'research_report_figure':
+                        if not analysis_delivery:raise invalid('research_source_unsupported',422)
+                        row = db.execute("""SELECT * FROM research_report_members WHERE report_version_id=%s
+                            AND project_id=%s AND user_id=%s AND role='zip' AND format='zip'""",
+                            (selection.version_id,project,service.store.user_id)).fetchone()
+                    else:
+                        row=db.execute('SELECT * FROM '+table+' WHERE id=%s AND project_id=%s AND user_id=%s',(selection.member_id,project,service.store.user_id)).fetchone()
                     if not row or row[family+'_version_id']!=selection.version_id:raise invalid('research_source_not_found',404)
                     if frozen is None and row['format']=='pdf':raise invalid('research_source_unsupported',422)
                     obj=scoped_object(db,project,service.store.user_id,row['storage_object_id'])
                     if any(obj[k]!=row[k] for k in ('sha256','size_bytes')):raise invalid()
-                    raw = _read_selected_research_member(service, obj, analysis_delivery=analysis_delivery)
+                    if kind != 'research_report_figure':
+                        raw = _read_selected_research_member(service, obj, analysis_delivery=analysis_delivery)
                     if token not in validated:
                         # A published report reads its pinned annotation lineage,
                         # including versions no longer current for new analysis.
@@ -191,6 +214,16 @@ def resolve_members(service,db,project,delivery,selections,mode,progress=None,*,
                         proof['finding_version_id']=bound.content.get('finding',{}).get('id')
                         report_ids.add(selection.version_id);findings.setdefault(proof['finding_version_id'], position)
                     language=bound.content.get('language',bound.content.get('config',{}).get('language'));filename=row['key']+'.'+format
+                    if kind == 'research_report_figure':
+                        if selection.version_id not in report_images:
+                            wanted = {s.member_id for s in selections if s.kind == kind and s.version_id == selection.version_id}
+                            report_images[selection.version_id] = _report_originals(service, obj, bound.content, wanted)
+                        image = report_images[selection.version_id].get(selection.member_id)
+                        if image is None:raise invalid('research_source_not_found',404)
+                        figure, raw = image
+                        format = figure['format']
+                        proof.update(properties={}, figure_number=figure['figure_number'],
+                                     figure_filename=frozen_proof['figure_filename'] if frozen_proof else figure['name'])
                     if family=='figure':
                         fixed=db.execute('SELECT root_id FROM research_figure_versions WHERE id=%s AND project_id=%s AND user_id=%s',(selection.version_id,project,service.store.user_id)).fetchone()
                         proof['scientific_figure_identity']=fixed['root_id']
@@ -212,7 +245,7 @@ def resolve_members(service,db,project,delivery,selections,mode,progress=None,*,
                         import zipfile
                         with zipfile.ZipFile(io.BytesIO(raw)) as archive:proof['inner_manifest_sha256']=sha256(archive.read('manifest.json')).hexdigest()
                         proof['inner_members']=inner['members']
-                    directory='reports' if family=='report' else 'figures'
+                    directory='reports' if family=='report' and kind!='research_report_figure' else 'figures'
                 elif kind=='manuscript_export':
                     from app.domain.manuscripts.service import ManuscriptService
                     require_document_delivery(service,db,project,delivery['id'],selection.manuscript_id)
@@ -280,6 +313,8 @@ def resolve_members(service,db,project,delivery,selections,mode,progress=None,*,
                 actual=sha256(raw).hexdigest();total+=len(raw)
                 if total>MAX_DELIVERY_BYTES:raise invalid('research_export_limit_exceeded',422)
                 token=(kind,selection.member_id or selection.export_id or selection.file_id)
+                if kind == 'research_report_figure':
+                    token = (kind, selection.version_id, selection.member_id)
                 if token in seen:
                     if analysis_delivery:
                         raise StorageError('delivery_member_duplicate', '同一文件被重复选入交付。', 409,

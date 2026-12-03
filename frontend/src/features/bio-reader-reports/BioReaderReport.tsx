@@ -26,7 +26,7 @@ type Props=Common&{
  onPrepareBlocked?:(blocked:boolean)=>void
  fixedEditing?:boolean
 }
-type Draft={language:ReportLanguage;figureIds:string[];prepared:{id:string;signature:string}|null}
+type Draft={language:ReportLanguage;figureIds:string[];prepared:{id:string;signature:string}|null;refreshing?:string}
 
 function sourceScope(selection:Props['selection']){
  switch(selection.kind){
@@ -74,15 +74,17 @@ function SelectionPanel({projectId,active=true,title,selection,figures=[],initia
   onResolved:result=>{
    if(!validContext(result as BioReportContext))return
    const context=result as BioReportContext
-   if(matchesRequest(context,body))saveDraft(old=>({...old,prepared:{id:context.id,signature}}))
+   if(matchesRequest(context,body))saveDraft(old=>({...old,refreshing:undefined,prepared:{id:context.id,signature}}))
   },
  })
  const last=prepare.value&&validContext(prepare.value)&&matchesRequest(prepare.value,body)?prepare.value:null
  const restoredContext=restored&&matchesRequest(restored,{...body,title:restored.title})?restored:null
  const savedId=draft.prepared?.signature===signature?draft.prepared.id:''
- const read=useResearchRead<BioReportContext>(!showFixed&&!last&&!restoredContext&&savedId?`${bioReportsBase(projectId)}/${encodeURIComponent(savedId)}`:'',active)
+ const refreshing=draft.refreshing===signature
+ const readSaved=!!savedId&&savedId!==restoredContext?.id
+ const read=useResearchRead<BioReportContext>(!showFixed&&!refreshing&&!last&&readSaved?`${bioReportsBase(projectId)}/${encodeURIComponent(savedId)}`:'',active)
  const saved=validContext(read.data,savedId)&&matchesRequest(read.data,body)?read.data:null
- const context=showFixed?restored:last??restoredContext??saved
+ const context=showFixed?restored:refreshing?null:last??(readSaved?saved:restoredContext)
  const locked=prepare.busy||prepare.unknown||!prepare.valid
  useLayoutEffect(()=>{
   onPrepareBlocked?.(locked)
@@ -127,8 +129,11 @@ function SelectionPanel({projectId,active=true,title,selection,figures=[],initia
      </li>)}</ol>}
     </fieldset>
    </>}
-   {!context&&<button type="button" className="button-primary" disabled={missing||read.loading}
-    onClick={()=>void prepare.submit(bioReportsBase(projectId)+'/prepare',body)}>{t('准备详细报告')}</button>}
+   {!showFixed&&<button type="button" className="button-primary" disabled={missing||read.loading}
+    onClick={()=>{
+     if(context)saveDraft(old=>({...old,refreshing:signature}))
+     void prepare.submit(bioReportsBase(projectId)+'/prepare',body)
+    }}>{t(context||refreshing?'按当前需求重新准备':'准备详细报告')}</button>}
   </fieldset>
   {!showFixed&&<>
    <OperationStatus operation={prepare}/>
@@ -182,6 +187,12 @@ export function FixedBioReaderReport({projectId,context,active=true,location,del
   reportReturn})
  return <section className="research-detail-block" aria-label={t('已固定的报告选材')}>
   <h4>{report.title}</h4>
+  {context.report_question&&<dl>
+   <dt>{t(context.report_question.source==='project_goal'?'研究目标':'委托问题')}</dt><dd>{context.report_question.question}</dd>
+   {context.report_question.comparisons&&<><dt>{t('比较对象')}</dt><dd>{context.report_question.comparisons}</dd></>}
+   {!!context.report_question.focus_objects?.length&&<><dt>{t('重点对象')}</dt>
+    <dd><ul>{context.report_question.focus_objects.map((item,index)=><li key={index}>{item}</li>)}</ul></dd></>}
+  </dl>}
   {context.workbook_limited&&<p className="muted">{t('Word 可单独下载。大表可在原分析结果中按需下载。')}</p>}
   {!standalone&&<a href={bioReportLink(projectId,context.id,location)}>{t('打开固定报告选材')}</a>}
   {history.error&&<p role="alert">{t(history.error)}</p>}

@@ -130,6 +130,14 @@ def reader_facts(finding):
     return (fact for fact in finding['facts'] if not _result_member_index(fact))
 
 
+def reader_fact_unit(fact, record):
+    unit = fact.get('unit')
+    if (not unit and record and record.get('source_linked_tables') and fact.get('source_kind') == 'bio_insight_result_version'
+            and (fact.get('locator') or {}).get('field_path') in ('summary.selected_cells', 'summary.excluded_cells', 'summary.uncovered_cells')):
+        return 'cells'
+    return unit
+
+
 def reader_fact_value(fact, en, key='raw_value'):
     if _result_member_index(fact):
         # An existing conflict can still refer to this index. The saved
@@ -244,6 +252,7 @@ def build_report(snapshot,figures,*,cluster_summaries=()):
     en=snapshot['language']=='en';finding=snapshot['finding']['content'];doc=Document()
     basic=snapshot.get('basic_analysis',False)
     record=snapshot.get('reader_report')
+    source_linked = bool(record and record.get('source_linked_tables'))
     local=lambda text:reader_text(text,snapshot['language'])
     section=doc.sections[0];section.page_width=Mm(210);section.page_height=Mm(297)
     section.top_margin=section.bottom_margin=Mm(20);section.left_margin=section.right_margin=Mm(20)
@@ -260,7 +269,10 @@ def build_report(snapshot,figures,*,cluster_summaries=()):
     doc.add_paragraph(title,style='Title')
     if record is not None:
         cluster_summaries=[summary for summary in cluster_summaries if summary[3]]
-        doc.add_paragraph(reader_scope_text(snapshot,has_cluster_summary=bool(cluster_summaries)))
+        commissioned_stats = any(source['source_kind'] == 'statistics_report_context' and 'report_question' in source.get('content', {})
+                                 for source in finding['sources'])
+        if not (commissioned_stats or source_linked):
+            doc.add_paragraph(reader_scope_text(snapshot,has_cluster_summary=bool(cluster_summaries)))
         append_reader_sections(doc,record,snapshot['language'])
         if cluster_summaries:
             doc.add_heading(cluster_summary_heading(snapshot['language']),1)
@@ -319,7 +331,7 @@ def build_report(snapshot,figures,*,cluster_summaries=()):
         label=locations[fact['id']]
         raw=reader_fact_value(fact,en)
         values=[label,'NA' if raw is None else str(raw),
-            ' / '.join(v for v in (reader_label(fact.get('unit',''),snapshot['language']),reader_label(fact.get('observation_level','unknown'),snapshot['language'])) if v),
+            ' / '.join(v for v in (reader_label(reader_fact_unit(fact,record) or '',snapshot['language']),reader_label(fact.get('observation_level','unknown'),snapshot['language'])) if v),
             reader_label(fact.get('verification_status','unverified'),snapshot['language'])]
         row=table.add_row();row._tr.get_or_add_trPr().append(OxmlElement('w:cantSplit'))
         for cell,text,width in zip(row.cells,values,(62,30,42,36)):cell.text=text;cell.width=Mm(width)
@@ -335,14 +347,14 @@ def build_report(snapshot,figures,*,cluster_summaries=()):
         doc.add_heading(local(shown['title']),2)
         for text in shown['paragraphs']:doc.add_paragraph(local(text))
         method_seen.setdefault(fingerprint,index+1)
-    if record is None:heading('探索性结果与研究发现','Exploratory results and findings')
-    else:heading('已采纳的研究发现','Adopted research findings')
     adopted=[c for c in finding['claims'] if c['review_decision']=='adopt']
+    if record is None:heading('探索性结果与研究发现','Exploratory results and findings')
+    elif adopted or not source_linked:heading('已采纳的研究发现','Adopted research findings')
     for claim in adopted:
         doc.add_paragraph(local(claim['statement']))
         doc.add_paragraph(('Strength / origin: ' if en else '结论级别与来源：')+reader_label(claim['strength'],snapshot['language'])+' / '+reader_label(claim['origin'],snapshot['language']))
         if claim['limitations']:doc.add_paragraph('; '.join(local(v) for v in claim['limitations']))
-    if not adopted:doc.add_paragraph('No claims have been explicitly adopted; refer to the source values above.' if en else '尚未明确采用文字结论；请核对上方事实原值及完整结果表。')
+    if not adopted and not source_linked:doc.add_paragraph('No claims have been explicitly adopted; refer to the source values above.' if en else '尚未明确采用文字结论；请核对上方事实原值及完整结果表。')
     if figures:heading('图件与图注','Figures and captions')
     for i,figure in enumerate(figures,1):
         from PIL import Image
@@ -362,14 +374,17 @@ def build_report(snapshot,figures,*,cluster_summaries=()):
         last_caption=None
         for paragraph in caption.split('\n'):
             if paragraph.strip():last_caption=doc.add_paragraph(local(paragraph) if record is None else paragraph)
-        if last_caption is not None and record is not None:
-            last_caption.paragraph_format.keep_with_next=True
-        doc.add_paragraph(('Image language / caption language: ' if en else '图内语言与图注语言：')+reader_label(config.get('figure_language','unknown'),snapshot['language'])+' / '+reader_label(caption_language,snapshot['language']))
-    heading('冲突与待复核内容','Conflicts and pending review')
+        image_language = config.get('figure_language', 'unknown')
+        if not source_linked or image_language != 'unknown':
+            if last_caption is not None and record is not None:
+                last_caption.paragraph_format.keep_with_next=True
+            doc.add_paragraph(('Image language / caption language: ' if en else '图内语言与图注语言：')+reader_label(image_language,snapshot['language'])+' / '+reader_label(caption_language,snapshot['language']))
+    pending = [claim for claim in finding['claims'] if claim['review_decision'] != 'adopt']
+    if finding['conflicts'] or pending or not source_linked:
+        heading('冲突与待复核内容','Conflicts and pending review')
     for conflict in finding['conflicts']:doc.add_paragraph(conflict_text(conflict,en,finding,reader=True))
-    for claim in finding['claims']:
-        if claim['review_decision']!='adopt':doc.add_paragraph(reader_label(claim['review_decision'],snapshot['language'])+' — '+local(claim['statement']))
-    if not finding['conflicts'] and not any(c['review_decision']!='adopt' for c in finding['claims']):doc.add_paragraph('None recorded.' if en else '未登记。')
+    for claim in pending:doc.add_paragraph(reader_label(claim['review_decision'],snapshot['language'])+' — '+local(claim['statement']))
+    if not finding['conflicts'] and not pending and not source_linked:doc.add_paragraph('None recorded.' if en else '未登记。')
     if record is None:
         heading('局限与复现','Limitations and reproducibility')
         for text in dict.fromkeys(finding.get('limitations',[])+finding.get('warnings',[])):doc.add_paragraph(local(text))
@@ -380,7 +395,7 @@ def build_report(snapshot,figures,*,cluster_summaries=()):
     if basic:
         doc.add_paragraph('Download full tables, H5AD, methods and reproduction files from the analysis result page.' if en else
             '完整结果表、H5AD、方法和复现文件可从分析结果页单独下载。报告仅汇总本次实际保存的结果，未执行步骤不表示已完成。')
-    else:
+    elif not (source_linked and any(s.get('content', {}).get('workbook_limit_notice') for s in finding['sources'])):
         doc.add_paragraph('The selected result tables are provided in full. Original matrices and reproduction material are kept separately.' if en else
             '选定的结果表完整保留，原始矩阵和复现资料另行保存。')
     output=io.BytesIO();doc.save(output);return output.getvalue()

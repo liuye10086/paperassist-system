@@ -104,14 +104,16 @@ function Panel({projectId,deliveryId,active,snapshotId='',onSelect,registerLeave
  function candidate(c:Candidate){
   const key=selectionKey(c.selection),chosen=draft.members.find(m=>selectionKey(m)===key)
   const date=analysisOnly&&c.created_at?new Date(c.created_at).toLocaleString(locale):''
-  const label=[c.label,t(formatName(c.format)),c.review_mode&&t(reviewName(c.review_mode)),date].filter(Boolean).join(' · ')
+  const version=c.report_revision===undefined?'':`${t('版本')} ${c.report_revision}`
+  const sourceLabel=[c.label,c.report_title,version].filter(Boolean).join(' · ')
+  const label=[sourceLabel,t(formatName(c.format)),c.review_mode&&t(reviewName(c.review_mode)),date].filter(Boolean).join(' · ')
   function updateMapping(figure_mapping:NonNullable<SnapshotWrite['members'][number]['figure_mapping']>){
    edit({members:draft.members.map(m=>selectionKey(m)===key?{...m,figure_mapping}:m)})
   }
   const mapping=chosen?.figure_mapping
   return <div key={key} className={analysisOnly?'analyst-delivery-candidate':undefined}>
    {analysisOnly?<label className="analyst-delivery-candidate-row">
-    <strong>{c.label}</strong><span>{date||t(formatName(c.format))}{c.language&&' · '+t(languageName(c.language))}</span>
+    <strong>{sourceLabel}</strong><span>{date||t(formatName(c.format))}{c.language&&' · '+t(languageName(c.language))}</span>
     <input aria-label={label} type="checkbox" checked={!!chosen} onChange={e=>toggle(c,e.target.checked)}/>
    </label>:<>
     <label><input type="checkbox" checked={!!chosen} onChange={e=>toggle(c,e.target.checked)}/>{label}</label>

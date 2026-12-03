@@ -1,0 +1,437 @@
+"""Answers for new statistical reports, derived only from the selected frozen runs."""
+import re
+
+from app.adapters.bio_reader_narrative import MAX_NARRATIVE_FIELD_CHARS
+
+from .narrative import clean, localized, method_name, number
+from .tables import SECTIONS
+
+
+# A method named in the question identifies the type of answer requested, never
+# the value or the direction of that answer. A matched outcome disambiguates runs.
+QUESTION_TYPES = {
+    'group_comparison': r'两组|两组间|组间|组别差异|相差|均值差|配对差|组.{0,16}组.{0,16}(?:差|高|低)|\bdiffer\w*|\bcompar(?:e|ing|ison)\b.{0,24}\bgroups?\b|\bpaired change\b',
+    'correlation': r'相关|\bcorrelat\w*|\bpearson\b|\bspearman\b',
+    'regression': r'回归|优势比|比值比|\bregress\w*|\bodds\b',
+    'roc': r'区分能力|曲线下面积|灵敏度|特异度|\b(?:auc|roc|discrimination)\b',
+    'survival': r'生存|随访事件|\bsurviv\w*|\bkaplan',
+    'descriptive': r'描述统计|分布概况|中位数|\bdescript\w*|\bdistribution\b|\bmedian\b',
+}
+
+
+def _mentions(text, label):
+    label = str(label or '').strip()
+    if not label or label.isdecimal():
+        return False
+    if label.isascii():
+        # "A" as a group label is not the English indefinite article.
+        if label.casefold() == 'a':
+            return bool(re.search(r'\bgroup\s+' + re.escape(label) + r'\b|' + re.escape(label) + r'\s*组', text, re.I))
+        return bool(re.search(r'(?<![a-z0-9])' + re.escape(label) + r'(?![a-z0-9])', text, re.I))
+    return label.casefold() in text.casefold()
+
+
+def _kind(result):
+    return result.get('result_type', 'descriptive')
+
+
+def _main_question(question):
+    """Exclude clauses the author explicitly designates as supplementary."""
+    clauses = re.split(r'(?<=[,，。；;!?！？])', question)
+    supplement = r'仅作补充|作为补充|仅供参考|次要分析|补充分析|\b(?:supplementary|secondary|as background)\b'
+    return ''.join(clause for clause in clauses if not re.search(supplement, clause, re.I)).strip()
+
+
+def _contrast(text):
+    # Only identify explicit named pairs. Do not infer a contrast from two arbitrary nouns.
+    for pattern in (r'\bgroup\s+([\w-]+)\s+(?:and|vs\.?|versus|with)\s+(?:group\s+)?([\w-]+)',
+                    r'([A-Za-z0-9_-]+)\s*组\s*[与和对]\s*([A-Za-z0-9_-]+)\s*组',
+                    r'(?:比较|请问|^|[，,：:\s])([\u4e00-\u9fffA-Za-z0-9_-]{1,40}?)组\s*[与和]\s*([\u4e00-\u9fffA-Za-z0-9_-]{1,40}?)组',
+                    r'([\w-]+)\s+(?:vs\.?|versus)\s+([\w-]+)'):
+        match = re.search(pattern, text, re.I)
+        if match:
+            return {label.casefold().removesuffix('组') for label in match.groups()}
+    return set()
+
+
+def _group_pair(result, pair):
+    names = [clean(group['label']).casefold().removesuffix('组') for group in result['groups']]
+    return next((row for row in result['statistics'].get('pairwise', [])
+                 if {names[row['left_index']], names[row['right_index']]} == pair), None)
+
+
+def _ranking(result, question, comparisons, requested, pair):
+    declaration = result.get('analysis_context', {}).get('plan', {}).get('research_request', {})
+    saved_question = clean(declaration.get('question')).strip(' ?？。.')
+    exact = bool(saved_question and saved_question.casefold() == question.strip(' ?？。.').casefold())
+    kind = _kind(result)
+    if requested and kind not in requested:
+        return (0, 0, 0, 0)
+    variables = [var['name'] for var in result.get('variables', [])]
+    if result.get('numeric_name'):
+        variables.append(result['numeric_name'])
+    groups = [group['label'] for group in result.get('groups', [])]
+    if kind == 'survival':
+        groups = [group['label'] for group in result['statistics']['groups']]
+    if pair and kind in ('group_comparison', 'survival'):
+        labels = {str(name).casefold().removesuffix('组') for name in groups}
+        if kind == 'survival' and not pair.issubset(labels):
+            return (0, 0, 0, 0)
+        if kind == 'group_comparison' and labels != pair and _group_pair(result, pair) is None:
+            return (0, 0, 0, 0)
+    if pair and kind == 'regression':
+        terms = result['statistics']['coefficients']
+        if not any(_term_contrast(term) == pair for term in terms if term.get('level')):
+            return (0, 0, 0, 0)
+    labels = set(variables + groups)
+    return (int(exact), int(kind in requested), sum(_mentions(question, v) for v in labels),
+            sum(_mentions(comparisons, v) for v in labels))
+
+
+def _interval(low, high, level, language):
+    if low is None or high is None:
+        return ''
+    limits = (number(low, language), number(high, language))
+    return localized(language, f'，{level:.0%} 置信区间为 {limits[0]} 至 {limits[1]}',
+                     f' ({level:.0%} CI {limits[0]} to {limits[1]})')
+
+
+def _group_result(result, language, pair):
+    stats = result['statistics']
+    groups = result['groups']
+    pairwise = _group_pair(result, pair) if pair else None
+    if pairwise:
+        groups = [groups[pairwise['left_index']], groups[pairwise['right_index']]]
+        stats = pairwise
+    unit = clean(result['selection'].get('unit'))
+    suffix = ' ' + unit if unit else ''
+    estimate = stats['estimate']
+    paired = result['selection'].get('design') == 'paired'
+    names = [clean(g['label']) for g in groups]
+    median = estimate.get('name') == 'rank_biserial' or stats.get('method') == 'kruskal_wallis'
+    field = 'median' if median else 'mean'
+    statistic = localized(language, '中位数' if median else '均值', 'median' if median else 'mean')
+    outcome = clean(result['variables'][0]['name']) if result.get('variables') and not paired else ''
+    zh_labels = [name if paired or name.endswith('组') else name + ' 组' for name in names]
+    values = []
+    for i, (name, group) in enumerate(zip(names, groups, strict=True)):
+        value = number(group['statistics'][field], language) + suffix
+        n = group['statistics']['n']
+        subject = zh_labels[i]
+        if i == 0:
+            measure = f' {outcome} ' if outcome and outcome.isascii() else outcome
+            subject += f'的{measure}{statistic}'
+        values.append(localized(language, f'{subject}为 {value}（n={n}）', f'{value} in {name} (n={n})'))
+    if language == 'en':
+        subject = f'{statistic.capitalize()} {outcome}' if outcome else 'The ' + statistic
+        joined = ' and '.join(values) if len(values) == 2 else ', '.join(values[:-1]) + ', and ' + values[-1]
+        start = f'{subject} was {joined}.'
+    else:
+        start = '，'.join(values) + '。'
+    if paired:
+        pairs = stats['sample_sizes'][0]
+        start = localized(language, f'纳入 {pairs} 对完整观测。', f'The analysis included {pairs} complete pairs. ') + start
+    if estimate['value'] is not None:
+        value = number(estimate['value'], language)
+        ci = stats['confidence_interval']
+        limits = _interval(ci.get('low'), ci.get('high'), ci.get('level', .95), language)
+        left, right = names
+        if estimate['name'] == 'mean_difference':
+            delta = estimate['value']
+            if delta:
+                direction = localized(language, '低' if delta < 0 else '高', 'lower' if delta < 0 else 'higher')
+                effect = localized(language, f'{zh_labels[0]}的样本均值较{direction}，均值差（{left} 减 {right}）为 {value}{suffix}',
+                                   f' The sample mean was {direction} in {left}, with a mean difference ({left} minus {right}) of {value}{suffix}')
+            else:
+                effect = localized(language, f'样本均值差（{left} 减 {right}）为 {value}{suffix}',
+                                   f' The sample mean difference ({left} minus {right}) was {value}{suffix}')
+        else:
+            effect = localized(language, f'按 {left} 对 {right} 的顺序，秩二列相关为 {value}',
+                               f' The rank-biserial correlation for {left} relative to {right} was {value}')
+        start += effect + limits + localized(language, '。', '.')
+        if limits and pairwise:
+            start += localized(language, '该区间逐对计算，未作多重比较校正。', ' This pairwise interval is unadjusted for multiple comparisons.')
+        if limits and ci['low'] <= 0 <= ci['high']:
+            start += localized(language, '区间包含零，现有结果不足以判定总体差异的方向。',
+                               ' The interval includes zero, so the direction of the population difference is unresolved.')
+    else:
+        start += localized(language, '总体检验考察各组的整体差异。', ' The omnibus test assesses differences across the groups.')
+    if pairwise:
+        p = number(pairwise['adjusted_p_value'], language)
+        return start + localized(language, f'Holm 校正 P 值为 {p}。', f' Holm-adjusted P = {p}.')
+    p = stats.get('p_value', {}).get('value')
+    if p is not None:
+        omnibus = stats.get('inference', {}).get('alternative') == 'omnibus' or stats.get('method') in ('welch_anova', 'kruskal_wallis')
+        label = localized(language, '总体', 'omnibus') if omnibus else localized(language, '双侧', 'two-sided')
+        test = method_name(result, language)
+        start += localized(language, f'{test}的{label} P 值为 {number(p, language)}。',
+                           f' The {label} P value from the {test} was {number(p, language)}.')
+    return start
+
+
+def _coefficient(result, term, variables, language):
+    selection = result['selection']
+    variable = variables.get(term['column'], {})
+    factor = clean(variable.get('name') or term['term'])
+    outcome = clean(variables.get(selection.get('outcome_column'), {}).get('name'))
+    if term.get('level') is not None:
+        value, reference = clean(term['level']['value']), clean(term['reference']['value'])
+        comparison = localized(language, f'{factor} 的 {value} 相对 {reference}', f'{factor} ({value} vs {reference})')
+    else:
+        unit = clean(variable.get('unit'))
+        comparison = localized(language, f'{factor} 每增加 1 {unit or "单位"}',
+                               f'a one-{unit or "unit"} increase in {factor}')
+    if selection['method'] == 'logistic':
+        value = number(term['or_value'], language)
+        effect = localized(language, f'{comparison}对应的{outcome}事件（模型编码为 1）的比值比为 {value}',
+                           f'For {comparison}, the odds ratio for {outcome or "the outcome"} (event coded as 1) was {value}')
+        low, high = term.get('or_ci_low'), term.get('or_ci_high')
+    else:
+        unit = clean(selection.get('outcome_unit'))
+        value = number(term['beta'], language) + (' ' + unit if unit else '')
+        effect = localized(language, f'{comparison}对应的{outcome}回归系数为 {value}',
+                           f'The coefficient for {comparison} on {outcome or "the outcome"} was {value}')
+        low, high = term.get('ci_low'), term.get('ci_high')
+    answer = effect + _interval(low, high, .95, language) + localized(language, '。', '.')
+    if low is not None and high is not None:
+        if selection['method'] == 'logistic':
+            if low <= 1 <= high:
+                answer += localized(language, '区间包含 1，数据与无关联也相容。', ' The interval includes one and is compatible with no association.')
+            else:
+                direction = localized(language, '高于' if low > 1 else '低于', 'above' if low > 1 else 'below')
+                answer += localized(language, f'区间两端均{direction} 1，关联强度仍可在上述范围内变化。',
+                                    f'Both limits are {direction} one. The strength of the association can vary within this range.')
+        elif low <= 0 <= high:
+            answer += localized(language, '区间包含零，数据与零系数也相容。', ' The interval includes zero.')
+    return answer
+
+
+def _term_contrast(term):
+    return {term['level']['value'].casefold(), term['reference']['value'].casefold()}
+
+
+def _adjustment_names(question):
+    # Keep the clause boundary: “after adjusting for Age, do the groups differ?”
+    # names Age alone, while “adjusting for Age and Sex” requires both.
+    match = re.search(r'(?:调整|校正|控制)([^，。；？]+?)(?:之后|以后|后|的影响)', question)
+    if not match:
+        match = re.search(r'\b(?:adjust(?:ed|ing)?|controll(?:ed|ing))\s+for\s+(.+?)(?=,\s*(?:do|does|did|is|are|how|what|the)\b|[.;?!]|$)',
+                          question, re.I)
+    if not match:
+        return []
+    return [part.strip() for part in re.split(r'\s+and\s+|[与和及、,，]', match.group(1), flags=re.I) if part.strip()]
+
+
+def _adjusted_group_terms(model, required, comparisons, focus, pair):
+    if _kind(model) != 'regression':
+        return []
+    names = {v['column']: clean(v['name']) for v in model['variables']}
+    covariates = {c['column']: names[c['column']].casefold() for c in model['selection']['covariates']}
+    adjusters = {name.casefold() for name in required}
+    if not adjusters.issubset(covariates.values()):
+        return []
+    # A column letter identifies the same group only on the same source sheet.
+    selection = model['selection']
+    group_columns = {r['selection'].get('group_column') for r in comparisons
+                     if model.get('file_id') and r.get('file_id') == model['file_id']
+                     and r['selection'].get('sheet_name') == selection.get('sheet_name')
+                     and r['selection'].get('numeric_column') == selection.get('outcome_column')}
+    terms = [t for t in model['statistics']['coefficients']
+             if t.get('level') and t['column'] in covariates and covariates[t['column']] not in adjusters]
+    if pair:
+        terms = [t for t in terms if _term_contrast(t) == pair]
+    else:
+        terms = [t for t in terms if t['column'] in group_columns or _mentions(focus, names[t['column']])]
+    return terms if len(terms) == 1 else []
+
+
+def _model_result(result, language, focus, pair):
+    stats = result['statistics']
+    variables = {v['column']: v for v in result.get('variables', [])}
+    terms = [term for term in stats['coefficients'] if term['column'] is not None]
+    named = [term for term in terms if _mentions(focus, variables.get(term['column'], {}).get('name'))]
+    terms = named or terms
+    levels = [term for term in terms if term.get('level')]
+    lead = localized(language, f'模型纳入 {stats["n"]} 条观测。', f'The model included {stats["n"]} observations. ')
+    if pair and levels:
+        matched = [term for term in levels if _term_contrast(term) == pair]
+        if not matched:
+            lead += localized(language, '该模型没有直接估计所问的对比。已估计的对比如下。', 'The model did not estimate the requested contrast directly. Its recorded contrasts follow. ')
+        terms = matched or levels
+    elif levels:
+        chosen = [term for term in levels if _mentions(focus, term['level']['value'])]
+        terms = chosen or terms
+    if len(terms) > 3:
+        return lead + localized(language, f'各变量的 {len(terms)} 项效应及其区间见系数表。',
+                                f'The worksheet presents the {len(terms)} term estimates and their intervals.')
+    return lead + ' '.join(_coefficient(result, term, variables, language) for term in terms)
+
+
+def _correlation_result(result, language, focus):
+    stats = result['statistics']
+    variables = [clean(v['name']) for v in result['variables']]
+    if stats['mode'] == 'matrix':
+        matched = [i for i, v in enumerate(variables) if _mentions(focus, v)]
+        if len(matched) != 2:
+            return localized(language, f"{stats['n']} 条完整记录形成 {len(variables)} 个变量的探索性相关矩阵。",
+                             f"The exploratory correlation matrix covers {len(variables)} variables in {stats['n']} complete records.")
+        left, right = matched
+        coefficient = stats['matrix'][left][right]
+        variables = [variables[left], variables[right]]
+        interval = ''
+    else:
+        coefficient = stats['coefficient']
+        ci = stats['confidence_interval']
+        interval = _interval(ci.get('low'), ci.get('high'), ci['level'], language)
+    value = number(coefficient, language)
+    name = method_name(result, language)
+    answer = localized(language, f"{stats['n']} 条完整记录中，{'与'.join(variables)}的{name}系数为 {value}",
+                       f"In {stats['n']} complete records, the {name} coefficient for {' and '.join(variables)} was {value}")
+    return answer + interval + localized(language, '。', '.')
+
+
+def _survival_result(result, language):
+    stats = result['statistics']
+    unit = clean(result['selection'].get('time_unit'))
+    sentences = [localized(language, f"生存分析共纳入 {stats['n']} 条记录。", f"The survival analysis included {stats['n']} records.")]
+    for group in stats['groups']:
+        label, events, censored = clean(group['label']), group['event_n'], group['censored_n']
+        if label == 'Overall' and not result['selection'].get('group_column'):
+            label = localized(language, '全组', 'Overall')
+        median = number(group['median'], language) + ' ' + unit if group['median'] is not None else localized(language, '随访期内尚未达到', 'not reached')
+        sentences.append(localized(language, f"{label}（n={group['n']}）发生 {events} 个事件，删失 {censored} 条，中位生存时间为{median}。",
+                                   f"{label} (n={group['n']}) had {events} events and {censored} censored records. Median survival was {median}."))
+    return ' '.join(sentences)
+
+
+def _roc_result(result, language):
+    stats, selection = result['statistics'], result['selection']
+    score = next((clean(v['name']) for v in result.get('variables', []) if v['column'] == selection.get('score_column')), '')
+    auc = number(stats['auc'], language)
+    ci = stats['confidence_interval']
+    text = localized(language,
+        f"{stats['n']} 条评估记录中有 {stats['positive_n']} 条阳性、{stats['negative_n']} 条阴性。{score} 的曲线下面积为 {auc}",
+        f"Among {stats['n']} evaluation records, {stats['positive_n']} were positive and {stats['negative_n']} negative. The AUC for {score or 'the score'} was {auc}")
+    text += _interval(ci['low'], ci['high'], ci['level'], language) + localized(language, '。', '.')
+    if stats['direction'] == 'higher_is_positive':
+        return text + localized(language, '较高分数对应阳性。', ' Higher scores indicate the positive class.')
+    return text + localized(language, '较低分数对应阳性。', ' Lower scores indicate the positive class.')
+
+
+def _answer(result, language, focus, pair):
+    kind = _kind(result)
+    if kind == 'group_comparison':
+        return _group_result(result, language, pair)
+    if kind == 'regression':
+        return _model_result(result, language, focus, pair)
+    if kind == 'descriptive':
+        name = clean(result.get('numeric_name'))
+        overall = result['overall']
+        unit = clean(result['selection'].get('unit'))
+        suffix = ' ' + unit if unit else ''
+        median = number(overall['median'], language) + suffix
+        mean = number(overall['mean'], language) + suffix
+        check = result.get('check', {})
+        if check.get('excluded_count'):
+            lead = localized(language, f"{check['row_count']} 条来源记录中排除 {check['excluded_count']} 条，以下统计基于纳入的 {overall['n']} 条观测。",
+                             f"Of {check['row_count']} source records, {check['excluded_count']} were excluded. In the {overall['n']} included observations, ")
+        else:
+            lead = localized(language, f"在纳入的 {overall['n']} 条观测中，", f"In the {overall['n']} included observations, ")
+        return lead + localized(language, f"{name} 的中位数为 {median}，均值为 {mean}。",
+                                 f"the median {name} was {median} and the mean was {mean}.")
+    if kind == 'correlation':
+        return _correlation_result(result, language, focus)
+    if kind == 'roc':
+        return _roc_result(result, language)
+    return _survival_result(result, language)
+
+
+def _reference(result, position, figures, language):
+    keys = ['statistics'] if 'statistics' in result else ['overall']
+    if _kind(result) == 'group_comparison':
+        keys.insert(0, 'groups')
+    elif _kind(result) == 'descriptive' and result.get('check', {}).get('excluded_count'):
+        keys.append('check')
+    sheets = [localized(language, f'“分析{position:02d} {SECTIONS[key][0]}”',
+                         f'“Run {position:02d} {SECTIONS[key][1]}”') for key in keys]
+    reference = localized(language, '见工作表' + '、'.join(sheets),
+                          ('See worksheet ' if len(sheets) == 1 else 'See worksheets ') + ' and '.join(sheets))
+    if figures:
+        reference += localized(language, '及图 ' + '、'.join(figures),
+                               ' and ' + ('Figure ' if len(figures) == 1 else 'Figures ') + ', '.join(figures))
+    return reference + localized(language, '。', '.')
+
+
+def report_findings(results, items, language, report_question):
+    """Keep the run/figure numbering of the actual workbook, independent of summary order."""
+    question = _main_question(clean((report_question or {}).get('question')))
+    comparisons = clean((report_question or {}).get('comparisons'))
+    focus = question + ' ' + comparisons
+    requested = {key for key, pattern in QUESTION_TYPES.items() if re.search(pattern, question, re.I)}
+    pair = _contrast(comparisons) or _contrast(question)
+    if pair and not requested:
+        requested = {'group_comparison', 'regression', 'survival'}
+    adjustments = _adjustment_names(question) if 'group_comparison' in requested or pair else []
+    adjusted = {}
+    if adjustments:
+        requested = {'regression'}
+        crude = [r for r in results if _kind(r) == 'group_comparison']
+        for r in results:
+            terms = _adjusted_group_terms(r, adjustments, crude, focus, pair)
+            if terms:
+                adjusted[r['id']] = terms[0]
+    scores = [_ranking(r, question, comparisons, requested, pair) for r in results]
+    if adjustments:
+        scores = [score if r['id'] in adjusted else (0, 0, 0, 0) for r, score in zip(results, scores, strict=True)]
+    best = max(scores)
+    primary = [i for i, score in enumerate(scores) if score == best and any(score)]
+    positions = {}
+    for i, item in enumerate((x for x in items if x.get('figure')), 1):
+        positions.setdefault(item['result']['id'], []).append(str(i))
+    lines, brief = [], []
+    for i, result in enumerate(results, 1):
+        reference = _reference(result, i, positions.get(result['id'], []), language)
+        if result['id'] in adjusted:
+            names = localized(language, '、'.join(adjustments), ' and '.join(adjustments))
+            n = result['statistics']['n']
+            line = localized(language, f'模型纳入 {n} 条观测，并对{names}作了调整。', f'The model included {n} observations and adjusted for {names}. ')
+            variables = {v['column']: v for v in result['variables']}
+            line += _coefficient(result, adjusted[result['id']], variables, language)
+        else:
+            line = _answer(result, language, focus, pair)
+        declaration = result.get('analysis_context', {}).get('plan', {}).get('research_request', {})
+        unit = clean(declaration.get('observation_unit'))
+        if unit and len(unit) <= 160:
+            line += localized(language, f' 观测单位为“{unit}”。', f' The recorded observation unit was “{unit}”.')
+        lines.append(line + ' ' + reference)
+        brief.append(method_name(result, language) + ' · ' + reference)
+
+    lead_indices = primary or list(range(len(results)))
+    lead = []
+    for i in lead_indices[:3]:
+        if sum(map(len, lead)) + len(lines[i]) > MAX_NARRATIVE_FIELD_CHARS - 200:
+            break
+        lead.append(lines[i])
+    abstract = ' '.join(lead)
+    if adjustments and not primary:
+        names = localized(language, '、'.join(adjustments), ' and '.join(adjustments))
+        abstract = localized(language, f'所选结果没有给出同时纳入所问分组和{names}的对比估计，无法据此报告调整后的组间差异。各项已有估计见下文“主要结果”。',
+                             f'The selected results do not provide the requested group contrast with {names} included as a covariate. An adjusted group difference cannot be reported from these results. The available estimates appear in Key findings.')
+    elif not primary and (requested or pair):
+        scope = (localized(language, '现有分析未直接估计所问的组间对比。', 'The saved analyses do not directly estimate the requested comparison. ')
+                 if pair or 'group_comparison' in requested else
+                 localized(language, '现有结果可以说明以下观察。', 'The available results support the following observations. '))
+        abstract = scope + abstract
+    if len(lead_indices) > len(lead) and not (adjustments and not primary):
+        abstract += localized(language, '其余结果详见下文“主要结果”。', ' Additional findings follow in Key findings.')
+    # Retain the original source order and all references. Give the focal
+    # estimates the available space before shortening ancillary entries.
+    length = len('\n\n'.join(lines))
+    if length > MAX_NARRATIVE_FIELD_CHARS:
+        secondary = sorted(range(len(lines)), key=lambda i: (i in primary, -len(lines[i])))
+        for i in secondary:
+            length -= len(lines[i]) - len(brief[i])
+            lines[i] = brief[i]
+            if length <= MAX_NARRATIVE_FIELD_CHARS:
+                break
+    return abstract, '\n\n'.join(lines)

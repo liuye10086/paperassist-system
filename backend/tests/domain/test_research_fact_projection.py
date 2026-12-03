@@ -29,6 +29,29 @@ def source(**changes):
     return FrozenResearchSource.model_validate(value)
 
 
+def test_slingshot_uses_cell_rows_and_dataset_counts_without_sample_or_correlation_caveats():
+    from app.domain.research_results.insight_projection import project_insight_facts
+
+    content = dict(result_version_id='trajectory', provenance='system_computed',
+                   inference_scope='sample_exploratory', upstream_inference_scopes=['sample_exploratory'],
+                   config=dict(kind='integration', schema_version=2, method='slingshot'),
+                   summary=dict(selected_cells=4, lineage_count=1))
+    overview = project_insight_facts(source(source_kind='bio_insight_result_version', content=content))
+    counts = {fact.locator.field_path: fact for fact in overview.facts}
+    assert counts['summary.selected_cells'].observation_level == 'dataset'
+    assert counts['summary.selected_cells'].unit == 'cells'
+    assert counts['summary.lineage_count'].raw_value == 1
+    assert any('pseudotime' in text.lower() for text in overview.limitations)
+    assert not any('matched observation' in text or 'sample evidence' in text for text in overview.limitations)
+
+    row = dict(barcode='cell1', lineage_id='L1', pseudotime='2.0')
+    table = project_insight_facts(source(source_kind='bio_insight_result_member',
+        content=content | dict(table_key='trajectory_results', rows=[row], total_rows=1)))
+    value = next(fact for fact in table.facts if fact.locator.column == 'pseudotime')
+    assert (value.raw_value, value.observation_level) == ('2.0', 'cell')
+    assert value.locator.row_key == {'barcode': 'cell1', 'lineage_id': 'L1'}
+
+
 def test_saved_shape_and_exclusions_are_bound_without_donor_inference():
     from app.domain.research_results.bio_projection import project_bio_facts
     catalog=project_bio_facts(source())

@@ -17,12 +17,14 @@ from app.domain.storage_governance.guards import require_scope_open
 from .contracts import AnalysisSelection, StatisticsReportPrepareRequest
 from .materials import assemble_statistics_material
 from .narrative import ADAPTER_VERSION, ORIGIN
+from app.domain.reader_reports.question import current_report_question
 
 KIND = 'statistics_report_context'
 VERSIONS = 'statistics_report_context_versions'
 FILES = 'statistics_report_context_files'
 ITEMS = 'statistics_report_context_items'
 REQUESTS = 'statistics_report_context_requests'
+_CURRENT_QUESTION = object()
 
 
 class StatisticsReaderReportService(ResearchResultsStore):
@@ -79,11 +81,10 @@ class StatisticsReaderReportService(ResearchResultsStore):
             raise invalid('research_source_incomplete', 422)
         return snapshot['items'], version['sha256']
 
-    def _build(self, db, project, request, *, phase, progress=None, context_schema_version=2):
+    def _build(self, db, project, request, *, phase, context_schema_version, report_question=None, progress=None):
         require_phase(phase, db, self.assets, project)
-        if type(context_schema_version) is not int or context_schema_version not in (1, 2):
+        if type(context_schema_version) is not int or context_schema_version not in (1, 2, 3, 4, 5):
             raise invalid()
-        self.store.require_project(db, project)
         reader = ResearchSourceReader(self.assets)
         selection = request.selection
 
@@ -108,7 +109,8 @@ class StatisticsReaderReportService(ResearchResultsStore):
                 raise invalid('research_source_conflict', 422)
         pngs = [self.plots.figure_png(item['figure']) for item in items if item.get('figure')]
         material = assemble_statistics_material(title=request.title, language=request.language, sources=sources,
-                                                items=items, pngs=pngs, context_schema_version=context_schema_version)
+                                                items=items, pngs=pngs, context_schema_version=context_schema_version,
+                                                report_question=report_question)
         anchors = []
         file_shas = {}
         for index, item in enumerate(items, 1):
@@ -132,6 +134,8 @@ class StatisticsReaderReportService(ResearchResultsStore):
                        local_reuse=reuse, local_output_sha256=digest(material['local_output']) if available else None,
                        supporting_files=[dict(name=item['name'], sha256=hashlib.sha256(item['raw']).hexdigest())
                                          for item in material['files']])
+        if context_schema_version >= 3:
+            content['report_question'] = report_question
         return content, material
 
     def _receipt(self, db, project, key):
@@ -143,7 +147,8 @@ class StatisticsReaderReportService(ResearchResultsStore):
         with self.store.connection(write=True) as db:
             return self.prepare_in_transaction(db, project, request, key)
 
-    def prepare_in_transaction(self, db, project, request, key):
+    def prepare_in_transaction(self, db, project, request, key, *, report_question=_CURRENT_QUESTION):
+        """New submissions resolve the current brief; older waiting intents with no brief retain schema 2."""
         require_key(key)
         request = StatisticsReportPrepareRequest.model_validate(request)
         request_sha = digest(request.model_dump(mode='json'))
@@ -153,8 +158,13 @@ class StatisticsReaderReportService(ResearchResultsStore):
             if receipt['request_digest'] != request_sha:
                 raise invalid('research_idempotency_conflict')
             return self._view(db, project, receipt['context_id'], receipt['finding_version_id']), 200
+        if report_question is _CURRENT_QUESTION:
+            project_row = self.store.require_project(db, project)
+            report_question = current_report_question(db, project, project_row['research_topic'])
+        schema_version = 5 if report_question is not None else 2
         with VerificationPhase(db, self.assets, project) as phase:
-            content, _ = self._build(db, project, request, phase=phase)
+            content, _ = self._build(db, project, request, phase=phase, context_schema_version=schema_version,
+                                     report_question=report_question)
         require_scope_open(db, project, file_ids=set(content['source_file_ids']))
         sha = digest(content)
         self.lock(db, project, 'statistics-reader-context:' + sha)
@@ -174,9 +184,11 @@ class StatisticsReaderReportService(ResearchResultsStore):
                                       **scope, **anchor))
         elif existing['id'] != context_id:
             raise invalid()
+        finding_request = FindingVersionRequest(
+            title=request.title, requirement_version_id=(report_question or {}).get('requirement_version_id'),
+            sources=[dict(source_kind=KIND, source_id=context_id, sha256=sha)])
         finding, _ = ResearchFindingService(self.assets)._create_in_transaction(
-            db, project, FindingVersionRequest(title=request.title, sources=[dict(source_kind=KIND, source_id=context_id, sha256=sha)]),
-            'statistics-reader:' + context_id)
+            db, project, finding_request, 'statistics-reader:' + context_id)
         insert(db, REQUESTS, dict(id=identity(project, 'statistics-reader-request', key), project_id=project,
                                  user_id=self.store.user_id, context_id=context_id, request_key=key,
                                  request_digest=request_sha, finding_version_id=finding['id']))
@@ -207,12 +219,15 @@ class StatisticsReaderReportService(ResearchResultsStore):
         if len(sources) != 1 or any(sources[0].get(key) != value for key, value in (
                 ('source_kind', KIND), ('source_id', context_id), ('sha256', row['content_sha256']))):
             raise invalid()
-        return dict(id=context_id, title=content['title'], language=content['language'], selection=content['selection'],
+        view = dict(id=context_id, title=content['title'], language=content['language'], selection=content['selection'],
                     local_reuse=content['local_reuse'],
                     report=ResearchReportRequest(title=content['title'], language=content['language'],
                                                  finding_version_id=finding_id).model_dump(mode='json'),
                     source=dict(source_kind=KIND, source_id=context_id, sha256=row['content_sha256'],
                                 supporting_sources=content['runs']))
+        if 'report_question' in content:
+            view['report_question'] = content['report_question']
+        return view
 
     @phase_guard
     def checked(self, db, project, identifier, *, phase, progress=None):
@@ -234,16 +249,20 @@ class StatisticsReaderReportService(ResearchResultsStore):
         if [dict(anchor) for anchor in anchors] != content['anchors']:
             raise invalid()
         rebuilt, material = self._build(db, project, request, phase=phase, progress=progress,
-                                        context_schema_version=content.get('schema_version'))
+                                        context_schema_version=content.get('schema_version'),
+                                        report_question=content.get('report_question'))
         if rebuilt != content:
             raise invalid()
         return row, content, material
 
     def source_value(self, db, project, identifier, *, phase, progress=None):
         row, content, _ = self.checked(db, project, identifier, phase=phase, progress=progress)
+        overview = dict(content['overview'], language=content['language'], selection=content['selection'])
+        if 'report_question' in content:
+            overview['report_question'] = content['report_question']
         return dict(title=content['title'], sha256=row['content_sha256'], provenance='research_derived',
                     source_file_ids=content['source_file_ids'],
-                    content=dict(content['overview'], language=content['language'], selection=content['selection']))
+                    content=overview)
 
     def export_material(self, db, project, identifier, *, phase, progress=None):
         _, _, material = self.checked(db, project, identifier, phase=phase, progress=progress)

@@ -15,6 +15,69 @@ def postgres_schema():
     yield None
 
 
+@pytest.mark.parametrize('version', [2, 3])
+def test_statistics_word_leads_with_the_answer_from_new_contexts(version):
+    from docx import Document
+    from app.adapters.research_report_docx import build_report
+    from tests.domain.test_research_reports import sample
+    from tests.helpers.research_report import sample_reader_record
+
+    snapshot = sample()
+    source = snapshot['finding']['content']['sources'][0]
+    source.update(source_kind='statistics_report_context', content={})
+    if version == 3:
+        source['content']['report_question'] = None
+    snapshot['reader_report'] = sample_reader_record(snapshot)
+    answer = 'A 组平均值低 2.8，见分析01 统计结果。'
+    snapshot['reader_report']['narrative']['abstract'] = answer
+    paras = [p.text for p in Document(BytesIO(build_report(snapshot, []))).paragraphs]
+    if version == 3:
+        assert paras[1:3] == ['摘要', answer]
+    else:
+        assert '本解读依据' in paras[1] and paras[2:4] == ['摘要', answer]
+
+
+@pytest.mark.parametrize('version',[4,5])
+def test_table_linked_statistics_shows_actual_review_items_without_empty_review_sections(version):
+    from docx import Document
+    from app.adapters.research_report_docx import build_report
+    from app.domain.reader_reports.content import make_material, validate_output
+    from tests.domain.test_reader_report_content import output
+    from tests.domain.test_research_reports import sample
+
+    snapshot = sample()
+    finding = snapshot['finding']['content']
+    source = finding['sources'][0]
+    source.update(source_kind='statistics_report_context',
+                  content={'report_question':None, 'statistics_findings':{}})
+    if version == 5:
+        source['content']['source_linked_tables'] = True
+    material = make_material(snapshot, [])
+    snapshot['reader_report'] = validate_output(output(0), material)
+    def paragraphs():
+        return [p.text for p in Document(BytesIO(build_report(snapshot, []))).paragraphs]
+    empty = paragraphs()
+    assert ('已采纳的研究发现' in empty) == (version == 4)
+    assert ('冲突与待复核内容' in empty) == (version == 4)
+    finding['conflicts'] = [dict(fact_ids=['fact1'], decision='unresolved', note='两张表的单位不一致', basis='原表核对')]
+    finding['claims'] = [dict(statement='核实样本配对', review_decision='pending')]
+    with_items = '\n'.join(paragraphs())
+    assert all(x in with_items for x in ('冲突与待复核内容','两张表的单位不一致','核实样本配对'))
+
+
+@pytest.mark.parametrize('base,wrapper', [
+    ('ec81c24e6a1923650da64356b59e57614892d7b4872f7b79314ef4cfbd36f864', 'b5f6adfba1b3119c0d67e7d0801aad22b7ddb25a5cfdb825e1cda291e42dfd63'),
+    ('1919d9853a835a73306dc0c12c6ac9cb18cdcaa2e930ddf3e7d6f9915d472fda', '5e56529c3c1d843ad08336374d18eeae0aac4b8a274f163b9630dac3df86dba9'),
+])
+def test_previous_plain_and_statistics_renderer_can_resume(base, wrapper):
+    from app.adapters.research_report_render import renderer_identity
+    from app.domain.research_results.report_renderer import is_archived_renderer, frozen_report_renderer
+    previous = {**renderer_identity(), 'code_digest': base}
+    for identity in (previous, dict(renderer_version='statistics_reader_render_v1', base=previous, adapter_sha256=wrapper)):
+        assert is_archived_renderer(identity)
+        assert callable(frozen_report_renderer(identity))
+
+
 def test_frozen_base_keeps_its_renderer_and_checks_current_base_bytes(monkeypatch):
     from app.adapters import research_report_render as base
     from app.domain.statistics_reader_reports.render import frozen_renderer_identity,renderer_identity

@@ -1,10 +1,10 @@
 import type {TaskView} from '../tasks/taskTypes'
 export type FigureMapping={figure_number:string;panel_order:string[];caption:string;confirmed:boolean}
-export type DeliverySelection={kind:'manuscript_export'|'pdf_export'|'research_report_member'|'research_figure_member'|'file';version_id?:string;member_id?:string;export_id?:string;manuscript_id?:string;file_id?:string;figure_mapping?:FigureMapping}
+export type DeliverySelection={kind:'manuscript_export'|'pdf_export'|'research_report_member'|'research_report_figure'|'research_figure_member'|'file';version_id?:string;member_id?:string;export_id?:string;manuscript_id?:string;file_id?:string;figure_mapping?:FigureMapping}
 export type SnapshotWrite={stage:'first'|'revision'|'final';parent_snapshot_id:string|null;expected_revision:number;requirement_version_id:string;change_note:string;opinion_round:string;opinion_round_id?:string|null;opinion_round_event_id?:string|null;mode:'complete';required_formats:string[];quality_items:string[];members:DeliverySelection[]}
 // Blind delivery was removed (2026-11-19): writes are always `complete`; candidates may still report a historical
 // `review_mode:'blind'` export, which is never offered.
-export type Candidate={selection:DeliverySelection;label:string;format:string;status:string;created_at?:string;language?:string;review_mode?:string;presentation_id?:string}
+export type Candidate={selection:DeliverySelection;label:string;format:string;status:string;created_at?:string;report_title?:string;report_revision?:number;language?:string;review_mode?:string;presentation_id?:string}
 export type DeliveryCandidates={items:Candidate[];requirements:{id:string;version:number;sha256:string;created_at?:string}[];opinion_rounds?:{id:string;round_number:number;label:string;events:{id:string;revision:number;kind:string;sha256:string}[]}[]}
 export type DeliveryMember={id:string;selection:DeliverySelection;name:string;display_name?:string;format:string;size_bytes:number;sha256:string;download_url?:string;language?:string;review_mode?:string;presentation?:unknown;image?:Record<string,unknown>;source_metadata:Record<string,unknown>}
 // Read type: historical snapshots may still be `mode:'blind'`.

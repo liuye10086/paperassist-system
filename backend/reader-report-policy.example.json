@@ -4,7 +4,7 @@
     "prompt_version": "reader-report-v1",
     "output_format": "reader_report_v1",
     "max_output_tokens": 22000,
-    "timeout_seconds": 120,
+    "timeout_seconds": 300,
     "tools": [],
     "price": {
       "version": "REPLACE_WITH_VERIFIED_PRICE_VERSION",

@@ -30,11 +30,22 @@ def bind_request(db, task, key, request_sha):
         project_id=task['project_id'],user_id=task['user_id'],task_id=task['id'],request_key=key,request_digest=request_sha))
 
 
-def reusable_task(db, store, project, request, key, request_sha):
+def word_request_key(explanation_id, revision, question):
+    return 'word-report-v3:' + digest([explanation_id, revision, question])
+
+
+def current_word_key(db, project, explanation_id, revision):
+    from app.domain.reader_reports.question import current_report_question
+    question = current_report_question(db, project['id'], project['research_topic'])
+    return word_request_key(explanation_id, revision, question)
+
+
+def reusable_task(db, store, project, key, request_sha, word_key):
     row=db.execute("""SELECT * FROM tasks WHERE project_id=%s AND user_id=%s AND task_type='word_report'
         AND input_digest=%s AND input_snapshot->'reader_export'->>'policy'=%s
+        AND input_snapshot->'reader_export'->>'report_request_key'=%s
         AND status IN ('queued','running','failed','succeeded') ORDER BY created_at DESC LIMIT 1""",
-        (project,store.user_id,request_sha,POLICY)).fetchone()
+        (project,store.user_id,request_sha,POLICY,word_key)).fetchone()
     if row:
         bind_request(db,row,key,request_sha)
         return dict(row)
@@ -89,8 +100,10 @@ class StatisticsLegacyReportService(ResearchReportService):
             selection = dict(kind='collection', collection_id=snapshot['collection_id'],
                              collection_version_id=snapshot['collection_version_id'])
             title = snapshot['title']
+        # Collections can wait for figure dependencies after the export is requested.
+        brief = {'report_question': snapshot.get('report_question')} if selection['kind'] == 'collection' else {}
         prepared, _ = StatisticsReaderReportService(self.assets).prepare_in_transaction(db, task['project_id'],
-            dict(title=title, language=snapshot['output_language'], selection=selection), 'legacy:' + task['id'])
+            dict(title=title, language=snapshot['output_language'], selection=selection), 'legacy:' + task['id'], **brief)
         request = ResearchReportRequest.model_validate(prepared['report'])
         content, bindings, _ = self.freeze(db, task['project_id'], request)
         if content.get('reader_report', {}).get('origin') != ORIGIN:
@@ -100,7 +113,10 @@ class StatisticsLegacyReportService(ResearchReportService):
             renderer_identity=renderer_identity(), context_id=prepared['id'], request=prepared['report'],
             report_version_id=identifier, content_sha256=digest(content),
             source_snapshot_sha256=digest(snapshot), source_file_ids=sorted({f for b in bindings for f in b.source_file_ids}))
-        if task['task_type'] == 'collection_word_report':
+        if task['task_type'] == 'word_report':
+            snapshot['reader_export']['report_request_key'] = word_request_key(
+                snapshot['explanation']['id'], snapshot['result']['setup_revision'], prepared['report_question'])
+        else:
             task['input_digest'] = digest(snapshot)
         return content, bindings
 
@@ -201,8 +217,9 @@ class StatisticsLegacyReportService(ResearchReportService):
             members=[{**{k:m[k] for k in ('id','key','role','format','sha256','size_bytes')},
                 'download_url':f'/api/v1/projects/{task["project_id"]}/research-reports/{identifier}/members/{m["id"]}/download'} for m in prepared['members'] if m['role'] in ('docx','xlsx','zip')])
         if task['task_type']=='word_report':
-            db.execute('INSERT INTO reports (id,analysis_run_id,explanation_id,renderer_version,report_json,input_json) VALUES (%s,%s,%s,%s,%s,%s)',
-                (report_id,snapshot['result']['id'],snapshot['explanation']['id'],RENDERER,json.dumps(metadata,ensure_ascii=False),json.dumps(snapshot,ensure_ascii=False)))
+            db.execute('INSERT INTO reports (id,analysis_run_id,explanation_id,renderer_version,report_json,input_json,report_context_id) VALUES (%s,%s,%s,%s,%s,%s,%s)',
+                (report_id,snapshot['result']['id'],snapshot['explanation']['id'],RENDERER,json.dumps(metadata,ensure_ascii=False),
+                 json.dumps(snapshot,ensure_ascii=False),marker['context_id']))
             db.execute(f'UPDATE {TABLE} SET report_id=%s WHERE task_id=%s', (report_id,task['id']))
             task['result_report_id'] = report_id
         else:

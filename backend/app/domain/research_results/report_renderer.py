@@ -39,6 +39,21 @@ _STATISTICS_LINE_ENDINGS = {
     '64a1253b15b7e8ea5e65c8dd564e8829fc19103aac6ed18f733771a2b3ca15e9': b'\n',
     '85f8d22e8f8891f0afb4e1f69d8252b1e90e3ba253f4eb791d6d86107e558dfb': b'\r\n',
 }
+_PREVIOUS_READER_ROOT = _LEGACY_ROOT.with_name('research_report_legacy_bd85829')
+_BATCH1_DOCX = _LEGACY_ROOT.with_name('research_report_legacy_analysis_batch1') / 'research_report_docx.py'
+_BATCH1_BASE_ENDINGS = {
+    '2574c86440ea6b092a09c2dd46778939a4b1b29d337ed068535a02fe3beb498f': b'\n',
+    'c060a667f5cffb3d610c83b3a567f2f87c93e8b5a1853a44d41a5d196b283d09': b'\r\n',
+}
+_PREVIOUS_BASE_ENDINGS = {
+    'ec81c24e6a1923650da64356b59e57614892d7b4872f7b79314ef4cfbd36f864': b'\n',
+    '1919d9853a835a73306dc0c12c6ac9cb18cdcaa2e930ddf3e7d6f9915d472fda': b'\r\n',
+    **_BATCH1_BASE_ENDINGS,
+}
+_PREVIOUS_STATS_ENDINGS = {
+    'b5f6adfba1b3119c0d67e7d0801aad22b7ddb25a5cfdb825e1cda291e42dfd63': b'\n',
+    '5e56529c3c1d843ad08336374d18eeae0aac4b8a274f163b9630dac3df86dba9': b'\r\n',
+}
 
 
 def is_legacy_renderer(saved):
@@ -51,15 +66,18 @@ def _reader_base(saved):
     if not isinstance(saved, dict):
         return None
     base = saved
+    adapter = None
     if saved.get('renderer_version') == 'statistics_reader_render_v1':
         adapter = saved.get('adapter_sha256')
-        if (set(saved) != {'renderer_version', 'base', 'adapter_sha256'} or not isinstance(adapter, str)
-                or adapter not in _STATISTICS_LINE_ENDINGS):
+        if set(saved) != {'renderer_version', 'base', 'adapter_sha256'} or not isinstance(adapter, str):
             return None
         base = saved['base']
     if (isinstance(base, dict) and base.get('renderer_version') == 'research_report_v1'
-            and isinstance(base.get('code_digest'), str) and base['code_digest'] in _READER_LINE_ENDINGS):
-        return base
+            and isinstance(base.get('code_digest'), str)):
+        for base_hashes, adapter_hashes in ((_READER_LINE_ENDINGS, _STATISTICS_LINE_ENDINGS),
+                                             (_PREVIOUS_BASE_ENDINGS, _PREVIOUS_STATS_ENDINGS)):
+            if base['code_digest'] in base_hashes and (adapter is None or adapter in adapter_hashes):
+                return base
     return None
 
 
@@ -73,9 +91,12 @@ def _source_bytes(path, eol):
 
 def _archived_renderer(saved):
     base = _reader_base(saved)
+    previous = base is not None and base['code_digest'] in _PREVIOUS_BASE_ENDINGS
     if base is None:
         base = saved
         files, root, endings = _LEGACY_FILES, _LEGACY_ROOT, _LEGACY_LINE_ENDINGS
+    elif previous:
+        files, root, endings = _READER_FILES, _PREVIOUS_READER_ROOT, _PREVIOUS_BASE_ENDINGS
     else:
         files, root, endings = _READER_FILES, _READER_ROOT, _READER_LINE_ENDINGS
     code_digest = base['code_digest']
@@ -85,16 +106,23 @@ def _archived_renderer(saved):
     if base != expected:
         raise invalid()
     try:
-        sources = {name: _source_bytes((_LEGACY_ROOT if name in _SHARED_FILES else root) / name, endings[code_digest])
-                   for name in files}
+        sources = {}
+        for name in files:
+            directory = _LEGACY_ROOT if name in _SHARED_FILES else root
+            # The first analysis-quality batch changed only the Word renderer.
+            path = (_BATCH1_DOCX if code_digest in _BATCH1_BASE_ENDINGS and name == 'app/adapters/research_report_docx.py'
+                    else directory / name)
+            sources[name] = _source_bytes(path, endings[code_digest])
         if hashlib.sha256(b''.join(sources.values())).hexdigest() != code_digest:
             raise invalid()
         child = 'app/adapters/research_report_child.py'
         if saved['renderer_version'] == 'statistics_reader_render_v1':
             adapter = saved['adapter_sha256']
-            wrapper = {name: _source_bytes(_READER_ROOT / name, _STATISTICS_LINE_ENDINGS[adapter])
+            adapter_eol = (_PREVIOUS_STATS_ENDINGS if previous else _STATISTICS_LINE_ENDINGS)[adapter]
+            # Both wrapper generations use the same entry point and subprocess.
+            wrapper = {name: _source_bytes((root if name.endswith('/render_labels.py') else _READER_ROOT) / name, adapter_eol)
                        for name in _STATISTICS_FILES}
-            mapping = json.loads((_READER_ROOT / 'statistics_labels.json').read_bytes())
+            mapping = json.loads((root / 'statistics_labels.json').read_bytes())
             labels = json.dumps(mapping, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
             if hashlib.sha256(b''.join(wrapper.values()) + labels).hexdigest() != adapter:
                 raise invalid()

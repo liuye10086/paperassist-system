@@ -35,6 +35,28 @@ def configuration():
 def bundle(material, *, skills=None):
     config = configuration()
     prompt = instructions(material['language'])
+    if 'report_question' in material['facts']:
+        prompt += ('\nFor this statistics report, open the abstract with what the selected results establish about the '
+                   'recorded question or project goal. Use statistics_findings to prioritize directly relevant estimates, '
+                   'group direction and uncertainty, along with their figure or worksheet references. Keep supporting '
+                   'analyses in the body. When the selected results cannot answer a requested comparison, identify the '
+                   'scope of the available evidence without inferring a missing result.')
+    if 'bio_report_question' in material['facts']:
+        prompt += (
+            '\nOpen the abstract with the result answering the recorded biological question, or with the main '
+            'observed result if no question was recorded. Keep other analyses in the body. Use the checked table '
+            'evidence throughout the abstract, findings and figure readings. Cite the exact worksheet name and '
+            'figure number next to the relevant quantity. A contrast-level figure locates the overall comparison. '
+            'Cite a feature-specific chart only for its own feature and match it to the cited worksheet row. '
+            'Literal worksheet names and scientific feature IDs are reader references. Use the original Bulk '
+            'results as the locator only when the cited row is absent from the workbook. '
+            'Distinguish spots, cells, libraries, independent samples and donors. For clusters report the total, '
+            'number of clusters and their sizes. For a trajectory describe the fitted direction and relative '
+            'pseudotime within each lineage. For each formal contrast use its numerator relative to its denominator, '
+            'apply its own selection thresholds, and pair each named feature with its observed effect, adjusted '
+            'P value and row location when present. Do not infer a missing estimate from a plot. A tested feature '
+            'below a selection threshold, an untested feature and an omitted workbook table have different meanings. '
+            'Write scientific conclusions as statements. Mention a limitation only where it affects a finding.')
     if skills is not None:
         prompt = prompt + '\n\n' + skills.instructions
     # The byte estimate and image margin reject oversized requests before transmission.

@@ -155,19 +155,22 @@ class CollectionStore:
                 item['explanation']['id'] if item.get('explanation') else None,item['dependency_engine'],item['figure_number'],item['caption'],Jsonb(item),digest(item)))
         db.execute('UPDATE report_collections SET current_version_id=%s,title=%s,updated_at=%s WHERE id=%s',(version_id,request.title,timestamp,collection_id))
         if request.automatic:
-            build=self.insert_request(db,version_id,'automatic:r3')
+            build=self.insert_request(db,project_id,version_id,'automatic:r3')
             self.advance_in_transaction(db,project_id,build['id'])
         return version_id
 
-    def insert_request(self,db,version_id,key):
+    def insert_request(self,db,project_id,version_id,key):
         row=db.execute('SELECT * FROM report_build_requests WHERE version_id=%s AND request_key=%s',(version_id,key)).fetchone()
         if row: return dict(row)
         version=db.execute('SELECT * FROM report_collection_versions WHERE id=%s FOR UPDATE',(version_id,)).fetchone()
         revision=db.execute('SELECT COALESCE(max(export_revision),0)+1 AS n FROM report_build_requests WHERE version_id=%s',(version_id,)).fetchone()['n']
         from app.domain.statistics_reader_reports.legacy_exports import RENDERER as reader_renderer
+        from app.domain.reader_reports.question import current_report_question
+        project = self.project(db, project_id)
+        waiting_input = dict(report_question=current_report_question(db, project_id, project['research_topic']))
         request_id=str(uuid4()); timestamp=now()
         db.execute('''INSERT INTO report_build_requests (id,version_id,export_revision,renderer_version,request_key,request_digest,status,dependencies_json,input_json,input_sha256,task_id,created_at,updated_at,error_code)
-            VALUES (%s,%s,%s,%s,%s,%s,'waiting',%s,NULL,NULL,NULL,%s,%s,NULL)''',(request_id,version_id,revision,reader_renderer,key,digest({'version_id':version_id,'sha256':version['sha256'],'request_key':key}),Jsonb(version['content_json']['missing']),timestamp,timestamp))
+            VALUES (%s,%s,%s,%s,%s,%s,'waiting',%s,%s,%s,NULL,%s,%s,NULL)''',(request_id,version_id,revision,reader_renderer,key,digest({'version_id':version_id,'sha256':version['sha256'],'request_key':key}),Jsonb(version['content_json']['missing']),Jsonb(waiting_input),digest(waiting_input),timestamp,timestamp))
         return dict(db.execute('SELECT * FROM report_build_requests WHERE id=%s',(request_id,)).fetchone())
 
     def export(self,project_id,collection_id,version_id,key):
@@ -177,7 +180,7 @@ class CollectionStore:
             self.require_collection(db,project_id,collection_id,lock=True)
             version=db.execute('SELECT id FROM report_collection_versions WHERE id=%s AND collection_id=%s',(version_id,collection_id)).fetchone()
             if not version: raise StorageError('collection_not_found','集合版本不存在。',404)
-            request=self.insert_request(db,version_id,key)
+            request=self.insert_request(db,project_id,version_id,key)
             self.advance_in_transaction(db,project_id,request['id'])
             return self.request_view(db,request['id'])
 
@@ -226,6 +229,13 @@ class CollectionStore:
         if not snapshot['ready']:
             db.execute('UPDATE report_build_requests SET dependencies_json=%s,updated_at=%s WHERE id=%s',(Jsonb(snapshot['missing']),now(),request_id))
             return
+        waiting_input = row['input_json']
+        if waiting_input is not None:
+            if row['input_sha256'] != digest(waiting_input) or set(waiting_input) != {'report_question'}:
+                raise invalid()
+            snapshot['report_question'] = waiting_input['report_question']
+        elif row['input_sha256'] is not None:
+            raise invalid()
         snapshot.update(build_request_id=request_id,collection_id=collection['id'],collection_version_id=row['version_id'],export_revision=row['export_revision'],
             project_id=project_id,output_language=snapshot['language'],workflow_version='collection_word_report_v1')
         timestamp=now()

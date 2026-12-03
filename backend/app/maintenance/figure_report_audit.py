@@ -79,7 +79,10 @@ def audit_figure_reports(db):
     def request_valid(r):
         v=version(r); c=collection(v)
         if r['request_digest']!=digest({'version_id':v['id'],'sha256':v['sha256'],'request_key':r['request_key']}): return False
-        if r['input_json'] is None: return r['input_sha256'] is None and r['task_id'] is None and r['status'] in ('waiting','blocked')
+        if r['task_id'] is None:
+            if r['status'] not in ('waiting','blocked'): return False
+            if r['input_json'] is None: return r['input_sha256'] is None
+            return set(r['input_json']) == {'report_question'} and r['input_sha256'] == digest(r['input_json'])
         t=tasks[r['task_id']]
         return (r['input_sha256']==digest(r['input_json']) and t['input_snapshot']==r['input_json']
                 and snapshot_sources_valid(r['input_json'],v)

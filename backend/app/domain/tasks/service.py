@@ -154,11 +154,16 @@ class TaskService:
                         revision=1, current_attempt=0, reason_code=None, created_at=now, updated_at=now)
             if request.task_type == 'word_report':
                 from app.adapters.task_store import DatasetTaskAssets
-                from app.domain.statistics_reader_reports.legacy_exports import StatisticsLegacyReportService, reusable_task, bind_request
-                reused = reusable_task(db, self.store, project_id, request, idempotency_key, digest)
+                from app.domain.statistics_reader_reports.legacy_exports import StatisticsLegacyReportService, reusable_task, bind_request, current_word_key
+                word_key = current_word_key(db, project, request.explanation_id, snapshot['result']['setup_revision'])
+                if idempotency_key.startswith('word-report-v3:') and idempotency_key != word_key:
+                    raise StorageError('report_source_conflict', '委托问题已更新，请重新读取报告后生成。', 409)
+                reused = reusable_task(db, self.store, project_id, idempotency_key, digest, word_key)
                 if reused:return self.store.public_task(reused), False
                 reader = StatisticsLegacyReportService(DatasetTaskAssets(self.store.user_id,self.store.config))
                 frozen = reader.freeze_task(db,task)
+                if word_key != task['input_snapshot']['reader_export']['report_request_key']:
+                    raise StorageError('report_source_conflict', '委托问题已更新，请重新读取报告后生成。', 409)
             self.store.insert_task(db, task)
             if request.task_type == 'word_report':
                 reader.bind_task(db,task,frozen)

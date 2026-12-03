@@ -81,9 +81,9 @@ def test_assigned_analyst_releases_frozen_snapshot_and_reads_customer_feedback()
             'unit': '', 'missing_policy': 'exclude_selected_missing', 'expected_revision': 0, 'dataset_id': version['id'],
         })
         assert setup.status_code == 200, setup.text
-        queued = analyst.post(source + '/analysis-runs', json={'expected_revision': setup.json()['revision']})
-        assert queued.status_code == 202, queued.text
-        assert queued.json()['task_type'] == 'statistics_compute'
+        unreviewed = analyst.post(source + '/analysis-runs', json={'expected_revision': setup.json()['revision']})
+        assert unreviewed.status_code == 409, unreviewed.text
+        assert unreviewed.json()['detail']['code'] == 'analysis_quality_required'
         initial = analyst.get(path)
         assert initial.status_code == 200, initial.text
         assert initial.json() == {

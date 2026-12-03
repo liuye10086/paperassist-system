@@ -29,6 +29,28 @@ def test_workbook_keeps_full_tables_exact_values_zero_na_and_formula_like_ids():
     assert all(sha not in str(row) for name in book.sheetnames for row in book[name].values for sha in ('b'*64,'c'*64))
     book.close()
 
+
+def test_reader_observation_count_is_distinct_from_its_sample_aggregation():
+    from docx import Document
+    from openpyxl import load_workbook
+    from app.adapters.research_report_docx import build_report
+    from app.adapters.research_results_xlsx import build_workbook
+    from tests.helpers.research_report import sample_reader_record
+
+    snapshot = sample() | {'language': 'en', 'tables': []}
+    fact = snapshot['finding']['content']['facts'][0]
+    fact.update(source_kind='bio_insight_result_version', observation_level='sample',
+                locator=dict(kind='field', field_path='summary.selected_cells'), raw_value=4)
+    snapshot['reader_report'] = sample_reader_record(snapshot) | {'source_linked_tables': True}
+    doc = Document(io.BytesIO(build_report(snapshot, [])))
+    row = [cell.text for cell in doc.tables[0].rows[1].cells]
+    assert row[1:3] == ['4', 'Cells / Sample']
+    book = load_workbook(io.BytesIO(build_workbook(snapshot, [])[0]), read_only=True)
+    assert (book['Facts']['C2'].value, book['Facts']['D2'].value) == ('cells', 'Sample')
+    assert book['Report narrative']['A2'].value == 'Abstract'
+    book.close()
+    assert fact['unit'] == ''
+
 def test_workbook_splits_by_sheet_limit_without_truncation_and_rejects_over_budget(monkeypatch):
     from app.adapters import research_results_xlsx as module
     from openpyxl import load_workbook

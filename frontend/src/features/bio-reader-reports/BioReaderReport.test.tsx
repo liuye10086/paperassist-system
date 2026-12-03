@@ -133,6 +133,50 @@ const returnNavigation={view:'bio-reader-report',fileId:'',reportContextId:'cont
 const context=fixedContext({title:'Selected annotated report',language:'en',
  selection:{...selection,annotation_version_id:'ann-old',figure_version_ids:['fig2','fig1']}})
 
+it('reprepares the same selection against the current question without showing the old export as the new result',async()=>{
+ const body={title:props.title,language:'zh-CN' as const,selection:{...selection,figure_version_ids:[]}}
+ const original={...fixedContext(body),report_question:{source:'project_goal' as const,question:'描述原样本',comparisons:''}}
+ const updated={...fixedContext(body,'context2'),report_question:{source:'confirmed_requirement' as const,
+  question:'处理后表达改变多少？',comparisons:'处理组与对照组',focus_objects:['GENE2','簇 1']}}
+ let resolvePrepare!:(value:Response)=>void
+ const fetch=vi.fn(async(url:string)=>{
+  if(url===contexts+'/prepare')return new Promise<Response>(resolve=>{resolvePrepare=resolve})
+  if(url===contexts+'/context2')return Response.json(updated)
+  if(url===contexts+'/context1/reports?page=1')return Response.json(fixedExports())
+  return Response.json({items:[],total:0,page:1,page_size:20,export_state:'available'})
+ })
+ vi.stubGlobal('fetch',fetch)
+ const view=render(<BioReaderReport {...props} restored={original}/>)
+ await screen.findByText('描述原样本')
+ expect(screen.getByText('研究目标')).toBeTruthy()
+ expect(screen.queryByText('比较对象')).toBeNull()
+ expect(screen.queryByText('重点对象')).toBeNull()
+ expect(screen.queryByRole('button',{name:'按当前需求重新准备'})).toBeNull()
+ click('编辑报告选材草稿')
+ await screen.findByRole('link',{name:/下载.*docx/})
+ click('按当前需求重新准备')
+ expect(screen.queryByRole('link',{name:/下载.*docx/})).toBeNull()
+ resolvePrepare(Response.json({}, {status:422}))
+ await screen.findByRole('alert')
+ expect(screen.queryByText('描述原样本')).toBeNull()
+ expect(screen.queryByRole('button',{name:'生成固定报告与成果包'})).toBeNull()
+ click('按当前需求重新准备')
+ resolvePrepare(Response.json(updated))
+ await screen.findByText('处理后表达改变多少？')
+ expect(screen.getByText('比较对象')).toBeTruthy()
+ expect(screen.getByText('处理组与对照组')).toBeTruthy()
+ expect(screen.getByText('重点对象')).toBeTruthy()
+ expect(screen.getByText('GENE2')).toBeTruthy()
+ expect(screen.getByText('簇 1')).toBeTruthy()
+ view.unmount()
+ render(<BioReaderReport {...props} restored={original}/>)
+ await screen.findByText('描述原样本')
+ click('编辑报告选材草稿')
+ await screen.findByText('处理后表达改变多少？')
+ expect(screen.queryByRole('link',{name:/下载.*docx/})).toBeNull()
+ expect(fetch.mock.calls.filter(([url])=>url===contexts+'/prepare')).toHaveLength(2)
+})
+
 const failedExport={id:'failed1',task_id:'failure1',
  task:{id:'failure1',project_id:'p1',task_type:'research_report',status:'failed',error_code:'report_render_failed'},members:[]}
 

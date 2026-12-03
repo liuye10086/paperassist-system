@@ -64,6 +64,8 @@ def analysis_member_filenames(db, project, members):
         proof = member['source_metadata'].get('analysis_artifact')
         if proof:
             name = native_filename(proof)
+        elif kind == 'research_report_figure':
+            name = member['source_metadata']['figure_filename']
         elif kind == 'file':
             name = filenames.get(member['selection']['file_id'], '交付附件.' + fmt)
         else:

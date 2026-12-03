@@ -138,6 +138,14 @@ def _finding_material(content, language):
               'gaps': _science(content.get('gaps', [])), 'warnings': _science(content.get('warnings', [])),
               'limitations': _science(content.get('limitations', [])),
               'conflicts': [_science(conflict_text(conflict, en, content)) for conflict in content.get('conflicts', [])]}
+    if len(sources) == 1 and sources[0].get('source_kind') == 'statistics_report_context':
+        statistics = sources[0].get('content', {})
+        if 'report_question' in statistics:
+            question = statistics['report_question']
+            result['report_question'] = _science({key: question[key] for key in ('question', 'comparisons', 'source')}) if question else None
+            result['statistics_findings'] = _science(statistics['statistics_findings'])
+        if statistics.get('source_linked_tables'):
+            result['source_linked_tables'] = True
     # Preserve inherited findings without losing their scientific closure.
     result['inherited_findings'] = [_finding_material(source['content'], language) for source in sources
                                    if source.get('source_kind') == 'research_finding_version']
@@ -164,7 +172,7 @@ def make_figure_inputs(figures):
     return images
 
 
-def make_material(snapshot, figures, *, table_raws=None, trajectory_import=None):
+def make_material(snapshot, figures, *, table_raws=None, trajectory_import=None, source_linked=False):
     language = snapshot.get('language', 'zh-CN')
     if language not in ('zh-CN', 'en'):
         raise ValueError('Unsupported reader language')
@@ -172,13 +180,30 @@ def make_material(snapshot, figures, *, table_raws=None, trajectory_import=None)
     facts['report_title'] = _science(str(snapshot.get('title', '')))
     facts['selected_tables'] = _science(snapshot.get('tables', []))
     if table_raws is not None:
-        from .table_evidence import project_table_evidence
+        from .question import reader_question
+        from .table_evidence import native_science, project_table_evidence
 
-        evidence = project_table_evidence(snapshot, table_raws, trajectory_import=trajectory_import)
+        scientific = native_science(snapshot) if source_linked else {}
+        question = scientific.get('report_question')
+        if scientific:
+            # An older prepared selection may carry no commissioned question.
+            facts['bio_report_question'] = _science(reader_question(question)) if question else None
+        evidence = project_table_evidence(snapshot, table_raws, trajectory_import=trajectory_import,
+                                          source_linked=bool(scientific), question=question, figure_inputs=figures)
         if evidence:
             facts['table_evidence'] = _science(evidence)
     material = {'standard_version': STANDARD_VERSION, 'language': language, 'report_kind': 'research',
                 'facts': facts, 'figures': make_figure_inputs(figures)}
+    if 'bulk_contrasts' in facts.get('table_evidence', {}):
+        # The selected result rows carry the workbook locations. The old ranking
+        # repeated in each figure includes annotation rows from a different table.
+        summary = facts['sources'][0]['content']['summary']
+        for contrast in summary.get('contrasts', []):
+            contrast.pop('top_rows', None)
+        for figure in material['figures']:
+            for caption in figure['caption_facts']:
+                for contrast in caption.get('contrasts', []):
+                    contrast.pop('top_rows', None)
     if input_text_bytes(material) > MAX_FACT_BYTES:
         raise ValueError('Selected scientific facts and figure text exceed the reader input limit')
     return material
@@ -252,7 +277,11 @@ def validate_output(raw, material):
         item['number'] = index
         item['caption'] = '\n\n'.join(label + ': ' + item[key] for label, key in zip(labels, FIGURE_FIELDS[2:]))
         checked.append(item)
-    return {'standard_version': STANDARD_VERSION, 'narrative': narrative, 'figures': checked}
+    result = {'standard_version': STANDARD_VERSION, 'narrative': narrative, 'figures': checked}
+    facts = material.get('facts', {})
+    if 'bio_report_question' in facts or facts.get('source_linked_tables'):
+        result['source_linked_tables'] = True
+    return result
 
 
 def multimodal_input(material):

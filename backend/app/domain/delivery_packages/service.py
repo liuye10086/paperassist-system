@@ -10,6 +10,7 @@ from app.domain.research_intake.service import request_key
 from app.domain.bioinformatics.service import append_checkpoint
 from .contracts import SnapshotWrite,Selection,AcceptanceWrite
 from .reader_files import analysis_member_filenames, analysis_package_filename, native_filename, reader_zip, research_member_filename
+from .report_figures import REPORT_IMAGE_FORMATS, report_figure_candidates
 from .sources import resolve_members,require_document_delivery
 
 
@@ -25,7 +26,8 @@ def analysis_member_supported(kind, format):
     """Keep system-generated reconstruction data out of customer releases."""
     formats = {
         'research_report_member': ('docx', 'xlsx'),
-        'research_figure_member': ('png', 'tiff', 'jpg', 'jpeg', 'svg'),
+        'research_report_figure': REPORT_IMAGE_FORMATS,
+        'research_figure_member': REPORT_IMAGE_FORMATS,
     }
     return kind == 'file' or format in formats.get(kind, ())
 
@@ -147,12 +149,31 @@ class DeliveryService(ResearchResultsStore):
             for family in ('report','figure'):
                 kind = 'research_' + family + '_member'
                 title_column='config_json' if family=='figure' else 'content_json'
-                for row in db.execute(f"SELECT m.*,v.root_id,v.revision,v.created_at AS generated_at,v.{title_column}->>'title' AS title FROM research_{family}_members m JOIN research_{family}_versions v ON v.id=m.{family}_version_id JOIN tasks t ON t.id=v.task_id WHERE m.project_id=%s AND m.user_id=%s AND t.status='succeeded' ORDER BY v.created_at DESC,m.key",(project,self.store.user_id)):
+                include_report_figures = family == 'report' and registered['kind'] == 'analysis'
+                figure_context = ''
+                if include_report_figures:
+                    figure_context = """, CASE WHEN m.role='zip' AND m.format='zip' THEN jsonb_build_object(
+                        'figures', coalesce(v.content_json->'figures','[]'::jsonb), 'language',v.content_json->'language',
+                        'reader_report',jsonb_build_object('figures',coalesce(v.content_json#>'{reader_report,figures}','[]'::jsonb)))
+                        END AS figure_context"""
+                for row in db.execute(f"SELECT m.*,v.root_id,v.revision,v.created_at AS generated_at,v.{title_column}->>'title' AS title {figure_context} FROM research_{family}_members m JOIN research_{family}_versions v ON v.id=m.{family}_version_id JOIN tasks t ON t.id=v.task_id WHERE m.project_id=%s AND m.user_id=%s AND t.status='succeeded' ORDER BY v.created_at DESC,m.key",(project,self.store.user_id)):
+                    if include_report_figures and row['figure_context'] is not None:
+                        for figure in report_figure_candidates(row['figure_context']):
+                            items.append(dict(
+                                selection=dict(kind='research_report_figure', version_id=row['report_version_id'],
+                                               member_id=figure['id'], figure_mapping=dict(
+                                                   figure_number=str(figure['figure_number']), panel_order=[], caption='', confirmed=False)),
+                                label=figure['name'], format=figure['format'], status='succeeded', sha256=figure['sha256'],
+                                created_at=row['generated_at'], report_title=row['title'], report_revision=row['revision']))
                     if row['format']=='pdf' or (assigned and not analysis_member_supported(kind, row['format'])):continue
                     label=f"{family} r{row['revision']} {row['key']}"
                     if registered['kind']=='analysis':
                         label=research_member_filename(kind,row['format'],row['title'])
-                    items.append(dict(selection=dict(kind=kind,version_id=row[family+'_version_id'],member_id=row['id']),label=label,format=row['format'],status='succeeded',sha256=row['sha256'],created_at=row['generated_at']))
+                    item = dict(selection=dict(kind=kind, version_id=row[family+'_version_id'], member_id=row['id']),
+                                label=label, format=row['format'], status='succeeded', sha256=row['sha256'], created_at=row['generated_at'])
+                    if include_report_figures:
+                        item['report_revision'] = row['revision']
+                    items.append(item)
             if not assigned:
                 for row in db.execute("SELECT e.*,v.manuscript_id,v.snapshot_json FROM manuscript_exports e JOIN manuscript_versions v ON v.id=e.version_id JOIN manuscripts m ON m.id=v.manuscript_id JOIN tasks t ON t.id=e.task_id WHERE v.project_id=%s AND v.user_id=%s AND (m.delivery_id=%s OR m.delivery_id IS NULL) AND t.status='succeeded' ORDER BY e.created_at DESC",(project,self.store.user_id,delivery)):
                     try:require_document_delivery(self,db,project,delivery,row['manuscript_id'])

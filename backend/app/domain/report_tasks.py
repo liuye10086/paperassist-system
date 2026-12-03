@@ -9,7 +9,7 @@ from app.domain.tasks.contracts import TaskCreateRequest
 from app.domain.tasks.service import TaskService
 
 
-def matching_task(store, project_id, snapshot):
+def matching_task(store, project_id, snapshot, word_key):
     figure, explanation = snapshot['figure'], snapshot['explanation']
     if not figure or not explanation:
         return None
@@ -22,8 +22,9 @@ def matching_task(store, project_id, snapshot):
             AND input_snapshot->'figure'->>'id'=%s
             AND input_snapshot->'explanation'->>'id'=%s
             AND input_snapshot->'versions'->>'report'=%s
+            AND input_snapshot->'reader_export'->>'report_request_key'=%s
             ORDER BY created_at DESC,id DESC LIMIT 1''',
-            (project_id, store.user_id, workflow_version('word_report', snapshot), snapshot['result']['id'], figure['id'], explanation['id'], reader_renderer)).fetchone()
+            (project_id, store.user_id, workflow_version('word_report', snapshot), snapshot['result']['id'], figure['id'], explanation['id'], reader_renderer, word_key)).fetchone()
         if row and not task_source_matches(row, snapshot['result']):
             raise source_conflict()
         return store.public_task(dict(row)) if row else None
@@ -31,18 +32,21 @@ def matching_task(store, project_id, snapshot):
 
 def get_report(project_id, file_id, run_id, project_store):
     snapshot, state = reports.context(project_store, project_id, file_id, run_id,archive=True)
-    return {**state, 'task': matching_task(TaskStore(project_store.owner_id), project_id, snapshot)}
+    return {**state, 'task': matching_task(TaskStore(project_store.owner_id), project_id, snapshot, state['report_request_key'])}
 
 
 def submit_report(project_id, file_id, run_id, request, project_store, idempotency_key=None):
-    key = (f'word-report-r3:{request.explanation_id}:{request.expected_revision}'
-           if idempotency_key is None else idempotency_key)
-    if not isinstance(key, str) or not re.fullmatch(r'[\x21-\x7e]{1,128}', key):
+    key = idempotency_key
+    if key is not None and (not isinstance(key, str) or not re.fullmatch(r'[\x21-\x7e]{1,128}', key)):
         raise StorageError('task_input_invalid', '任务请求标识无效，请重新提交。', 422)
     typed = TaskCreateRequest(task_type='word_report', file_id=file_id, analysis_run_id=run_id,
         expected_revision=request.expected_revision, figure_id=request.figure_id, explanation_id=request.explanation_id)
     service = TaskService(project_store.owner_id)
     with service.store.connection() as db:
+        if key is None:
+            from app.domain.statistics_reader_reports.legacy_exports import current_word_key
+            project = service.store.require_project(db, project_id)
+            key = current_word_key(db, project, request.explanation_id, request.expected_revision)
         existing=service.store.find_request(db,project_id,'word_report',key)
         if existing:
             from app.domain.external_processing import request_digest
@@ -53,15 +57,14 @@ def submit_report(project_id, file_id, run_id, request, project_store, idempoten
         if existing.get('result_report_id'):
             from app.adapters.report_store import ReportStore
             state['report']=ReportStore(project_store).by_id(project_id,file_id,run_id,existing['result_report_id'])
+            state['report_matches_question'] = (existing['input_snapshot'].get('reader_export', {}).get('report_request_key')
+                                                == state['report_request_key'])
         return {**state,'task':service.store.public_task(existing)}, 200 if existing['status']=='succeeded' else 202
     if (not state['ready'] or request.expected_revision != snapshot['result']['setup_revision']
             or request.figure_id != snapshot['figure']['id'] or request.explanation_id != snapshot['explanation']['id']):
         raise StorageError('report_source_conflict', '请先保存配置并完成同一版本的统计、图表和解释，再重新读取报告状态。', 409)
-    typed = TaskCreateRequest(task_type='word_report', file_id=file_id, analysis_run_id=run_id,
-        expected_revision=request.expected_revision, figure_id=request.figure_id, explanation_id=request.explanation_id)
-    service = TaskService(project_store.owner_id)
     task, _ = service.create(project_id, typed, idempotency_key=key)
-    return {**state, 'task': task}, 200 if state['report'] else 202
+    return {**state, 'task': task}, 200 if task['status'] == 'succeeded' else 202
 
 
 

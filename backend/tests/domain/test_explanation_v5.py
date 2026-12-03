@@ -23,6 +23,15 @@ def narrative(payload):
     return sentence_draft_v5(payload)
 
 
+@pytest.mark.parametrize('kind,names', [
+    ('group_boxplot', ('分组箱线图', 'a grouped box plot')),
+    ('paired_connected', ('配对连线图', 'a paired connected plot')),
+])
+def test_comparison_figure_kind_is_named_in_the_explanation(kind, names):
+    from app.domain.figure_workbench.explanation_v5 import KINDS
+    assert KINDS[kind] == names
+
+
 def test_logistic_forest_explanation_projects_fixed_encoding_and_reference():
     bundle = find('forest', 'zh-CN', 'logistic')
     # The source may use text labels. Only the fitted model's normalized coding is part of the explanation.

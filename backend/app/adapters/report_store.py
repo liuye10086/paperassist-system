@@ -46,6 +46,16 @@ class ReportStore:
         with self.store.connection() as db:
             return self.cached(db, explanation_id, version)
 
+    def reader_for_question(self, db, project_id, explanation_id, word_key):
+        row = db.execute("""SELECT r.report_json,
+                COALESCE(t.input_snapshot->'reader_export'->>'report_request_key' = %s, false) AS matches
+            FROM reports r JOIN statistics_legacy_report_exports e ON e.report_id = r.id
+            JOIN tasks t ON t.id = e.task_id
+            WHERE e.project_id = %s AND r.explanation_id = %s
+            ORDER BY matches DESC, t.created_at DESC, t.id DESC LIMIT 1""",
+            (word_key, project_id, explanation_id)).fetchone()
+        return (json.loads(row['report_json']), row['matches']) if row else (None, False)
+
     def by_id(self, project_id, file_id, run_id, report_id):
         result = self.store.analysis_result_by_id(project_id, file_id, run_id)
         with self.store.connection() as db:

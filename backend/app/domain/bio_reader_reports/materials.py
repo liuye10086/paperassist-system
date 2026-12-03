@@ -306,8 +306,12 @@ class MaterialBuilder:
 
 
 def prepare_material(assets, db, project, request):
+    from app.domain.reader_reports.question import current_report_question
+
     with VerificationPhase(db, assets, project) as phase:
         builder = MaterialBuilder(assets, db, project, request.language, phase)
+        project_row = builder.reader.store.require_project(db, project)
+        builder.report_question = current_report_question(db, project, project_row['research_topic'], include_focus_objects=True)
         if request.selection.kind == 'processed':
             scientific = builder.processed(request.selection)
         elif request.selection.kind == 'insight':
@@ -315,4 +319,4 @@ def prepare_material(assets, db, project, request):
         else:
             from .bulk import resolve_bulk
             scientific = resolve_bulk(builder, request.selection.delivery.model_dump(mode='json'))
-        return builder.finish(request, scientific)
+        return builder.finish(request, {**scientific, 'report_question': builder.report_question})

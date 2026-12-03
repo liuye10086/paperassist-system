@@ -57,7 +57,7 @@ def report_overview(sources, items, language):
     return dict(summary=summary, facts=facts, methods=methods, gaps=gaps, limitations=limitations, sources=source_index)
 
 
-def assemble_statistics_material(*, title, language, sources, items, pngs, context_schema_version=2):
+def assemble_statistics_material(*, title, language, sources, items, pngs, context_schema_version=2, report_question=None):
     """Pure assembly over previously verified result, explanation and PNG inputs."""
     sources_by_id = {source.source_id: source for source in sources}
     if (set(sources_by_id) != {item['result']['id'] for item in items}
@@ -88,9 +88,13 @@ def assemble_statistics_material(*, title, language, sources, items, pngs, conte
             _check_png(png)
         except ValueError as exc:
             raise invalid('research_output_invalid', 422) from exc
+        # The source PNG is copied verbatim. Its requested language describes the
+        # plot configuration, not necessarily the labels drawn into the image.
+        image_language = (localized(language, '沿用原图标注', 'Original image labels') if context_schema_version >= 4
+                          else figure.get('language', language))
         config = dict(title=clean(figure.get('title')) or method_name(item['result'], language),
                       caption=clean(item.get('caption') or figure.get('caption')),
-                      language=language, figure_language=figure.get('language', language))
+                      language=language, figure_language=image_language)
         source = dict(analysis_run_id=result_id, result_sha256=sources_by_id[result_id].sha256,
                       figure_id=figure['id'], figure_sha256=sha, explanation_id=explanation['id'],
                       explanation_sha256=digest(explanation))
@@ -115,13 +119,26 @@ def assemble_statistics_material(*, title, language, sources, items, pngs, conte
         raise invalid('research_export_limit_exceeded', 422)
     overview = report_overview(sources, items, language)
     try:
-        output = build_reader_output(language, sources, items, context_schema_version=context_schema_version)
+        output = build_reader_output(language, sources, items, context_schema_version=context_schema_version,
+                                     report_question=report_question)
     except KeyError as exc:
         raise invalid('research_output_invalid', 422) from exc
     except ValueError:
         output = None
         overview['gaps'].append(localized(language, '已保存图解无法形成当前选材所需的完整读者正文。',
                                          'The saved explanations cannot supply the complete narrative for this selection.'))
+    if context_schema_version >= 3:
+        if output:
+            overview['statistics_findings'] = {key: output['narrative'][key] for key in ('abstract', 'key_findings')}
+        else:
+            from .findings import report_findings
+            results = [source.content['result'] for source in sources]
+            abstract, key_findings = report_findings(results, items, language, report_question)
+            overview['statistics_findings'] = dict(abstract=abstract, key_findings=key_findings)
+    if context_schema_version >= 5 and tables:
+        overview['source_linked_tables'] = True
+        if output:
+            output['source_linked_tables'] = True
     return dict(title=title, language=language, figures=figures, images=images, tables=tables, table_raws=table_raws,
                 files=files, local_output=output, local_sources=local_sources, overview=overview)
 

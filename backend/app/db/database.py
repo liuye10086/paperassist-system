@@ -31,7 +31,7 @@ from app.core.config import local_config
 
 from app.db.statistics_report_context_schema import TABLE_NAMES as STATISTICS_CONTEXT_TABLES
 
-SCHEMA_HEAD = "0095_thesis_chapter_writing"
+SCHEMA_HEAD = "0096_statistics_report_context"
 _APPEND_ONLY_TABLES = frozenset({
     'account_deletions', 'reader_report_narrative_requests',
     'customer_material_submissions', 'customer_material_submission_files',

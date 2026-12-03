@@ -131,7 +131,8 @@ reports = Table(
     Column("renderer_version", Text, nullable=False),
     Column("report_json", Text, nullable=False),
     Column("input_json", Text, nullable=False),
-    UniqueConstraint("explanation_id", "renderer_version", name="reports_input_key"),
+    Column("report_context_id", Text, nullable=False, server_default=text("''")),
+    UniqueConstraint("explanation_id", "renderer_version", "report_context_id", name="reports_input_key"),
 )
 
 Index("projects_owner", projects.c.owner_id)

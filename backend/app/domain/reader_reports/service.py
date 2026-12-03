@@ -48,13 +48,13 @@ def _report_images(figures):
             for item in figures]
 
 
-def _material(content, payload, *, include_table_evidence=False):
+def _material(content, payload, *, include_table_evidence=False, source_linked=False):
     from .content import make_material
 
     try:
         return make_material(content, _report_images(payload['figures']),
                              table_raws=payload['table_raws'] if include_table_evidence else None,
-                             trajectory_import=payload.get('trajectory_import'))
+                             trajectory_import=payload.get('trajectory_import'), source_linked=source_linked)
     except (OSError, TypeError, ValueError) as exc:
         raise StorageError('reader_report_input_limit', '所选事实或图件超出解读输入范围，请核对图件和资料。', 422) from exc
 
@@ -84,11 +84,11 @@ class ReaderReportService(ResearchResultsStore):
         if runtime.is_enabled(runtime.RESEARCH_REPORT_READING):
             skills = runtime.SkillSnapshot.from_step(runtime.load_step(runtime.RESEARCH_REPORT_READING, 'explain_report'))
         content, files, payload = self._base(db, project, report, check_revision=True)
-        if skills is not None:
-            from .table_evidence import trajectory_import_counts
-
+        from .table_evidence import native_science, trajectory_import_counts
+        bio = bool(native_science(content))
+        if bio:
             payload['trajectory_import'] = trajectory_import_counts(self.assets, db, project, content)
-        material = _material(content, payload, include_table_evidence=skills is not None)
+        material = _material(content, payload, include_table_evidence=bio or skills is not None, source_linked=bio)
         frozen = bundle(material, skills=skills) if skills is not None else bundle(material)
         return binding_digest(content), files, frozen
 

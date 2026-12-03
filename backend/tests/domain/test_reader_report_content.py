@@ -39,6 +39,44 @@ def output(count=1):
                          'limitations': '图中空间点不等于独立供者，无法从图中确认组间差异。'} for i in range(count)]}
 
 
+def test_new_bio_reading_uses_bound_question_and_marks_only_new_narratives():
+    from app.domain.reader_reports.content import make_material, validate_output
+
+    source = snapshot()
+    source['figures'] = []
+    native = source['finding']['content']['sources'][0]
+    native['source_kind'] = 'bio_report_context'
+    native['content']['report_question'] = dict(question='空间点如何分群？', comparisons='', source='project_goal',
+                                              requirement_version_id='private', requirement_sha256='b' * 64)
+    old = make_material(source, [], table_raws=[])
+    fresh = make_material(source, [], table_raws=[], source_linked=True)
+    assert fresh['facts']['bio_report_question'] == dict(question='空间点如何分群？', comparisons='', source='project_goal')
+    assert validate_output(output(0), fresh)['source_linked_tables'] is True
+    assert 'source_linked_tables' not in validate_output(output(0), old)
+
+
+def test_bulk_caption_uses_result_row_instead_of_the_annotation_row():
+    from app.domain.reader_reports.content import make_material
+    from tests.domain.test_reader_bulk_findings import contrast, result, table
+
+    comparison = contrast('B_A', 'B', 'A')
+    comparison['top_rows'][0]['feature_annotation'] = {'source_row': 999}
+    summary = dict(comparison_version_id='primary', contrasts=[comparison])
+    source = snapshot()
+    source['figures'] = [{'document_image': {'key': 'expression_plot'}}]
+    source['finding']['content']['sources'] = [dict(source_kind='bio_report_context', title='Bulk',
+        content=dict(assay='bulk_rna_counts', summary=summary))]
+    descriptor, raw = table('comparison_results', [result('B_A', 'ranked', '2.5')])
+    source['tables'] = [descriptor | {'expected_rows': 1}]
+    figure = dict(content=png(), caption_facts=[{'contrasts': [comparison]}])
+    material = make_material(source, [figure], table_raws=[raw], source_linked=True)
+    rows = material['facts']['table_evidence']['bulk_contrasts']['contrasts'][0]['observations']
+    assert rows[0]['worksheet_row'] == 2
+    assert 'top_rows' not in material['facts']['sources'][0]['content']['summary']['contrasts'][0]
+    assert 'top_rows' not in material['figures'][0]['caption_facts'][0]['contrasts'][0]
+    assert comparison['top_rows'][0]['feature_annotation']['source_row'] == 999
+
+
 def test_payload_is_bound_but_only_curated_science_is_transmitted():
     from app.domain.reader_reports.content import make_material, binding_digest
     source = snapshot(); old = copy.deepcopy(source)

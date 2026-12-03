@@ -45,7 +45,7 @@ export default function CustomerDeliveries({ projectId, initialDeliveryId, initi
       ? <p>{t(initialDeliveryId ? '此交付暂无已发布版本。' : '此项目暂无已发布交付。')}</p>
       : groupByDelivery(deliveries).map(([current, ...older]) => {
         const version = (delivery: DeliverySummary, isCurrent: boolean) => <DeliveryVersion key={delivery.id}
-          projectId={projectId} delivery={delivery} current={isCurrent} title={current.title}
+          projectId={projectId} delivery={delivery} current={isCurrent}
           viewRef={button => { if (returnDelivery.current === delivery.id) returnButton.current = button }}
           onOpen={() => { returnDelivery.current = delivery.id; onSelectSnapshot(delivery.id) }} />
         const headingId = `customer-delivery-${current.id}`
@@ -72,22 +72,24 @@ function groupByDelivery(items: DeliverySummary[]) {
   return [...groups.values()]
 }
 
-function DeliveryVersion({ projectId, delivery, current, title, viewRef, onOpen }: {
+function DeliveryVersion({ projectId, delivery, current, viewRef, onOpen }: {
   projectId: string
   delivery: DeliverySummary
   current: boolean
-  title: string
   viewRef: (button: HTMLButtonElement | null) => void
   onOpen: () => void
 }) {
   const { t } = useI18n()
-  const name = current ? title : `${title} ${t('第 {revision} 版', { revision: delivery.revision })}`
+  const name = current ? delivery.title : `${delivery.title} ${t('第 {revision} 版', { revision: delivery.revision })}`
   return <li className="customer-delivery-row">
-    <div className="customer-delivery-info"><p>
-      <VersionLabel revision={delivery.revision} savedAt={delivery.published_at} />
-      {current && <span className="version-label-current">{t('当前交付')}</span>}
-      {' · '}{t('{count} 个文件', { count: delivery.member_count })}
-    </p></div>
+    <div className="customer-delivery-info">
+      {!current && <strong>{delivery.title}</strong>}
+      <p>
+        <VersionLabel revision={delivery.revision} savedAt={delivery.published_at} />
+        {current && <span className="version-label-current">{t('当前交付')}</span>}
+        {' · '}{t('{count} 个文件', { count: delivery.member_count })}
+      </p>
+    </div>
     <div className="customer-actions">
       <button type="button" className="button-accent" aria-label={t('查看交付 {title}', { title: name })}
         ref={viewRef} onClick={onOpen}>{t('查看详情')}</button>

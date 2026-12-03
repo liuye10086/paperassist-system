@@ -1,0 +1,562 @@
+{
+  "above_all": [
+    "高于所有分数",
+    "Above all scores"
+  ],
+  "adjusted_r_squared": [
+    "调整后决定系数",
+    "Adjusted R-squared"
+  ],
+  "assumptions": [
+    "方法假设",
+    "Method assumptions"
+  ],
+  "auc": [
+    "曲线下面积",
+    "Area under the curve"
+  ],
+  "audit": [
+    "纳入排除核对",
+    "Inclusion review"
+  ],
+  "below_all": [
+    "低于所有分数",
+    "Below all scores"
+  ],
+  "beta": [
+    "回归系数",
+    "Regression coefficient"
+  ],
+  "bootstrap": [
+    "自助抽样",
+    "Bootstrap"
+  ],
+  "boundary_survival_interval_unavailable": [
+    "生存概率位于边界，区间无法计算",
+    "Survival is at a boundary, so the interval is unavailable"
+  ],
+  "censored_n": [
+    "删失计数",
+    "Censored count"
+  ],
+  "check": [
+    "质量与可用性",
+    "Quality checks"
+  ],
+  "ci_high": [
+    "置信上限",
+    "Confidence upper limit"
+  ],
+  "ci_low": [
+    "置信下限",
+    "Confidence lower limit"
+  ],
+  "ci_reason": [
+    "区间可用性说明",
+    "Interval availability"
+  ],
+  "coefficient": [
+    "相关系数",
+    "Correlation coefficient"
+  ],
+  "coefficients": [
+    "回归项",
+    "Regression terms"
+  ],
+  "complete_cases": [
+    "完整记录分析",
+    "Complete records"
+  ],
+  "complete_pairs": [
+    "完整配对分析",
+    "Complete pairs"
+  ],
+  "confidence_interval": [
+    "置信区间",
+    "Confidence interval"
+  ],
+  "cooks_distance": [
+    "Cook 距离",
+    "Cook distance"
+  ],
+  "correlation": [
+    "相关分析",
+    "Correlation analysis"
+  ],
+  "count": [
+    "计数",
+    "Count"
+  ],
+  "covariance": [
+    "协方差矩阵",
+    "Covariance matrix"
+  ],
+  "degenerate_delong_variance": [
+    "DeLong 方差退化",
+    "Degenerate DeLong variance"
+  ],
+  "denominator": [
+    "分母",
+    "Denominator"
+  ],
+  "descriptive_boxplot": [
+    "描述统计与箱线图",
+    "Descriptive statistics and boxplot"
+  ],
+  "design": [
+    "比较设计",
+    "Comparison design"
+  ],
+  "df_residual": [
+    "残差自由度",
+    "Residual degrees of freedom"
+  ],
+  "diagnostics": [
+    "模型诊断",
+    "Model diagnostics"
+  ],
+  "effects": [
+    "效应估计",
+    "Effect estimates"
+  ],
+  "error_bars": [
+    "误差线",
+    "Error bars"
+  ],
+  "estimate": [
+    "估计值",
+    "Estimate"
+  ],
+  "evaluation_role_not_independent": [
+    "评估资料缺少独立验证条件",
+    "Evaluation data do not meet independent validation conditions"
+  ],
+  "event_n": [
+    "事件计数",
+    "Event count"
+  ],
+  "exclude_selected_missing": [
+    "排除选用字段缺失的记录",
+    "Exclude records missing selected fields"
+  ],
+  "excluded_count": [
+    "排除计数",
+    "Excluded count"
+  ],
+  "excluded_n": [
+    "排除计数",
+    "Excluded count"
+  ],
+  "excluded_rows": [
+    "排除行",
+    "Excluded rows"
+  ],
+  "fitted": [
+    "拟合值",
+    "Fitted values"
+  ],
+  "fpr": [
+    "假阳性率",
+    "False positive rate"
+  ],
+  "frozen_plot": [
+    "原始绘图取值",
+    "Saved plot data"
+  ],
+  "frozen_role_audit": [
+    "角色纳入明细",
+    "Role audit"
+  ],
+  "greenwood_variance": [
+    "Greenwood 方差",
+    "Greenwood variance"
+  ],
+  "group": [
+    "分组",
+    "Group"
+  ],
+  "group_column": [
+    "分组列",
+    "Grouping column"
+  ],
+  "group_comparison": [
+    "组间比较",
+    "Group comparison"
+  ],
+  "group_rows": [
+    "各组来源行",
+    "Source rows by group"
+  ],
+  "groups": [
+    "分组结果",
+    "Groups"
+  ],
+  "high": [
+    "上限",
+    "Upper limit"
+  ],
+  "higher_is_positive": [
+    "较高值判为阳性",
+    "Higher values indicate positive"
+  ],
+  "included_rows": [
+    "纳入行",
+    "Included rows"
+  ],
+  "independent": [
+    "独立组",
+    "Independent groups"
+  ],
+  "insufficient_class_size": [
+    "阳性或阴性组计数不足",
+    "Too few records in the positive or negative group"
+  ],
+  "iqr": [
+    "四分位距",
+    "Interquartile range"
+  ],
+  "issues": [
+    "需核查事项",
+    "Items to check"
+  ],
+  "leverage": [
+    "杠杆值",
+    "Leverage"
+  ],
+  "low": [
+    "下限",
+    "Lower limit"
+  ],
+  "lower_is_positive": [
+    "较低值判为阳性",
+    "Lower values indicate positive"
+  ],
+  "lower_whisker": [
+    "下须端",
+    "Lower whisker"
+  ],
+  "matrix": [
+    "相关矩阵",
+    "Correlation matrix"
+  ],
+  "max": [
+    "最大值",
+    "Maximum"
+  ],
+  "max_time": [
+    "最大随访时间",
+    "Maximum follow-up"
+  ],
+  "mean": [
+    "均值",
+    "Mean"
+  ],
+  "median": [
+    "中位数",
+    "Median"
+  ],
+  "method": [
+    "方法",
+    "Method"
+  ],
+  "min": [
+    "最小值",
+    "Minimum"
+  ],
+  "missing_count": [
+    "缺失计数",
+    "Missing count"
+  ],
+  "missing_policy": [
+    "缺失处理",
+    "Missing-data handling"
+  ],
+  "multiple": [
+    "多个组",
+    "Multiple groups"
+  ],
+  "n": [
+    "记录数",
+    "Record count"
+  ],
+  "n_at_risk": [
+    "在险计数",
+    "Number at risk"
+  ],
+  "n_censored": [
+    "删失计数",
+    "Censored"
+  ],
+  "n_event": [
+    "事件计数",
+    "Events"
+  ],
+  "negative_n": [
+    "阴性计数",
+    "Negative count"
+  ],
+  "none": [
+    "无",
+    "None"
+  ],
+  "not_reached": [
+    "尚未达到中位生存",
+    "Median survival not reached"
+  ],
+  "not_requested": [
+    "未要求计算",
+    "Calculation not requested"
+  ],
+  "numeric_column": [
+    "测量列",
+    "Measurement column"
+  ],
+  "observation_structure": [
+    "观测关系",
+    "Observation structure"
+  ],
+  "observation_unit": [
+    "观测单位",
+    "Observation unit"
+  ],
+  "or_ci_high": [
+    "比值比上限",
+    "Odds ratio upper limit"
+  ],
+  "or_ci_low": [
+    "比值比下限",
+    "Odds ratio lower limit"
+  ],
+  "or_value": [
+    "比值比",
+    "Odds ratio"
+  ],
+  "origin": [
+    "明细来源",
+    "Audit source"
+  ],
+  "original_statistical_n": [
+    "原统计记录数",
+    "Original analysis count"
+  ],
+  "overall": [
+    "总体摘要",
+    "Overall summary"
+  ],
+  "p_adjusted": [
+    "校正 P 值",
+    "Adjusted P value"
+  ],
+  "p_value": [
+    "P 值",
+    "P value"
+  ],
+  "paired": [
+    "配对",
+    "Paired"
+  ],
+  "points": [
+    "数据点",
+    "Points"
+  ],
+  "population": [
+    "来源人群",
+    "Source population"
+  ],
+  "positive_n": [
+    "阳性计数",
+    "Positive count"
+  ],
+  "proportion": [
+    "比例",
+    "Proportion"
+  ],
+  "q1": [
+    "第一四分位数",
+    "First quartile"
+  ],
+  "q3": [
+    "第三四分位数",
+    "Third quartile"
+  ],
+  "question": [
+    "研究问题",
+    "Research question"
+  ],
+  "r_squared": [
+    "决定系数",
+    "R-squared"
+  ],
+  "r_squared_adj": [
+    "调整后决定系数",
+    "Adjusted R-squared"
+  ],
+  "ready": [
+    "可用于分析",
+    "Ready for analysis"
+  ],
+  "reason": [
+    "原因",
+    "Reason"
+  ],
+  "regression": [
+    "回归分析",
+    "Regression"
+  ],
+  "relationship_description": [
+    "观测关系说明",
+    "Relationship between observations"
+  ],
+  "repeated": [
+    "重复观测",
+    "Repeated observations"
+  ],
+  "residual_sd": [
+    "残差标准差",
+    "Residual SD"
+  ],
+  "residuals": [
+    "残差",
+    "Residuals"
+  ],
+  "risk_table": [
+    "在险表",
+    "Risk table"
+  ],
+  "roc": [
+    "ROC 分析",
+    "ROC analysis"
+  ],
+  "role_records": [
+    "记录角色",
+    "Record roles"
+  ],
+  "row": [
+    "原表行号",
+    "Original row number"
+  ],
+  "row_audit": [
+    "纳入排除明细",
+    "Record audit"
+  ],
+  "row_count": [
+    "来源记录数",
+    "Source records"
+  ],
+  "rows": [
+    "原表记录",
+    "Source records"
+  ],
+  "sample_sizes": [
+    "各组计数",
+    "Group counts"
+  ],
+  "se": [
+    "标准误",
+    "Standard error"
+  ],
+  "selected_missing": [
+    "选用字段缺失",
+    "Missing selected fields"
+  ],
+  "selection": [
+    "分析选项",
+    "Analysis settings"
+  ],
+  "sensitivity": [
+    "灵敏度",
+    "Sensitivity"
+  ],
+  "series": [
+    "数据系列",
+    "Series"
+  ],
+  "sheet_name": [
+    "工作表",
+    "Worksheet"
+  ],
+  "specificity": [
+    "特异度",
+    "Specificity"
+  ],
+  "statistic": [
+    "检验统计量",
+    "Test statistic"
+  ],
+  "statistics": [
+    "统计结果",
+    "Statistics"
+  ],
+  "std": [
+    "样本标准差",
+    "Sample SD"
+  ],
+  "study_design": [
+    "研究设计",
+    "Study design"
+  ],
+  "survival": [
+    "生存概率",
+    "Survival probability"
+  ],
+  "task_type": [
+    "分析类型",
+    "Analysis type"
+  ],
+  "threshold": [
+    "阈值",
+    "Threshold"
+  ],
+  "threshold_kind": [
+    "阈值性质",
+    "Threshold type"
+  ],
+  "time": [
+    "时间",
+    "Time"
+  ],
+  "total": [
+    "总计",
+    "Total"
+  ],
+  "tpr": [
+    "真阳性率",
+    "True positive rate"
+  ],
+  "unit": [
+    "单位",
+    "Unit"
+  ],
+  "upper_whisker": [
+    "上须端",
+    "Upper whisker"
+  ],
+  "valid_count": [
+    "有效计数",
+    "Valid count"
+  ],
+  "valid_n": [
+    "有效计数",
+    "Valid count"
+  ],
+  "variables": [
+    "变量和单位",
+    "Variables and units"
+  ],
+  "variance": [
+    "方差",
+    "Variance"
+  ],
+  "warnings": [
+    "提醒",
+    "Warnings"
+  ],
+  "x": [
+    "横轴",
+    "Horizontal axis"
+  ],
+  "y": [
+    "纵轴",
+    "Vertical axis"
+  ]
+}

@@ -1,4 +1,5 @@
 """Bilingual presentation of saved statistics and verified explanation sections."""
+import json
 import re
 
 from app.domain.artifact_contracts import figure_kind
@@ -161,17 +162,19 @@ def quality(result, language):
                      f'The recorded total was {total}, the valid record or pair count was {valid} and the excluded count was {excluded}.')
 
 
-def unit_text(result, language):
+def unit_text(result, language, *, omit_missing=False):
     selection = result['selection']
     variables = result.get('variables', [])
     units = [clean(v.get('unit')) for v in variables]
     units.extend(clean(selection.get(key)) for key in ('unit', 'outcome_unit', 'time_unit', 'score_unit'))
     unit = ', '.join(dict.fromkeys(value for value in units if value))
+    if not unit and omit_missing:
+        return ''
     return localized(language, f'已声明的单位为 {unit}。', f'Recorded units were {unit}.') if unit else localized(
         language, '当前来源未声明测量单位。', 'The source does not specify measurement units.')
 
 
-def design(result, language, limit=240):
+def design(result, language, limit=240, *, report_question=None):
     declaration = result.get('analysis_context', {}).get('plan', {}).get('research_request', {})
     structure = {
         'independent': ('声明为独立观测。', 'Observations were declared independent.'),
@@ -179,6 +182,8 @@ def design(result, language, limit=240):
         'repeated': ('声明为重复观测。', 'Observations were declared repeated.'),
     }
     if not declaration:
+        if report_question is not None:
+            return ''
         return localized(language, '当前来源未提供研究设计说明。', 'The source does not provide a study design statement.')
     relationship = localized(language, *structure.get(declaration.get('observation_structure'), (
         '观测关系未明确。', 'The relationship between observations is unspecified.')))
@@ -186,10 +191,42 @@ def design(result, language, limit=240):
     displayed = []
     for key, titles in items:
         text = clean(declaration.get(key))
+        if report_question is not None:
+            if not text or (key == 'question' and text.rstrip(' ?？。.').casefold() == report_question.rstrip(' ?？。.').casefold()):
+                continue
         if len(text) > limit:
             text = text[:limit] + '…'
         displayed.append(localized(language, *titles) + ' ' + (text or localized(language, '未提供', 'not supplied')))
+    if report_question is not None:
+        selected = [' · '.join(displayed) + localized(language, '。', '.')] if displayed else []
+        if declaration.get('observation_structure') in structure:
+            selected.append(relationship)
+        return ' '.join(selected)
     return ' · '.join(displayed) + '。 ' + relationship if language == 'zh-CN' else ' · '.join(displayed) + '. ' + relationship
+
+
+def _bound_methods(section, language):
+    evidence = section.get('evidence', [])
+    summary = next((clean(fact['value']) for fact in evidence if fact['key'] == 'method.summary'), '')
+    if not summary:
+        return clean(section['text'])
+    parts = [summary]
+    for fact in evidence:
+        key = fact['key']
+        if key in ('method.summary', 'design.status', 'design.structure'):
+            continue
+        value = clean(fact['value'])
+        if key == 'modeling.coding' and value.startswith('{'):
+            # Early explanations bound the coding as serialized JSON. Use the
+            # same localized field/value presentation as newer figure records.
+            from app.domain.figure_workbench.explanation_facts import _readable_legacy
+
+            coding = dict(fact, raw=json.loads(fact['value']))
+            _readable_legacy({key: coding}, language == 'zh-CN')
+            value = clean(coding['value'])
+        if value:
+            parts.append(f"{clean(fact['label'])} — {value}")
+    return ' '.join(part.rstrip(' .。') + localized(language, '。', '.') for part in dict.fromkeys(parts))
 
 
 def projection_quality(item, language):
@@ -202,13 +239,11 @@ def projection_quality(item, language):
                      f'This figure projection used {count} valid records. Its inclusion scope can differ from the original analysis.')
 
 
-def figure_output(item, position, language, *, context_schema_version=2):
-    figure, explanation, result = (item[key] for key in ('figure', 'explanation', 'result'))
-    sections = {section['key']: clean(section['text']) for section in explanation['sections']}
-    kind = figure.get('figure_kind') or figure_kind(result)
+def _legacy_visual_details(figure, language):
+    """Reconstruct the configuration-based wording of already frozen contexts."""
     presentation = figure.get('presentation', {})
     axes = presentation.get('axes') or {axis: {'label': figure.get(axis + '_label')} for axis in ('x', 'y')}
-    parts = [localized(language, *FIGURE_READING[kind])]
+    parts = []
     shown_axes = []
     for axis, name in (('x', localized(language, '横轴', 'Horizontal axis')),
                        ('y', localized(language, '纵轴', 'Vertical axis'))):
@@ -234,12 +269,45 @@ def figure_output(item, position, language, *, context_schema_version=2):
     if len(shown_axes) < 2:
         parts.append(localized(language, '固定图件资料未记录全部轴标签，请结合原图标注和结果表阅读。',
                                'Some axis labels are unavailable in the saved figure metadata. Consult the original image and result tables.'))
+    return parts
+
+
+def _boxplot_observations(series, language):
+    lines = []
+    for group in series:
+        if any(type(group.get(key)) not in (int, float) for key in ('q1', 'median', 'q3')):
+            continue
+        label = clean(group.get('label'))
+        low, median, high = (number(group[key], language) for key in ('q1', 'median', 'q3'))
+        line = localized(language, f'中位数为 {median}，第一、第三四分位数为 {low}、{high}。',
+                         f'The median was {median}, with first and third quartiles of {low} and {high}.')
+        lines.append(f'{label} — {line}' if label else line)
+    return ' '.join(lines)
+
+
+def figure_output(item, position, language, *, context_schema_version=2):
+    figure, explanation, result = (item[key] for key in ('figure', 'explanation', 'result'))
+    sections = {section['key']: clean(section['text']) for section in explanation['sections']}
+    kind = figure.get('figure_kind') or figure_kind(result)
+    presentation = figure.get('presentation', {})
+    parts = [localized(language, *FIGURE_READING[kind])]
+    if context_schema_version < 4:
+        parts.extend(_legacy_visual_details(figure, language))
     title = clean(figure.get('title')) or method_name(result, language)
     if figure.get('figure_number') is not None:
         title = re.sub(r'^(?:图|Figure)\s*\d+\s*[.．:：]?\s*', '', title) or method_name(result, language)
     style = item.get('configuration', {}).get('config', {}).get('style', {})
     captions = [clean(style.get('caption')) if context_schema_version >= 2 else '', clean(item.get('user_caption'))]
     reading = ' '.join(parts)
+    if context_schema_version >= 4 and kind in ('boxplot', 'group_boxplot'):
+        observed = _boxplot_observations(figure.get('series', []), language)
+        if observed:
+            interpretation = localized(language, '箱体涵盖中间一半观测值，须端描述箱体以外的分布范围。',
+                                       'The box covers the middle half of the observations. The whiskers show the spread beyond the box.')
+            notes = localized(language, '箱体表示四分位范围。均值、样本量及推断结果可在配套结果表中核查。',
+                              'The boxes represent interquartile ranges. Refer to the results workbook for means, counts and any inferential estimates.')
+            return dict(number=position, title=title, reading=reading, observations=observed,
+                        interpretation=' '.join([interpretation, *dict.fromkeys(filter(None, captions))]), limitations=notes)
     abbreviations = presentation.get('abbreviations', [])
     if context_schema_version >= 2 and abbreviations:
         definitions = '; '.join(f"{clean(entry['term'])} — {clean(entry['definition'])}" for entry in abbreviations)
@@ -260,7 +328,7 @@ def figure_output(item, position, language, *, context_schema_version=2):
                 limitations=' '.join(dict.fromkeys(value for value in limitations if value)))
 
 
-def build_reader_output(language, sources, items, *, context_schema_version=2):
+def build_reader_output(language, sources, items, *, context_schema_version=2, report_question=None):
     """Validate the deterministic seven sections and four parts for each selected figure."""
     if any(item.get('explanation') is None for item in items):
         return None
@@ -275,34 +343,65 @@ def build_reader_output(language, sources, items, *, context_schema_version=2):
     method_text = []
     for prefix, result in zip(scopes, results, strict=True):
         item = next(item for item in items if item['result']['id'] == result['id'])
-        explanation_methods = next(section['text'] for section in item['explanation']['sections'] if section['key'] == 'methods')
-        method_text.append((prefix, result, clean(explanation_methods)))
+        explanation_methods = next(section for section in item['explanation']['sections'] if section['key'] == 'methods')
+        text = _bound_methods(explanation_methods, language) if context_schema_version >= 3 else clean(explanation_methods['text'])
+        method_text.append((prefix, result, text))
     use_full_methods = sum(len(text) + 120 for _, _, text in method_text) < 12000
     shown_methods = []
     for prefix, result, reported in method_text:
         if not use_full_methods:
             reported = observations(result, language) + ' ' + unit_text(result, language)
-        name = method_name(result, language)
-        shown_methods.append(localized(language, f'{prefix} {name}。 {reported}', f'{prefix} {name}. {reported}'))
+        if context_schema_version >= 3:
+            shown_methods.append(f'{prefix} {reported}')
+        else:
+            name = method_name(result, language)
+            shown_methods.append(localized(language, f'{prefix} {name}。 {reported}', f'{prefix} {name}. {reported}'))
     limits = []
     for result in results:
         limits.extend(clean(value) for value in limitations_for(result, language))
     if any(source.content['execution_verification'] == 'legacy_unverified' for source in sources):
         limits.append(localized(language, '所选历史结果中含缺少现行执行核对记录的结果，按原保存状态呈现。',
                                 'At least one historical result has no current execution-verification receipt. Its saved status is retained.'))
-    method_summary = ', '.join(methods)
-    key = per_result(observations)
     design_limit = min(240, 2100 // len(results))
-    narrative = dict(
-        abstract=localized(language,
+    if context_schema_version >= 3:
+        from app.adapters.bio_reader_narrative import MAX_NARRATIVE_FIELD_CHARS
+        from .findings import report_findings
+
+        abstract, key_findings = report_findings(results, items, language, report_question)
+        question = clean((report_question or {}).get('question'))
+        entries = []
+        for prefix, result in zip(scopes, results, strict=True):
+            parts = (design(result, language, design_limit, report_question=question), unit_text(result, language, omit_missing=True))
+            description = ' '.join(filter(None, parts))
+            if description:
+                entries.append(f'{prefix} {description}')
+        study = '\n\n'.join(entries)
+        if question:
+            if report_question.get('source') == 'project_goal':
+                label = localized(language, '项目研究目标', 'Project research objective')
+            else:
+                label = localized(language, '委托问题', 'Commissioned question')
+            available = MAX_NARRATIVE_FIELD_CHARS - len(study) - len(label) - 5
+            if available > 1:
+                excerpt = question if len(question) <= available else question[:available - 1] + '…'
+                study = f'{label} — {excerpt}\n\n{study}'.strip()
+        if not study:
+            study = per_result(quality)
+    else:
+        study = per_result(lambda result, lang: f'{design(result, lang, design_limit)} {unit_text(result, lang)}')
+        method_summary = ', '.join(methods)
+        abstract = localized(language,
             f'本报告汇总 {len(results)} 项已保存分析和 {len(figure_sections)} 张原图，涉及 {method_summary}。数值与图件保留原保存版本，解释复用已核对引用的历史图解。',
-            f'This report presents {len(results)} saved analyses and {len(figure_sections)} original figures, using {method_summary}. Results and figures retain their saved versions. The narrative reuses saved explanations with checked references.'),
-        design_and_data=per_result(lambda result, lang: f'{design(result, lang, design_limit)} {unit_text(result, lang)}'),
+            f'This report presents {len(results)} saved analyses and {len(figure_sections)} original figures, using {method_summary}. Results and figures retain their saved versions. The narrative reuses saved explanations with checked references.')
+        key_findings = per_result(observations)
+    narrative = dict(
+        abstract=abstract,
+        design_and_data=study,
         quality_control=per_result(quality) + '\n\n' + localized(language,
             '工作簿保留本次选材记录的缺失、排除及可用性信息。证据范围以原结果和各图的选材为准。',
             'The workbook retains recorded missingness, exclusions and usability. Interpret each estimate and figure within its own inclusion scope.'),
         methods_summary='\n\n'.join(shown_methods),
-        key_findings=key,
+        key_findings=key_findings,
         limitations='\n\n'.join(dict.fromkeys(value for value in limits if value)),
         reader_cautions=localized(language,
             '阅读原图时同时核对对应表格的单位、有效计数和比较方向。结合采集设计确认参与者独立性、重复观测关系及资料缺失机制。需要推广结果时，按同一变量定义和分析范围使用独立资料验证。',

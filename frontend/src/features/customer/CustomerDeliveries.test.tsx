@@ -53,7 +53,7 @@ const reportV3 = { ...report, id: 'report-v3', revision: 3, published_at: '2026-
 const figures = { id: 'figures-v1', delivery_id: 'figure-delivery', title: '补充图件', kind: 'analysis', revision: 1,
   published_at: '2026-11-15T02:00:00Z', member_count: 2 }
 // Published under the earlier requirement version, before the customer updated the requirements.
-const reportV1 = { ...report, id: 'report-v1', revision: 1, published_at: '2026-11-12T01:10:00Z', member_count: 1 }
+const reportV1 = { ...report, title: '血清指标描述报告', id: 'report-v1', revision: 1, published_at: '2026-11-12T01:10:00Z', member_count: 1 }
 const member = (snapshot: string, id: string, name: string) => ({ id, name, format: 'docx', size_bytes: 10,
   download_url: `${base}/${snapshot}/members/${id}/download` })
 const details: Record<string, unknown> = {
@@ -83,6 +83,7 @@ it('groups published snapshots by delivery and marks the newest one as the curre
   expect(current.closest('.customer-delivery-row')?.textContent).toContain('第 3 版')
   expect(within(reportGroup).getAllByText('当前交付')).toHaveLength(1)
   expect(within(reportGroup).getByRole('heading', { name: '之前发布的版本' })).toBeTruthy()
+  expect(within(reportGroup).getByText('血清指标描述报告')).toBeTruthy()
   expect(versions(reportGroup)).toEqual([`第 3 版 · ${minute(reportV3.published_at)}`, `第 1 版 · ${minute(reportV1.published_at)}`])
   expect(within(reportGroup).getByText('只列出已发布的版本，版次可能不连续。')).toBeTruthy()
   expect(within(figureGroup).getByText('当前交付')).toBeTruthy()
@@ -97,14 +98,14 @@ it('downloads the package or the only file straight from the list and opens the 
   expect(pack.getAttribute('href')).toBe(`${base}/report-v3/download`)
   expect(pack.textContent).toBe('下载')
   // The older version from before the requirement update stays listed and downloadable (its only file).
-  const old = await screen.findByRole('link', { name: '下载交付 血清指标比较报告 第 1 版' })
+  const old = await screen.findByRole('link', { name: '下载交付 血清指标描述报告 第 1 版' })
   expect(old.getAttribute('href')).toBe(`${base}/report-v1/members/old/download`)
   // Several files and no package: “下载” opens the delivery details.
   const several = await screen.findByRole('button', { name: '下载交付 补充图件' })
   expect(several.textContent).toBe('下载')
   fireEvent.click(several)
   expect(select).toHaveBeenCalledWith('figures-v1')
-  fireEvent.click(screen.getByRole('button', { name: '查看交付 血清指标比较报告 第 1 版' }))
+  fireEvent.click(screen.getByRole('button', { name: '查看交付 血清指标描述报告 第 1 版' }))
   expect(select).toHaveBeenLastCalledWith('report-v1')
 })
 

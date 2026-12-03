@@ -12,6 +12,19 @@ const member={id:'member1',selection,name:'plot.png',format:'png',size_bytes:25,
 const snapshot={id:'s1',sha256:'a'.repeat(64),revision:1,parent_snapshot_id:null,requirement_version_id:'r1',stage:'first',mode:'complete',required_formats:['docx'],change_note:'first scope',opinion_round:'not applicable',members:[member],gaps:['required_format:pdf'],quality_items:['字体核对：未知'],completeness:'missing_required',changes:{added:['member1'],removed:[],replaced:[],reason:'first scope'},created_at:'2026-11-02T00:00:00Z'}
 const candidates={items:[{selection,label:'plot.png',format:'png',status:'existing_upload'},{selection:{kind:'pdf_export',export_id:'failed'},label:'failed.pdf',format:'pdf',status:'failed'},{selection:{kind:'manuscript_export',manuscript_id:'m1',version_id:'v1',export_id:'e1'},label:'draft.docx',format:'docx',status:'succeeded',review_mode:'identified'},{selection:{kind:'manuscript_export',manuscript_id:'m1',version_id:'v1',export_id:'e2'},label:'blind.docx',format:'docx',status:'succeeded',review_mode:'blind'}],requirements:[{id:'r1',version:1,sha256:'c'.repeat(64)}],opinion_rounds:[{id:'round1',round_number:1,label:'review',events:[{id:'event1',revision:1,kind:'saved',sha256:'d'.repeat(64)}]}]}
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();sessionStorage.clear()})
+it('shows the originating report and version next to each frozen figure',async()=>{
+ const image={kind:'research_report_figure',version_id:'report2',member_id:'figure_01',
+  figure_mapping:{figure_number:'1',panel_order:[],caption:'',confirmed:false}}
+ const available={...candidates,items:[{selection:image,label:'图 1 - 组间差异.png',format:'png',status:'succeeded',
+  report_title:'随访分析',report_revision:2,created_at:'2026-11-02T00:00:00Z'}]}
+ const fallback=mockApi({history:false})
+ vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>url.endsWith('/candidates')?Promise.resolve(Response.json(available)):fallback(url,init)))
+ render(<DeliveryPackagePanel {...props} analysisOnly requiredVersionId="r1"/>)
+ const checkbox=await screen.findByRole('checkbox',{name:/图 1 - 组间差异\.png.*随访分析.*版本 2/})
+ expect(checkbox.closest('label')?.textContent).toContain('随访分析 · 版本 2')
+ fireEvent.click(checkbox)
+ expect((screen.getByLabelText('图号') as HTMLInputElement).value).toBe('1')
+})
 function mockApi({lost=false,conflict=false,history=true}={}){
  let saved=false
  const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{

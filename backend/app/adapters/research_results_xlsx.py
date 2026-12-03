@@ -11,12 +11,37 @@ from openpyxl.styles import Font,PatternFill,Alignment
 from openpyxl.utils import get_column_letter
 from .research_method_text import reader_method,reader_label,reader_prose
 from .research_method_text import reader_observation_levels, processed_observation_level
-from .research_report_docx import conflict_text,fact_location,source_title,reader_fact_index,reader_facts,reader_fact_value
+from .research_report_docx import conflict_text,fact_location,source_title,reader_fact_index,reader_facts,reader_fact_value,reader_fact_unit
 from .reader_report_presentation import reader_figure,reader_sections,reader_scope_text
 
 MAX_CELLS=5_000_000
 MAX_SHEET_ROWS=1_048_576
 WRAPPED_SHEETS=('Limitations','Methods','Figures','Report narrative')
+
+
+def _worksheet_name(label, used):
+    base = re.sub(r'[\\/*?:\[\]]', '_', label)[:25] or 'table'
+    name = base
+    index = 1
+    while name.lower() in used:
+        index += 1
+        name = f'{base}_{index}'
+    used.add(name.lower())
+    return name
+
+
+def result_worksheet_names(tables):
+    """Allocate reader report result sheets in export order, including continuation sheets."""
+    used = {name.lower() for name in ('Report narrative', 'Facts', 'Sources', 'Methods', 'Figures', 'Limitations')}
+    for table in tables:
+        count = max(1, ceil(table['expected_rows'] / (MAX_SHEET_ROWS - 1)))
+        yield [_worksheet_name(table['key'], used) for _ in range(count)]
+
+
+def result_cell_location(worksheets, data_row):
+    """Translate a one-based result row to its worksheet and Excel row (header included)."""
+    sheet, row = divmod(data_row - 1, MAX_SHEET_ROWS - 1)
+    return worksheets[sheet], row + 2
 
 
 def narrative_lines(text):
@@ -47,11 +72,7 @@ def build_workbook(snapshot,tables):
             styles[style_key]=tuple(pair)
         return styles[style_key]
     def sheet(label,columns,widths=None):
-        name=re.sub(r'[\\/*?:\[\]]','_',label)[:25] or 'table'
-        original=name;index=1
-        while name.lower() in used:
-            index+=1;name=original[:25]+'_'+str(index)
-        used.add(name.lower());ws=book.create_sheet(name);ws.freeze_panes='A2'
+        ws=book.create_sheet(_worksheet_name(label,used));ws.freeze_panes='A2'
         for i in range(len(columns)):
             ws.column_dimensions[get_column_letter(i+1)].width=widths[i] if widths is not None else (22 if i else 32)
         # Write-only worksheets serialize the column metadata with the first row.
@@ -85,7 +106,8 @@ def build_workbook(snapshot,tables):
     try:
         if record is not None:
             ws=sheet('Report narrative',['Section','Explanation'] if en else ['章节','解读'],(32,100))
-            append(ws,['Scope' if en else '范围',reader_scope_text(snapshot)])
+            if not record.get('source_linked_tables'):
+                append(ws,['Scope' if en else '范围',reader_scope_text(snapshot)])
             for heading,text in reader_sections(record,snapshot['language']):
                 for index,line in enumerate(narrative_lines(text)):append(ws,[heading if index==0 else '',line])
         ws=sheet('Facts',['Raw value','Displayed value','Unit','Observation level','Verification','Source','Location'] if en else
@@ -93,7 +115,7 @@ def build_workbook(snapshot,tables):
         observation_levels=reader_observation_levels(finding)
         _,titles,locations=reader_fact_index(finding,en,observation_levels)
         for fact in reader_facts(finding):
-            append(ws,[reader_fact_value(fact,en),reader_fact_value(fact,en,'display_value'),fact.get('unit'),
+            append(ws,[reader_fact_value(fact,en),reader_fact_value(fact,en,'display_value'),reader_fact_unit(fact,record),
                 reader_label(fact.get('observation_level'),snapshot['language']),reader_label(fact.get('verification_status'),snapshot['language']),
                 titles[fact['id']],locations[fact['id']]])
         ws=sheet('Sources',['Title','Location'] if en else ['来源名称','位置'])

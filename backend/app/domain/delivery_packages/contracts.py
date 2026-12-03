@@ -14,7 +14,7 @@ class FigureMapping(Strict):
     confirmed:bool=False
 
 class Selection(Strict):
-    kind:Literal['manuscript_export','pdf_export','research_report_member','research_figure_member','file']
+    kind:Literal['manuscript_export','pdf_export','research_report_member','research_report_figure','research_figure_member','file']
     version_id:str|None=None
     member_id:str|None=None
     export_id:str|None=None
@@ -24,12 +24,12 @@ class Selection(Strict):
 
     @model_validator(mode='after')
     def exact_ids(self):
-        required={'file':{'file_id'},'pdf_export':{'export_id'},'manuscript_export':{'export_id','version_id','manuscript_id'},'research_report_member':{'version_id','member_id'},'research_figure_member':{'version_id','member_id'}}[self.kind]
+        required={'file':{'file_id'},'pdf_export':{'export_id'},'manuscript_export':{'export_id','version_id','manuscript_id'},'research_report_member':{'version_id','member_id'},'research_report_figure':{'version_id','member_id'},'research_figure_member':{'version_id','member_id'}}[self.kind]
         if {k for k in ('version_id','member_id','export_id','manuscript_id','file_id') if getattr(self,k) is not None}!=required:raise ValueError('Exact source identifiers required')
         return self
 
 class NewSelection(Selection):
-    kind:Literal['manuscript_export','research_report_member','research_figure_member','file']
+    kind:Literal['manuscript_export','research_report_member','research_report_figure','research_figure_member','file']
 
 
 class SnapshotWrite(Strict):

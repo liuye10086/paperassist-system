@@ -17,6 +17,45 @@ def service_for(project):
     return BioReaderReportService(ProjectStore(get_data_dir(), owner_id=owner))
 
 
+def test_prepared_bio_question_is_bound_to_its_confirmed_requirement(client, monkeypatch, tmp_path):
+    from tests.api.test_bio_insight_research_bridge import published
+
+    project, result, _ = published(client, monkeypatch, tmp_path)
+    base = '/api/v1/projects/' + project
+    service = service_for(project)
+    body = dict(title='蛋白定量结果', language='zh-CN',
+                selection=dict(kind='insight', result_version_id=result['id'], figure_version_ids=[]))
+    initial, _ = service.prepare(project, body, 'before-confirmation')
+    question = '哪些蛋白在两组中的丰度差异最大？'
+    revision = client.get(base + '/research-intake').json()['revision']
+    req = client.post(base + '/requirements', headers={'Idempotency-Key': 'confirm-comparison'}, json=dict(
+        expected_revision=revision, operation='confirm', material_refs=[],
+        content=dict(schema_version=1, services=['analysis'], analysis_request=dict(
+            core_question=dict(state='known', value=question), comparisons=dict(state='known', value='处理对照比较'),
+            focus_objects=['GENE2']))))
+    assert req.status_code == 201, req.text
+    confirmed = req.json()['version']
+    fixed, status = service.prepare(project, body, 'after-confirmation')
+    assert status == 201 and fixed['id'] != initial['id']
+    assert fixed['report_question'] == dict(source='confirmed_requirement', question=question, comparisons='处理对照比较', focus_objects=['GENE2'])
+    assert service.get(project, initial['id'])['report_question'] == initial['report_question']
+    assert initial['report_question']['source'] == 'project_goal'
+    assert service.prepare(project, body, 'before-confirmation') == (initial, 200)
+    from app.domain.research_results.contracts import ResearchReportRequest
+    from app.domain.research_results.reports import ResearchReportService
+    with service.store.connection() as db:
+        def details(view):
+            content, _, _ = ResearchReportService(service.assets).freeze(
+                db, project, ResearchReportRequest(**view['report']))
+            return content['finding']['content']
+        old, new = details(initial), details(fixed)
+    assert old['sources'][0]['content']['report_question']['source'] == 'project_goal'
+    assert new['requirement_version_id'] == confirmed['id']
+    assert new['sources'][0]['content']['report_question'] == dict(
+        question=question, comparisons='处理对照比较', source='confirmed_requirement', focus_objects=['GENE2'],
+        requirement_version_id=confirmed['id'], requirement_sha256=confirmed['sha256'])
+
+
 def test_processed_context_reuses_identity_and_preserves_exact_table_and_figure_bytes(client, monkeypatch, tmp_path):
     from tests.api.test_bio_quantitative_lifecycle import processed_fixture
     from app.core.exceptions import StorageError

@@ -152,7 +152,12 @@ def test_trajectory_reader_freezes_input_library_and_feature_counts(client, monk
     assert prepared.status_code == 201, prepared.text
     endpoint = base + '/research-report-narratives'
     report = prepared.json()['report']
-    _, previous = queue_narrative(client, endpoint, report)
+    # Replay the admitted bundle from before native tables were always included.
+    from app.domain.reader_reports import service as reader_service
+    material = reader_service._material
+    with monkeypatch.context() as historical:
+        historical.setattr(reader_service, '_material', lambda content, payload, **_: material(content, payload))
+        _, previous = queue_narrative(client, endpoint, report)
 
     lineage_checks = 0
     check_lineage = BioAnalysisStore._processed_lineage_in_phase
@@ -163,7 +168,9 @@ def test_trajectory_reader_freezes_input_library_and_feature_counts(client, monk
         return check_lineage(self, *args, **kwargs)
 
     monkeypatch.setattr(BioAnalysisStore, '_processed_lineage_in_phase', count_lineage_checks)
-    assert client.post(endpoint + '/preview', json=report).status_code == 200
+    without_skill = client.post(endpoint + '/preview', json=report)
+    assert without_skill.status_code == 200, without_skill.text
+    assert without_skill.json()['facts']['table_evidence']['trajectory']['observation_unit'] == 'cell'
     original_checks = lineage_checks
     monkeypatch.setenv('PAPERASSIST_SKILL_WORKFLOWS', RESEARCH_REPORT_READING)
     response = client.post(endpoint + '/preview', json=report)

@@ -1,6 +1,8 @@
 export const resultSequentialMessages:Record<string,string>={
  '详细分析报告':'Detailed analysis report',
  '准备详细报告':'Prepare detailed report',
+ '按当前需求重新准备':'Prepare again using current requirements',
+ '重点对象':'Objects of interest',
  '固定报告选材':'Fixed report materials',
  '固定统计报告选材':'Fixed statistical report materials',
  '已固定的报告选材':'Fixed report materials',

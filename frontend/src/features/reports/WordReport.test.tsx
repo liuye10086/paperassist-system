@@ -229,6 +229,23 @@ const readerBase = '/api/v1/projects/p1/files/f1'
 const detail = { ...report, id: 'detailed-doc', size_bytes: 200, sha256: wordSha,
   engine: { id: readerEngine, python_docx: '1' }, ...readerProjection('word_report', 'word-task') }
 
+it('can generate for a revised question while the preceding Word remains downloadable', async () => {
+  const updated = { ...state, output_policy: readerPolicy, report: detail,
+    report_matches_question: false, report_request_key: 'word-report:revised-question',
+    report_question: { source: 'confirmed_requirement', question: '两组平均值相差多少？', comparisons: 'A 组与 B 组' } }
+  const server = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(updated))
+  vi.stubGlobal('fetch', server)
+  render(<WordReport {...props} base={readerBase} />)
+  const create = await screen.findByRole('button', { name: '生成详细报告' })
+  expect(screen.getByText('两组平均值相差多少？')).toBeTruthy()
+  expect(screen.getByText('A 组与 B 组')).toBeTruthy()
+  expect(screen.getByRole('link', { name: /下载.*Word/ })).toBeTruthy()
+  fireEvent.click(create)
+  await waitFor(() => expect(server.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true))
+  const post = server.mock.calls.find(([, init]) => init?.method === 'POST')![1]!
+  expect(new Headers(post.headers).get('Idempotency-Key')).toBe(updated.report_request_key)
+})
+
 it('creates a detailed report beside a short historical Word and uses only its three protected members', async () => {
   const initial = { ...state, output_policy: readerPolicy, historical_report: report }
   const server = vi.fn(async (_url: string, init?: RequestInit) => Response.json(init?.method === 'POST'

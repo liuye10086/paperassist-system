@@ -47,8 +47,9 @@ def require_reference(db,table,identifier,project_id,*,material_filter=''):
         raise StorageError('research_material_invalid','材料引用不存在或不属于当前项目。',422)
 
 
-def latest_confirmed_requirement(db, project_id):
-    return db.execute('''SELECT id, version, created_at, sha256 FROM research_requirement_versions
+def latest_confirmed_requirement(db, project_id, *, include_analysis_request=False):
+    analysis = ", content_json->'analysis_request' AS analysis_request" if include_analysis_request else ''
+    return db.execute(f'''SELECT id, version, created_at, sha256{analysis} FROM research_requirement_versions
         WHERE project_id=%s AND operation='confirm' ORDER BY version DESC LIMIT 1''', (project_id,)).fetchone()
 
 

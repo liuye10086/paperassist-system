@@ -51,7 +51,8 @@ class BioReaderReportService(ResearchResultsStore):
             # logic and puts context + protected files + finding + receipt in
             # one transaction. Failure leaves no durable half-success.
             finding, _ = ResearchFindingService(self.assets)._create_in_transaction(db, project,
-                FindingVersionRequest(title=request.title, sources=[dict(source_kind='bio_report_context', source_id=context_id, sha256=sha)]),
+                FindingVersionRequest(title=request.title, requirement_version_id=content['scientific']['report_question']['requirement_version_id'],
+                    sources=[dict(source_kind='bio_report_context', source_id=context_id, sha256=sha)]),
                 'bio-report:' + context_id)
             insert(db, 'bio_report_context_requests', dict(id=identity(project, 'bio-report-request', key),
                 context_id=context_id, project_id=project, user_id=self.store.user_id, request_key=key,
@@ -79,16 +80,20 @@ class BioReaderReportService(ResearchResultsStore):
             return self._view(db, project, context_id, receipt['finding_version_id'])
 
     def _view(self, db, project, context_id, finding_id):
+        from app.domain.reader_reports.question import reader_question
+
         with VerificationPhase(db, self.assets, project) as phase:
             row, content = self.checked(db, project, context_id, phase=phase)
         finding = self.require(db, 'research_finding_versions', project, finding_id)
         sources = self.verify_content(finding)['sources']
         if len(sources) != 1 or sources[0]['source_kind'] != 'bio_report_context' or sources[0]['source_id'] != context_id or sources[0]['sha256'] != row['content_sha256']:
             raise invalid()
+        question = content['scientific'].get('report_question')
         return dict(id=context_id, selection=deepcopy(content['selection']), language=content['language'], title=content['title'],
             report=ResearchReportRequest(title=content['title'], language=content['language'], finding_version_id=finding_id, figure_version_ids=[]).model_dump(mode='json'),
             source=dict(source_kind='bio_report_context', source_id=context_id, sha256=row['content_sha256'],
                         selection=deepcopy(content['selection']), supporting_sources=deepcopy(content['supporting_sources'])),
+            **({'report_question': reader_question(question)} if question else {}),
             **({'workbook_limited': True} if content.get('workbook_limited') else {}))
 
     def checked(self, db, project, identifier, *, phase, progress=None):
