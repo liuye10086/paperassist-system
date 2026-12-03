@@ -11,6 +11,7 @@ from lxml import etree as E
 from app.adapters.docx_parser import parse_docx, props, DOCX_SETTINGS, W, NS
 from app.core.exceptions import StorageError
 from app.domain.admin_configuration.contracts import Schools
+from app.domain.school_templates.thesis_length import count_rules, rule_label
 
 PARSER_VERSION = 'school-template-openxml-v1'
 Q = '{' + W + '}'
@@ -123,8 +124,6 @@ def _cm(value):
 
 
 def _interpret_requirements(sections, rules, notes):
-    from app.domain.school_templates.thesis_length import count_rules, rule_label
-
     proposed = {}
 
     def offer(identity, value, source):

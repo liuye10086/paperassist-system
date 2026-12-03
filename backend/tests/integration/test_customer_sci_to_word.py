@@ -260,7 +260,9 @@ def test_customer_research_freezes_uploaded_result_numeric_context_and_figure_in
         assert_compatible_default_fonts(response.content)
         lines = [p.text for p in Document(BytesIO(response.content)).paragraphs]
         assert result_text in lines and PROTOCOL in lines
-        assert figure['caption'] in lines and 'A  Text-free synthetic line plot.' in lines
+        caption = figure['caption']
+        assert [line for line in lines if caption in line] == [f'Figure 1  {caption}']
+        assert 'A  Text-free synthetic line plot.' in lines
         with ZipFile(BytesIO(response.content)) as archive:
             assert png in [archive.read(name) for name in archive.namelist() if name.startswith('word/media/')]
         assert client.get(word_url).content == response.content
