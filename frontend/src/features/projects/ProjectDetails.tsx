@@ -110,7 +110,7 @@ export default function ProjectDetails({ project, onUpdated, showHeading = true,
     <div className={renderHeader ? 'project-info-body' : undefined}>
       <div className="project-edit-rows">{fields.map(({ key, label, title, maxLength }) => {
         const draft = drafts[key], blocked = busy !== null || languageBusy
-        return <form key={key} className="project-edit-form" aria-label={t(title)} onSubmit={event => save(key, event)} aria-busy={busy?.field === key}>
+        return <form key={key} className="project-edit-form" aria-label={t(title)} noValidate onSubmit={event => save(key, event)} aria-busy={busy?.field === key}>
           <label>{t(label)}{key === 'name'
             ? <input ref={element => { inputs.current[key] = element }} value={draft.value} onChange={event => change(key, { value: event.target.value })} required maxLength={maxLength} disabled={blocked}/>
             : <textarea ref={element => { inputs.current[key] = element }} value={draft.value} onChange={event => change(key, { value: event.target.value })} required maxLength={maxLength} rows={2} disabled={blocked}/>}</label>

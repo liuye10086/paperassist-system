@@ -37,9 +37,14 @@ export function ReviewedSchoolOptions({snapshot}:{snapshot:Snapshot}){
  </section>
 }
 export function SchoolExportDetails({plan,report=plan.report,fieldUpdate,customerView=false}:{plan:SchoolExportPlan;report?:SchoolExportPlan['report'];fieldUpdate?:SchoolExportResult['field_update'];customerView?:boolean}){
- const {t}=useI18n()
+ const {t,locale}=useI18n()
  const issueText=(issue:SchoolExportPlan['report']['issues'][number])=>{
-  const field=plan.front_matter?.fields.find(f=>issue.id==='school:field:'+f.id||issue.id==='school:signature-review:'+f.id)
+  if(locale==='en'&&issue.id===`school:manual:${issue.location}`&&Object.hasOwn(manualFieldLabels,issue.location)){
+   const label=manualFieldLabels[issue.location as keyof typeof manualFieldLabels]
+   return t('{label}未提供，工程稿保留待填写。',{label:schoolExportMessages[label]})
+  }
+  const field=plan.front_matter?.fields.find(f=>issue.id==='school:field:'+f.id||issue.id==='school:signature-review:'+f.id||issue.id==='school:gs501-manual-field:'+f.id)
+  if(field&&issue.id.startsWith('school:gs501-manual-field:'))return t('{label}的已保存文字保留在导出配置。普通稿请在 Word 原表中按要求填写此栏。',{label:field.label})
   if(field)return t(issue.id.startsWith('school:field:')?'{label}未提供，保留待填写。':'{label}仅为用户提供的文字，签名真实性仍须本人核对。',{label:field.label})
   if(issue.id.startsWith('school:required-content:')){const chapter=plan.chapters.find(c=>!!c&&typeof c==='object'&&'id'in c&&c.id===issue.location) as {title?:string}|undefined;return t('{title}正文待用户提供。',{title:chapter?.title??(customerView?t('稿件章节'):issue.location)})}
   return t(issue.message)

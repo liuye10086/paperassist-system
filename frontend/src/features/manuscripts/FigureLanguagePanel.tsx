@@ -70,7 +70,7 @@ function FigureForm({projectId,source,figure,onCreated,confirmOnly,initialLangua
   <fieldset disabled={op.busy||!op.valid||!editable}>
    {reviewLanguage?<><legend>{t('图')} {figure.number}. {figure.title}</legend><p>{t('新图输出语言')} · {t(reviewLanguage==='en'?'英文':'中文')}</p></>:
     <label>{t('新图输出语言')}<select value={language} onChange={e=>{setLanguage(e.target.value as FigureLanguage);setResult(null)}}>
-     <option value="en">English</option><option value="zh-CN">简体中文</option>
+     <option value="en">English</option><option value="zh-CN">{t('简体中文')}</option>
     </select></label>}
    {programFigure?<>
     <p>{t('逐字段保留原数字、正负号与单位数字；新图另存，数据和几何指纹保持可核对。')}</p>

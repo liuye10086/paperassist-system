@@ -235,6 +235,28 @@ it('registers a new template with its explicitly selected previous version witho
  await user.selectOptions(screen.getByLabelText('更新自模板版本（可选）'),'v1');await user.selectOptions(screen.getByLabelText('模板 DOCX 原件'),'f1')
  await user.click(screen.getByRole('button',{name:'提交模板解析'}));await waitFor(()=>expect(created).toMatchObject({previous_version_id:'v1'}))
 })
+it('retries a template submission with the same name and key after a language switch',async()=>{
+ const original=server().fetch
+ const attempts:{body:unknown;key:string|null}[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.endsWith('/school-templates')&&init?.method==='POST'){
+   attempts.push({body:JSON.parse(String(init.body)),key:new Headers(init.headers).get('Idempotency-Key')})
+   if(attempts.length===1)throw new TypeError('network')
+  }
+  const response=await original(url,init)
+  if(url.endsWith('/school-templates')&&!init?.method){const value=await response.json();value.items[0].confirmation={id:'cf1'};return Response.json(value)}
+  return response
+ }))
+ const user=userEvent.setup();render(<SchoolTemplates projectId="p1" active/>)
+ await user.click(await screen.findByRole('button',{name:'上传此模板的新版本'}))
+ await user.selectOptions(screen.getByLabelText('模板 DOCX 原件'),'f1')
+ const submit=screen.getByRole('button',{name:'提交模板解析'})
+ await user.click(submit);await screen.findByText('学校模板请求失败，请重试。')
+ act(()=>setLocale('en'));await user.click(submit)
+ await waitFor(()=>expect(attempts).toHaveLength(2))
+ expect(attempts[0].body).toMatchObject({name:'学校论文模板 更新版'})
+ expect(attempts[0].key).toBeTruthy();expect(attempts[1]).toEqual(attempts[0])
+})
 
 // B04 task 5: customers adopt a template in one step, see conflict sources in plain words, no folds or paths.
 const ids={template:'4d1f6a2b-8c3e-4f5a-9b7d-2e6c1a0f8b31',confirmation:'7a2c9e41-5b6d-4e8f-a1c3-9d0b2f4e6a57',other:'c3e5a7b9-1d2f-4a6b-8c0e-5f7a9b1d3e62',file:'e8b0d2f4-6a1c-4e3b-9d5f-7a0c2e4b6d81',supplement:'1b3d5f7a-9c2e-4a6b-8d0f-3e5a7c9b1d24',version:'5f7a9b1d-3e5a-4c7b-9d1f-2a4c6e8b0d35',previous:'9e1a3c5b-7d9f-4b2a-8c4e-6f8a0b2c4d57'}
@@ -474,6 +496,19 @@ it('binds an already confirmed template directly and offers to finish and return
  await user.click(await screen.findByRole('button',{name:'完成并返回 第 3 章 研究设计'}))
  await waitFor(()=>expect(onAdopted).toHaveBeenCalledWith(ids.confirmation))
  expect(server.posts()).toEqual(['thesis-template-binding'])
+})
+it('localizes the suggested version name on a language switch and preserves a manually edited name',async()=>{
+ customerServer({confirmed:true})
+ const {view}=renderCustomer()
+ await userEvent.click(await screen.findByRole('button',{name:'上传此模板的新版本'}))
+ view.rerender(<SchoolTemplates projectId="p1" active customerView navigation={{view:'upload',templateId:''}}/>)
+ const name=screen.getByRole('textbox',{name:'模板名称'}) as HTMLInputElement
+ expect(name.value).toBe('学校论文模板 更新版')
+ act(()=>setLocale('en'))
+ expect(name.value).toBe('学校论文模板 updated version')
+ fireEvent.change(name,{target:{value:'我填写的模板名称'}})
+ act(()=>setLocale('zh-CN'))
+ expect(name.value).toBe('我填写的模板名称')
 })
 it('uses change wording when another template is already adopted',async()=>{
  customerServer({bound:ids.other,bind:[Response.json({detail:{code:'internal_error'}},{status:500})]});const user=userEvent.setup();const {view}=renderCustomer()

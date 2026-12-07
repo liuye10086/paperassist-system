@@ -96,7 +96,7 @@ export default function CustomerSciWorkflow({ project, params, headingRef, onDet
             onSubmitted={show} initialSearchId={searchId}/>)
         : settings.error ? <p role="alert">{t(settings.error)} <button onClick={settings.refresh}>{t('重试')}</button></p>
         : !settings.data ? <p role="status">{t('正在读取 SCI 建项资料……')}</p>
-        : !settings.data.settings && !search ? <p>{t('此项目尚未保存 SCI 建项资料。')} <button onClick={onDetails}>{t('补充 SCI 建项资料')}</button></p>
+        : !settings.data.settings && !search ? <p>{t('此项目尚未填写 SCI 建项资料。')} <button onClick={onDetails}>{t('补充 SCI 建项资料')}</button></p>
         : <SciDraftGenerator project={project} settings={settings.data.settings} onSubmitted={show} onOpenProject={onDetails}
             searchView={search} initialSearchId={searchId} onSearchChange={id => onUpdateRoute({view:'select',search:id || undefined}, true)}
             onOpenOrganizer={onOrganizer} onOpenResources={onResources} />}

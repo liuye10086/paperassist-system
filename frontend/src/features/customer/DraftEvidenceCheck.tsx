@@ -100,7 +100,7 @@ function CheckForm({base,revision,section,paragraph,part,citation}:Props) {
         {c.material.evidence.filter(e => c.result?.evidence_ids.includes(e.id)).map(e => <blockquote key={e.id}>{e.quote}</blockquote>)}</> :
         <p>{t(states[c.status] ?? '证据核对暂未完成。')}</p>}
       {c.model_calls.length>0 && <details><summary>{t('已保存模型调用')}</summary><ModelCallHistory calls={c.model_calls}/></details>}
-      {c.error_code && <p>{taskErrorMessage(c.error_code,'证据核对暂未完成。',true)}</p>}
+      {c.error_code && <p>{t(taskErrorMessage(c.error_code,'证据核对暂未完成。',true))}</p>}
     </section>)}
   </div>
 }

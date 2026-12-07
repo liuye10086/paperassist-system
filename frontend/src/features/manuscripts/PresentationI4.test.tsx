@@ -5,11 +5,32 @@ import PresentationExportDetails from './PresentationExportDetails'
 import {exportFixture} from './manuscriptFixtures'
 import type {ManuscriptExport} from './manuscriptTypes'
 import {emptyPresentation,type PresentationExport,type SavedPresentation} from './presentationTypes'
+import {setLocale} from '../../shared/i18n'
 const config=emptyPresentation(),quality={scientific_semantic:'pending',word_wps:'pending',real_compliance:'pending',language_review:'pending_explicit_review'}
 const binding={presentation_version_id:'presentation-source',language_view:'en' as const,review_mode:'identified' as const}
 const presentation={id:'presentation-source',manuscript_id:'m1',revision:1,base_version_id:'v1',peer_version_id:null,config} as SavedPresentation
 const body={location:'body',kind:'export_text',text:'English text.',content_sha256:'b'.repeat(64),target_language:'en',protected_identity:false,scope:'narrative',verification:'pending_manual_review',finite_check:{status:'passed',message:'有限规则通过'}}
-afterEach(cleanup)
+afterEach(()=>{cleanup();setLocale('zh-CN')})
+
+it('localizes customer figure locations and the exact-export receipt without altering the figure title',()=>{
+ setLocale('en')
+ const value:PresentationExport={
+  binding,checks:[],quality:{...quality,language_review:'confirmed_for_exact_output'},
+  language_inventory:[
+   {kind:'figure_text',location:'image:resolved:tick.1',text:'0.5',content_sha256:body.content_sha256,target_language:'en'},
+   {kind:'image',location:'image:unresolved',text:'',content_sha256:body.content_sha256,target_language:'en'},
+  ],
+  language_review:{
+   source_export_id:'source-docx',source_sha256:'f'.repeat(64),language_view:'en',review_mode:'identified',decisions:[],
+  },
+ }
+ render(<PresentationExportDetails customerView value={value} figures={[{id:'resolved',title:'观察结果'}]}/>)
+ expect(screen.getByText('Unnumbered figure · 观察结果')).toBeTruthy()
+ expect(screen.getByText('Tick labels')).toBeTruthy()
+ expect(screen.getByText('Image location is unconfirmed. Check the figures for this version.')).toBeTruthy()
+ expect(screen.getByText('These decisions apply only to the saved source DOCX version.')).toBeTruthy()
+})
+
 it('accepts known image and figure-text items and blocks an unknown image as missing material',async()=>{
  const inventory=[body,{location:'image:known',kind:'image',text:'',content_sha256:'c'.repeat(64),target_language:'en',language_known:true,no_text:false},{location:'image:known:title',kind:'figure_text',text:'Known label',content_sha256:'d'.repeat(64),target_language:'en',scope:'label'},{location:'image:blank',kind:'image',text:'',content_sha256:'f'.repeat(64),target_language:'en',language_known:true,no_text:true}]
  const source={...exportFixture,version_id:'v1',sha256:'a'.repeat(64),presentation:{binding,checks:[],quality,language_inventory:inventory}} as ManuscriptExport

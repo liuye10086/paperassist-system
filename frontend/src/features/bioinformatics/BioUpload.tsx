@@ -3,6 +3,7 @@ import {apiError,useI18n,safeError} from '../../shared/i18n'
 import {getApiUserId,onApiSessionChanged} from '../../shared/api/client'
 import type {BatchItem} from '../files/batchUploadApi'
 import {UploadBatchCard,UploadFileRow,UploadHistory,type MaterialHistory} from '../files/UploadHistory'
+import LocalizedFilePicker from '../files/LocalizedFilePicker'
 import useDraftLeaveGuard,{type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import {useResearchRead} from '../research-results/api'
 import useResearchDraft from '../research-results/useResearchDraft'
@@ -14,6 +15,7 @@ type Registration={key:string;body:{items:{client_id:string;filename:string;size
 type UploadDraft={batch:Batch|null;registration:Registration|null;unknown:boolean}
 type Props={embedded?:boolean;active?:boolean;projectId:string;onChanged:()=>void;registerLeaveGuard?:RegisterLeaveGuard;customerView?:boolean;materialHistory?:MaterialHistory}
 const reselectMessage='请重新选择名称和大小一致的原文件。'
+const acceptedFiles='.tar,.tar.gz,.tgz,.gz,.mtx,.tsv,.csv,.xlsx,.txt,.json,.h5,.h5ad,.png,.jpg,.jpeg'
 const pending=(item:Item)=>!item.file_id&&item.status!=='rejected'
 
 export default function BioUpload(props:Props){
@@ -89,13 +91,19 @@ function UploadContent({projectId,onChanged,registerLeaveGuard,active=true,embed
   finally{if(request.current===c)request.current=null;if(live.current)setBusy(false)}
  }
  const recoveringRegistration=!batch&&!!draft.registration&&unknown
- const filePicker=<label className="upload-file-picker">
-  {t('选择生信文件')}
-  <input type="file" multiple disabled={busy||registrationLocked} aria-describedby={formatHelpId} accept=".tar,.tar.gz,.tgz,.gz,.mtx,.tsv,.csv,.xlsx,.txt,.json,.h5,.h5ad,.png,.jpg,.jpeg" onChange={e=>{
-   const next=Array.from(e.target.files??[])
-   if(next.length>10||next.some(file=>file.size===0)){setError('每批最多 10 项，且文件不能为空。');return}
-   setFiles(next);setError('')
-  }}/>
+ function selectFiles(next:File[]){
+  if(next.length>10||next.some(file=>file.size===0)){setError('每批最多 10 项，且文件不能为空。');return}
+  setFiles(next);setError('')
+ }
+ const fileLabel=t('选择生信文件')
+ const filePicker=customerView?<div className="upload-file-picker localized-upload-file-picker">
+  <span>{fileLabel}</span>
+  <LocalizedFilePicker label={fileLabel} descriptionId={formatHelpId} accept={acceptedFiles} multiple
+   disabled={busy||registrationLocked} selectedCount={files.filter(Boolean).length} onSelect={selectFiles}/>
+ </div>:<label className="upload-file-picker">
+  {fileLabel}
+  <input type="file" multiple disabled={busy||registrationLocked} aria-describedby={formatHelpId} accept={acceptedFiles}
+   onChange={event=>selectFiles(Array.from(event.currentTarget.files??[]))}/>
  </label>
  const uploadButton=<button type="button" className="button-primary" disabled={busy||!valid||!files.length&&!recoveringRegistration||unknown&&!!batch||!!batch&&!batch.items.some(pending)}
   onClick={()=>void upload()}>{t(busy?'正在上传':batch?'核对并继续上传':recoveringRegistration&&!files.length?'核对登记结果':embedded?'开始上传':'登记并上传')}</button>
@@ -108,12 +116,14 @@ function UploadContent({projectId,onChanged,registerLeaveGuard,active=true,embed
  }
 
  function retryPicker(item:Item,index:number){
-  return <label>{t('重新选择同一文件')}<input type="file" disabled={busy} onChange={event=>{
-   const file=event.target.files?.[0]
+  const retryLabel=t('重新选择同一文件')
+  function selectRetry([file]:File[]){
    if(!file||file.name!==item.filename||item.size_bytes!==undefined&&file.size!==item.size_bytes){setError(reselectMessage);return}
    setFiles(old=>{const next=[...old];next[index]=file;return next})
    setError('')
-  }}/></label>
+  }
+  return customerView?<LocalizedFilePicker label={retryLabel} buttonLabel={retryLabel} disabled={busy} onSelect={selectRetry}/>
+   :<label>{retryLabel}<input type="file" disabled={busy} onChange={event=>selectRetry(Array.from(event.currentTarget.files??[]))}/></label>
  }
 
  const batchActions=batch&&<>

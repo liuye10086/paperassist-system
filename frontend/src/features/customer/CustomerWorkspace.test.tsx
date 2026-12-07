@@ -203,6 +203,7 @@ it('validates SCI inputs, creates a review project, and reads its saved SCI sett
     article_type: 'narrative_review', proposed_title: '单细胞研究的文献综述',
     target_journal: { choice: 'other', name: 'Example Research Journal' },
     keywords: ['RNA-seq', '细胞分化', '单细胞', '转录组'],
+    body_length: { unit: 'words', min: 5000, max: 10000 },
     review_sections: [],
   }
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
@@ -236,7 +237,19 @@ it('validates SCI inputs, creates a review project, and reads its saved SCI sett
   expect(dialog.getByRole('alert').textContent).toContain('请选择一个目标期刊。')
   expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
 
-  const journals = within(dialog.getByRole('group', { name: '目标期刊' }))
+  const journalGroup = dialog.getByRole('group', { name: '目标期刊' })
+  const bodyLengthGroup = dialog.getByRole('group', { name: '正文篇幅目标（可选）' })
+  expect(journalGroup.compareDocumentPosition(bodyLengthGroup)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  const minimum = within(bodyLengthGroup).getByRole('combobox', { name: '正文下限' })
+  const maximum = within(bodyLengthGroup).getByRole('combobox', { name: '正文上限' })
+  for (const select of [minimum, maximum]) {
+    expect(select).toHaveProperty('value', '')
+    expect(within(select).getAllByRole('option').map(option => option.getAttribute('value')))
+      .toEqual(['', '3000', '5000', '8000', '10000', '15000'])
+  }
+  fireEvent.change(minimum, { target: { value: String(settings.body_length.min) } })
+  fireEvent.change(maximum, { target: { value: String(settings.body_length.max) } })
+  const journals = within(journalGroup)
   const nature = journals.getByRole('radio', { name: 'Nature' })
   const cell = journals.getByRole('radio', { name: 'Cell' })
   const journalName = journals.getByRole('textbox', { name: '期刊名称' })
@@ -447,7 +460,13 @@ it('accepts Word, Excel and images including TIFF in the SCI upload picker witho
   render(<CustomerWorkspace />)
   const upload = await screen.findByLabelText('批量选择 Excel / Word / 图片文件')
   expect(upload.getAttribute('accept')).toBe('.xlsx,.docx,.png,.jpg,.jpeg,.tif,.tiff')
+  act(() => setLocale('en'))
+  expect(screen.getByText('(multiple allowed)', { exact: true })).toBeTruthy()
+  const choose = screen.getByRole('button', { name: 'Choose files' })
+  expect(choose.getAttribute('aria-describedby')).toBe(screen.getByText('No files selected').id)
   fireEvent.change(upload, { target: { files: [new File(['test'], 'not-a-fact-source.pdf')] } })
+  expect(screen.getByText('Files selected: 1')).toBeTruthy()
+  act(() => setLocale('zh-CN'))
   fireEvent.click(screen.getByRole('button', { name: '开始上传' }))
   expect(screen.getByRole('alert').textContent).toContain('SCI 写作资料请选择 Word、Excel 或图片。')
   expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)

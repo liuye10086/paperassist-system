@@ -62,14 +62,16 @@ function SchoolTemplatesPanel({projectId,active,customerView=false,onChanged,nav
  const [items,setItems]=useState<Template[]>([]);const [files,setFiles]=useState<LibraryFile[]>([]);const [filePage,setFilePage]=useState(1);const [fileTotal,setFileTotal]=useState(0)
  const [templateFile,setTemplateFile]=useState('');const [supplements,setSupplements]=useState<string[]>([]);const [manuscripts,setManuscripts]=useState<string[]>([])
  const [previous,setPrevious]=useState('')
- const [name,setName]=useState('');const [supplementText,setSupplementText]=useState('');const [showUpload,setShowUpload]=useState(false)
+ const [name,setName]=useState<string|{previousName:string}>('');const [supplementText,setSupplementText]=useState('');const [showUpload,setShowUpload]=useState(false)
+ const displayName=typeof name==='string'?name:`${name.previousName} ${t('更新版')}`
  const [uploadVisited,setUploadVisited]=useState(customerView&&currentView==='upload')
  useEffect(()=>{if(showUpload||customerView&&currentView==='upload')setUploadVisited(true)},[showUpload,customerView,currentView])
  const [error,setError]=useState('');const [busy,setBusy]=useState(false);const [refresh,setRefresh]=useState(0);const [blocked,setBlocked]=useState(false)
  const baseline=useRef<Profile|null>(null)
  const draftRef=useRef(draft);draftRef.current=draft
  const intakeBaseline=useRef('')
- const intakeSignature=JSON.stringify({templateFile,supplements,manuscripts,previous,name,supplementText})
+ const intakeDraft={templateFile,supplements,manuscripts,previous,name,supplementText}
+ const intakeSignature=JSON.stringify(intakeDraft)
  if(!intakeBaseline.current)intakeBaseline.current=intakeSignature
  const profileDirty=!!baseline.current&&Object.keys(fields).some(key=>draft[key as keyof typeof fields]!==baseline.current![key as keyof typeof fields])
  const dirty=profileDirty||intakeSignature!==intakeBaseline.current
@@ -215,8 +217,10 @@ function SchoolTemplatesPanel({projectId,active,customerView=false,onChanged,nav
  async function saveProfile(){if(!profile)return;if(profile.revision!==draft.revision)throw new Error('学校资料已在其他页面更新；草稿仍基于旧版本。请核对最新资料后重新填写。');const next=await request<Profile>('thesis-profile',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...Object.fromEntries(Object.keys(fields).map(key=>[key,draft[key as keyof typeof fields].trim()])),expected_revision:draft.revision})});setProfile(next);adoptProfile(next)}
  async function create(){
   if(!customerView||profileDirty)await saveProfile()
-  const result=await mutate('school-templates',{name:name.trim()||files.find(f=>f.id===templateFile)?.filename||'DOCX',school:draft.school.trim(),version_label:draft.applicable_version.trim(),template_file_id:templateFile,supplement_file_ids:supplements,manuscript_file_ids:manuscripts,supplement_text:supplementText,...(previous?{previous_version_id:previous}:{})},true)
-  intakeBaseline.current=intakeSignature
+  // Keep the submitted name stable if the locale changes before an uncertain request is retried.
+  if(typeof name!=='string')setName(displayName)
+  const result=await mutate('school-templates',{name:displayName.trim()||files.find(f=>f.id===templateFile)?.filename||'DOCX',school:draft.school.trim(),version_label:draft.applicable_version.trim(),template_file_id:templateFile,supplement_file_ids:supplements,manuscript_file_ids:manuscripts,supplement_text:supplementText,...(previous?{previous_version_id:previous}:{})},true)
+  intakeBaseline.current=JSON.stringify({...intakeDraft,name:displayName})
   if(customerView&&result&&typeof result==='object'&&'id'in result&&typeof result.id==='string')go('detail',result.id)
  }
  if(!visited&&!active)return null
@@ -239,7 +243,7 @@ function SchoolTemplatesPanel({projectId,active,customerView=false,onChanged,nav
  <form hidden={layered&&!['profile','upload'].includes(currentView)} onSubmit={event=>{event.preventDefault();void run(layered&&currentView==='profile'?saveProfile:create)}}><fieldset disabled={busy||!profile}><legend>{t(currentView==='upload'&&layered?'模板与来源材料':'适用信息')}</legend><div hidden={layered&&currentView!=='profile'}><p>{t('由上传者填写适用信息；未注明的年份或版本请如实记录，不以文件时间推断。')}</p><div className="project-fields">{Object.entries(fields).map(([key,label])=><label key={key}>{t(label)}<input required={key==='school'&&(!layered||currentView==='profile')} maxLength={key==='degree_type'||key==='education_level'?100:300} value={draft[key as keyof typeof fields]} onChange={event=>setDraft(old=>({...old,[key]:event.target.value}))}/></label>)}</div><button type="button" disabled={profileConflict||customerView&&!draft.school.trim()} onClick={()=>void run(saveProfile)}>{t('保存学校资料')}</button></div>
  <div hidden={layered&&currentView!=='upload'}>{layered&&<p>{t('当前学校')}：{draft.school||t('未填写')} · <button type="button" onClick={()=>go('profile')}>{t('编辑适用信息')}</button></p>}{!layered&&<h3>{t('模板与来源材料')}</h3>}
  {!customerView&&<><p>{t('每项来源只能选择一次；补充规范和已有稿件各最多 10 项。')}</p><button type="button" className="button-primary" onClick={()=>setShowUpload(value=>!value)} aria-expanded={showUpload}>{t('上传学校论文模板')}</button><p>{t('上传后在下方选择已保留的原件；补充规范必须完成文件解析。原模板内说明是规则来源，示例正文不代表所有专业。')}</p></>}
- <label>{t('模板名称')}<input value={name} onChange={event=>setName(event.target.value)} maxLength={200}/></label>
+ <label>{t('模板名称')}<input value={displayName} onChange={event=>setName(event.target.value)} maxLength={200}/></label>
  <label>{t(customerView?'更新自以前的模板（可选）':'更新自模板版本（可选）')}<select value={previous} onChange={event=>setPrevious(event.target.value)}><option value="">{t('独立模板版本')}</option>{items.filter(item=>item.confirmation).map(item=><option key={item.id} value={item.id}>{item.name} · {item.version_label}</option>)}</select></label><p>{t(customerView?'上传新版本会保留原模板。':'上传新版本保留原模板；绑定不会自动迁移历史稿。')}</p>
  <label>{t(customerView?'模板 Word 原件':'模板 DOCX 原件')}<select required={!layered||currentView==='upload'} value={templateFile} onChange={event=>setTemplateFile(event.target.value)}><option value="">{t('请选择文件')}</option>{docxFiles.map(f=><option key={f.id} value={f.id}>{f.filename}</option>)}</select></label>
  <label>{t(customerView?'补充规范 Word':'补充规范 DOCX / PDF')}<select multiple value={supplements} onChange={event=>setSupplements(Array.from(event.target.selectedOptions,option=>option.value))}>{supplementFiles.map(f=><option key={f.id} value={f.id} disabled={f.parse_status!=='parsed'}>{f.filename}{f.parse_status!=='parsed'?` (${t('等待文件解析')})`:''}</option>)}</select></label>
@@ -250,7 +254,7 @@ function SchoolTemplatesPanel({projectId,active,customerView=false,onChanged,nav
  {items.map(item=><TemplateReview active={active} customerView={customerView} onUnavailable={stop} onFork={()=>run(async()=>{const next=await mutate(`school-templates/${encodeURIComponent(item.id)}/fork`,{},true) as {id:string};go('confirm',next.id)})} hidden={layered&&(!['detail','rules','confirm','binding'].includes(currentView)||navigation.templateId!==item.id)} view={layered&&!customerView?currentView:undefined}
    adoption={adoption?.templateId===item.id?adoption.state:undefined} preview={preview?.templateId===item.id?preview.data:undefined}
    onPreview={body=>previewChange(item,body)} onKeep={()=>{setPreview(null);go('list')}} onConfirmChange={()=>{if(preview)void adopt(item,preview.body)}} onMigrate={onOpenMigration?manuscript=>void migrateAfterChange(item,manuscript):undefined} change={!!profile?.bound_confirmation_id&&profile.bound_confirmation_id!==item.confirmation?.id} returnPlace={returnPlace} onContinue={onContinue}
-   onAdopt={body=>adopt(item,body)} onRetryAdoption={()=>retryAdoption(item)} registerLeaveGuard={registerLeaveGuard} key={`${item.id}:${item.analysis_sha256??'pending'}`} item={item} previousLabel={items.find(old=>old.id===item.previous_version_id)?.name} onUpdate={()=>{setPrevious(item.id);setName(item.name+' 更新版');setTemplateFile('');setShowUpload(true);go('upload')}} projectId={projectId} bound={!!item.confirmation&&profile?.bound_confirmation_id===item.confirmation.id} busy={busy} onConfirm={body=>run(async()=>{await mutate(`school-templates/${encodeURIComponent(item.id)}/confirm`,body,true);if(customerView)go('binding',item.id)})} onBind={()=>run(async()=>{const next=await mutate('thesis-template-binding',{confirmation_id:item.confirmation?.id,expected_revision:profile?.revision}) as Profile;acceptProfile(next)})} onRetry={()=>run(async()=>{await mutate(`school-templates/${encodeURIComponent(item.id)}/retry`,{},true)})}/>)}
+   onAdopt={body=>adopt(item,body)} onRetryAdoption={()=>retryAdoption(item)} registerLeaveGuard={registerLeaveGuard} key={`${item.id}:${item.analysis_sha256??'pending'}`} item={item} previousLabel={items.find(old=>old.id===item.previous_version_id)?.name} onUpdate={()=>{setPrevious(item.id);setName({previousName:item.name});setTemplateFile('');setShowUpload(true);go('upload')}} projectId={projectId} bound={!!item.confirmation&&profile?.bound_confirmation_id===item.confirmation.id} busy={busy} onConfirm={body=>run(async()=>{await mutate(`school-templates/${encodeURIComponent(item.id)}/confirm`,body,true);if(customerView)go('binding',item.id)})} onBind={()=>run(async()=>{const next=await mutate('thesis-template-binding',{confirmation_id:item.confirmation?.id,expected_revision:profile?.revision}) as Profile;acceptProfile(next)})} onRetry={()=>run(async()=>{await mutate(`school-templates/${encodeURIComponent(item.id)}/retry`,{},true)})}/>)}
  </>}</section>
 }
 type CustomerAdoptProps={adoption?:AdoptionState;change:boolean;returnPlace?:string;onContinue?:()=>void;onAdopt:(body:unknown)=>Promise<void>;onRetryAdoption:()=>Promise<void>

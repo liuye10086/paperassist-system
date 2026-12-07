@@ -1,7 +1,7 @@
-import {useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref} from 'react'
+import {Fragment, useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError, useI18n, type Locale} from '../../shared/i18n'
-import {headingLevels, isCustomSciSection, maxSciSections, validSciTemplate, type SciSection, type SciTemplate} from '../manuscripts/articleStructure'
+import {isCustomSciSection, maxSciSections, validSciTemplate, type SciSection, type SciTemplate} from '../manuscripts/articleStructure'
 import {WorkspaceIcon} from '../projects/WorkspaceShell'
 import useDraftLeaveGuard, {type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import {IntakeError, intakeRequest, projectBase} from '../research-intake/api'
@@ -9,16 +9,14 @@ import {useResearchRead} from '../research-results/api'
 import {useSciListDrag} from './useSciListDrag'
 import JournalCatalog from '../journals/JournalCatalog'
 
-const maxEditableHeadingLevel = 5
-const editableHeadingLevels = headingLevels.filter(level => level <= maxEditableHeadingLevel)
-
 type FormatField = Pick<SciSection, 'en' | 'zh'>
 type FormatGuide = {
   title_fields: FormatField[]
   keywords: FormatField
   optional_sections: {after: string; section: SciSection}[]
 }
-type FormatRow = {id: string; field: FormatField; wordField?: true; optionalSection?: SciSection}
+type FormatRow = {id: string; field: FormatField; number: number; wordField?: true}
+type ChapterGroup = {id: string; sections: SciSection[]; endIndex: number}
 
 type TemplateSettings = {
   revision: number
@@ -32,6 +30,24 @@ type TemplateSettings = {
 
 function defaultSectionLevel(id: string) {
   return id === 'title' ? 0 : 1
+}
+
+function sectionLevel(section: SciSection) {
+  return section.id === 'title' ? 0 : section.level ?? 1
+}
+
+function groupChapters(sections: SciSection[]) {
+  const groups: ChapterGroup[] = []
+  for (const [index, section] of sections.entries()) {
+    const previous = groups.at(-1)
+    if (section.id !== 'references' && sectionLevel(section) > 1 && previous && previous.id !== 'title') {
+      previous.sections.push(section)
+      previous.endIndex = index + 1
+    } else {
+      groups.push({id: section.id, sections: [section], endIndex: index + 1})
+    }
+  }
+  return groups
 }
 
 function sameSections(left: SciSection[], right: SciSection[]) {
@@ -53,27 +69,17 @@ function DragHandle({heading, fixed, ...handle}: ComponentProps<'button'> & {
   </button>
 }
 
-function HeadingLevel({label, value, disabled, title, onChange}: {
-  label: string; value: number; disabled: boolean; title?: boolean; onChange: (level: number) => void
+function FormatItem({en, zh, fields, number, children}: FormatField & {
+  fields: readonly (keyof FormatField)[]; number: number; children?: ReactNode
 }) {
   const {t} = useI18n()
-  return <select className="sci-template-level" aria-label={label} value={value} disabled={disabled}
-    onChange={event => onChange(Number(event.target.value))}>
-    {title && <option value={0}>{t('论文标题样式')}</option>}
-    {editableHeadingLevels.map(level => <option key={level} value={level}>{t('{level} 级标题', {level})}</option>)}
-    {value > maxEditableHeadingLevel && <option value={value} hidden>{t('{level} 级标题', {level:value})}</option>}
-  </select>
-}
-
-function FormatItem({en, zh, language, number, children}: FormatField & {
-  language: Locale; number: number; children?: ReactNode
-}) {
-  const english = language === 'en'
+  const titles = {en, zh}
   return <div className="sci-template-outline-row">
     <div className="sci-template-section-row sci-template-format-row">
       <span className="sci-template-number" aria-hidden="true">{number}.</span>
-      <strong lang={language}>{english ? en : zh}</strong>
-      <span lang={english ? 'zh-CN' : 'en'}>{english ? zh : en}</span>
+      {fields.map(field => <textarea key={field} className="sci-template-title" rows={1} readOnly
+        aria-label={t(field === 'zh' ? '第 {number} 项中文标题' : '第 {number} 项英文标题', {number})}
+        lang={field === 'zh' ? 'zh-CN' : 'en'} value={titles[field]} title={titles[field]} />)}
       {children}
     </div>
   </div>
@@ -87,7 +93,7 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
   onDetails: () => void
   onContinue: () => void
 }) {
-  const {t} = useI18n()
+  const {t, locale} = useI18n()
   const url = projectBase(projectId) + '/sci-template'
   const read = useResearchRead<TemplateSettings>(url, true)
   const [choice, setChoice] = useState<string | null>(null)
@@ -113,19 +119,24 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
   const sections = editedSections && editedSections.templateId === template?.id ? editedSections.sections : savedSections
   const formatGuide = template?.format_guide
   const availableSections = formatGuide?.optional_sections.filter(option => !sections.some(row => row.id === option.section.id)) ?? []
+  const chapterGroups = groupChapters(sections)
   let rowNumber = 1
-  const chapterGroups = sections.map(section => {
-    const attached: FormatRow[] = []
-    if (section.id === 'title' && formatGuide) {
-      for (const field of formatGuide.title_fields) attached.push({id:field.en, field, wordField:true})
-    }
-    if (section.id === 'abstract' && formatGuide) attached.push({id:'keywords', field:formatGuide.keywords})
-    for (const option of availableSections.filter(item => item.after === section.id)) {
-      attached.push({id:option.section.id, field:option.section, optionalSection:option.section})
-    }
-    const number = rowNumber
-    rowNumber += 1 + attached.length
-    return {section, number, attached}
+  const chapterRows = chapterGroups.map(group => {
+    const chapterNumber = rowNumber++
+    const rows = group.sections.map((section, position) => {
+      const number = position === 0 ? chapterNumber : `${chapterNumber}.${position}`
+      const attached: FormatRow[] = []
+      if (section.id === 'title' && formatGuide) {
+        for (const field of formatGuide.title_fields) attached.push({id:field.en, field, number:rowNumber++, wordField:true})
+      }
+      if (section.id === 'abstract' && formatGuide) {
+        attached.push({id:'keywords', field:formatGuide.keywords, number:rowNumber++})
+      }
+      return {section, number, attached}
+    })
+    const optionalRows = group.sections.flatMap(section => availableSections.filter(item => item.after === section.id))
+      .map(({section}) => ({section, number: rowNumber++}))
+    return {rows, optionalRows}
   })
   const review = template?.article_type === 'narrative_review'
   const applied = selected && settings?.figure_workflow === true && (!review || settings.combine_review_topics === true)
@@ -133,8 +144,11 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
   const locked = saving || read.loading || !read.valid
   useDraftLeaveGuard(registerLeaveGuard, dirty, saving)
 
-  const outline = sections.map(({id, en, zh, level}) => ({id, en: en.trim(), zh: zh.trim(),
-    ...(level !== undefined && level !== defaultSectionLevel(id) ? {level} : {})}))
+  const outline = sections.map(section => {
+    const {id, en, zh} = section
+    const level = sectionLevel(section)
+    return {id, en: en.trim(), zh: zh.trim(), ...(level !== defaultSectionLevel(id) ? {level} : {})}
+  })
   const complete = outline.every(section => section.en && section.zh)
   const unique = new Set(outline.map(row => row.en)).size === outline.length && new Set(outline.map(row => row.zh)).size === outline.length
   const canSave = !!template && complete && unique && !locked && !read.error
@@ -142,16 +156,17 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
     if (template) setEditedSections({templateId: template.id, sections: value})
     setError('')
   }
-  const sectionDrag = useSciListDrag({items:sections, id:section => section.id, locked, snapToSlot:true, onReorder:updateSections,
-    range:() => ({first:1, last:sections.length - 2})})
+  const sectionDrag = useSciListDrag({items:chapterGroups, id:group => group.id, locked, snapToSlot:true,
+    onReorder: groups => updateSections(groups.flatMap(group => group.sections)),
+    range:() => ({first:1, last:chapterGroups.length - 2})})
 
   function insertChapter(section: SciSection, index: number) {
     focusNewSection.current = section.id
     updateSections([...sections.slice(0, index), section, ...sections.slice(index)])
   }
 
-  function addChapter() {
-    insertChapter({id: 'sci-section-' + crypto.randomUUID().replaceAll('-', ''), en: '', zh: ''}, sections.length - 1)
+  function addChapter(index: number, level = 1) {
+    insertChapter({id: 'sci-section-' + crypto.randomUUID().replaceAll('-', ''), en: '', zh: '', level}, index)
   }
 
   async function applyTemplate() {
@@ -186,6 +201,7 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
 
   const english = language === 'en'
   const fields = english ? (['en', 'zh'] as const) : (['zh', 'en'] as const)
+  const interfaceHeadingField = locale === 'en' ? 'en' : 'zh'
   const outlineLabel = t(formatGuide ? '稿件结构' : '初稿章节')
   return <section className="customer-section sci-template-step">
     <h1 ref={headingRef} tabIndex={-1} className="visually-hidden">{t('模板设定和资源配置')}</h1>
@@ -211,48 +227,61 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
             <div className="sci-template-outline-heading">
               <h2>{outlineLabel}</h2>
               <button ref={addChapterButton} type="button" className="button-accent sci-template-add"
-                onClick={addChapter} disabled={locked || sections.length >= maxSciSections}>
+                onClick={() => addChapter(sections.length - 1)} disabled={locked || sections.length >= maxSciSections}>
                 <WorkspaceIcon name="plus" />{t('添加章节')}
               </button>
             </div>
             <ol className="sci-sortable-list" role="list" aria-label={outlineLabel}
               ref={sectionDrag.listRef} data-sorting={sectionDrag.sorting || undefined}>
-              {chapterGroups.map(({section, number, attached}, index) => <li key={section.id} {...sectionDrag.row(index)}>
-                <div className="sci-template-outline-row">
-                  <div className="sci-template-section-row">
-                    <DragHandle {...sectionDrag.handle(index)} fixed={section.id === 'title' || section.id === 'references'}
-                      heading={section[fields[0]] || section[fields[1]] || t('第 {number} 章', {number})} />
-                    <span className="sci-template-number" aria-hidden="true">{number}.</span>
-                    {fields.map(field => <textarea key={field} className="sci-template-title" rows={1} maxLength={200} disabled={locked}
-                      ref={field === fields[0] && focusNewSection.current === section.id ? input => {
-                        if (input) {
-                          input.focus()
-                          focusNewSection.current = null
-                        }
-                      } : undefined}
-                      aria-label={t(field === 'zh' ? '第 {number} 项中文标题' : '第 {number} 项英文标题', {number})}
-                      lang={field === 'zh' ? 'zh-CN' : 'en'} value={section[field]} title={section[field]}
-                      onChange={event => {
-                        const heading = event.target.value.replace(/[\r\n]/g, '')
-                        updateSections(sections.map(row => row.id === section.id ? {...row, [field]: heading} : row))
-                      }} />)}
-                    <HeadingLevel label={t('第 {number} 项标题级别', {number})} title={section.id === 'title'}
-                      value={section.level ?? defaultSectionLevel(section.id)} disabled={locked}
-                      onChange={level => updateSections(sections.map(row => row.id === section.id ? {...row, level} : row))} />
-                    {isCustomSciSection(section.id) && <button type="button" className="button-quiet sci-template-remove" disabled={locked}
-                      aria-label={t('删除第 {number} 章', {number})} onClick={() => {
-                        updateSections(sections.filter(row => row.id !== section.id))
-                        addChapterButton.current?.focus()
-                      }}>×</button>}
-                  </div>
-                </div>
-                {attached.map(({id, field, wordField, optionalSection}, position) =>
-                  <FormatItem key={id} {...field} language={language} number={number + position + 1}>
-                    {wordField && <span>{t('在 Word 填写')}</span>}
-                    {optionalSection && <button type="button" className="button-quiet" disabled={locked || sections.length >= maxSciSections}
-                      onClick={() => insertChapter(optionalSection, index + 1)}>
-                      {t('添加 {heading}', {heading: optionalSection[fields[0]]})}
-                    </button>}
+              {chapterGroups.map((group, index) => <li key={group.id} {...sectionDrag.row(index)}>
+                {chapterRows[index].rows.map(({section, number, attached}, position) => {
+                  const level = sectionLevel(section)
+                  const fixed = section.id === 'title' || section.id === 'references'
+                  const heading = section[interfaceHeadingField] || t('第 {number} 章', {number})
+                  const addLabel = t('为“{heading}”添加副标题', {heading})
+                  const next = group.sections[position + 1]
+                  const hasSubheadings = next && sectionLevel(next) > level
+                  return <Fragment key={section.id}>
+                    <div className={`sci-template-outline-row${level > 1 ? ' sci-template-subheading' : ''}`}>
+                      <div className="sci-template-section-row">
+                        {position === 0 && <DragHandle {...sectionDrag.handle(index)} fixed={fixed} heading={heading} />}
+                        <span className="sci-template-number" aria-hidden="true">{position === 0 ? `${number}.` : number}</span>
+                        {fields.map(field => <textarea key={field} className="sci-template-title" rows={1} maxLength={200} disabled={locked}
+                          ref={field === fields[0] && focusNewSection.current === section.id ? input => {
+                            if (input) {
+                              input.focus()
+                              focusNewSection.current = null
+                            }
+                          } : undefined}
+                          aria-label={t(field === 'zh' ? '第 {number} 项中文标题' : '第 {number} 项英文标题', {number})}
+                          lang={field === 'zh' ? 'zh-CN' : 'en'} value={section[field]} title={section[field]}
+                          onChange={event => {
+                            const text = event.target.value.replace(/[\r\n]/g, '')
+                            updateSections(sections.map(row => row.id === section.id ? {...row, [field]: text} : row))
+                          }} />)}
+                        {!fixed && level === 1 ? <button type="button" className="button-accent sci-template-action sci-template-add-subheading"
+                          aria-label={addLabel} title={addLabel} disabled={locked || sections.length >= maxSciSections}
+                          onClick={() => addChapter(group.endIndex, 2)}><WorkspaceIcon name="plus" /></button>
+                          : fixed && <span className="sci-template-action sci-template-level">{level === 0
+                            ? t('论文标题样式') : t('{level} 级标题', {level})}</span>}
+                        {isCustomSciSection(section.id) && <button type="button" className="button-quiet sci-template-remove"
+                          disabled={locked || hasSubheadings} title={hasSubheadings ? t('请先移除下级标题') : undefined}
+                          aria-label={t('删除第 {number} 章', {number})} onClick={() => {
+                            updateSections(sections.filter(row => row.id !== section.id))
+                            addChapterButton.current?.focus()
+                          }}>×</button>}
+                      </div>
+                    </div>
+                    {attached.map(({id, field, number, wordField}) =>
+                      <FormatItem key={id} {...field} fields={fields} number={number}>
+                        {wordField && <span className="sci-template-action sci-template-level">{t('在 Word 填写')}</span>}
+                      </FormatItem>)}
+                  </Fragment>
+                })}
+                {chapterRows[index].optionalRows.map(({section, number}) =>
+                  <FormatItem key={section.id} {...section} fields={fields} number={number}>
+                    <button type="button" className="button-quiet sci-template-action" disabled={locked || sections.length >= maxSciSections}
+                      onClick={() => insertChapter(section, group.endIndex)}>{t('添加 {heading}', {heading: section[interfaceHeadingField]})}</button>
                   </FormatItem>)}
               </li>)}
             </ol>

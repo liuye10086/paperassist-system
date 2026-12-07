@@ -112,18 +112,25 @@ it('shows complete method parameters directly while preserving large fixed input
  expect(headings).toHaveLength(2)
  const sections=headings.map(heading=>heading.parentElement!)
  expect(document.querySelector('details')).toBeNull()
- const complete=sections[0].querySelector('dl')!.textContent!
- expect(sections[0].querySelector('pre,code')).toBeNull();expect(complete).not.toContain('sha256')
- expect(complete).toContain(observations[0].barcode)
- expect(complete).toContain(observations[1161].barcode)
+ const methodParameters=sections[0].querySelector('dl')!
+ const shownBarcodes=()=>Array.from(methodParameters.querySelectorAll('dd > span'),cell=>cell.textContent)
+  .filter(value=>value?.startsWith('AAACAACGAATAGTTC-'))
+ const expectedBarcodes=[...observations,...observations].map(observation=>observation.barcode)
+ expect(sections[0].querySelector('pre,code')).toBeNull()
+ expect(methodParameters.textContent).not.toContain('sha256')
+ expect(methodParameters.textContent).toContain('条码')
+ expect(shownBarcodes()).toEqual(expectedBarcodes)
  expect(JSON.stringify(report)).toBe(frozen)
  const reportReads=()=>fetch.mock.calls.filter(([url])=>url.includes('/research-reports')).length
  const callsBeforeLocale=reportReads()
  act(()=>setLocale('en'))
  expect(screen.getAllByRole('heading',{name:'Complete method parameters and provenance'})).toHaveLength(2)
- expect(sections[0].querySelector('dl')!.textContent).toBe(complete)
+ expect(methodParameters.textContent).toContain('Barcode')
+ expect(methodParameters.textContent).not.toContain('条码')
+ expect(shownBarcodes()).toEqual(expectedBarcodes)
+ expect(JSON.stringify(report)).toBe(frozen)
  expect(reportReads()).toBe(callsBeforeLocale)
- expect(sections[1].querySelector('pre,code')).toBeNull();expect(sections[1].textContent).toContain('0');expect(sections[1].textContent).toContain('否');expect(sections[1].textContent).toContain('未提供')
+ expect(sections[1].querySelector('pre,code')).toBeNull();expect(sections[1].textContent).toContain('0');expect(sections[1].textContent).toContain('No');expect(sections[1].textContent).toContain('Unavailable')
 })
 
 it('offers the selected successful report as a fixed writing source without creating a task',async()=>{

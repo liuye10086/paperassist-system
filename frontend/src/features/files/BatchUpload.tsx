@@ -5,6 +5,7 @@ import { useDocumentVisible } from '../tasks/useDocumentVisible';
 import { batchRequest, isBatch, mergeBatch, uploadQueue, uploadStatusLabels, validateFile, validateSelection, type BatchItem, type UploadBatch, type BatchPage } from './batchUploadApi';
 import { formatFileSize } from './fileSize';
 import { UploadBatchCard, UploadFileRow, UploadHistory, type MaterialHistory } from './UploadHistory';
+import LocalizedFilePicker from './LocalizedFilePicker';
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard';
 
 export default function BatchUpload({ projectId, active, onUnavailable, onChanged, trackedItems, registerLeaveGuard,
@@ -290,18 +291,20 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
     function historyRow(item: BatchItem, batch: UploadBatch) {
         const fileType = item.filename.split('.').at(-1)?.toLowerCase() ?? '';
         const material = materialHistory?.describe(item.file_id, item.filename, fileType);
+        const retryLabel = t('重新选择同一文件');
+        function selectRetry([file]: File[]) {
+            if (!file || file.name !== item.filename || file.size !== item.size_bytes) {
+                setError('请选择名称和大小一致的原文件。');
+                return;
+            }
+            files.current.set(item.id, file);
+            setLocal(values => ({ ...values, [item.id]: '' }));
+        }
         const retryControls = item.status === 'pending' && !formatError(item.filename) && <>
-            {!files.current.has(item.id) && <label>{t('重新选择同一文件')}
-                <input type="file" accept={accepted} disabled={editLocked} onChange={e => {
-                    const file = e.target.files?.[0];
-                    if (!file || file.name !== item.filename || file.size !== item.size_bytes) {
-                        setError('请选择名称和大小一致的原文件。');
-                        return;
-                    }
-                    files.current.set(item.id, file);
-                    setLocal(values => ({ ...values, [item.id]: '' }));
-                }}/>
-            </label>}
+            {!files.current.has(item.id) && (customerView
+                ? <LocalizedFilePicker label={retryLabel} buttonLabel={retryLabel} accept={accepted} disabled={busy || editLocked} onSelect={selectRetry} />
+                : <label>{retryLabel}<input type="file" accept={accepted} disabled={editLocked}
+                    onChange={event => selectRetry(Array.from(event.currentTarget.files ?? []))} /></label>)}
             <button type="button" disabled={busy || editLocked || !files.current.has(item.id) || local[item.id] === '正在上传'}
                 onClick={() => void retry(batch, item.id)}>{t('核对后上传')}</button>
         </>;
@@ -310,13 +313,21 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
             error={item.error ? apiError(item.error, '文件处理失败，请重试。') : undefined} />;
     }
 
-    const filePicker = <label className="upload-file-picker">
-        {t(schoolTemplate || !embedded ? selectionLabel : '选择文件（可多选）')}
-        <input aria-label={t(selectionLabel)} type="file" accept={accepted} multiple disabled={busy || editLocked} onChange={e => {
-            setSelection(Array.from(e.target.files ?? []));
-            registration.current = null;
-            setError('');
-        }}/>
+    const pickerDisabled = busy || editLocked;
+    const pickerLabel = t(schoolTemplate || !embedded ? selectionLabel : '选择文件（可多选）');
+    function selectFiles(next: File[]) {
+        setSelection(next);
+        registration.current = null;
+        setError('');
+    }
+    const filePicker = customerView ? <div className="upload-file-picker localized-upload-file-picker">
+        <span>{locale === 'en' && embedded && !schoolTemplate
+            ? <>{t('选择文件')}<br /><span>{t('（可多选）')}</span></> : pickerLabel}</span>
+        <LocalizedFilePicker label={t(selectionLabel)} accept={accepted} multiple disabled={pickerDisabled}
+            selectedCount={selection.length} onSelect={selectFiles} />
+    </div> : <label className="upload-file-picker">{pickerLabel}
+        <input aria-label={t(selectionLabel)} type="file" accept={accepted} multiple disabled={pickerDisabled}
+            onChange={event => selectFiles(Array.from(event.currentTarget.files ?? []))} />
     </label>;
     const uploadButton = <button type="button" className="button-primary" disabled={busy || editLocked || !selection.length || selection.length > 10}
         onClick={() => void start()}>{t(busy ? '正在上传' : '开始上传')}</button>;

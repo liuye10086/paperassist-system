@@ -1,6 +1,9 @@
-import {render,screen} from '@testing-library/react'
-import {describe,it,expect} from 'vitest'
+import {act,render,screen,within} from '@testing-library/react'
+import {afterEach,describe,it,expect} from 'vitest'
+import {setLocale} from '../i18n'
 import ReadableDetails from './ReadableDetails'
+
+afterEach(()=>setLocale('zh-CN'))
 describe('customer result details',()=>{
  it('omits nested technical identities while retaining scientific values and limitations',()=>{
  const {container}=render(<ReadableDetails value={{manifest_sha256:'a'.repeat(64),source_id:'private-source',methods:{q_threshold:0.05,software_version:'1.2'},limitations:['区域富集不能代表纯细胞'],summary:{observations:0,synthetic:true},shape:{features:321},sources:[{title:'原始样本',environment_digest:'b'.repeat(64)}]}}/> )
@@ -33,4 +36,30 @@ it('preserves exact scientific row and field locators without showing internal s
 it('explains school setup blockers without exposing internal reason codes',()=>{
  const {container}=render(<ReadableDetails value={['school_template_not_bound','school_template_source_changed']}/>);
  expect(container.textContent).toContain('请先绑定学校模板');expect(container.textContent).toContain('学校模板来源已变化，请重新确认。');expect(container.textContent).not.toContain('school_template_')
+})
+
+it('switches detail labels and known codes to English while preserving scientific IDs and free text',()=>{
+ const {container}=render(<ReadableDetails readerView value={{
+  hvg:500,status:'excluded',reason:'minimum_total_counts',layer:'raw_counts',executed:false,
+  sample_id:'known',title:'状态',notes:'pending',limitations:['保留原文'],empty_results:[],
+ }}/>)
+ const panel=within(container)
+ expect(panel.getByText('状态',{selector:'dt'})).toBeTruthy()
+ act(()=>setLocale('en'))
+ for(const text of ['Status','Excluded','Below the total count threshold','Raw counts','No','known','状态','pending','保留原文','No records']) {
+  expect(panel.getByText(text)).toBeTruthy()
+ }
+})
+
+it('localizes unknown status, encoded records and hidden-field fallbacks',()=>{
+ setLocale('en')
+ const {container}=render(<ReadableDetails value={{
+  status:'experimental_status',notes:'{"source_id":"secret"}',details:{source_id:'hidden'},
+ }}/>)
+ const panel=within(container)
+ expect(panel.getByText('experimental_status (needs review)')).toBeTruthy()
+ expect(panel.getByText('Download the full file to view structured records.')).toBeTruthy()
+ expect(panel.getByText('Download the full file for the complete record.')).toBeTruthy()
+ expect(container.textContent).not.toContain('secret')
+ expect(container.textContent).not.toContain('hidden')
 })

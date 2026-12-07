@@ -36,6 +36,8 @@ export const deliveryPackageMessages:Record<string,string>={
  // Loading and draft recovery.
  '交付来源读取失败，请重试。':'The delivery sources could not be loaded. Try again.',
  '固定快照读取失败，请重新核对。':'The fixed snapshot could not be loaded. Check it again.',
+ '此交付暂无已发布版本。':'This delivery has no published versions yet.',
+ '该交付版本与链接不匹配。':'This delivery version does not match the link.',
  '核对失败，草稿已保留。':'The check failed. Your draft was kept.',
  '读取服务器历史并保留草稿':'Load the server history and keep the draft',
  // Snapshot form.
@@ -75,6 +77,7 @@ export const deliveryPackageMessages:Record<string,string>={
  '冻结本次交付快照':'Freeze this delivery snapshot',
  // Snapshot view and history.
  '此快照的固定链接':'Permanent link to this snapshot',
+ '返回此固定交付快照':'Back to this delivery snapshot',
  '固定交付快照':'Fixed delivery snapshot',
  '固定交付快照与接受记录':'Fixed delivery snapshots and acceptance records',
  '历史快照':'Earlier snapshots',
@@ -101,6 +104,14 @@ export const deliveryPackageMessages:Record<string,string>={
  '读回原封包与接受记录':'Reload the original package and acceptance records',
  '封包与鉴权下载':'Package and signed-in download',
  '阶段信息待核对':'Stage details to be checked',
+ '冻结输入':'Freeze inputs',
+ '来源核验':'Source verification',
+ '整理已有成员':'Collect existing files',
+ '写包':'Write package',
+ '发布':'Publish',
+ '整理报告输入':'Prepare report inputs',
+ '整理报告文档与成果包':'Assemble the report and results package',
+ '报告与成果包整理完成':'Report and results package ready',
  '尚无阶段记录':'No stage records yet',
  '此阶段已记录耗时':'Time recorded for this stage',
  '秒':'s',

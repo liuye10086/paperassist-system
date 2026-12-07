@@ -20,6 +20,10 @@ it.each([
  setLocale(locale)
  render(<BioUpload customerView embedded active={false} projectId="p1" onChanged={vi.fn()}/>)
  expect(screen.getByText(help)).toBeTruthy()
+ if(locale==='en'){
+  expect(screen.getByRole('button',{name:'Choose files'})).toBeTruthy()
+  expect(screen.getByText('No files selected')).toBeTruthy()
+ }
 })
 
 it('keeps a server-rejected .hdf5 item while uploading both supported matrices in the same batch',async()=>{

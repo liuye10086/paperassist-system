@@ -10,6 +10,13 @@ const item=(id='i1',status:BatchItem['status']='pending'):BatchItem=>({id,ordina
 const batch=(items=[item()],revision=1)=>({id:'b1',project_id:'p1',created_at:'2026-10-10T00:00:00Z',revision,items})
 const page=(items:unknown[]=[])=>Response.json({items,total:items.length,page:1,page_size:5})
 function select(files:File[]){fireEvent.change(screen.getByLabelText('批量选择 Excel / Word / PDF / 图片 文件'),{target:{files}})}
+it.each([undefined, 'thesis'] as const)('localizes customer file selection for %s materials', writingMaterials => {
+ setLocale('en')
+ render(<BatchUpload {...props} active={false} embedded customerView writingMaterials={writingMaterials} />)
+ expect(screen.getByRole('button', {name:'Choose files'})).toBeTruthy()
+ expect(screen.getByText('(multiple allowed)', {exact:true})).toBeTruthy()
+ expect(screen.getByText('No files selected')).toBeTruthy()
+})
 it('keeps the original registration key after an unknown response and uses session CSRF',async()=>{
  setApiSession('real-token');let keys:string[]=[];let calls=0
  vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{if(init.method==='POST'&&url.endsWith('file-batches')){keys.push(new Headers(init.headers).get('Idempotency-Key')!);expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('real-token');calls++;if(calls===1)throw new Error('lost');return Response.json(batch([item('i1','rejected')]))}return page()}))

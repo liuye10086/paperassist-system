@@ -66,6 +66,26 @@ it('translates new front matter missing and signature review issues when the UI 
  render(<SchoolExportDetails plan={details}/>);act(()=>setLocale('en'))
  expect(screen.getByText(/用户签名 is missing/)).toBeTruthy()
 })
+it('localizes customer Word check messages and preserves the confirmed template names',()=>{
+ const details={...plan,schema_version:2 as const,
+  front_matter:{schema_version:1 as const,cover_section_id:'s1',fields:[{id:'chair',label:'主席姓名',kind:'text' as const,required:false,source_id:'p1',style_source_id:null,section_id:'s1',chapter_id:null}],content_requirements:[]},
+  chapters:[{id:'declaration',title:'原创性声明'}],
+  report:{...report,can_export:false,issues:[
+   {id:'school:toc-empty',kind:'format' as const,severity:'error' as const,location:'',message:'目录没有可用的学校标题。',source_evidence:[]},
+   {id:'school:manual:author',kind:'manual' as const,severity:'human_review' as const,location:'author',message:'作者未提供，工程稿保留待填写。',source_evidence:[]},
+   {id:'school:gs501-manual-field:chair',kind:'manual' as const,severity:'human_review' as const,location:'chair',message:'主席姓名的已保存文字保留在导出配置。普通稿请在 Word 原表中按要求填写此栏。',source_evidence:[]},
+   {id:'school:required-content:declaration',kind:'content' as const,severity:'human_review' as const,location:'declaration',message:'原创性声明正文待用户提供。',source_evidence:[]},
+  ]},
+ }
+ render(<SchoolExportDetails plan={details} customerView/>)
+ expect(screen.getByText(/目录没有可用的学校标题/)).toBeTruthy()
+ act(()=>setLocale('en'))
+ expect(screen.getByText(/There are no school headings available for the table of contents/)).toBeTruthy()
+ expect(screen.getByText(/Author is missing/)).toBeTruthy()
+ expect(screen.getByText(/The saved text for 主席姓名 is retained/)).toBeTruthy()
+ expect(screen.getByText(/原创性声明/)).toBeTruthy()
+ expect(screen.queryByText(/待填写|正文待用户提供|普通稿请在 Word/)).toBeNull()
+})
 it('collects only frozen dynamic fields for v2 and keeps user values across hidden views',async()=>{
  const front={schema_version:1,cover_section_id:'s1',fields:[{id:'degree',label:'培养类型',kind:'text',required:true,source_id:'p1',style_source_id:null,section_id:'s1',chapter_id:null},{id:'signature',label:'作者签名',kind:'signature',required:true,source_id:'p2',style_source_id:null,section_id:'s1',chapter_id:'manual1'}],content_requirements:[]}
  const v={...manuscriptFixture.versions[0],exports:[],snapshot:{...manuscriptFixture.versions[0].snapshot,thesis_context:{confirmation:{front_matter:front},confirmation_id:'cf',chapters:[{id:'manual1',title:'声明',purpose:'manual'}]}}} as unknown as ManuscriptVersion

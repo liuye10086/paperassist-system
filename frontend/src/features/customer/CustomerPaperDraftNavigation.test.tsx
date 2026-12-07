@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, expect, it, vi } from 'vitest'
 import CustomerWorkspace from './CustomerWorkspace'
 import { exportFixture, manuscriptFixture } from '../manuscripts/manuscriptFixtures'
+import { setLocale } from '../../shared/i18n'
 import type { ThesisSection } from './thesisProjectRequirements'
 
 vi.mock('./SciDraftReader', () => ({ SciDraftReader: (p: { requestId: string }) => <p>Read {p.requestId}</p> }))
@@ -14,6 +15,7 @@ vi.mock('./SciDraftGenerator', () => ({
 }))
 afterEach(() => {
   cleanup()
+  setLocale('zh-CN')
   vi.unstubAllGlobals()
   sessionStorage.clear()
   window.history.replaceState(null, '', window.location.pathname)
@@ -22,9 +24,10 @@ const thesisChapter = {id:'thesis:results:school-confirmed:results', label:'观�
 const thesisFigure = {id:'saved-figure', title:'登记流程正图', revision:1,
   preview_url:'/api/v1/projects/p1/thesis-figures/saved-figure/members/png/download'}
 
-function open(projectType: 'sci' | 'thesis', params: Record<string, string>, review = false, thesisFigures?: boolean) {
+function open(projectType: 'sci' | 'thesis', params: Record<string, string>, review = false, thesisFigures?: boolean,
+  { noCurrentDraft = false } = {}) {
   const project = { id: 'p1', name: 'Test', project_type: projectType, research_topic: 'Topic', file_count: 0,
-    created_at: '2026-11-22T10:00:00Z', updated_at: '2026-11-22T10:00:00Z' }
+    default_output_language: 'zh-CN', created_at: '2026-11-22T10:00:00Z', updated_at: '2026-11-22T10:00:00Z' }
   const template = {id:'frontiers-genetics-research-v1', name:'Frontiers in Genetics · Original Research', article_type:review?'narrative_review':'research',
     source_url:'https://www.frontiersin.org/journals/genetics/for-authors/article-types', sections:[
       {id:'title',en:'Title',zh:'标题'},{id:'abstract',en:'Abstract',zh:'摘要'},{id:'introduction',en:'Introduction',zh:'引言'},
@@ -99,7 +102,9 @@ function open(projectType: 'sci' | 'thesis', params: Record<string, string>, rev
         selected_sections:selectedSections, templates, combine_review_topics:combinesReviewTopics, figure_workflow:figureWorkflow,
         review_headings:review?[{id:'topic', heading:'单细胞'}]:[]})
     }
-    if (url.includes('/sci-current-draft')) return Response.json({ draft: { manuscript_id: 'paper', revision: 4, request_id: 'original' } })
+    if (url.includes('/sci-current-draft')) return Response.json({
+      draft: noCurrentDraft ? null : { manuscript_id: 'paper', revision: 4, request_id: 'original' },
+    })
     if (url.endsWith('/draft-history')) return Response.json({items:[{manuscript_id:'paper', revision:2,
       request_id:'previous', title:'Previous thesis', created_at:'2026-11-22T10:00:00Z', previous_request_id:null}]})
     if (url.endsWith('/manuscripts')) return Response.json({items:[]})
@@ -254,6 +259,31 @@ it.each(['journals', 'word', 'reviews', 'manuscripts'])('opens the current SCI d
   await waitFor(() => expect(location.hash).toContain('writingRequest=original'))
 })
 
+it('explains missing SCI settings in the language of the draft entry screen', async () => {
+  setLocale('en')
+  open('sci', {step:'manuscripts'}, false, undefined, {noCurrentDraft:true})
+  await screen.findByText('SCI project details are missing.')
+})
+
+it('labels SCI template actions in English for a Chinese-output project', async () => {
+  setLocale('en')
+  open('sci', {step:'sci-template'})
+  const picker = await screen.findByRole('combobox', {name:'SCI template'})
+  fireEvent.change(picker, {target:{value:'cell-press-research-v1'}})
+  expect(screen.queryByRole('button', {name:'Drag Summary'})).toBeTruthy()
+  expect(screen.queryByRole('button', {name:'Add Supplemental information'})).toBeTruthy()
+  const addDesign = screen.getByRole('button', {name:'Add Design'})
+  const designRow = addDesign.closest<HTMLDivElement>('.sci-template-format-row')!
+  const designTitles = within(designRow).getAllByRole<HTMLTextAreaElement>('textbox')
+  expect(designTitles.map(input => [input.lang, input.value, input.readOnly])).toEqual([
+    ['zh-CN', '设计', true], ['en', 'Design', true],
+  ])
+  fireEvent.click(addDesign)
+  expect(screen.getByDisplayValue('设计').getAttribute('lang')).toBe('zh-CN')
+  expect(screen.getByDisplayValue('Design').getAttribute('lang')).toBe('en')
+  expect(screen.getByDisplayValue('Design')).toHaveProperty('readOnly', false)
+})
+
 it('shows the full Cell Press outline without writing tips and adds optional sections on request', async () => {
   const fetch = open('sci', {step:'sci-template'})
   const picker = await screen.findByRole('combobox', {name:'SCI 模板'})
@@ -276,8 +306,8 @@ it('shows the full Cell Press outline without writing tips and adds optional sec
   const methodGroup = methods.closest('li')!
   const discussionGroup = screen.getByRole('button', {name:'拖动 讨论'}).closest('li')!
   const summaryGroup = handle.closest('li')!
-  expect(within(methodGroup).getByText('Supplemental information')).toBeTruthy()
-  expect(within(summaryGroup).getByText('Keywords')).toBeTruthy()
+  expect(within(methodGroup).getByDisplayValue('Supplemental information')).toHaveProperty('readOnly', true)
+  expect(within(summaryGroup).getByDisplayValue('Keywords')).toHaveProperty('readOnly', true)
   let top = 0
   for (const group of list.children) {
     const height = group.children.length * 50
@@ -302,7 +332,7 @@ it('shows the full Cell Press outline without writing tips and adds optional sec
   pointer(handle, 'pointerup', 340)
   expect(screen.getByRole('textbox', {name:'第 5 项英文标题'})).toHaveProperty('value','Introduction')
   expect(screen.getByRole('textbox', {name:'第 7 项英文标题'})).toHaveProperty('value','Summary')
-  expect(within(summaryGroup).getByText('Keywords')).toBeTruthy()
+  expect(within(summaryGroup).getByDisplayValue('Keywords')).toHaveProperty('readOnly', true)
   fireEvent.keyDown(handle, {key:'ArrowUp'})
 
   fireEvent.click(screen.getByRole('button', {name:'添加 设计'}))
@@ -323,7 +353,7 @@ it('shows the full Cell Press outline without writing tips and adds optional sec
   ])
 })
 
-it('drags editable SCI chapters around fixed endpoints and saves new chapters and levels', async () => {
+it('drags SCI chapters and their subheadings together and saves the outline around fixed endpoints', async () => {
   const fetch = open('sci', {step:'materials'})
   fireEvent.click(await screen.findByRole('button', {name:'下一步 图件拼版'}))
   await screen.findByRole('button', {name:'第 3 步：图件拼版', current:'step'})
@@ -333,14 +363,9 @@ it('drags editable SCI chapters around fixed endpoints and saves new chapters an
     'Frontiers in Genetics · Original Research', 'Cell Press 风格研究论文',
   ])
   expect(picker).toHaveProperty('value','frontiers-genetics-research-v1')
-  const titleLevel = screen.getByRole('combobox', {name:'第 1 项标题级别'})
-  const chapterLevel = screen.getByRole('combobox', {name:'第 2 项标题级别'})
-  expect(within(titleLevel).getAllByRole('option').map(option => option.textContent)).toEqual([
-    '论文标题样式', '1 级标题', '2 级标题', '3 级标题', '4 级标题', '5 级标题',
-  ])
-  expect(within(chapterLevel).getAllByRole('option').map(option => option.textContent)).toEqual([
-    '1 级标题', '2 级标题', '3 级标题', '4 级标题', '5 级标题',
-  ])
+  const list = screen.getByRole('list', {name:'初稿章节'})
+  expect(within(list).getByText('论文标题样式')).toBeTruthy()
+  expect(within(list).queryByRole('combobox')).toBeNull()
   expect(screen.getByRole('textbox', {name:'第 4 项中文标题'})).toHaveProperty('value','材料与方法')
   expect(screen.getByRole('button', {name:'标题（固定位置）'})).toHaveProperty('disabled', true)
   const references = screen.getByRole('button', {name:'参考文献（固定位置）'})
@@ -349,7 +374,6 @@ it('drags editable SCI chapters around fixed endpoints and saves new chapters an
   fireEvent.change(screen.getByRole('textbox', {name:'第 5 项中文标题'}), {target:{value:'主要发现'}})
   fireEvent.change(screen.getByRole('textbox', {name:'第 5 项英文标题'}), {target:{value:'Principal\n findings'}})
   const handle = screen.getByRole('button', {name:'拖动 主要发现'})
-  const list = screen.getByRole('list', {name:'初稿章节'})
   const heading = screen.getByRole('heading', {name:'初稿章节'})
   const addChapter = screen.getByRole('button', {name:'添加章节'})
   expect(addChapter.parentElement).toBe(heading.parentElement)
@@ -372,12 +396,28 @@ it('drags editable SCI chapters around fixed endpoints and saves new chapters an
   pointer(handle, 'pointermove', 173)
   pointer(handle, 'pointerup', 173)
   expect(screen.getByRole('textbox', {name:'第 4 项中文标题'})).toHaveProperty('value','主要发现')
-  fireEvent.change(screen.getByRole('combobox', {name:'第 4 项标题级别'}), {target:{value:'2'}})
+  const parent = handle.closest('li')!
+  const addSubheading = within(parent).getByRole('button', {name:'为“主要发现”添加副标题'})
+  fireEvent.click(addSubheading)
+  const subtitle = within(parent).getByRole('textbox', {name:'第 4.1 项中文标题'})
+  expect(document.activeElement).toBe(subtitle)
+  fireEvent.change(subtitle, {target:{value:'敏感性分析'}})
+  fireEvent.change(within(parent).getByRole('textbox', {name:'第 4.1 项英文标题'}), {target:{value:'Sensitivity analysis'}})
+  fireEvent.click(addSubheading)
+  fireEvent.change(within(parent).getByRole('textbox', {name:'第 4.2 项中文标题'}), {target:{value:'补充结果'}})
+  fireEvent.change(within(parent).getByRole('textbox', {name:'第 4.2 项英文标题'}), {target:{value:'Additional results'}})
+  expect(within(parent).getByText('4.1', {selector:'.sci-template-number'})).toBeTruthy()
+  expect(within(parent).getByText('4.2', {selector:'.sci-template-number'})).toBeTruthy()
+  expect(within(parent).queryAllByText('2 级标题')).toHaveLength(0)
+  expect(screen.getByRole('textbox', {name:'第 5 项中文标题'})).toHaveProperty('value','材料与方法')
+  fireEvent.keyDown(handle, {key:'ArrowDown'})
+  expect(within(parent).getByRole('textbox', {name:'第 5.1 项中文标题'})).toHaveProperty('value','敏感性分析')
+  expect(within(parent).getByRole('textbox', {name:'第 5.2 项中文标题'})).toHaveProperty('value','补充结果')
+  fireEvent.keyDown(handle, {key:'ArrowUp'})
   fireEvent.click(addChapter)
   expect(screen.getByRole('button', {name:'使用模板并继续'})).toHaveProperty('disabled', true)
   fireEvent.change(screen.getByRole('textbox', {name:'第 7 项中文标题'}), {target:{value:'数据可用性'}})
   fireEvent.change(screen.getByRole('textbox', {name:'第 7 项英文标题'}), {target:{value:'Data availability'}})
-  fireEvent.change(screen.getByRole('combobox', {name:'第 7 项标题级别'}), {target:{value:'5'}})
   fireEvent.click(screen.getByRole('button', {name:'使用模板并继续'}))
   await screen.findByRole('heading', {name:'资源配置'})
   expect(new URLSearchParams(location.hash.slice(1)).get('view')).toBe('resources')
@@ -386,18 +426,24 @@ it('drags editable SCI chapters around fixed endpoints and saves new chapters an
   const input = JSON.parse(String(save?.[1]?.body))
   expect(input).toMatchObject({expected_revision:1, template_id:'frontiers-genetics-research-v1', figure_workflow:true})
   expect(input.sections.map((section: {id:string}) => section.id)).toEqual([
-    'title','abstract','introduction','results','materials_and_methods','discussion',
+    'title','abstract','introduction','results',expect.stringMatching(/^sci-section-[a-f0-9]{32}$/),
+    expect.stringMatching(/^sci-section-[a-f0-9]{32}$/),'materials_and_methods','discussion',
     expect.stringMatching(/^sci-section-[a-f0-9]{32}$/),'references',
   ])
-  expect(input.sections[3]).toEqual({id:'results', en:'Principal findings', zh:'主要发现', level:2})
-  expect(input.sections[6]).toMatchObject({en:'Data availability', zh:'数据可用性', level:5})
+  expect(input.sections[0]).not.toHaveProperty('level')
+  expect(input.sections[3]).toEqual({id:'results', en:'Principal findings', zh:'主要发现'})
+  expect(input.sections[4]).toMatchObject({en:'Sensitivity analysis', zh:'敏感性分析', level:2})
+  expect(input.sections[5]).toMatchObject({en:'Additional results', zh:'补充结果', level:2})
+  expect(input.sections[8]).toMatchObject({en:'Data availability', zh:'数据可用性'})
+  expect(input.sections[8]).not.toHaveProperty('level')
   fireEvent.click(screen.getByRole('button', {name:'返回模板设定'}))
   expect((await screen.findByRole('combobox', {name:'SCI 模板'}))).toHaveProperty('value','frontiers-genetics-research-v1')
   expect(screen.getByRole('textbox', {name:'第 4 项中文标题'})).toHaveProperty('value','主要发现')
   expect(screen.getByRole('textbox', {name:'第 4 项英文标题'})).toHaveProperty('value','Principal findings')
-  expect(screen.getByRole('combobox', {name:'第 4 项标题级别'})).toHaveProperty('value','2')
+  const restored = screen.getByRole('button', {name:'拖动 主要发现'}).closest('li')!
+  expect(within(restored).getByRole('textbox', {name:'第 4.1 项中文标题'})).toHaveProperty('value','敏感性分析')
+  expect(within(restored).getByRole('textbox', {name:'第 4.2 项中文标题'})).toHaveProperty('value','补充结果')
   expect(screen.getByRole('textbox', {name:'第 7 项中文标题'})).toHaveProperty('value','数据可用性')
-  expect(screen.getByRole('combobox', {name:'第 7 项标题级别'})).toHaveProperty('value','5')
 })
 
 it('keeps the review synthesis chapter without adding research topics as headings', async () => {

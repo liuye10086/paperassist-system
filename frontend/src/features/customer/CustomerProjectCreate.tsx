@@ -115,7 +115,8 @@ export default function CustomerProjectCreate({ onCreated, onClose }: {
         <label>{t('研究目标')}<textarea required value={draft.goal} maxLength={500} rows={3} readOnly={!!draft.submission} disabled={busy}
           onChange={event => change({ goal: event.target.value })} /></label>
       </div>
-      {projectType === 'sci' && <SciSettingsFields draft={sci} disabled={locked} onChange={value => change({ sci: value })} onError={setError} />}
+      {projectType === 'sci' && <SciSettingsFields draft={sci} disabled={locked} mode="create"
+        onChange={value => change({ sci: value })} onError={setError} />}
       {projectType === 'thesis' && <ThesisBasicsFields draft={thesis} disabled={locked} onChange={value => change({ thesis: value })} onError={setError} />}
       {error && <p className="error-panel" role="alert">{t(error)}</p>}
       <div className="project-form-actions">
