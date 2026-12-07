@@ -3,12 +3,10 @@
 import csv
 import io
 import json
-import re
 from itertools import islice
 
 
 MAX_BULK_EXAMPLES = 12
-MAX_TRAJECTORY_ROWS = 24
 
 
 def _rows(entry):
@@ -60,73 +58,6 @@ def _bulk_testing_limits(scientific, tables):
     return examples
 
 
-def _trajectory_row(row):
-    return dict(cluster=row['cluster'], lineage=row['lineage_id'], pseudotime=row['pseudotime'] or None,
-                weight=row['weight'] or None, covered=row['covered'].lower() == 'true')
-
-
-def _numbered_groups(question, label):
-    numbers = r'\d+(?:\s*(?:[,，、]?\s*(?:and|or|versus|vs\.?|和|及|与)|[,，、&])\s*\d+)*'
-    matches = re.findall(rf'(?:{label})\s*({numbers})(?![A-Za-z0-9_])', question, re.I)
-    return {number for match in matches for number in re.findall(r'\d+', match)}
-
-
-def _requested_trajectory_rows(entry, question):
-    from app.adapters.research_results_xlsx import result_cell_location
-    from .question import question_text
-
-    question = question_text(question)
-    clusters = _numbered_groups(question, r'簇|分群|(?<![A-Za-z0-9_])clusters?')
-    lineages = {label.casefold() for label in
-                re.findall(r'(?<![A-Za-z0-9_])(?:L\d+|Lineage\d+)(?![A-Za-z0-9_])', question, re.I)}
-    for number in _numbered_groups(question, r'谱系|(?<![A-Za-z0-9_])lineages?\s+'):
-        lineages.update(('l' + number, 'lineage' + number))
-    if not (clusters or lineages):
-        return []
-    groups = {}
-    size = 0
-    for index, row in enumerate(_rows(entry), 1):
-        cluster, lineage = row['cluster'], row['lineage_id'].casefold()
-        if (clusters and cluster not in clusters) or (lineages and lineage not in lineages):
-            continue
-        key = (cluster if clusters else None, lineage if lineages else None)
-        if size == MAX_TRAJECTORY_ROWS:
-            # Preserve room for later requested groups in a table ordered by lineage or cluster.
-            largest = max(groups.values(), key=len)
-            if len(groups.get(key, ())) >= len(largest) - 1:
-                continue
-            largest.pop()
-        else:
-            size += 1
-        groups.setdefault(key, []).append((index, row))
-    examples = []
-    for index, row in sorted(item for group in groups.values() for item in group):
-        sheet, number = result_cell_location(entry[0]['worksheets'], index)
-        examples.append(dict(_trajectory_row(row), worksheet=sheet, worksheet_row=number))
-    return examples
-
-
-def _trajectory(tables, *, question=None):
-    trajectory = next((entry for entry in tables if entry[0]['key'] == 'trajectory_results'), None)
-    if trajectory is None:
-        return {}
-    count = trajectory[0]['expected_rows']
-    evidence = {'row_count': count}
-    if count <= MAX_TRAJECTORY_ROWS:
-        evidence['rows'] = [_trajectory_row(row) for row in _rows(trajectory)]
-    elif question:
-        examples = _requested_trajectory_rows(trajectory, question)
-        if examples:
-            evidence['requested_row_examples'] = examples
-    units = next((entry for entry in tables if entry[0]['key'] == 'topic_units'
-                  and entry[0]['source'].get('result_version_id') == trajectory[0]['source'].get('result_version_id')), None)
-    if units is not None:
-        samples = {sample for row in _rows(units) for sample in json.loads(row['samples']) if sample}
-        if samples:
-            evidence['known_selected_sample_count'] = len(samples)
-    return evidence
-
-
 def native_science(snapshot):
     sources = snapshot.get('finding', {}).get('content', {}).get('sources', [])
     if len(sources) != 1 or sources[0].get('source_kind') != 'bio_report_context':
@@ -134,8 +65,8 @@ def native_science(snapshot):
     return sources[0]['content']
 
 
-def trajectory_import_counts(assets, db, project, snapshot):
-    """Read aggregate input dimensions after the report freeze has checked its source lineage."""
+def trajectory_import_counts(assets, db, project, snapshot, table_raws=None):
+    """Read import dimensions and, when needed, trace covered cells to registered source libraries."""
     scientific = native_science(snapshot)
     if scientific.get('assay') != 'slingshot':
         return {}
@@ -148,17 +79,48 @@ def trajectory_import_counts(assets, db, project, snapshot):
     store = BioAnalysisStore(assets)
     _, processed, _ = store.processed_record(db, project, processed_id, verify_raw_bytes=False)
     raw = processed.get('raw_source') or processed['identity']['raw_source']
-    _, manifest = store.raw_store.require_version(db, project, raw['dataset_id'], raw['dataset_version_id'])
-    if manifest['assay'] != 'single_cell':
-        return {}
-    counts = {'feature_count': manifest['input_shape']['features']}
-    if manifest.get('samples'):
-        counts['library_count'] = len(manifest['samples'])
+    version, manifest = store.raw_store.require_version(db, project, raw['dataset_id'], raw['dataset_version_id'])
+    counts = _trajectory_import_dimensions(manifest)
+    if counts.get('library_count', 0) <= 1 or table_raws is None:
+        return counts
+    expected = next((m for m in manifest['members'] if m['key'] == 'observation_map_index'), None)
+    if expected:
+        from .trajectory_findings import lineage_registration
+
+        def read_mapping():
+            member = next((m for m in store.raw_store.members(db, version) if m['id'] == expected['id']), None)
+            store.raw_store.verify_member(member, expected)
+            return json.loads(store.raw_store.objects.read(member))['rows']
+
+        registered = lineage_registration(snapshot['tables'], table_raws, manifest['samples'], read_mapping,
+                                         question=scientific.get('report_question'))
+        if registered:
+            counts['lineage_registration'] = registered
     return counts
 
 
-def _cluster_counts(tables, figures):
+def _trajectory_import_dimensions(manifest):
+    if manifest['assay'] != 'single_cell':
+        return {}
+    counts = {'feature_count': manifest['input_shape']['features']}
+    if 'observations' in manifest['input_shape']:
+        counts['cell_count'] = manifest['input_shape']['observations']
+    libraries = manifest.get('samples')
+    if libraries:
+        counts['library_count'] = len(libraries)
+        registration = {}
+        for field, label in (('sample_id', 'sample'), ('donor', 'donor')):
+            labels = [library[field] for library in libraries if library.get(field)]
+            registration[f'libraries_without_{label}_label'] = len(libraries) - len(labels)
+            if labels:
+                registration[f'distinct_registered_{label}s'] = len(set(labels))
+        counts['library_registration'] = registration
+    return counts
+
+
+def _cluster_counts(tables, figures, figure_inputs):
     from app.adapters.reader_report_presentation import cluster_summary_column, report_table
+    from .spatial_findings import spatial_features, spatial_marker_pages, spatial_observations
 
     summaries = []
     for table, raw in tables:
@@ -174,16 +136,34 @@ def _cluster_counts(tables, figures):
             and figure['native_source'].get('processed_version_id') == version
         ]
         rows = [{'cluster': cluster, 'observations': int(count)} for cluster, count in counts]
-        summaries.append({
+        summary = {
             'observation_unit': unit, 'rows': rows,
             'total_observations': sum(row['observations'] for row in rows),
             'worksheet': table['worksheets'][0], 'worksheet_range': f'A2:C{len(rows) + 1}',
             'figure_numbers': numbers,
             'inference_scope': 'exploratory clusters within the selected observations',
-        })
+        }
+        if unit == 'spot':
+            observations = next((entry for entry in tables if entry[0]['key'] == 'observations'
+                                 and entry[0]['source'].get('source_kind') == 'bio_analysis_artifact'
+                                 and entry[0]['source'].get('processed_version_id') == version), None)
+            if observations:
+                scope = spatial_observations(observations)
+                if scope:
+                    summary['observation_map'] = scope
+        summaries.append(summary)
+    result = {}
     if len(summaries) == 1:
-        return {'cluster_summary': summaries[0]}
-    return {'cluster_summaries': summaries} if summaries else {}
+        result['cluster_summary'] = summaries[0]
+    elif summaries:
+        result['cluster_summaries'] = summaries
+    features = spatial_features(tables, figures, figure_inputs)
+    if features:
+        result['spatial_features'] = features
+    markers = spatial_marker_pages(tables, figures, figure_inputs)
+    if markers:
+        result['spatial_marker_pages'] = markers
+    return result
 
 
 def _trajectory_location(scientific, tables, figures, figure_inputs):
@@ -251,10 +231,12 @@ def project_table_evidence(snapshot, table_raws, *, trajectory_import=None, sour
                 result['bulk_pca'] = pca
         return result
     if scientific.get('assay') == 'slingshot':
-        trajectory = _trajectory(tables, question=question if source_linked else None)
+        from .trajectory_findings import trajectory_evidence
+
+        trajectory = trajectory_evidence(tables, question=question, source_linked=source_linked)
         if source_linked:
             trajectory.update(_trajectory_location(scientific, tables, snapshot['figures'], figure_inputs))
         if trajectory_import:
             trajectory['source_import'] = trajectory_import
         return {'trajectory': trajectory} if trajectory else {}
-    return _cluster_counts(all_tables, snapshot['figures']) if source_linked else {}
+    return _cluster_counts(all_tables, snapshot['figures'], figure_inputs) if source_linked else {}

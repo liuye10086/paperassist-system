@@ -12,9 +12,9 @@ F=json.loads((Path(__file__).parents[1]/'fixtures/figure_b07/real-v5-response-li
 @pytest.fixture(autouse=True)
 def postgres_schema():yield None
 
-def check(text,payload=None):
+def check(text,payload=None,*,line_reading=False):
     payload=payload or F['payload'];draft=sentence_draft_v5(payload);draft['results']+=' '+text
-    validate_draft_v5(draft,payload)
+    validate_draft_v5(draft,payload,line_reading=line_reading)
 
 @pytest.mark.parametrize('section',F['draft'])
 def test_original_line_each_complete_section(section):
@@ -90,6 +90,60 @@ def test_wrong_metric_scope_or_affirmative_and_fragment_remains_rejected(text):
 def test_population_distinction_requires_nonempty_specific_limit(value,raw):
     payload=deepcopy(F['payload']);payload['facts']['limitation.1'].update(value=value,raw=raw)
     with pytest.raises(PlotError):check('The distinction between statistical records, projection records and independent participants is governed by {{limitation.1}}.',payload)
+
+
+@pytest.mark.parametrize('text', [
+    'The figure asks how the plotted vertical measurements vary across the confirmed horizontal order.',
+    'The projection supports a descriptive reading rather than additional statistical inference: {{limitation.0}}.',
+    'The saved procedure establishes the plotting order and restrictions as follows: {{method.summary}}.',
+    'It treats the horizontal positions according to {{method.rule.x_type}} and applies {{method.rule.aggregation}} across positions.',
+    'It is not interchangeable with the projection population or a count of independent participants.',
+])
+def test_bound_line_procedure_and_population_comparison(text):
+    check(text, line_reading=True)
+
+
+@pytest.mark.parametrize('text', [
+    'The procedure uses positions according to {{scope.variables}} and applies {{method.rule.aggregation}}.',
+    'The procedure uses positions according to a published study and applies {{method.rule.aggregation}}.',
+    'The procedure uses positions according to {{method.rule.x_type}} and an external study.',
+    'It is interchangeable with the projection population or a count of independent participants.',
+    'It is not interchangeable with the projection population or a count of independent participants, but independence is confirmed.',
+    'The projection supports a significant effect.',
+    'The projection establishes causation.',
+    'The projection supports an intervention effect.',
+    'The measurements establish treatment efficacy.',
+    'The projection supports a treatment benefit.',
+    'The projection establishes a temporal effect.',
+    'The projection shows a temporal effect.',
+    'The projection shows a treatment benefit.',
+    'The projection supports a descriptive reading: {{limitation.7}}.',
+    'The procedure establishes the plotting order according to {{axis.x.label}}.',
+])
+def test_line_procedure_requires_a_bound_rule_and_descriptive_evidence(text):
+    with pytest.raises(PlotError):
+        check(text, line_reading=True)
+
+
+def test_load_of_pre_upgrade_line_preserves_its_historical_validation():
+    check('The projection shows a temporal effect.')
+    with pytest.raises(PlotError):
+        check('The figure asks how the plotted positions vary.')
+
+
+def test_count_comparison_needs_projection_and_original_counts_and_the_observation_limit():
+    text = 'It is not interchangeable with the projection population or a count of independent participants.'
+    for key in ('data.original_n', 'data.valid'):
+        payload = deepcopy(F['payload'])
+        payload['facts'][key]['raw'] = None
+        with pytest.raises(PlotError):
+            check(text, payload, line_reading=True)
+    payload = deepcopy(F['payload'])
+    for ref, fact in payload['facts'].items():
+        if ref.startswith('limitation.'):
+            fact.update(raw='', value='')
+    with pytest.raises(PlotError):
+        check(text, payload, line_reading=True)
 
 @pytest.mark.parametrize('expired',[False,True])
 def test_original_line_known_receipt_worker_stays_get_only(monkeypatch,expired):

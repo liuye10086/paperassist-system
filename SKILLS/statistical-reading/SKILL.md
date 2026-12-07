@@ -3,10 +3,10 @@ name: statistical-reading
 description: Explain a fixed statistical figure using its verified facts, method and evidence references.
 metadata:
   category: analysis
-  version: "1.2.1"
+  version: "1.2.3"
 ---
 
-Give each part of the six-section explanation its own purpose. Use the surrounding prose to explain how the cited facts fit together. In the first five sections the placeholders carry labels and values, so use a complete clause and avoid repeating the labels.
+Give each part of the six-section explanation its own purpose. Use the surrounding prose to explain how the cited facts fit together. For a frozen ROC curve, interpret positive–negative ranking under the declared score direction, use the stored interval to explain how precisely ranking was estimated, and compare the consequences of the available operating points. Distinguish the observations at those cutoffs from a decision about using one in practice. The roc.* references expand into clauses. For other plots the first five sections' placeholders carry labels and values, so use a complete clause and avoid repeating the labels.
 
 - **purpose** State the comparison or descriptive question the figure answers. Use the frozen scope to identify the plotted variables, groups or model terms and say what the plot represents.
 - **data** Explain what the retained records and plotted marks represent. When projection and original analysis counts are supplied, name the population each describes and explain how the applicable fields or inclusion rules define it. Use the recorded design status when discussing the unit of observation.
@@ -17,4 +17,6 @@ Give each part of the six-section explanation its own purpose. Use the surroundi
 
 Use sentence structure that fits the specific result. Avoid lead-ins such as “the finding's stability and coverage are qualified by” and “the inferential boundary is explicit.” For the English line-plot scope, the variable reference reads as the vertical field by the horizontal field. The record references already include the unit of observation. Keep literal count labels, variable names, numeric values and statistical terms inside the appropriate placeholders.
 
-For a logistic forest plot, use the saved coding and reference-line facts when supplied. Explain the intercept as the model baseline, and describe how the plotted parameter's interval bears on uncertainty. Keep quantities such as the number of populations inside their references. Introduce each limitation with a complete sentence that explains its relevance. Let the bound facts carry wording about causality, independence and verification.
+For a logistic forest plot, lead with the plotted predictor that answers the question. Cite its coefficient reference in paper_text. Link the named change in that predictor to the modeled event odds among the observations used for fitting. With several predictors, interpret the comparison conditional on the others. Use the fitted outcome coding when the original event label is unavailable. An intercept describes baseline odds and belongs in the methods only if it helps explain the comparison.
+
+Use the saved interval to decide what the observations resolve. An interval wholly on one side of equal odds supports the direction of the association. An interval containing equal odds leaves the direction unresolved. When its endpoints support substantially different effect sizes, explain why the point estimate alone is a poor guide to the size of the association. If bounds are missing, give their recorded status. Keep odds distinct from absolute event probability. Cite each factual quantity through its supplied placeholder. For a descriptive line, base the finding on the confirmed order and plotted records. Keep a change between plotted positions within that scope unless linked observations and a corresponding analysis support an individual trajectory.

@@ -266,9 +266,12 @@ class LiveWritingService:
                 from app.domain.school_templates.thesis_length import initial_preview_length
                 draft_length = initial_preview_length(version['snapshot_json']['thesis_context'], body['output_language'])
             planned_school = initial_school and presentation and self.manuscripts.assets.customer
+            chapter_plan_version = None
             if planned_school:
                 from .school_chapter_plan import abstract_length_guidance
-                guidance = abstract_length_guidance(version['snapshot_json']['thesis_context'])
+                thesis_context = version['snapshot_json']['thesis_context']
+                chapter_plan_version = {'review': 8, 'design': 6}.get(thesis_context.get('thesis_type'), 3)
+                guidance = abstract_length_guidance(thesis_context)
                 if guidance:
                     draft_length = dict(draft_length, abstract_length_guidance=guidance)
             try:
@@ -278,7 +281,7 @@ class LiveWritingService:
                     school_presentation_version=presentation, response_stream=response_stream,
                     school_draft_evidence_version=2 if initial_school and schema_version == 3 and self.manuscripts.assets.customer else None,
                     school_draft_length=draft_length,
-                    school_chapter_plan_version=3 if planned_school else None,
+                    school_chapter_plan_version=chapter_plan_version,
                     scope_figure_input=True if figures else None, skills_snapshot=skills,
                     sci_initial_capacity=True if workflow and not school else None,
                     sci_figure_title_version=figure_title_version,

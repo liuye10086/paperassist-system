@@ -5,12 +5,42 @@ import pytest
 
 from app.domain.statistics_reader_reports.findings import report_findings
 from app.domain.statistics_reader_reports.narrative import build_reader_output
-from app.domain.statistics_reader_reports.narrative import figure_output
+from app.domain.statistics_reader_reports.narrative import figure_output, projection_quality
+from app.domain.statistics_reader_reports.paired_evidence import paired_readings
+
+
+def test_paired_observations_use_matched_source_rows_and_report_missing_cells():
+    selection = dict(design='paired', sheet_name='Readings', before_column='B', after_column='C', unit='g')
+    result = dict(result_type='group_comparison', selection=selection,
+                  row_audit=dict(included_rows=[2, 3, 5], excluded_rows=[
+                      dict(row=4, coordinates=['C4'], reason='selected_missing')]))
+    plot = dict(group_rows=[[2, 3, 5], [2, 3, 5]], groups=[[6., 7., 8.], [6., 3., 9.]])
+    pair = SimpleNamespace(content=dict(result=result, frozen_plot=plot))
+    facts, = paired_readings([pair], 'en')
+    assert facts['before_minus_after'] == dict(pairs=3, positive=1, zero=1, negative=1,
+                                               minimum=-1., maximum=4., worksheet='Run 01 Saved plot data')
+    assert facts['excluded_source_row_examples'] == result['row_audit']['excluded_rows']
+    assert facts['audit_worksheet'] == 'Run 01 Record audit'
+    plot['group_rows'][1][1] = 4
+    assert 'before_minus_after' not in paired_readings([pair], 'en')[0]
+    selection['design'] = 'independent'
+    assert paired_readings([pair], 'en') == []
 
 
 @pytest.fixture(autouse=True)
 def postgres_schema():
     yield None
+
+
+@pytest.mark.parametrize(('language', 'fit', 'projection'), [('zh-CN', '拟合', '可能不同'),
+                                                          ('en', 'fitted', 'can differ')])
+def test_new_forest_word_uses_the_model_population(language, fit, projection):
+    item = dict(figure={'statistics': {'n': 40}}, projection={'result': {'audit': {'valid_n': 42}}},
+                explanation={'provenance': {'section_renderer': 'logistic_forest_v2'}})
+    note = projection_quality(item, language)
+    assert fit in note and '40' in note and '42' not in note and projection not in note
+    item['explanation']['provenance']['section_renderer'] = 'logistic_forest_v1'
+    assert projection in projection_quality(item, language)
 
 
 def comparison():
@@ -29,6 +59,123 @@ def descriptive():
     return {'id': 'dist', 'numeric_name': 'Width', 'selection': {'unit': 'mm'},
             'overall': {'n': 22, 'median': 30, 'mean': 33.6364},
             'check': {'row_count': 471, 'valid_count': 22, 'excluded_count': 449}}
+
+
+def same_sheet_runs():
+    dist, group = descriptive(), comparison()
+    for result in (dist, group):
+        result.update(file_id='workbook', source_sha256='original',
+                      source={'dataset_id':'sheet-1', 'dataset_sha256':'prepared-v1'})
+        result['selection'].update(sheet_name='Sheet1', numeric_column='A')
+    dist['selection'].update(missing_policy='exclude_selected_missing')
+    dist['overall'].update(n=17, mean=6.47, median=6)
+    dist['check'].update(row_count=18, valid_count=17, excluded_count=1)
+    group['check'] = {'row_count':18, 'valid_count':10, 'excluded_count':8}
+    group['selection'].update(group_column='B', missing_policy='complete_cases')
+    return dist, group
+
+
+@pytest.mark.parametrize(('language','question','scope','precision','null'), [
+    ('zh-CN','两组的 Width 相差多少？','7 条','精度','零'),
+    ('en','How do the groups differ in Width?','7 observations','precision','zero'),
+])
+def test_summary_answers_the_question_while_body_explains_which_records_informed_it(language, question, scope, precision, null):
+    dist, group = same_sheet_runs()
+    kwargs = dict(results=[dist, group], items=[dict(result=r, figure=True) for r in (dist, group)],
+                  language=language, report_question={'question':question})
+    old_abstract, old_body = report_findings(**kwargs)
+    assert old_abstract in old_body
+    abstract, body = report_findings(**kwargs, scoped_reporting=True)
+    assert all(value in abstract for value in ('Width','10','-2.8','-6.83452','1.23452',null))
+    assert abstract not in body and '0.146802' not in abstract
+    assert all(value in body for value in ('3.8','6.6','0.146802','17','10',scope,precision))
+    assert ('图 2' if language == 'zh-CN' else 'Figure 2') in body
+
+
+@pytest.mark.parametrize('difference', ['dataset', 'file', 'sheet', 'outcome', 'grouped_description'])
+def test_same_counts_on_other_sources_or_conditional_descriptions_cannot_establish_nested_samples(difference):
+    dist, group = same_sheet_runs()
+    if difference == 'dataset':
+        dist['source']['dataset_sha256'] = 'prepared-v2'
+    elif difference == 'file':
+        dist['file_id'] = 'workbook-2'
+    elif difference == 'sheet':
+        dist['selection']['sheet_name'] = 'Sheet2'
+    elif difference == 'outcome':
+        dist['selection']['numeric_column'] = 'C'
+    else:
+        dist['selection']['group_column'] = 'D'
+    abstract, body = report_findings([dist, group], [], 'en', {'question':'How do the groups differ?'},
+                                     scoped_reporting=True)
+    assert '7 observations' not in body and '7 observations' not in abstract
+    assert '-2.8' in abstract and '6.6' in body
+
+
+def test_same_measure_sample_scope_applies_to_a_non_welch_result():
+    dist, group = same_sheet_runs()
+    model = dict(group, id='model', result_type='regression',
+                 selection={'sheet_name':'Sheet1','outcome_column':'A', 'method':'ols',
+                            'covariates':[{'column':'D','type':'continuous'}]},
+                 variables=[{'column':'A','name':'Width'},{'column':'D','name':'Distance'}],
+                 statistics={'n':13,'coefficients':[{'column':'D','term':'Distance','beta':-.54,'ci_low':-.81,'ci_high':-.27}]})
+    abstract, body = report_findings([dist, model], [], 'en', {'question':'What is the regression coefficient for Distance?'},
+                                    scoped_reporting=True)
+    assert all(n in abstract for n in ('-0.54','-0.81','-0.27','Distance'))
+    assert abstract not in body and all(n in body for n in ('17','13','4 observations','precision'))
+
+
+def test_only_rows_with_known_group_exclusions_are_named_in_the_descriptive_only_count():
+    dist, group = same_sheet_runs()
+    excluded = [dict(row=i, coordinates=[f'B{i}'], reason='group_not_selected') for i in range(12, 18)]
+    excluded.extend([dict(row=18, coordinates=['A18'], reason='selected_missing'),
+                     dict(row=19, coordinates=['B19'], reason='selected_missing')])
+    group['row_audit'] = {'excluded_rows':excluded}
+    args = ([dist, group], [], 'en', {'question':'How do the groups differ in Width?'})
+    _, body = report_findings(*args, scoped_reporting=True)
+    assert '6 belonged to other groups' in body and '1 had no group label' in body
+    assert 'Run 02 Record audit' in body
+    # The group filter runs before the numeric check: an unselected group record
+    # might also have a missing measurement. Counts alone cannot label all six.
+    dist['overall']['n'] = 16
+    _, body = report_findings(*args, scoped_reporting=True)
+    assert '6 belonged to other groups' not in body
+
+
+def test_new_report_does_not_repeat_all_three_group_means_for_an_omnibus_question():
+    group = comparison()
+    group['selection']['method'] = 'welch_anova'
+    group['groups'].append({'label':'C','statistics':{'n':8,'mean':8.14,'median':8}})
+    group['statistics'].update(method='welch_anova', sample_sizes=[5,5,8],
+                               estimate={'value':None, 'name':None}, p_value={'value':.031})
+    abstract, body = report_findings([group], [], 'en', {'question':'Do the groups differ on Width?'},
+                                     scoped_reporting=True)
+    assert '0.031' in abstract and 'omnibus' in abstract
+    assert '8.14' not in abstract and '8.14' in body and abstract not in body
+
+
+def test_records_in_a_third_selected_group_remain_part_of_the_holm_family():
+    dist, group = same_sheet_runs()
+    group['selection']['method'] = 'welch_anova'
+    group['groups'].append({'label':'C','statistics':{'n':4,'mean':8,'median':8}})
+    group['statistics'].update(method='welch_anova', sample_sizes=[5,5,4], estimate={'value':None,'name':None},
+        pairwise=[dict(left_index=0,right_index=2,estimate={'name':'mean_difference','value':-4.2},
+                       confidence_interval={'low':-7,'high':-1,'level':.95}, method='welch_t',adjusted_p_value=.028)])
+    abstract, body = report_findings([dist, group], [], 'en', {'question':'Do group A and group C differ on Width?'},
+                                     scoped_reporting=True)
+    assert 'Holm' in abstract
+    assert '14' in body and '3 observations' in body and '9 observations' in body and 'Holm' in body
+    assert 'other 8 observations' not in body
+
+
+def test_exploratory_matrix_scope_describes_complete_rows_without_claiming_inference():
+    dist, group = same_sheet_runs()
+    matrix = dict(group, id='matrix', result_type='correlation',
+                  selection={'sheet_name':'Sheet1','columns':['A','B'],'method':'spearman'},
+                  variables=[{'column':'A','name':'Width'},{'column':'B','name':'Depth'}],
+                  statistics={'n':9,'mode':'matrix','matrix':[[1,.5],[.5,1]]})
+    abstract, body = report_findings([dist, matrix], [], 'zh-CN', {'question':'Width 和 Depth 相关吗？'},
+                                     scoped_reporting=True)
+    assert '9 条' in body and '相关矩阵' in body and '本次推断' not in body
 
 
 @pytest.mark.parametrize('language', ['zh-CN', 'en'])

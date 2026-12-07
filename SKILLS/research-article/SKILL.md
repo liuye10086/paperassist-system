@@ -3,7 +3,7 @@ name: research-article
 description: Draft a research paper from confirmed methods, study results and literature within the supplied article structure.
 metadata:
   category: writing
-  version: "1.2.2"
+  version: "1.3.0"
 ---
 
 # Research article
@@ -20,7 +20,9 @@ When authors supply existing results, identify their documented analytical sourc
 
 When reporting a consistent direction or using terms such as all, each or none, name the sample that supports the claim. Carry its cohort, season or analysis-set qualifier into the abstract and discussion wherever the claim recurs. A short phrase suffices.
 
-**Discussion.** Lead with what the primary result means at the level measured. Refer back to earlier findings where needed to explain their significance. For each important limitation, identify the particular inference it constrains and why. State what additional evidence could resolve that question. Concentrate procedural details in Methods so the discussion can explain their consequences.
+**Discussion.** Open with a judgment about the study question. Identify a plausible interpretation of the primary finding and the observation that supports, qualifies or challenges it. When two measurements describe the same units, use an observed agreement or exception to explain how far one measurement can stand in for the other. Draw this link only as far as the records or reported results allow. Separate group averages alone do not show how the measurements coincide within units.
+
+Explain what that comparison changes about the interpretation of the main finding. Keep the judgment specific to the measured outcome and analysis set. If competing explanations remain important, identify the missing observation and how it would distinguish them. Use the closing paragraph to carry the best-supported answer back to the study objective. Keep procedural detail in Methods.
 
 When comparing with an independent study, give priority to a relevant result its investigators actually measured. Distinguish that result from percentages or other estimates quoted as background. In the Discussion passage that interprets the comparison, place the external estimate and its original unit alongside the groups and outcome it contrasts. Preserve the time basis, adjustment or feature of the design that defines the estimate. Explain what that finding contributes and which differences in population or design limit comparisons of magnitude. Use a qualitative comparison when that is all the relevant evidence supports. Omit figures unrelated to the argument.
 

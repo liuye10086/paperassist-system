@@ -68,11 +68,17 @@ def test_report_question_is_frozen_for_local_and_authorized_model_inputs(client,
     facts = preview.json()['facts']
     assert facts['report_question'] == dict(question=question, comparisons='A 对 B', source='confirmed_requirement')
     assert '分析01' in facts['statistics_findings']['key_findings']
+    # A report with no matched figure takes the model path. It needs the
+    # same method-specific boundaries as a report assembled from saved text.
+    assert any('描述统计' in limit for limit in facts['limitations'])
     assert '内部联络备注' not in json.dumps(facts, ensure_ascii=False)
     with database_connection() as db:
-        row = db.execute('SELECT requirement_version_id FROM research_finding_versions WHERE id=%s',
+        row = db.execute('SELECT requirement_version_id, content_json FROM research_finding_versions WHERE id=%s',
                          (focused['report']['finding_version_id'],)).fetchone()
         assert row['requirement_version_id'] == version['id']
+        # The appendix prints finding-level limitations again. Boundaries
+        # written in the narrative belong only in the input to the writer.
+        assert not any('描述统计' in limit for limit in row['content_json']['limitations'])
     updated = write('confirm', '两组变异程度如何？', 'next-confirmation')
     assert prepare(client, project, no_image, key='confirmed').json() == focused
     assert prepare(client, project, selection, key='goal').json() == initial
@@ -89,28 +95,32 @@ def test_historical_statistics_contexts_replay_without_reading_todays_question(c
     scope = f'/api/v1/projects/{project}'
     current_builder = service.StatisticsReaderReportService._build
     history = []
-    for version in (1, 2):
+    for version in (1, 2, 5):
         def historical_builder(self, db, project_id, request, *, phase, progress=None, **kwargs):
             return current_builder(self, db, project_id, request, phase=phase, progress=progress,
-                                   context_schema_version=version)
+                                   context_schema_version=version,
+                                   report_question=kwargs.get('report_question') if version >= 3 else None)
         with monkeypatch.context() as prior_release:
             prior_release.setattr(service.StatisticsReaderReportService, '_build', historical_builder)
             reply = prepare(client, project, selection, key=f'earlier-{version}')
             assert reply.status_code == 201, reply.text
-            history.append(reply.json())
+            history.append((version, reply.json()))
 
     def unexpected_lookup(*args):
         pytest.fail('Historical reports must not read current project requirements')
     monkeypatch.setattr(service, 'current_report_question', unexpected_lookup)
-    for previous in history:
+    for version, previous in history:
         reread = client.get(scope + '/statistics-reader-reports/' + previous['id'])
         assert reread.status_code == 200, reread.text
         assert reread.json() == previous
-        assert 'report_question' not in previous
         preview = client.post(scope + '/research-report-narratives/preview', json=previous['report'])
         assert preview.status_code == 200, preview.text
-        assert 'report_question' not in preview.json()['facts']
-        assert 'statistics_findings' not in preview.json()['facts']
+        facts = preview.json()['facts']
+        assert ('report_question' in previous) == (version >= 3)
+        assert ('report_question' in facts) == (version >= 3)
+        assert ('statistics_findings' in facts) == (version >= 3)
+        if version == 5:
+            assert not any('描述统计' in limit for limit in facts['limitations'])
 
 
 def test_saved_explanation_exports_exact_png_without_creating_a_model_call(client, cloud, writer, tmp_path):

@@ -83,7 +83,7 @@ class StatisticsReaderReportService(ResearchResultsStore):
 
     def _build(self, db, project, request, *, phase, context_schema_version, report_question=None, progress=None):
         require_phase(phase, db, self.assets, project)
-        if type(context_schema_version) is not int or context_schema_version not in (1, 2, 3, 4, 5):
+        if type(context_schema_version) is not int or context_schema_version not in (1, 2, 3, 4, 5, 6):
             raise invalid()
         reader = ResearchSourceReader(self.assets)
         selection = request.selection
@@ -161,7 +161,7 @@ class StatisticsReaderReportService(ResearchResultsStore):
         if report_question is _CURRENT_QUESTION:
             project_row = self.store.require_project(db, project)
             report_question = current_report_question(db, project, project_row['research_topic'])
-        schema_version = 5 if report_question is not None else 2
+        schema_version = 6 if report_question is not None else 2
         with VerificationPhase(db, self.assets, project) as phase:
             content, _ = self._build(db, project, request, phase=phase, context_schema_version=schema_version,
                                      report_question=report_question)

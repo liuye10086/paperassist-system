@@ -34,6 +34,61 @@ def snapshot_with_rows(language, *, nested=False, include_rows=True):
     return snapshot, rows
 
 
+@pytest.mark.parametrize('language', ['zh-CN', 'en'])
+def test_bulk_count_units_and_saved_figure_selection_reach_word_and_workbook(language):
+    from app.adapters.research_report_docx import build_report
+    from app.adapters.research_results_xlsx import build_workbook
+    from app.adapters.research_method_text import present_method
+
+    snapshot = sample()
+    snapshot['language'] = language
+    finding = snapshot['finding']['content']
+    selection = dict(contrast_id='treated_control', q_column='q_within_contrast',
+                     q_threshold=0.02, minimum_absolute_effect=1.5, direction='down')
+    fields = [('comparison', 'family.by_contrast.treated_control.family_size', 22, '特征检验', 'feature tests'),
+              ('comparison', 'family.global.na_p_values', 0, '特征检验', 'feature tests'),
+              ('bulk_heatmap', 'displayed_count', 160, '热图单元格', 'heatmap cells'),
+              ('bulk_expression', 'displayed_count', 8, '样本', 'samples'),
+              ('bulk_volcano', 'omitted_count', 9, '特征', 'features')]
+    finding.update(sources=[], methods=[], facts=[])
+    for kind in dict.fromkeys(row[0] for row in fields):
+        source = dict(source_kind='bio_insight_result_version', source_id=kind, sha256='a'*64,
+                      title=kind, provenance='system_computed')
+        finding['sources'].append(source)
+        config = (dict(kind='comparison', mode='bulk_counts', schema_version=2) if kind=='comparison'
+                  else dict(kind='figure', figure_type=kind, q_column=None, contrast_id=None, top_n=20,
+                            bulk_selection=selection, feature_ids=['named_gene']))
+        method = dict(id='insight-method-'+kind, title=kind, description='', executed=True, software='',
+                      source=source, parameters={'frozen_config':config})
+        finding['methods'].append(method)
+        if kind == 'bulk_heatmap':
+            description = ' '.join(present_method(method, language, reader=True)['paragraphs'])
+            for expected in ('treated_control', 'q_within_contrast ≤ 0.02', '|log₂FC| ≥ 1.5',
+                             'downregulated' if language=='en' else '下调'):
+                assert expected in description
+    for i,(source,field,value,_,_) in enumerate(fields):
+        finding['facts'].append(dict(id=str(i), source_kind='bio_insight_result_version', source_id=source,
+            source_sha256='a'*64, raw_value=value, display_value=str(value), unit='', observation_level='sample',
+            verification_status='verified', locator=dict(kind='field', field_path='summary.'+field)))
+    # A different revision of a source must not borrow units inferred from this revision.
+    finding['facts'].append(dict(finding['facts'][2], id='old', source_sha256='b'*64))
+    saved = deepcopy(snapshot)
+    word = Document(io.BytesIO(build_report(snapshot, [])))
+    workbook, _ = build_workbook(snapshot, [])
+    book = load_workbook(io.BytesIO(workbook), read_only=True)
+    try:
+        rows = list(book['Facts'].values)[1:]
+        for i,(_,_,value,zh,en) in enumerate(fields):
+            unit = en if language=='en' else zh
+            assert str(rows[i][0]) == str(value) and rows[i][2] == unit
+            assert rows[i][3] == ('Sample' if language=='en' else '样本')
+            assert unit in word.tables[0].rows[i+1].cells[2].text
+        assert not rows[-1][2]
+        assert snapshot == saved
+    finally:
+        book.close()
+
+
 @pytest.mark.parametrize('language', ['en','zh-CN'])
 @pytest.mark.parametrize('nested', [False, True])
 def test_word_workbook_and_conflict_use_frozen_row_names_without_changing_identity(language, nested):

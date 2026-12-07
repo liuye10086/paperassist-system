@@ -1,7 +1,7 @@
 """Select original report images by their frozen figure numbers and checksums."""
 from hashlib import sha256
 from io import BytesIO
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 import pytest
 
@@ -11,6 +11,23 @@ from app.core.exceptions import StorageError
 @pytest.fixture(autouse=True)
 def postgres_schema():
     yield None
+
+
+@pytest.mark.parametrize('archived_platform', [0, 3])
+def test_reader_download_preserves_snapshot_zip_platform(archived_platform):
+    from app.domain.delivery_packages.reader_files import reader_zip
+
+    original = b'published report'
+    stored = BytesIO()
+    entry = ZipInfo('members/file.docx')
+    entry.create_system = archived_platform
+    with ZipFile(stored, 'w') as archive:
+        archive.writestr(entry, original)
+    member = dict(id='fixed-member', name=entry.filename, size_bytes=len(original), sha256=sha256(original).hexdigest())
+    result = reader_zip(stored.getvalue(), [member], {'fixed-member': 'report.docx'})
+    with ZipFile(BytesIO(result)) as archive:
+        assert archive.getinfo('report.docx').create_system == archived_platform
+        assert archive.read('report.docx') == original
 
 
 def fixture():

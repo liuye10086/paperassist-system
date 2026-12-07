@@ -178,7 +178,12 @@ def test_trajectory_reader_freezes_input_library_and_feature_counts(client, monk
     assert lineage_checks - original_checks == original_checks
     preview = response.json()
     assert preview['binding_sha256'] == previous['binding_sha256']
-    assert preview['facts']['table_evidence']['trajectory']['source_import'] == {'library_count': 1, 'feature_count': 2}
+    evidence = preview['facts']['table_evidence']['trajectory']
+    assert evidence['source_import'] == {'library_count': 1, 'feature_count': 2, 'cell_count': 4,
+        'library_registration': {'distinct_registered_samples': 1, 'libraries_without_sample_label': 0,
+                                 'distinct_registered_donors': 1, 'libraries_without_donor_label': 0}}
+    assert evidence['lineages'][0]['covered_cells'] == 4
+    assert [r['selection_row']['worksheet_row'] for r in evidence['rows']] == [2, 3, 4, 5]
     request = dict(report=report, bundle_sha256=preview['bundle_sha256'], confirmed_external_processing=True)
     posted = client.post(endpoint, headers={'Idempotency-Key': 'trajectory-dimensions'}, json=request)
     assert posted.status_code == 202, posted.text

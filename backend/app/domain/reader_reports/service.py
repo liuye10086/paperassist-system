@@ -54,7 +54,8 @@ def _material(content, payload, *, include_table_evidence=False, source_linked=F
     try:
         return make_material(content, _report_images(payload['figures']),
                              table_raws=payload['table_raws'] if include_table_evidence else None,
-                             trajectory_import=payload.get('trajectory_import'), source_linked=source_linked)
+                             trajectory_import=payload.get('trajectory_import'), source_linked=source_linked,
+                             statistics_pairs=payload.get('statistics_pairs'))
     except (OSError, TypeError, ValueError) as exc:
         raise StorageError('reader_report_input_limit', '所选事实或图件超出解读输入范围，请核对图件和资料。', 422) from exc
 
@@ -85,9 +86,16 @@ class ReaderReportService(ResearchResultsStore):
             skills = runtime.SkillSnapshot.from_step(runtime.load_step(runtime.RESEARCH_REPORT_READING, 'explain_report'))
         content, files, payload = self._base(db, project, report, check_revision=True)
         from .table_evidence import native_science, trajectory_import_counts
-        bio = bool(native_science(content))
+        scientific = native_science(content)
+        bio = bool(scientific)
         if bio:
-            payload['trajectory_import'] = trajectory_import_counts(self.assets, db, project, content)
+            payload['trajectory_import'] = trajectory_import_counts(self.assets, db, project, content, payload['table_raws'])
+            from .spatial_findings import add_spatial_plot_readings, read_spatial_member
+            add_spatial_plot_readings(content['figures'], payload['figures'],
+                                      lambda figure, key: read_spatial_member(self.assets, db, project, figure, key))
+            from .bulk_findings import add_paired_expression_readings, read_expression_plot
+            add_paired_expression_readings(scientific, content['figures'], payload['figures'],
+                                           lambda figure: read_expression_plot(self.assets, db, project, figure))
         material = _material(content, payload, include_table_evidence=bio or skills is not None, source_linked=bio)
         frozen = bundle(material, skills=skills) if skills is not None else bundle(material)
         return binding_digest(content), files, frozen

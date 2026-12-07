@@ -1,11 +1,10 @@
 """Project formal Bulk contrasts and a bounded set of traceable original result rows."""
-import csv
-import io
 import re
 from itertools import islice
 
 from app.domain.bio_insights.bulk_results import BULK_DIRECTIONS, bulk_rank_key, bulk_row_class, finite_metric
 from app.domain.bio_insights.contracts import BulkSelection
+from .bulk_model_readings import add_model_readings, paired_reading, tsv_rows as _rows
 from .question import question_text
 
 
@@ -16,10 +15,6 @@ _IDENTIFIER = re.compile(r'[A-Za-z0-9_]+(?:[.:-][A-Za-z0-9_]+)*')
 
 def _mentioned(label, question):
     return bool(re.search(r'(?<![A-Za-z0-9_])' + re.escape(label) + r'(?![A-Za-z0-9_])', question, re.I))
-
-
-def _rows(raw):
-    return csv.DictReader(io.TextIOWrapper(io.BytesIO(raw), encoding='utf-8-sig', newline=''), delimiter='\t')
 
 
 def _observation(row, selection, *, named):
@@ -35,6 +30,10 @@ def _observation(row, selection, *, named):
         observation['reason'] = row['reason']
     if effect is not None:
         observation['direction'] = 'up' if effect > 0 else 'down' if effect < 0 else 'zero'
+        if row.get('effect_name') == 'effect_log2fc':
+            # Null records a checked source row without a reported standard error.
+            se = row.get('lfc_se')
+            observation['lfc_se'] = se if finite_metric(se) is not None else None
     return observation
 
 
@@ -107,6 +106,23 @@ def selected_bulk_observations(contrasts, raw, question, *, figure_inputs=()):
     return results
 
 
+def _legacy_standard_errors(raw, source_rows):
+    wanted = {row['original_table_row']: (cid, row['feature_id']) for cid, rows in source_rows.items() for row in rows
+              if 'original_table_row' in row and row.get('effect_name') == 'effect_log2fc'
+              and row.get('effect_value') is not None and 'lfc_se' not in row}
+    if not wanted:
+        return {}
+    source = _rows(raw)
+    if 'lfc_se' not in source.fieldnames:
+        return {}
+    found = {}
+    for line, row in enumerate(islice(source, max(wanted) - 1), 2):
+        key = wanted.get(line)
+        if key == (row['contrast_id'], row['feature_id']) and finite_metric(row['lfc_se']) is not None:
+            found[key] = row['lfc_se']
+    return found
+
+
 def bulk_contrast_evidence(scientific, tables, *, question='', figure_inputs=()):
     from app.adapters.research_results_xlsx import result_cell_location
 
@@ -120,8 +136,11 @@ def bulk_contrast_evidence(scientific, tables, *, question='', figure_inputs=())
                and table['source'].get('result_version_id') == version]
     full = next((entry for entry in primary if entry[0]['key'] == 'comparison_results'), None)
     source_rows = scientific.get('bulk_source_observations')
-    if source_rows is None and full:
+    standard_errors = {}
+    if full and (source_rows is None or text != question_text(scientific.get('report_question'))):
         source_rows = selected_bulk_observations(contrasts, full[1], text, figure_inputs=figure_inputs)
+    elif full:
+        standard_errors = _legacy_standard_errors(full[1], source_rows)
     plotted = _plotted_features(contrasts, figure_inputs)
     result = []
     for contrast in contrasts:
@@ -144,6 +163,11 @@ def bulk_contrast_evidence(scientific, tables, *, question='', figure_inputs=())
             selected_lines = {r['feature_id']: i for i, r in enumerate(_rows(selected[1]), 2) if r['feature_id'] in features}
         for row in observations:
             row.pop('figure_feature_only', None)
+            if row.get('lfc_se') is None:
+                row.pop('lfc_se', None)
+                key = (cid, row['feature_id'])
+                if key in standard_errors:
+                    row['lfc_se'] = standard_errors[key]
             if row['feature_id'] in plotted[cid]:
                 row['figure_numbers'] = plotted[cid][row['feature_id']]
             line = row.get('original_table_row') if full else selected_lines.get(row['feature_id'])
@@ -158,7 +182,58 @@ def bulk_contrast_evidence(scientific, tables, *, question='', figure_inputs=())
                            units={k: units[k] for k in ('observation_level', 'inference_scope', 'n_numerator',
                                'n_denominator', 'complete_pairs', 'biological_n') if k in units},
                            original_result_table='comparison_results', observations=observations))
+    add_model_readings(result, primary, paired=summary.get('design', {}).get('design') == 'paired')
     return {'contrasts': sorted(result, key=lambda item: not item['requested_comparison'])}
+
+
+def add_paired_expression_readings(scientific, figures, figure_inputs, read_plot):
+    """Attach bounded pairwise observations from the selected expression plot's saved data."""
+    summary = scientific.get('summary', {})
+    if scientific.get('assay') != 'bulk_rna_counts' or summary.get('design', {}).get('design') != 'paired':
+        return
+    contrasts = {c['contrast_id']: c for c in summary['contrasts']}
+    for number, (figure, image) in enumerate(zip(figures, figure_inputs, strict=True), 1):
+        fact = next((f for f in image.get('caption_facts', []) if f.get('figure_type') == 'bulk_expression'), None)
+        if not fact or figure['native_source'].get('source_kind') != 'bio_insight_result_member':
+            continue
+        selection = fact['selection']
+        contrast = contrasts.get(selection['contrast_id'])
+        if not contrast or selection != contrast['selection']:
+            continue
+        plot, sha = read_plot(figure)
+        if not plot or (plot.get('source_id'), plot.get('selection'), plot.get('figure_type'), plot.get('layer')) != (
+                summary['comparison_version_id'], selection, 'bulk_expression', 'model_normalized_counts'):
+            continue
+        if fact['parameters']['feature_ids'] != [plot['feature']['feature_id']]:
+            continue
+        rows = ((row.get('donor'), row['condition'], row.get('normalized_counts')) for row in plot['rows'])
+        evidence = paired_reading(rows, contrast)
+        if evidence:
+            evidence.update(feature_id=plot['feature']['feature_id'], measurement=plot['layer'],
+                            numerator=contrast['numerator'], denominator=contrast['denominator'], figure_number=number, pairing_field=summary['design'].get('pairing_field'),
+                            source_member='plot_data', source_sha256=sha)
+            image['caption_facts'] = [*image['caption_facts'], {'paired_expression': evidence}]
+
+
+def read_expression_plot(assets, db, project, figure):
+    """Resolve the plot-data member sharing the frozen PNG's published manifest."""
+    import json
+    from app.adapters.bio_insights_store import BioInsightsStore, invalid
+    from app.domain.bio_insights.results import checked_members
+
+    service = BioInsightsStore(assets)
+    source = figure['native_source']
+    version = service.require(db, 'bio_insight_result_versions', project, source['result_version_id'])
+    if version['manifest_sha256'] != figure['manifest_sha256']:
+        raise invalid()
+    _, members = checked_members(service, db, project, version)
+    if not any(m['id'] == source['source_id'] and m['key'] == 'figure_png'
+               and m['sha256'] == figure['document_image']['sha256'] for m in members):
+        raise invalid()
+    data = next((m for m in members if m['key'] == 'plot_data' and m['format'] == 'json'), None)
+    if not data:
+        return None, None
+    return json.loads(service.objects.read(data)), data['sha256']
 
 
 def bulk_pca_evidence(tables, figures):

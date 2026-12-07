@@ -60,6 +60,9 @@ def prepare(payload, bundle, configuration, delegation):
         base = instructions_v5(payload, use_validated_frames=True)
     elif step.trace.skills[0].version in MANUSCRIPT_SKILL_VERSIONS:
         base = MANUSCRIPT_INSTRUCTIONS_V5
+    if step.trace.skills[0].version == '1.2.3' and bundle['figure']['figure_kind'] == 'roc_curve':
+        from app.domain.figure_workbench.roc_reading import INSTRUCTIONS
+        base = INSTRUCTIONS
     return _material(payload, bundle, runtime.SkillSnapshot.from_step(step), base, configuration, delegation), base
 
 

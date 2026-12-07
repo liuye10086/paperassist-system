@@ -66,6 +66,8 @@ def test_table_linked_statistics_shows_actual_review_items_without_empty_review_
 
 
 @pytest.mark.parametrize('base,wrapper', [
+    ('18e50372773316cbecb59708e29bd692a76376489ad9be83d6d02f69d5a4756c', 'b5f6adfba1b3119c0d67e7d0801aad22b7ddb25a5cfdb825e1cda291e42dfd63'),
+    ('21043c4c527421bbc709c3a7d116880d7344f40ac602a565cf520beb8671e742', '5e56529c3c1d843ad08336374d18eeae0aac4b8a274f163b9630dac3df86dba9'),
     ('ec81c24e6a1923650da64356b59e57614892d7b4872f7b79314ef4cfbd36f864', 'b5f6adfba1b3119c0d67e7d0801aad22b7ddb25a5cfdb825e1cda291e42dfd63'),
     ('1919d9853a835a73306dc0c12c6ac9cb18cdcaa2e930ddf3e7d6f9915d472fda', '5e56529c3c1d843ad08336374d18eeae0aac4b8a274f163b9630dac3df86dba9'),
 ])

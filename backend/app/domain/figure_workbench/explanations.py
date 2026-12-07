@@ -127,7 +127,11 @@ def _artifact_payload(bundle, version, provenance):
     return manuscript_payload(build_payload(bundle, version=version), provenance.get('skills_trace'), bundle)
 
 
-_LOGISTIC_FOREST_SECTION_RENDERER = 'logistic_forest_v1'
+def _approved_forest_renderer(payload, provenance):
+    from app.domain.figure_workbench.explanation_v5 import LOGISTIC_FOREST_RENDERERS, statistical_reading_version
+    if 'method.outcome_encoding' in payload['facts']:
+        return LOGISTIC_FOREST_RENDERERS[statistical_reading_version(provenance.get('skills_trace'))]
+    return None
 
 
 def render(bundle,draft,provenance,*,version=None):
@@ -135,10 +139,11 @@ def render(bundle,draft,provenance,*,version=None):
     if version in (V2_VERSION,V3_VERSION,V4_VERSION):
         from app.domain.figure_workbench.explanation_facts import validate_draft
         validate_draft(draft,payload)
-    if version == LATEST_VERSION and 'method.outcome_encoding' in payload['facts'] and not provenance.get('reuse_only'):
-        # The renderer is selected locally after the model completes, outside the frozen request.
-        provenance = {**provenance, 'section_renderer': _LOGISTIC_FOREST_SECTION_RENDERER}
-    sections = _render_sections(draft, payload, version, figure, provenance.get('section_renderer'))
+    renderer = _approved_forest_renderer(payload, provenance)
+    if renderer and not provenance.get('reuse_only'):
+        provenance = {**provenance, 'section_renderer': renderer}
+    sections = _render_sections(draft, payload, version, figure, provenance.get('section_renderer'),
+                                skills_trace=provenance.get('skills_trace'))
     if version in (V2_VERSION,V3_VERSION,V4_VERSION,LATEST_VERSION):
         limits=_limitations(bundle,version)
     else:limits=[verification_note(figure['language'],explanation=True)]
@@ -148,13 +153,22 @@ def render(bundle,draft,provenance,*,version=None):
         'verification':{'status':'references_checked','note':verification_note(figure['language'],explanation=True)},'engine':{'id':version,'provider':'openai','model':provenance.get('model')},'provenance':{**provenance,'prompt_version':version,'input_sha256':digest(payload)}}
 
 
-def _render_sections(draft, payload, version, figure, section_renderer):
-    if section_renderer is not None and (section_renderer != _LOGISTIC_FOREST_SECTION_RENDERER
-            or version != LATEST_VERSION or 'method.outcome_encoding' not in payload['facts']):
-        raise ValueError('Unsupported explanation section renderer')
+def _render_sections(draft, payload, version, figure, section_renderer, *, skills_trace=None):
+    if payload.get('paper_text_format') == 'roc_manuscript_v1':
+        from app.domain.figure_workbench.roc_reading import sections
+        return sections(draft,payload)
+    if section_renderer is not None:
+        if version != LATEST_VERSION or 'method.outcome_encoding' not in payload['facts']:
+            raise ValueError('Unsupported explanation section renderer')
+        if section_renderer == 'logistic_forest_v2':
+            from app.domain.figure_workbench.logistic_forest_reading import render_logistic_forest
+            return render_logistic_forest(draft, payload, figure)
+        if section_renderer != 'logistic_forest_v1':
+            raise ValueError('Unsupported explanation section renderer')
     if version==LATEST_VERSION:
-        from app.domain.figure_workbench.explanation_v5 import render_sections_v5
-        return render_sections_v5(draft, payload, figure=figure if section_renderer else None)
+        from app.domain.figure_workbench.explanation_v5 import render_sections_v5, statistical_reading_version
+        line_reading = figure['figure_kind'] == 'line' and statistical_reading_version(skills_trace) in ('1.2.2','1.2.3')
+        return render_sections_v5(draft, payload, figure=figure if section_renderer else None, line_reading=line_reading)
     from app.domain.explanation_content import render_explanation
     return render_explanation(draft,payload)
 
@@ -164,6 +178,10 @@ def validate_saved(bundle,value):
     try:
         version=version_for(figure,version=value['engine']['id']);payload=_artifact_payload(bundle,version,value['provenance'])
         section_renderer = value['provenance'].get('section_renderer')
+        expected_renderer = _approved_forest_renderer(payload, value['provenance'])
+        # Some 1.2.1 artifacts predate the first dedicated forest renderer.
+        if section_renderer != expected_renderer and (section_renderer or expected_renderer != 'logistic_forest_v1'):
+            raise ValueError()
         if version in (V2_VERSION,V3_VERSION,V4_VERSION,LATEST_VERSION):
             if version!=LATEST_VERSION:
                 from app.domain.figure_workbench.explanation_facts import validate_draft
@@ -183,7 +201,10 @@ def validate_saved(bundle,value):
                 or value['provenance']['prompt_version']!=version
                 or value['verification']['note']!=verification_note(figure['language'],explanation=True)):
                 raise ValueError()
-        if value['figure_id']!=figure['id'] or value['figure_sha256']!=figure['sha256'] or value['facts_sha256']!=figure['facts_sha256'] or value['source']!=figure['source'] or value['language']!=figure['language'] or value['payload_sha256']!=digest(payload) or value['verification']['status']!='references_checked' or value['engine']['id']!=version or value['sections']!=_render_sections(value['draft'],payload,version,figure,section_renderer):raise ValueError()
+        if value['figure_id']!=figure['id'] or value['figure_sha256']!=figure['sha256'] or value['facts_sha256']!=figure['facts_sha256'] or value['source']!=figure['source'] or value['language']!=figure['language'] or value['payload_sha256']!=digest(payload) or value['verification']['status']!='references_checked' or value['engine']['id']!=version:raise ValueError()
+        if value['sections'] != _render_sections(value['draft'], payload, version, figure, section_renderer,
+                                                 skills_trace=value['provenance'].get('skills_trace')):
+            raise ValueError()
         if not value['provenance'].get('reuse_only') and not (value['provenance'].get('model_call_id') and value['provenance'].get('response_id')):raise ValueError()
     except (KeyError,TypeError,ValueError,PlotError):raise StorageError('task_source_conflict','解释与冻结事实或新图绑定不一致。',409) from None
     return value

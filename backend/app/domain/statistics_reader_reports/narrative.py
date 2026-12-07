@@ -230,6 +230,14 @@ def _bound_methods(section, language):
 
 
 def projection_quality(item, language):
+    if (item['figure'].get('figure_kind') == 'roc_curve'
+            and any(fact['key'] == 'roc.ranking' for section in item['explanation']['sections']
+                    for fact in section.get('evidence', []))):
+        return ''
+    if item['explanation'].get('provenance', {}).get('section_renderer') == 'logistic_forest_v2':
+        count = number(item['figure']['statistics']['n'], language)
+        return localized(language, f'图中的点估计与已有区间均取自用这 {count} 条记录拟合的模型。',
+                         f'The plotted estimates and available intervals come from the model fitted to these {count} records.')
     projection = item.get('projection') or {}
     audit = projection.get('result', {}).get('audit', {})
     if not audit:
@@ -356,9 +364,11 @@ def build_reader_output(language, sources, items, *, context_schema_version=2, r
         else:
             name = method_name(result, language)
             shown_methods.append(localized(language, f'{prefix} {name}。 {reported}', f'{prefix} {name}. {reported}'))
-    limits = []
-    for result in results:
-        limits.extend(clean(value) for value in limitations_for(result, language))
+    if context_schema_version >= 6:
+        from .limitations import report_limitations
+        limits = report_limitations(results, language)
+    else:
+        limits = [clean(value) for result in results for value in limitations_for(result, language)]
     if any(source.content['execution_verification'] == 'legacy_unverified' for source in sources):
         limits.append(localized(language, '所选历史结果中含缺少现行执行核对记录的结果，按原保存状态呈现。',
                                 'At least one historical result has no current execution-verification receipt. Its saved status is retained.'))
@@ -367,7 +377,8 @@ def build_reader_output(language, sources, items, *, context_schema_version=2, r
         from app.adapters.bio_reader_narrative import MAX_NARRATIVE_FIELD_CHARS
         from .findings import report_findings
 
-        abstract, key_findings = report_findings(results, items, language, report_question)
+        abstract, key_findings = report_findings(results, items, language, report_question,
+                                                scoped_reporting=context_schema_version >= 6)
         question = clean((report_question or {}).get('question'))
         entries = []
         for prefix, result in zip(scopes, results, strict=True):

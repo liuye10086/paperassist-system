@@ -190,7 +190,7 @@ def test_customer_research_freezes_uploaded_result_numeric_context_and_figure_in
             assert [ref['name'] for ref in skills['trace']['skills']] == [
                 'scientific-writing', 'research-article', 'citation-verification',
             ]
-            assert skills['trace']['skills'][1]['version'] == '1.2.2'
+            assert skills['trace']['skills'][1]['version'] == '1.3.0'
             comparison_rule = 'In the Discussion passage that interprets the comparison'
             assert comparison_rule in skills['instructions']
             baseline = {name: value for name, value in frozen.items() if name != 'skills_snapshot'}
@@ -321,7 +321,7 @@ def test_customer_narrative_review_exports_suggested_excerpts_and_review_structu
             assert [skill['name'] for skill in skills['trace']['skills']] == [
                 'scientific-writing', 'narrative-review', 'citation-verification',
             ]
-            assert skills['trace']['skills'][1]['version'] == '1.2.1'
+            assert skills['trace']['skills'][1]['version'] == '1.3.2'
             assert skills['instructions_sha256'] == sha256(skills['instructions'].encode()).hexdigest()
             original_wire = json.loads(original['wire_json'])
             skills_wire = json.loads(bundle['wire_json'])

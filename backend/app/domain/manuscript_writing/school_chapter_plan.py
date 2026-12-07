@@ -41,6 +41,29 @@ CHAPTER_FOCUS = {
     'conclusion': 'Answer the research question in one scoped finding before giving any supported implication. Do not repeat the discussion of statistical uncertainty or disadvantages of the design.',
 }
 
+DESIGN_PURPOSE = {
+    'introduction': 'Identify the user need and operating constraint that determine whether the design is suitable. State the resulting engineering question.',
+    'materials_and_methods': 'Explain how the chosen design meets the constraint and how its decisive behavior was checked. Separate the specification, the implemented work and the test procedure.',
+    'results': 'For each material requirement actually tested, connect the test condition and observed outcome to the acceptance criterion, when one was specified. Identify what the observation establishes under that condition.',
+    'discussion': 'Explain why the constraint favored the chosen design. Compare documented alternatives on the property that matters to the user. Distinguish their expected behavior from any measured comparison.',
+    'conclusion': ('Connect the decisive choice to what the completed checks establish. Look first for an unresolved '
+                   'case in the design record while the chosen design and its assumptions stay fixed. If the same '
+                   'behavior serves one intended use but frustrates another, trace that trade-off to its consequence '
+                   'for the user. Explain why the existing check could pass in either case and what comparison or '
+                   'observable response would distinguish them. Separate this prediction from the measured result.'),
+}
+
+DESIGN_INFERENCE_SCOPE = (' State the observable consequence the design supports. When the evidence leaves open '
+                          'how the system responds or which of several possible remedies to use, keep that question open.')
+DESIGN_METHOD_CHECKS = (' Describe what each documented check compared, using the procedures and any checks already '
+                        'described in preceding chapters. A summary measure in a table need not be the only endpoint. '
+                        'Give the procedure here and the observed outcome in results.')
+DESIGN_ABSTRACT = (' In each requested abstract, connect the demonstrated benefit to the design choice. '
+                   'If the conclusion identifies a trade-off, state the condition, what the user is trying to do, '
+                   'and what may happen as a result. Express this predicted consequence with the same degree of certainty '
+                   'in every language. Include a proposed remedy only when it is central to the conclusion, '
+                   'preserving whether it is optional or required.' + DESIGN_INFERENCE_SCOPE)
+
 class ChapterValidationError(ValueError):
     """Public correction for one step. Messages must never contain uploaded text or model output."""
 
@@ -136,6 +159,22 @@ def _bindings(sections):
             for paragraph in section['paragraphs'] for b in paragraph['study_numeric_bindings']}
 
 
+def _study_outcome_bindings(prior, chapters):
+    outcomes = _bindings([s for s in prior if chapters[s['id']]['purpose'] in ('results', 'conclusion')])
+    return {fact for fact in outcomes if not fact[0].startswith('e')}
+
+
+def _review_conclusion(payload):
+    return (payload.get('chapter_guidance_revision', 1) >= 4 and payload.get('thesis_type') == 'review'
+            and payload['chapters'][0]['purpose'] == 'conclusion')
+
+
+def _needs_prior_findings(payload):
+    return _review_conclusion(payload) or (
+        payload.get('chapter_guidance_revision', 1) >= 6 and payload.get('thesis_type') == 'design'
+        and payload['chapters'][0]['purpose'] == 'materials_and_methods')
+
+
 def step_payload(parent, step_index, completed_outputs, *, correction=None):
     if len(completed_outputs) != step_index:
         raise ValueError('A chapter can only follow its completed predecessors')
@@ -165,7 +204,7 @@ def step_payload(parent, step_index, completed_outputs, *, correction=None):
         portion = step['target'] / (step['target'] + sum(s['target'] for s in future))
         aim = round((left_min+left_max)*portion/2)
         step.update(minimum=low, maximum=high, target=min(high,max(low,aim)))
-        if parent.get('chapter_guidance_revision') == 3 and parent['length_target']['maximum']-parent['length_target']['minimum'] > plan['body_target']*.10:
+        if parent.get('chapter_guidance_revision', 1) >= 3 and parent['length_target']['maximum']-parent['length_target']['minimum'] > plan['body_target']*.10:
             # A chapter may finish its argument outside its suggested band. Accept it
             # when the other planned chapters still have room to meet the author's total.
             step.update(acceptance_minimum=available_low, acceptance_maximum=available_high)
@@ -175,39 +214,92 @@ def step_payload(parent, step_index, completed_outputs, *, correction=None):
     chapters = {c['alias']: c for c in parent['chapters']}
     if task['kind'] == 'body':
         chapter = payload['chapters'][0]
-        if parent.get('chapter_guidance_revision') == 3 and REVIEW_HEADING.search(chapter['title']):
+        if parent.get('chapter_guidance_revision', 1) >= 3 and REVIEW_HEADING.search(chapter['title']):
             step['separate_results_follow'] = any(chapters[alias]['purpose'] == 'results' and alias not in aliases
                 for later in plan['steps'][step_index+1:] for alias in later['aliases'])
         if 'paper_notes' in payload and chapter['purpose'] not in ('discussion', 'conclusion'):
             payload['paper_notes'] = [dict(n,location=f'paper_notes[{i}]') for i,n in enumerate(parent['paper_notes'])
                                       if n['section_id'] in aliases | shared_design]
-    # For context across chapters use the author's actual accepted text. Only the
-    # abstract step needs all body paragraphs to select and translate its findings.
+    # Theme comparisons and descriptions of individual checks often occur between the opening and closing paragraphs.
+    needs_findings = _needs_prior_findings(payload)
     payload['completed_body'] = []
     for section in prior:
         paragraphs = [p['text'] for p in section['paragraphs']]
         continuation = 'part' in task and section['id'] in aliases
-        if task['kind'] != 'abstracts' and not continuation:
+        thematic_chapter = needs_findings and chapters[section['id']]['purpose'] in ('results', 'discussion')
+        if task['kind'] != 'abstracts' and not continuation and not thematic_chapter:
             paragraphs = [paragraphs[0][:420]] + ([paragraphs[-1][:420]] if len(paragraphs) > 1 else [])
         payload['completed_body'].append(dict(alias=section['id'], title=chapters[section['id']]['title'],
                                                purpose=chapters[section['id']]['purpose'], paragraphs=paragraphs))
     if task['kind'] == 'abstracts':
         used = _bindings(prior)
         # The abstracts may cite only quantities already reported with these exact origins.
-        payload['abstract_numeric_facts'] = [dict(source_alias=a, fact_path=p, value=v) for a,p,v in sorted(used)]
+        outcome_keys = (_study_outcome_bindings(prior, chapters) if parent.get('thesis_type') == 'design'
+                        and parent.get('chapter_guidance_revision', 1) >= 6 else set())
+        facts = []
+        for alias, path, value in sorted(used):
+            fact = dict(source_alias=alias, fact_path=path, value=value)
+            if (alias, path, value) in outcome_keys:
+                fact['from_results_or_conclusion'] = True
+            facts.append(fact)
+        payload['abstract_numeric_facts'] = facts
     return payload
 
 
 def writing_instructions(payload):
     step = payload.get('chapter_step')
-    current_voice = payload.get('chapter_guidance_revision') in (2, 3)
+    revision = payload.get('chapter_guidance_revision', 1)
+    current_voice = revision >= 2
+    design = payload.get('thesis_type') == 'design' and revision >= 5
     abstract_guidance = (' Use abstract_length_guidance as the school’s advisory writing length for each named '
                          'abstract language. The corresponding abstract in the other language should convey the same '
                          'substantive information.' if payload.get('abstract_length_guidance') else '')
+    prose = PROSE
+    if payload.get('thesis_type') == 'review' and revision >= 8:
+        prose += (' When studies report different outcomes, pair each outcome with its own observed result: '
+                  'name what changed and what comparison showed no detectable difference. State explicitly '
+                  'when the available source leaves a result unreported. If one finding can occur without '
+                  'another, put the observed finding first and check that the cited study is an example of '
+                  'that exact claim. Carry the same relationship into the conclusion and each requested abstract.')
+    elif (payload.get('thesis_type') == 'review' and revision == 7
+            and any(c['purpose'] == 'abstract' for c in payload['chapters'])):
+        abstract_guidance += (' In each requested abstract, preserve the direction of comparisons in the reviewed '
+                              'studies. When outcomes diverge, say which outcome changed and which showed no detectable difference '
+                              'or was not measured. Check that the conclusion in each language keeps the same outcome '
+                              'as the subject of the claim and attaches each qualification to the finding it limits.')
+    if design and revision >= 6 and (not step or step['kind'] == 'abstracts'):
+        languages = {c['output_language'] for c in payload['chapters'] if c['purpose'] == 'abstract'}
+        design_abstract = DESIGN_ABSTRACT
+        if any(f.get('from_results_or_conclusion') for f in payload.get('abstract_numeric_facts', ())):
+            design_abstract += (' Bind at least one principal quantitative finding in each abstract to the matching '
+                                'abstract_numeric_facts entry marked from_results_or_conclusion. Copy its exact '
+                                'source_alias, fact_path and value. The same number from another location supports '
+                                'a different observation.')
+        if len(languages) == 1:
+            abstract_guidance = ' Use only the requested abstract language. The confirmed outline takes precedence over guidance for paired abstracts.'
+            if payload.get('abstract_length_guidance'):
+                abstract_guidance += ' Use abstract_length_guidance as the school’s advisory length.'
+            if step:
+                return (PROSE + ' Write the abstract from completed_body. Give the question, design, main outcome and scope. '
+                        'When reporting a principal quantitative outcome, select its exact (source_alias, fact_path, value) '
+                        'from abstract_numeric_facts. For qualitative findings, report the concrete observation.'
+                        + abstract_guidance + design_abstract)
+        if languages:
+            abstract_guidance += design_abstract
+        else:
+            abstract_guidance = ' The confirmed outline requests no abstract.' + DESIGN_INFERENCE_SCOPE
     if not step:
-        return PROSE + abstract_guidance + (' Define the analytical scope in methods, state observations in results, discuss the main inferential limitation once in discussion, and end with a scoped finding.' if current_voice else '')
+        if design:
+            return (PROSE + abstract_guidance + ' Trace the engineering requirement through the design choice, '
+                    'implementation and observed tests. ' + DESIGN_PURPOSE['conclusion']
+                    + (DESIGN_METHOD_CHECKS if revision >= 6 else ''))
+        return prose + abstract_guidance + (' Define the analytical scope in methods, state observations in results, discuss the main inferential limitation once in discussion, and end with a scoped finding.' if current_voice else '')
     if step['kind'] == 'abstracts':
-        return (PROSE + ' Write the requested abstracts from completed_body. Give each language the same question, '
+        if design and revision == 5:
+            abstract_guidance += (' In both languages retain the design choice, its demonstrated scope and any '
+                                  'consequence of the choice that changes how it can be used. Keep that inference '
+                                  'distinct from the completed tests.')
+        return (prose + ' Write the requested abstracts from completed_body. Give each language the same question, '
                 'design, actual main findings, direction, units and scope. Include the principal quantitative outcome '
                 'when the completed results give one. Select its exact (source_alias, fact_path, value) from '
                 'abstract_numeric_facts. Use identical numeric bindings in both languages. If findings are qualitative, '
@@ -223,12 +315,25 @@ def writing_instructions(payload):
                       'Synthesize the selected literature by research question: compare populations, methods and findings across studies, with precise sentence-level references.')
     elif REVIEW_HEADING.search(chapter['title']):
         assignment = 'Compare the selected literature by its questions, methods and findings; identify the specific gap addressed by the present study.'
-    if 'separate_results_follow' in step:
+    if _review_conclusion(payload):
+        assignment = ('Answer each main question from the introduction with the specific finding established in the '
+                      'thematic chapters and the condition under which it holds. Cite the selected studies supporting '
+                      'each answer. When findings from different studies jointly change the answer, explain which '
+                      'comparisons make that interpretation possible. Distinguish a link inferred across studies from '
+                      'one tested in the same material. If that link motivates further work, name the specific '
+                      'relationship still in doubt and what observation would distinguish the plausible explanations.')
+    elif 'separate_results_follow' in step:
         assignment = ('Synthesize the selected earlier studies by research question, comparing their populations, '
                       'measurements and findings. Explain which difference or gap leads to this study question. '
                       'Follow this literature-review heading even when the broad outline purpose is discussion.')
         if step['separate_results_follow']:
             assignment += ' The outline has a later results chapter. Reserve this study’s exact observations for that chapter.'
+    elif design:
+        assignment = DESIGN_PURPOSE[role]
+        if role == 'conclusion' and revision >= 6:
+            assignment += DESIGN_INFERENCE_SCOPE
+        elif role == 'materials_and_methods' and revision >= 6:
+            assignment += DESIGN_METHOD_CHECKS
     elif current_voice:
         assignment += ' ' + CHAPTER_FOCUS[role]
     if 'part' in step:
@@ -241,7 +346,7 @@ def writing_instructions(payload):
         assignment += (' The chapter range is a planning guide. Develop its assigned argument fully. '
                        'Use the evidence to decide the natural length of the chapter and avoid repeating points to fill space.')
         range_guidance = f'with a suggested range of {step["minimum"]} to {step["maximum"]}'
-    return (f'{PROSE} Write just this chapter. {assignment} Aim for {step["target"]} {step["unit"]} '
+    return (f'{prose} Write just this chapter. {assignment} Aim for {step["target"]} {step["unit"]} '
             f'of academic prose, {range_guidance}. '
             'Chinese counts only Han characters; English counts whitespace-delimited words. Plan paragraphs across this '
             'range before drafting. Use completed_body to build on earlier chapters without restating them. '
@@ -274,6 +379,19 @@ def step_wire(parent_wire_json, frozen, step_index, completed_outputs, *, correc
         payload['context'] = [s for s in payload['context'] if s['id'] in payload['chapter_step']['aliases']]
         payload.pop('paper_notes',None)
         wire = render()
+    elif _needs_prior_findings(payload):
+        full_body = payload['completed_body']
+        # Shorten every paragraph before dropping any thematic paragraph from the conclusion.
+        for edge in (120, 60, 30, 16):
+            payload['completed_body'] = [
+                dict(section, paragraphs=[p if len(p) <= 2 * edge else p[:edge] + ' … ' + p[-edge:]
+                                          for p in section['paragraphs']])
+                for section in full_body
+            ]
+            compact = render()
+            if len(compact.encode()) <= budget:
+                return compact
+        payload['completed_body'] = full_body
     if len(wire.encode()) > budget:
         # Results and conclusions supply the scientific substance. Shorten context
         # from other chapters first; the actual saved chapters are never modified.
@@ -286,8 +404,7 @@ def step_wire(parent_wire_json, frozen, step_index, completed_outputs, *, correc
 
 def _check_abstracts(sections, prior, chapters):
     body_facts = _bindings(prior)
-    outcomes = _bindings([s for s in prior if chapters[s['id']]['purpose'] in ('results','conclusion')])
-    study_outcomes = {fact for fact in outcomes if not fact[0].startswith('e')}
+    study_outcomes = _study_outcome_bindings(prior, chapters)
     same_facts = None
     for abstract in sections:
         found = _bindings([abstract])

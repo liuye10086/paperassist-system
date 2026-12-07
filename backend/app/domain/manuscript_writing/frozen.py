@@ -71,7 +71,7 @@ class SchoolContract(NumericContract):
     school_content_version:Literal['school-live-v1']='school-live-v1'
     school_draft_evidence_version: Literal[1, 2] | None = Field(default=None, exclude_if=lambda value: value is None)
     school_draft_length: dict | None = Field(default=None, exclude_if=lambda value: value is None)
-    school_chapter_plan_version: Literal[1, 2, 3] | None = Field(default=None, exclude_if=lambda value: value is None)
+    school_chapter_plan_version: Literal[1, 2, 3, 4, 5, 6, 7, 8] | None = Field(default=None, exclude_if=lambda value: value is None)
     school_presentation_version:Literal['school-presentation-v1','school-presentation-v2']|None=Field(default=None,exclude_if=lambda value:value is None)
     skills_snapshot: WritingSkillsSnapshot | None = Field(default=None, exclude_if=lambda value: value is None)
     response_stream: DraftChatFlag = None
@@ -403,7 +403,7 @@ def wire_parts(value,payload,*,inline_bindings=True):
     if not advice and value['schema_version'] in (3, 4):
         from .numeric_contract import REPORTED_RESULTS_LOCATION, REPORTED_RESULTS_INSTRUCTION
         if any(row['location'] == REPORTED_RESULTS_LOCATION for row in payload['numeric_context']):
-            if value.get('school_chapter_plan_version') in (2, 3):
+            if (value.get('school_chapter_plan_version') or 0) >= 2:
                 from .school_chapter_plan import REPORTED_OBSERVATIONS
                 instruction += ' ' + REPORTED_OBSERVATIONS
             else:

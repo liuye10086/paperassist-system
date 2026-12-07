@@ -682,7 +682,33 @@ def present_method(method, language, *, reference='', duplicate_of=None, reader=
         figure_type=p.get('actual_figure_type',config.get('figure_type'))
         fields('绘图口径','Figure interpretation',('figure_type','actual_figure_type','analysis_recomputed','raw_values_unchanged','empty_result'))
         add('图轴与固定输入','Axes and fixed input',{k:p[k] for k in ('axes','input_member') if k in p})
-        if config.get('sample_groups'):
+        if config.get('bulk_selection'):
+            selection = config['bulk_selection']
+            if reader:
+                directions = {'both':('上调或下调','in either direction'), 'up':('上调','upregulated'),
+                              'down':('下调','downregulated')}
+                direction = directions[selection['direction']][en]
+                criteria = (f"{selection['q_column']} ≤ {selection['q_threshold']:g}, "
+                            f"|log₂FC| ≥ {selection['minimum_absolute_effect']:g}")
+                contrast = selection['contrast_id']
+                paragraphs.append(f'For {contrast}, the selection criteria were {criteria}, {direction}.'
+                                  if en else f'比较 {contrast} 的差异筛选条件为 {criteria}，保留{direction}的特征。')
+            else:
+                fields('比较与差异筛选条件','Contrast and differential-expression criteria',
+                       ('contrast_id','q_column','q_threshold','minimum_absolute_effect','direction'), selection)
+            if figure_type == 'bulk_expression':
+                add('显示指定特征的归一化计数', 'Normalized counts for the requested feature',
+                    {'feature_id':config['feature_ids'][0]})
+            elif figure_type in ('bulk_heatmap','bulk_variable_heatmap'):
+                if reader and figure_type == 'bulk_variable_heatmap':
+                    paragraphs.append('Rows are selected by variance across samples.' if en else '热图按各特征在样本间的方差选行。')
+                fields('热图设置','Heatmap settings',('top_n','z_score'),config)
+            elif figure_type in ('bulk_volcano','bulk_ma'):
+                if reader:
+                    paragraphs.append('Features with plottable coordinates appear even when they miss these thresholds.'
+                                      if en else '只要横、纵坐标可绘，未达到上述差异阈值的特征也可作为散点呈现。')
+                fields('特征标注数量上限','Maximum features to label',('top_n',),config)
+        elif config.get('sample_groups'):
             fields('样本图选择','Sample plot selection',('contrast_id','top_n','analysis_layer','feature_ids','z_score'))
             add('样本分组','Sample groups',_sample_groups(config['sample_groups']))
         elif figure_type=='heatmap':

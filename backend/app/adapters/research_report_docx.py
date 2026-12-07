@@ -138,6 +138,52 @@ def reader_fact_unit(fact, record):
     return unit
 
 
+def bulk_fact_units(finding, en):
+    """Counted quantities for Bulk source values, keyed to the method that produced them."""
+    source_types = {}
+    for method in finding.get('methods', []):
+        ref = method.get('source') or {}
+        parameters = method.get('parameters') or {}
+        config = parameters.get('frozen_config') or {}
+        kind = config.get('figure_type') or config.get('mode') or parameters.get('assay')
+        if ref.get('sha256') and kind in ('bulk_counts', 'bulk_rna_counts', 'bulk_expression', 'bulk_heatmap',
+                    'bulk_variable_heatmap', 'bulk_volcano', 'bulk_ma', 'bulk_summary'):
+            source_types[(ref['source_kind'], ref['source_id'], ref['sha256'])] = kind
+    if not source_types:
+        return {}
+    features = ('特征', 'features')
+    samples = ('样本', 'samples')
+    tests = ('特征检验', 'feature tests')
+    cells = ('热图单元格', 'heatmap cells')
+    rows = ('比较结果行', 'contrast result rows')
+    counts = {
+        'feature_count': features, 'feature_exclusions': features, 'sample_exclusions': samples,
+        'contrast_count': ('比较', 'contrasts'), 'row_count': rows, 'not_computable_rows': rows,
+        'raw_features': features, 'retained_features': features, 'excluded_features': features,
+        'raw_observations': samples, 'retained_observations': samples, 'excluded_observations': samples,
+        'pca_components': ('主成分', 'principal components'), 'requested_top_n': features,
+        'displayed_feature_count': features, 'selected_feature_count': features,
+    }
+    mark_units = {'bulk_expression': samples, 'bulk_heatmap': cells, 'bulk_variable_heatmap': cells,
+                  'bulk_volcano': features, 'bulk_ma': features, 'bulk_summary': features}
+    units = {}
+    for fact in finding['facts']:
+        identity = (fact.get('source_kind'), fact.get('source_id'), fact.get('source_sha256'))
+        kind = source_types.get(identity)
+        path = (fact.get('locator') or {}).get('field_path') or ''
+        if not kind or not path.startswith('summary.') or fact.get('unit'):
+            continue
+        field = path.removeprefix('summary.')
+        if field.startswith('family.') and field.rsplit('.', 1)[-1] in ('family_size','valid_p_values','na_p_values'):
+            unit = tests
+        elif field in ('displayed_count', 'omitted_count'):
+            unit = mark_units.get(kind)
+        else:
+            unit = counts.get(field)
+        units[fact['id']] = unit[en] if unit else ''
+    return units
+
+
 def reader_fact_value(fact, en, key='raw_value'):
     if _result_member_index(fact):
         # An existing conflict can still refer to this index. The saved
@@ -327,11 +373,18 @@ def build_report(snapshot,figures,*,cluster_summaries=()):
     props=table.rows[0]._tr.get_or_add_trPr();repeat=OxmlElement('w:tblHeader');props.append(repeat)
     observation_levels=reader_observation_levels(finding)
     _,_,locations=reader_fact_index(finding,en,observation_levels)
+    bulk_units = bulk_fact_units(finding, en)
     for fact in reader_facts(finding):
         label=locations[fact['id']]
         raw=reader_fact_value(fact,en)
-        values=[label,'NA' if raw is None else str(raw),
-            ' / '.join(v for v in (reader_label(reader_fact_unit(fact,record) or '',snapshot['language']),reader_label(fact.get('observation_level','unknown'),snapshot['language'])) if v),
+        level = reader_label(fact.get('observation_level','unknown'),snapshot['language'])
+        if fact['id'] in bulk_units:
+            unit = bulk_units[fact['id']]
+            level_text = f'observation level: {level}' if en else f'观察层级：{level}'
+            dimension = (f'{unit} ({level_text})' if en else f'{unit}（{level_text}）') if unit else level_text
+        else:
+            dimension = ' / '.join(v for v in (reader_label(reader_fact_unit(fact,record) or '',snapshot['language']),level) if v)
+        values=[label,'NA' if raw is None else str(raw), dimension,
             reader_label(fact.get('verification_status','unverified'),snapshot['language'])]
         row=table.add_row();row._tr.get_or_add_trPr().append(OxmlElement('w:cantSplit'))
         for cell,text,width in zip(row.cells,values,(62,30,42,36)):cell.text=text;cell.width=Mm(width)

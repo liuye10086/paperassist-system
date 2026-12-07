@@ -97,6 +97,8 @@ def reader_zip(stored, members, names):
                 if len(raw) != member['size_bytes'] or sha256(raw).hexdigest() != member['sha256']:
                     raise invalid()
                 info = ZipInfo(names[member['id']])
+                # A historical download uses the stored file's ZIP platform marker.
+                info.create_system = source.getinfo(member['name']).create_system
                 info.compress_type = ZIP_DEFLATED
                 output.writestr(info, raw)
     except (BadZipFile, KeyError) as exc:

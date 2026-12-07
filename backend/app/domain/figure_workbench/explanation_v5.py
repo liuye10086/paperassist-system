@@ -264,7 +264,13 @@ def build_payload_v5(bundle):
     return payload
 
 
-MANUSCRIPT_SKILL_VERSIONS = ('1.2.0', '1.2.1')
+LOGISTIC_FOREST_RENDERERS = {'1.2.1': 'logistic_forest_v1', '1.2.2': 'logistic_forest_v2', '1.2.3': 'logistic_forest_v2'}
+MANUSCRIPT_SKILL_VERSIONS = ('1.2.0', *LOGISTIC_FOREST_RENDERERS)
+
+
+def statistical_reading_version(trace):
+    return next((entry['version'] for entry in (trace or {}).get('skills', ())
+                 if entry['name'] == 'statistical-reading'), None)
 
 
 def _logistic_forest_facts(bundle, language):
@@ -292,17 +298,19 @@ def _logistic_forest_facts(bundle, language):
 
 def manuscript_payload(payload, trace, bundle):
     """Select the manuscript rules using the Skills version frozen at approval."""
-    version = next((entry['version'] for entry in (trace or {}).get('skills', ())
-                    if entry['name'] == 'statistical-reading'), None)
+    version = statistical_reading_version(trace)
     if payload.get('figure_explanation_contract') != 5 or version not in MANUSCRIPT_SKILL_VERSIONS:
         return payload
+    if version == '1.2.3' and bundle['figure']['figure_kind'] == 'roc_curve':
+        from app.domain.figure_workbench.roc_reading import material
+        return material(payload,bundle)
     facts = payload['facts']
     references = payload['required_references'].copy()
     paper = ['scope.variables', 'purpose.kind', 'data.valid']
     if 'data.original_n' in facts and facts['data.original_n']['raw'] != facts['data.valid']['raw']:
         paper.append('data.original_n')
     references['paper_text'] = paper
-    if (version == '1.2.1' and bundle['figure']['figure_kind'] == 'forest'
+    if (version in LOGISTIC_FOREST_RENDERERS and bundle['figure']['figure_kind'] == 'forest'
             and bundle['result']['statistics']['method'] == 'logistic'):
         facts = {**facts, **_logistic_forest_facts(bundle, payload['language'])}
         references['data'] = [*references['data'], 'axis.x.reference']
@@ -745,15 +753,18 @@ def _observation_independence_limit_v5(fact):
             and bool(re.search(r'\b(?:observation|participant) independence\b|\bindependent[ -](?:observations?|participants?|units?)\b|独立(?:观察|参与者|受试者|观察单位)|(?:观察|参与者|受试者)(?:的)?独立性',value,re.I)))
 
 
-def _boundary_guard_clause_v5(clause,payload):
+def _boundary_guard_clause_v5(clause,payload,*,line_reading=False):
     """Recognize epistemic limitations, never a positive scientific assertion."""
     if payload['language']!='en':return clause
     stripped=clause.strip();refs=TOKEN.findall(stripped)
     masked=TOKEN.sub('BOUNDFACT',stripped)
     if refs and refs[-1].startswith('method.rule.'):
-        # A saved procedure rule is an allowed source for this preposition.
-        return re.sub(r'\baccording to(?=\s+\{\{method\.rule\.[a-z_]+\}\}\s*$)',
-                      'following',clause,flags=re.I)
+        # The source is the adjacent rule. A second bound operation may follow it.
+        rule = r'\{\{method\.rule\.[a-z_]+\}\}'
+        after_rule = r'\s*$'
+        if line_reading:
+            after_rule += r'|\s+(?:and|but)\s+(?:appl(?:y|ies)|uses?|follows?)\s+' + rule
+        return re.sub(r'\baccording to(?=\s+' + rule + '(?:' + after_rule + '))', 'following',clause,flags=re.I)
     if refs==['design.structure']:
         from app.domain.figure_workbench.explanation_facts import STRUCTURES
 
@@ -790,6 +801,16 @@ def _boundary_guard_clause_v5(clause,payload):
     # Negation is limited to this exact predicate. A following conjunct cannot
     # borrow it; remaining independent/causal words still reach all normal guards.
     observation_limit=any(_observation_independence_limit_v5(fact) for ref,fact in payload['facts'].items() if re.fullmatch(r'limitation\.\d+',ref))
+    facts = payload['facts']
+    if (line_reading and observation_limit and type(facts.get('data.original_n', {}).get('raw')) is int
+        and type(facts.get('data.valid', {}).get('raw')) is int
+        and facts['data.valid']['label'].lower().startswith('projection')):
+        comparison = re.fullmatch(
+            r'(?:it|this count|these counts) (?:is|are) not interchangeable with '
+            r'(?:the (?:projection|original analysis) population or )?a count of '
+            r'(?P<term>independent) participants?', stripped, re.I)
+        if comparison:
+            return stripped[:comparison.start('term')] + 'unverified' + stripped[comparison.end('term'):]
     population_caveat=(r'The distinction between (?:statistical records, projection records|record populations) and independent participants (?:is governed by|is stated as follows:) BOUNDFACT'
                        r'|(?:These|The) counts describe (?:data )?records rather than verified independent participants, as qualified by BOUNDFACT')
     if re.fullmatch(population_caveat,masked,re.I) and len(refs)==1 and re.fullmatch(r'limitation\.\d+',refs[0]):
@@ -826,7 +847,7 @@ def _boundary_guard_clause_v5(clause,payload):
     return clause
 
 
-def _scientific_guard_view_v5(text,payload):
+def _scientific_guard_view_v5(text,payload,*,line_reading=False):
     chinese=payload['language']=='zh-CN'
     if chinese:
         # Neutralize only verified whole negative/meta clauses before metric
@@ -839,7 +860,7 @@ def _scientific_guard_view_v5(text,payload):
     view=_cn_metric_guard_view_v5(text,payload) if chinese else _metric_guard_view_v5(text,payload)
     # Preserve original token text and its removal boundaries in legacy guards.
     clauses=re.split(r'[.;。；!?！？\n](?![a-z0-9_.]*\}\})',view)
-    return '. '.join((_cn_boundary_guard_clause_v5 if chinese else _boundary_guard_clause_v5)(clause,payload) for clause in clauses)
+    return '. '.join(_boundary_guard_clause_v5(clause,payload,line_reading=line_reading) for clause in clauses)
 
 
 def _complete_english_clause_v5(clause, *, manuscript=False):
@@ -857,7 +878,7 @@ def _complete_english_clause_v5(clause, *, manuscript=False):
            'display','identify','record','provide','address','refer','relate','involve',
            'outline','note','preserve','explain','qualify','label','assess','evaluate','equal','follow','account',
            'apply','carry','remain','remove','respect','concern','limit','handle',
-           'increase','decrease','supply','resolve')
+            'increase','decrease','supply','resolve')
     def third(root):
         return root[:-1]+'ies' if root.endswith('y') and root[-2] not in 'aeiou' else root+'es' if root.endswith(('s','x','z','ch','sh','o')) else root+'s'
     actions='|'.join(re.escape(word) for root in roots for word in (root,third(root)))
@@ -880,14 +901,36 @@ def _complete_english_clause_v5(clause, *, manuscript=False):
     return False
 
 
-def validate_draft_v5(draft,payload):
+def _line_grammar_view(text, facts):
+    """Recognize bound descriptive/method predicates without licensing new effects."""
+    for claim in re.finditer(
+        r'\b(?:shows?|supports?|establish(?:es)?|demonstrates?|confirms?|indicates?)\s+'
+        r'(?:(?:an?|the|any|clear|direct)\s+)*(?:(?:temporal|time|treatment|therapeutic|intervention)'
+        r'[ -](?:effects?|benefits?|efficacy|effectiveness))\b', text, re.I
+    ):
+        if not re.search(r'\b(?:cannot|(?:can|does|do|did|must|should|could)\s+not)\s*$', text[:claim.start()], re.I):
+            _invalid()
+    text = re.sub(r'\basks?(?=\s+(?:how|which|whether)\b)', 'describes', text, flags=re.I)
+    text = re.sub(
+        r'\bestablish(?:es)?(?=\s+(?:the )?(?:plotting|horizontal|coordinate) order\b[^.!?;{}\n]*\{\{method\.summary\}\})',
+        'describes', text, flags=re.I)
+    def descriptive(match):
+        limit = facts[match['limit']]['value']
+        return 'describes' if 'projection is descriptive' in limit.lower() else match[0]
+    return re.sub(
+        r'\bsupports?(?=\s+(?:a |the )?descriptive (?:reading|interpretation)\b[^.!?;{}\n]*'
+        r'\{\{(?P<limit>limitation\.\d+)\}\})', descriptive, text, flags=re.I)
+
+
+def validate_draft_v5(draft,payload,*,line_reading=False):
     from app.domain.figure_workbench.explanation_facts import validate_draft
     if not isinstance(draft,dict) or set(draft)!=set(SECTIONS): _invalid()
     if any(not isinstance(text, str) or not text.strip() or len(text) > 4000 for text in draft.values()):
         _invalid()
     logistic_forest = 'method.outcome_encoding' in payload['facts']
+    line_reading = line_reading and payload['language'] == 'en' and payload['facts']['purpose.kind']['raw'] == 'line'
     if logistic_forest:
-        # Logistic forest details come from confirmed facts. Keep the model's manuscript prose.
+        # Check the model's manuscript and its selected terms. The other sections use frozen facts.
         draft = {**sentence_draft_v5(payload), 'paper_text': draft['paper_text']}
     for section,text in draft.items():
         refs=TOKEN.findall(text);prose=TOKEN.sub('',text)
@@ -902,7 +945,7 @@ def validate_draft_v5(draft,payload):
             # Precision, local verification and visual review are the last three notes.
             if not set(refs).intersection(results) or not set(refs).intersection(required['interpretation'][:-3]):
                 _invalid()
-        guard_view=_scientific_guard_view_v5(text,payload);guard_prose=TOKEN.sub('',guard_view)
+        guard_view=_scientific_guard_view_v5(text,payload,line_reading=line_reading);guard_prose=TOKEN.sub('',guard_view)
         extra_metrics=[name for names in (*_SCALAR_METRICS_V5.values(),*_MODEL_METRICS_V5.values()) for name in names]
         extra_metrics.extend(name for ref in payload['facts'] for name in _metric_aliases_v5(ref))
         # A preceding causal caveat cannot authorize a separate affirmative
@@ -924,6 +967,8 @@ def validate_draft_v5(draft,payload):
         # A standalone limitation already supplies its own subject and predicate.
         clauses_text = re.sub(r'(^|[.!?。！？]\s*)\{\{limitation\.\d+\}\}(?=\s*(?:[.!?。！？]|$))',
                               r'\1The interpretation remains limited' if payload['language'] == 'en' else r'\1解释仍受到限制', text) if manuscript else text
+        if line_reading:
+            clauses_text = _line_grammar_view(clauses_text, payload['facts'])
         structure=TOKEN.sub('BOUNDFACT',clauses_text)
         if re.search(r'[.;。；!?！？]\s*[.;。；!?！？]|[;；]\s*$|[（(]\s*[）)]',structure): _invalid()
         # Check every sentence/clause, not just one verb somewhere in a section.
@@ -1029,9 +1074,9 @@ def _wide_logistic_intervals(paper_text, payload):
     return notes
 
 
-def render_sections_v5(draft,payload,*,figure=None):
+def render_sections_v5(draft,payload,*,figure=None,line_reading=False):
     from app.domain.artifact_contracts import section_titles
-    draft = validate_draft_v5(draft, payload)
+    draft = validate_draft_v5(draft, payload, line_reading=line_reading)
     language_index = 0 if payload['language'] == 'zh-CN' else 1
     interval_notes = _wide_logistic_intervals(draft['paper_text'], payload) if figure is not None else {}
     verified_projection = (figure is not None and figure.get('plot_config', {}).get('verification_scope') == 'local_effect_projection'

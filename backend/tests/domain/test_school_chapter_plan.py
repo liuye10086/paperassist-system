@@ -27,6 +27,179 @@ def paragraph(alias, text, binding=None):
                 study_numeric_bindings=[binding] if binding else [])
 
 
+@pytest.mark.parametrize('revision,thesis_type,include_middle', [(3, 'review', False), (4, 'review', True), (3, 'empirical', False)])
+def test_review_conclusion_reads_middle_findings_from_the_accepted_thematic_chapters(revision, thesis_type, include_middle):
+    data = payload()
+    data.update(chapter_guidance_revision=revision, thesis_type=thesis_type)
+    body = [c for c in data['chapters'] if c['purpose'] != 'abstract']
+    body[1]['purpose'] = 'discussion'
+    prior = [dict(sections=[dict(id=c['alias'], paragraphs=[paragraph(c['alias'], text) for text in
+                   ('Opening observation.', 'A contrasting finding in the middle.', 'Closing observation.')])])
+             for c in body[:-1]]
+    conclusion = plan.step_payload(data, len(prior), prior)
+    for section in conclusion['completed_body']:
+        expected = include_middle and section['purpose'] in ('results', 'discussion')
+        assert ('A contrasting finding in the middle.' in section['paragraphs']) == expected
+
+
+@pytest.mark.parametrize('title', ['结论', '文献综述结论'])
+def test_review_conclusion_instructions_cover_each_question(title):
+    data = payload()
+    data.update(chapter_guidance_revision=4, thesis_type='review')
+    body = [c for c in data['chapters'] if c['purpose'] != 'abstract']
+    body[-1]['title'] = title
+    prior = [dict(sections=[dict(id=c['alias'], paragraphs=[paragraph(c['alias'], 'Chapter text.')])])
+             for c in body[:-1]]
+    current = plan.writing_instructions(plan.step_payload(data, len(prior), prior))
+    assert 'each main question' in current
+    assert 'which comparisons make that interpretation possible' in current
+    assert 'what observation would distinguish' in current
+    assert 'one scoped finding' not in current
+    assert 'gap leads to this study question' not in current
+
+
+def test_review_abstracts_preserve_which_outcome_changed_and_which_was_not_detected():
+    data = payload()
+    data.update(thesis_type='review', chapter_guidance_revision=7)
+    abstract = next(chapter for chapter in data['chapters'] if chapter['purpose'] == 'abstract')
+    whole = plan.writing_instructions(data)
+    separate = plan.writing_instructions(dict(data, chapters=[abstract], chapter_step={'kind': 'abstracts'}))
+    rule = 'which outcome changed and which showed no detectable difference'
+    assert rule in whole and rule in separate
+    assert rule not in plan.writing_instructions(plan.step_payload(data, 0, []))
+    body = next(chapter for chapter in data['chapters'] if chapter['purpose'] != 'abstract')
+    assert rule not in plan.writing_instructions(dict(data, chapters=[body]))
+    assert rule not in plan.writing_instructions(dict(data, chapter_guidance_revision=4))
+
+
+def test_review_outcome_comparisons_keep_the_direction_from_source_to_conclusion():
+    data = payload()
+    data.update(thesis_type='review', chapter_guidance_revision=8)
+    prior = []
+    rule = 'pair each outcome with its own observed result'
+    assert rule in plan.writing_instructions(data)
+    for i, step in enumerate(data['chapter_plan']['steps']):
+        current = plan.step_payload(data, i, prior)
+        assert rule in plan.writing_instructions(current)
+        assert rule not in plan.writing_instructions(dict(current, chapter_guidance_revision=7))
+        if step['kind'] == 'body':
+            alias = step['aliases'][0]
+            prior.append(dict(sections=[dict(id=alias, paragraphs=[paragraph(alias, 'Finding.')])]))
+
+
+def test_design_guidance_reaches_the_whole_draft_and_the_assigned_chapters():
+    data = payload()
+    data.update(chapter_guidance_revision=5, thesis_type='design')
+    body = [c for c in data['chapters'] if c['purpose'] != 'abstract']
+    prior = []
+    assert 'trade-off' in plan.writing_instructions(data)
+    for i, chapter in enumerate(body):
+        text = plan.writing_instructions(plan.step_payload(data, i, prior))
+        if chapter['purpose'] == 'results':
+            assert 'acceptance criterion' in text
+        if chapter['purpose'] == 'conclusion':
+            assert 'trade-off' in text and 'distinguish' in text
+            assert 'while the chosen design and its assumptions stay fixed' in text
+            assert 'study population' not in text
+        prior.append(dict(sections=[dict(id=chapter['alias'], paragraphs=[paragraph(chapter['alias'], 'Chapter text.')])]))
+    assert 'design choice' in plan.writing_instructions(plan.step_payload(data, len(body), prior))
+
+
+def test_design_chapter_guidance_preserves_literature_headings_and_older_design_contracts():
+    data = payload()
+    data.update(chapter_guidance_revision=5, thesis_type='design')
+    first = next(c for c in data['chapters'] if c['purpose'] != 'abstract')
+    first.update(title='Literature review', purpose='discussion')
+    assert 'selected earlier studies' in plan.writing_instructions(plan.step_payload(data, 0, []))
+    data['chapter_guidance_revision'] = 3
+    assert 'trade-off' not in plan.writing_instructions(data)
+
+
+def test_design_abstracts_keep_conditional_user_consequences_in_long_and_short_drafts():
+    def instructions(revision, step=None):
+        data = dict(thesis_type='design', chapter_guidance_revision=revision,
+                    chapters=[dict(purpose='abstract', output_language=language) for language in ('zh-CN','en')])
+        if step:
+            data['chapter_step'] = step
+        return plan.writing_instructions(data)
+
+    for step in (None, {'kind': 'abstracts'}):
+        current = instructions(6, step)
+        assert 'each requested abstract' in current
+        assert 'what the user is trying to do' in current
+        assert 'predicted consequence' in current
+        assert 'same degree of certainty' in current
+        assert 'what the user is trying to do' not in instructions(5, step)
+
+    data = payload()
+    data.update(thesis_type='design', chapter_guidance_revision=5)
+    old_body = plan.writing_instructions(plan.step_payload(data, 0, []))
+    data['chapter_guidance_revision'] = 6
+    assert plan.writing_instructions(plan.step_payload(data, 0, [])) == old_body
+
+
+def test_design_conclusion_distinguishes_an_outcome_from_an_unverified_remedy():
+    data = payload()
+    body = [c for c in data['chapters'] if c['purpose'] != 'abstract']
+    prior = [dict(sections=[dict(id=c['alias'], paragraphs=[paragraph(c['alias'], 'Chapter text.')])])
+             for c in body[:-1]]
+    for revision in (5, 6):
+        data.update(thesis_type='design', chapter_guidance_revision=revision)
+        guide = plan.writing_instructions(plan.step_payload(data, len(prior), prior))
+        assert ('possible remedies' in guide) == (revision == 6)
+
+
+@pytest.mark.parametrize('revision,expected', [(5, False), (6, True)])
+def test_design_methods_receive_checks_from_the_middle_of_earlier_findings(revision, expected):
+    data = payload()
+    data.update(chapter_guidance_revision=revision, thesis_type='design')
+    first, methods, *_ = [c for c in data['chapters'] if c['purpose'] != 'abstract']
+    first.update(purpose='discussion', title='Engineering discussion')
+    methods.update(purpose='materials_and_methods', title='Verification procedures')
+    checks = 'The inspection compared item properties as well as totals.'
+    prior = [dict(sections=[dict(id=first['alias'], paragraphs=[paragraph(first['alias'], text) for text in
+                    ('Operating requirement.', checks, 'Limits of testing.')])])]
+    request = plan.step_payload(data, 1, prior)
+    assert (checks in request['completed_body'][0]['paragraphs']) == expected
+    assert ('the only endpoint' in plan.writing_instructions(request)) == expected
+
+
+def test_design_abstracts_identify_eligible_result_bindings_when_other_chapters_report_the_same_number():
+    data = payload()
+    data.update(thesis_type='design', chapter_guidance_revision=6)
+    body = [c for c in data['chapters'] if c['purpose'] != 'abstract']
+    summary = dict(source_alias='c1', fact_path='/summary/0', value='12')
+    observed = dict(source_alias='c2', fact_path='/table/rows/0/1', value='12')
+    prior = []
+    for chapter in body:
+        binding = {'introduction': summary, 'results': observed}.get(chapter['purpose'])
+        para = paragraph(chapter['alias'], 'A finding.', binding)
+        prior.append(dict(sections=[dict(id=chapter['alias'], paragraphs=[para])]))
+    for correction in (None, 'An abstract omits the quantitative findings in the completed results.'):
+        current = plan.step_payload(data, len(body), prior, correction=correction)
+        assert current['abstract_numeric_facts'] == [summary, dict(observed, from_results_or_conclusion=True)]
+        assert 'from_results_or_conclusion' in plan.writing_instructions(current)
+    data['chapter_guidance_revision'] = 5
+    old = plan.step_payload(data, len(body), prior)
+    assert old['abstract_numeric_facts'] == [summary, observed]
+    assert 'from_results_or_conclusion' not in plan.writing_instructions(old)
+
+
+@pytest.mark.parametrize('language', ['zh-CN', 'en'])
+def test_design_guidance_follows_the_requested_abstract_languages(language):
+    data = dict(thesis_type='design', chapter_guidance_revision=6,
+                abstract_length_guidance=[dict(language=language, value='short')],
+                chapters=[dict(purpose='abstract', output_language=language)])
+    for request in (data, dict(data, chapter_step={'kind': 'abstracts'})):
+        guide = plan.writing_instructions(request)
+        assert 'only the requested abstract language' in guide
+        assert 'in both languages' not in guide and 'in the other language' not in guide
+        assert 'advisory' in guide and 'predicted consequence' in guide
+    data.update(chapters=[dict(purpose='conclusion', output_language=language)])
+    guide = plan.writing_instructions(data)
+    assert 'requests no abstract' in guide and 'In each requested abstract' not in guide
+
+
 def test_plan_allocates_the_body_only_and_writes_both_abstracts_last():
     data = payload()
     schedule = data['chapter_plan']
@@ -126,6 +299,54 @@ def test_large_abstract_input_keeps_finalized_prose_and_drops_duplicate_source_t
     assert len(child['completed_body']) == len(body)
     assert child['completed_body'][-1]['paragraphs'] == ['核验后的正文。'*80]
     assert 'result_tables' not in child['sources'][0]
+
+
+def test_review_conclusion_keeps_middle_themes_when_only_paragraph_excerpts_fit():
+    from app.adapters.models.openai_responses import canonical_payload
+    from app.domain.manuscript_writing.frozen import wire_parts, wire_payload, validate_wire
+
+    data = payload()
+    data.update(chapter_guidance_revision=4, thesis_type='review')
+    frozen = contract(schema_version=3, school_chapter_plan_version=4)
+    parent_wire = canonical_payload(dict(model=frozen['policy']['model'], background=True, store=True,
+        service_tier='default', input=canonical_payload(data), max_output_tokens=12000, **wire_parts(frozen, data)))
+    body = [c for c in data['chapters'] if c['purpose'] != 'abstract']
+    themes = ['Theme A. ', 'Theme B. ', 'Theme C. ']
+    prior = [dict(sections=[dict(id=c['alias'], paragraphs=[paragraph(c['alias'], text) for text in
+                  ([theme + 'Evidence. ' * 150 for theme in themes] if c['purpose'] == 'results' else ['Context.'])])])
+             for c in body[:-1]]
+    full = plan.step_wire(parent_wire, frozen, len(prior), prior)
+    frozen['max_input_allowance'] = len(full.encode()) - 1000 + frozen['protocol_allowance']
+    compact = plan.step_wire(parent_wire, frozen, len(prior), prior)
+    validate_wire(compact, frozen)
+    results = next(c for c in wire_payload(compact)['completed_body'] if c['purpose'] == 'results')
+    assert [p[:9] for p in results['paragraphs']] == themes
+
+
+def test_review_conclusion_shortens_each_theme_when_long_excerpts_exceed_the_frozen_budget():
+    from app.adapters.models.openai_responses import canonical_payload
+    from app.domain.manuscript_writing.frozen import wire_parts, wire_payload, validate_wire
+
+    data = payload()
+    data.update(chapter_guidance_revision=4, thesis_type='review')
+    data['evidence'] = [dict(alias=f'e{i}', quote='合成的文献记录。' * 81, reading_scope='abstract',
+                             bibliography={'title': 'Synthetic'}, numeric_facts=[]) for i in range(1, 41)]
+    frozen = contract(schema_version=3, school_chapter_plan_version=4)
+    parent_wire = canonical_payload(dict(model=frozen['policy']['model'], background=True, store=True,
+        service_tier='default', input=canonical_payload(data), max_output_tokens=12000, **wire_parts(frozen, data)))
+    validate_wire(parent_wire, frozen)
+    themes = [f'主题{i:02d}' for i in range(12)]
+    texts = [theme + '，' + '本段的已知结果。' * 18 + theme + '。' for theme in themes]
+    prior = []
+    for chapter in [c for c in data['chapters'] if c['purpose'] != 'abstract'][:-1]:
+        paragraphs = [paragraph(chapter['alias'], s) for s in (texts if chapter['purpose'] == 'results' else ['研究背景。'])]
+        prior.append(dict(sections=[dict(id=chapter['alias'], paragraphs=paragraphs)]))
+    wire = plan.step_wire(parent_wire, frozen, len(prior), prior)
+    validate_wire(wire, frozen)
+    result = next(s for s in wire_payload(wire)['completed_body'] if s['purpose'] == 'results')
+    assert len(result['paragraphs']) == len(themes)
+    for theme, excerpt in zip(themes, result['paragraphs'], strict=True):
+        assert excerpt.startswith(theme) and excerpt.endswith(theme + '。')
 
 
 def test_confirmed_abstract_guidance_only_targets_its_own_language_and_remains_advisory():

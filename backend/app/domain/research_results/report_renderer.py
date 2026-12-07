@@ -41,6 +41,11 @@ _STATISTICS_LINE_ENDINGS = {
 }
 _PREVIOUS_READER_ROOT = _LEGACY_ROOT.with_name('research_report_legacy_bd85829')
 _BATCH1_DOCX = _LEGACY_ROOT.with_name('research_report_legacy_analysis_batch1') / 'research_report_docx.py'
+_PRE_BULK_FILES = _LEGACY_ROOT.with_name('research_report_legacy_analysis_batch4')
+_PRE_BULK_ENDINGS = {
+    '18e50372773316cbecb59708e29bd692a76376489ad9be83d6d02f69d5a4756c': b'\n',
+    '21043c4c527421bbc709c3a7d116880d7344f40ac602a565cf520beb8671e742': b'\r\n',
+}
 _BATCH1_BASE_ENDINGS = {
     '2574c86440ea6b092a09c2dd46778939a4b1b29d337ed068535a02fe3beb498f': b'\n',
     'c060a667f5cffb3d610c83b3a567f2f87c93e8b5a1853a44d41a5d196b283d09': b'\r\n',
@@ -49,6 +54,7 @@ _PREVIOUS_BASE_ENDINGS = {
     'ec81c24e6a1923650da64356b59e57614892d7b4872f7b79314ef4cfbd36f864': b'\n',
     '1919d9853a835a73306dc0c12c6ac9cb18cdcaa2e930ddf3e7d6f9915d472fda': b'\r\n',
     **_BATCH1_BASE_ENDINGS,
+    **_PRE_BULK_ENDINGS,
 }
 _PREVIOUS_STATS_ENDINGS = {
     'b5f6adfba1b3119c0d67e7d0801aad22b7ddb25a5cfdb825e1cda291e42dfd63': b'\n',
@@ -109,9 +115,11 @@ def _archived_renderer(saved):
         sources = {}
         for name in files:
             directory = _LEGACY_ROOT if name in _SHARED_FILES else root
-            # The first analysis-quality batch changed only the Word renderer.
-            path = (_BATCH1_DOCX if code_digest in _BATCH1_BASE_ENDINGS and name == 'app/adapters/research_report_docx.py'
-                    else directory / name)
+            path = directory / name
+            if code_digest in _BATCH1_BASE_ENDINGS and name == 'app/adapters/research_report_docx.py':
+                path = _BATCH1_DOCX
+            elif code_digest in _PRE_BULK_ENDINGS and path.name in ('research_report_docx.py','research_results_xlsx.py'):
+                path = _PRE_BULK_FILES / path.name
             sources[name] = _source_bytes(path, endings[code_digest])
         if hashlib.sha256(b''.join(sources.values())).hexdigest() != code_digest:
             raise invalid()

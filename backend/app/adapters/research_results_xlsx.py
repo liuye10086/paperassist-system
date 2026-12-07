@@ -11,7 +11,7 @@ from openpyxl.styles import Font,PatternFill,Alignment
 from openpyxl.utils import get_column_letter
 from .research_method_text import reader_method,reader_label,reader_prose
 from .research_method_text import reader_observation_levels, processed_observation_level
-from .research_report_docx import conflict_text,fact_location,source_title,reader_fact_index,reader_facts,reader_fact_value,reader_fact_unit
+from .research_report_docx import conflict_text,fact_location,source_title,reader_fact_index,reader_facts,reader_fact_value,reader_fact_unit,bulk_fact_units
 from .reader_report_presentation import reader_figure,reader_sections,reader_scope_text
 
 MAX_CELLS=5_000_000
@@ -114,8 +114,9 @@ def build_workbook(snapshot,tables):
             ['原值','展示值','单位','观察层级','核对状态','来源','位置'])
         observation_levels=reader_observation_levels(finding)
         _,titles,locations=reader_fact_index(finding,en,observation_levels)
+        bulk_units = bulk_fact_units(finding, en)
         for fact in reader_facts(finding):
-            append(ws,[reader_fact_value(fact,en),reader_fact_value(fact,en,'display_value'),reader_fact_unit(fact,record),
+            append(ws,[reader_fact_value(fact,en),reader_fact_value(fact,en,'display_value'),bulk_units.get(fact['id']) or reader_fact_unit(fact,record),
                 reader_label(fact.get('observation_level'),snapshot['language']),reader_label(fact.get('verification_status'),snapshot['language']),
                 titles[fact['id']],locations[fact['id']]])
         ws=sheet('Sources',['Title','Location'] if en else ['来源名称','位置'])

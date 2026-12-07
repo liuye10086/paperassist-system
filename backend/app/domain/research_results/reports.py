@@ -141,7 +141,10 @@ class ResearchReportService(ResearchResultsStore):
             if record is not None:
                 content['reader_report']=record
         if progress is not None:progress()
-        return content,bindings,dict(snapshot=content,tables=tables,table_raws=table_raws,figures=images,package_files=files)
+        payload=dict(snapshot=content,tables=tables,table_raws=table_raws,figures=images,package_files=files)
+        if not attach_reader and statistics_material and statistics_material.get('paired_readings'):
+            payload['statistics_pairs']=statistics_material['paired_readings']
+        return content,bindings,payload
 
     def create(self,project,request,key,root_id=None):
         require_key(key)

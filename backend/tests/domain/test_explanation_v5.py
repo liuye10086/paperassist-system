@@ -75,6 +75,43 @@ def test_logistic_forest_explanation_projects_fixed_encoding_and_reference():
     assert 'axis.x.reference' not in historical['facts']
 
 
+def test_new_forest_reading_uses_the_approved_skill_on_save_and_style_reuse():
+    bundle = find('forest', 'zh-CN', 'logistic')
+    provenance = dict(model_call_id='offline', response_id='offline',
+                      skills_trace={'skills': [{'name': 'statistical-reading', 'version': '1.2.2'}]})
+    payload = e._artifact_payload(bundle, e.LATEST_VERSION, provenance)
+    assert 'method.outcome_encoding' in payload['facts']
+    draft = narrative(payload)
+    draft['paper_text'] = ('以{{scope.variables}}为范围，基于{{data.valid}}，采用{{purpose.kind}}呈现关联，'
+                           '主要参数见{{modeling.coefficients.1.inference}}。{{limitation.0}}。')
+    saved = e.render(bundle, draft, provenance)
+    assert saved['provenance']['section_renderer'] == 'logistic_forest_v2'
+    assert e.validate_saved(bundle, saved) == saved
+    assert e.validate_saved(bundle, e.reuse(bundle, bundle, saved))['sections'] == saved['sections']
+    swapped = deepcopy(saved)
+    swapped['provenance']['section_renderer'] = 'logistic_forest_v1'
+    swapped['sections'] = e._render_sections(draft, payload, e.LATEST_VERSION, bundle['figure'], 'logistic_forest_v1')
+    with pytest.raises(StorageError):
+        e.validate_saved(bundle, swapped)
+
+
+def test_descriptive_line_evidence_rule_uses_the_frozen_skill_when_reading_history():
+    bundle = find('line', 'en')
+    provenance = dict(model_call_id='offline', response_id='offline',
+                      skills_trace={'skills': [{'name': 'statistical-reading', 'version': '1.2.1'}]})
+    payload = e._artifact_payload(bundle, e.LATEST_VERSION, provenance)
+    draft = narrative(payload)
+    draft['paper_text'] = ('The figure uses {{purpose.kind}} to describe {{scope.variables}}. '
+                           'The plot includes {{data.valid}}, whereas the original analysis used {{data.original_n}}. '
+                           'The values rose from {{projection.0.coordinates}}. {{limitation.0}}.')
+    draft['results'] += ' The projection shows a temporal effect.'
+    historical = e.render(bundle, draft, provenance)
+    assert e.validate_saved(bundle, historical) == historical
+    new = {**provenance, 'skills_trace': {'skills': [{'name': 'statistical-reading', 'version': '1.2.2'}]}}
+    with pytest.raises(PlotError):
+        e.render(bundle, draft, new)
+
+
 @pytest.mark.parametrize(('language', 'bounds', 'wide'), [
     ('zh-CN', None, True),
     ('en', None, True),
@@ -150,7 +187,7 @@ def test_statistical_skills_render_a_compact_manuscript_from_frozen_facts(langua
 
     assert 'Validated sentence frames' not in base
     snapshot = approved['skills_snapshot']
-    assert snapshot['trace']['skills'][0]['version'] == '1.2.1'
+    assert snapshot['trace']['skills'][0]['version'] == '1.2.3'
     assert approved['effective_instructions'] == base + '\n\n' + snapshot['instructions']
     manuscript = approved['payload']
     assert manuscript['facts'] == payload['facts']

@@ -96,7 +96,7 @@ def _interval(low, high, level, language):
                      f' ({level:.0%} CI {limits[0]} to {limits[1]})')
 
 
-def _group_result(result, language, pair):
+def _group_result(result, language, pair, *, part='full'):
     stats = result['statistics']
     groups = result['groups']
     pairwise = _group_pair(result, pair) if pair else None
@@ -131,7 +131,15 @@ def _group_result(result, language, pair):
     if paired:
         pairs = stats['sample_sizes'][0]
         start = localized(language, f'纳入 {pairs} 对完整观测。', f'The analysis included {pairs} complete pairs. ') + start
-    if estimate['value'] is not None:
+    if part == 'summary':
+        included = sum(group['statistics']['n'] for group in groups)
+        if paired:
+            start = localized(language, f'在 {pairs} 对完整观测中，', f'In {pairs} complete pairs, ')
+        else:
+            measure = f' {outcome} ' if outcome else ''
+            start = localized(language, f'在用于比较{measure}的 {included} 条记录中，',
+                              f'Among {included} observations' + (f' of {outcome}' if outcome else '') + ', ')
+    if estimate['value'] is not None and part != 'evidence':
         value = number(estimate['value'], language)
         ci = stats['confidence_interval']
         limits = _interval(ci.get('low'), ci.get('high'), ci.get('level', .95), language)
@@ -148,16 +156,33 @@ def _group_result(result, language, pair):
         else:
             effect = localized(language, f'按 {left} 对 {right} 的顺序，秩二列相关为 {value}',
                                f' The rank-biserial correlation for {left} relative to {right} was {value}')
+        if part == 'summary' and language == 'en':
+            effect = effect.strip()
+            effect = effect[:1].lower() + effect[1:] if start else effect
         start += effect + limits + localized(language, '。', '.')
         if limits and pairwise:
             start += localized(language, '该区间逐对计算，未作多重比较校正。', ' This pairwise interval is unadjusted for multiple comparisons.')
         if limits and ci['low'] <= 0 <= ci['high']:
             start += localized(language, '区间包含零，现有结果不足以判定总体差异的方向。',
                                ' The interval includes zero, so the direction of the population difference is unresolved.')
-    else:
-        start += localized(language, '总体检验考察各组的整体差异。', ' The omnibus test assesses differences across the groups.')
+        elif part == 'summary' and limits and not pairwise and estimate['name'] == 'mean_difference':
+            start += localized(language, '区间位于零的同一侧，支持这一均值差的方向。',
+                               ' Both limits are on the same side of zero, supporting this direction of difference.')
+        if part == 'summary' and limits and not pairwise:
+            return start
+    elif estimate['value'] is None and part != 'evidence':
+        if part == 'summary':
+            start += localized(language, f'总体检验考察 {len(groups)} 个组的整体差异，具体组别之间的差异需由两两比较判断。',
+                               f'the omnibus test compares all {len(groups)} groups. Identifying individual group differences requires pairwise comparisons.')
+        else:
+            start += localized(language, '总体检验考察各组的整体差异。', ' The omnibus test assesses differences across the groups.')
     if pairwise:
         p = number(pairwise['adjusted_p_value'], language)
+        if part == 'evidence':
+            direct = sum(group['statistics']['n'] for group in groups)
+            total = sum(group['statistics']['n'] for group in result['groups'])
+            start += localized(language, f'所问两组共 {direct} 条记录，直接用于估计这两组的差异。全部 {total} 条记录按所属组进入各项两两比较，Holm 校正覆盖这组检验。',
+                               f' The {direct} observations in the two groups directly estimate this contrast. The {total} observations across all groups enter their respective pairwise tests, which form the family for Holm adjustment.')
         return start + localized(language, f'Holm 校正 P 值为 {p}。', f' Holm-adjusted P = {p}.')
     p = stats.get('p_value', {}).get('value')
     if p is not None:
@@ -318,7 +343,7 @@ def _roc_result(result, language):
     return text + localized(language, '较低分数对应阳性。', ' Lower scores indicate the positive class.')
 
 
-def _answer(result, language, focus, pair):
+def _answer(result, language, focus, pair, *, scoped_reporting=False):
     kind = _kind(result)
     if kind == 'group_comparison':
         return _group_result(result, language, pair)
@@ -335,10 +360,13 @@ def _answer(result, language, focus, pair):
         if check.get('excluded_count'):
             lead = localized(language, f"{check['row_count']} 条来源记录中排除 {check['excluded_count']} 条，以下统计基于纳入的 {overall['n']} 条观测。",
                              f"Of {check['row_count']} source records, {check['excluded_count']} were excluded. In the {overall['n']} included observations, ")
+            if scoped_reporting and language == 'en':
+                lead = f"Of {check['row_count']} source records, {check['excluded_count']} " + ('was' if check['excluded_count'] == 1 else 'were') + f" excluded. In the {overall['n']} included observations, "
         else:
             lead = localized(language, f"在纳入的 {overall['n']} 条观测中，", f"In the {overall['n']} included observations, ")
-        return lead + localized(language, f"{name} 的中位数为 {median}，均值为 {mean}。",
-                                 f"the median {name} was {median} and the mean was {mean}.")
+        reading = localized(language, f"{name} 的中位数为 {median}，均值为 {mean}。",
+                            f"the median {name} was {median} and the mean was {mean}.")
+        return lead + reading
     if kind == 'correlation':
         return _correlation_result(result, language, focus)
     if kind == 'roc':
@@ -362,7 +390,115 @@ def _reference(result, position, figures, language):
     return reference + localized(language, '。', '.')
 
 
-def report_findings(results, items, language, report_question):
+def _supporting_result(result, language, pair):
+    """Give the body a complementary role when the abstract already interprets this estimate."""
+    kind = _kind(result)
+    if kind == 'group_comparison':
+        return _group_result(result, language, pair, part='evidence')
+    if kind == 'descriptive':
+        overall = result['overall']
+        if overall.get('q1') is not None and overall.get('q3') is not None:
+            low, high = (number(overall[k], language) for k in ('q1', 'q3'))
+            unit = clean(result['selection'].get('unit'))
+            unit = ' ' + unit if unit else ''
+            return localized(language, f'第 25 和第 75 百分位数分别为 {low}{unit} 和 {high}{unit}，给出了观测值中部的分布范围。',
+                             f'The 25th and 75th percentiles were {low}{unit} and {high}{unit}, defining the central part of the observed distribution.')
+        return localized(language, '均值和中位数概括了纳入观测的中心位置。仅凭这两个数值无法判断观测值的离散程度。',
+                         'The mean and median locate the center of the included measurements. Dispersion cannot be determined from these two values alone.')
+    stats = result['statistics']
+    n = stats['n']
+    if kind == 'regression':
+        variables = {v['column']: clean(v['name']) for v in result['variables']}
+        covariates = [variables[c['column']] for c in result['selection'].get('covariates', []) if c['column'] in variables]
+        if covariates:
+            return localized(language, f'回归基于 {n} 条记录拟合，模型包含{"、".join(covariates)}。每项系数均按该模型中的协变量解释。',
+                             f'The model was fitted to {n} records using {", ".join(covariates)}. Each coefficient is interpreted within this covariate specification.')
+        return localized(language, f'回归效应由纳入模型的 {n} 条记录估计，其适用范围取决于这些记录所覆盖的变量取值。',
+                         f'The fitted effects are based on {n} records and apply within the range of predictor values represented there.')
+    if kind == 'roc':
+        return localized(language, f'曲线由 {stats["positive_n"]} 条阳性和 {stats["negative_n"]} 条阴性记录构成。若要据此选定分类阈值，还需结合漏判和误判各自的代价。',
+                         f'The curve uses {stats["positive_n"]} positive and {stats["negative_n"]} negative records. Selecting a threshold requires weighing the consequences of missed positives and false positives.')
+    if kind == 'correlation':
+        return localized(language, f'相关分析使用 {n} 条所选变量均有测量值的记录。同一条记录内的测量对应关系决定了相关估计，单独查看各变量分布会丢失这层信息。',
+                         f'The correlation analysis uses {n} records with all selected measurements. The estimate depends on their pairing within each record, information absent from separate marginal distributions.')
+    return localized(language, '每个观察时点的生存估计取决于当时仍在险的人数和实际发生的事件。删失观测贡献其已知随访时段，删失时刻以后的结局仍未知。',
+                     'Each survival estimate depends on the number at risk and the events observed at that time. Censored records contribute their observed follow-up, with outcomes beyond censoring unknown.')
+
+
+def _group_exclusions(result, extra, position, language):
+    """An unselected-group row can also lack its outcome. Reconcile the counts first."""
+    rows = result.get('row_audit', {}).get('excluded_rows', [])
+    group_column = result['selection'].get('group_column')
+    other = sum(row['reason'] == 'group_not_selected' for row in rows)
+    unlabeled = sum(row['reason'] == 'selected_missing' and row['coordinates'] == [f'{group_column}{row["row"]}']
+                    for row in rows)
+    if other + unlabeled != extra:
+        return ''
+    reasons = []
+    if other:
+        reasons.append(localized(language, f'{other} 条属于未选组别', f'{other} belonged to other groups'))
+    if unlabeled:
+        reasons.append(localized(language, f'{unlabeled} 条有读数但缺少组别', f'{unlabeled} had no group label'))
+    return localized(language, '这几条记录中，' + '，'.join(reasons) + f'（见“分析{position:02d} 纳入排除明细”）。',
+                     'Of these, ' + ' and '.join(reasons) + f' (see “Run {position:02d} Record audit”).')
+
+
+def _sample_scope(result, descriptions, language, position):
+    """Relate denominators only for the same measured column on the same frozen sheet."""
+    kind = _kind(result)
+    if kind == 'descriptive':
+        return ''
+    selection = result['selection']
+    columns = {
+        'group_comparison': [selection.get(k) for k in ('numeric_column', 'before_column', 'after_column')],
+        'regression': [selection.get('outcome_column')],
+        'correlation': selection.get('columns', []),
+        'roc': [selection.get('score_column')],
+        'survival': [selection.get('time_column')],
+    }[kind]
+    matches = [d for d in descriptions
+               if d['selection'].get('numeric_column') and d['selection']['numeric_column'] in columns
+               and not d['selection'].get('group_column')
+               and d['selection'].get('missing_policy') == 'exclude_selected_missing'
+               and d['selection'].get('sheet_name') and d['selection']['sheet_name'] == selection.get('sheet_name')
+               and d.get('file_id') and d['file_id'] == result.get('file_id')
+               and d.get('source_sha256') and d['source_sha256'] == result.get('source_sha256')
+               and d.get('source') == result.get('source')]
+    if not matches:
+        return ''
+    description = max(matches, key=lambda d: d['overall']['n'])
+    name = clean(description.get('numeric_name'))
+    total = description['overall']['n']
+    if kind == 'group_comparison':
+        if selection.get('design') == 'paired':
+            pairs = result['statistics']['sample_sizes'][0]
+            return localized(language, f'{name} 的分布基于 {total} 条有效测量。配对差异仅由 {pairs} 对完整观测估计，每对为差值贡献一次观测。',
+                             f'The distribution of {name} uses {total} valid measurements. Only the {pairs} complete pairs inform the paired difference, with one difference per pair.')
+        fitted = sum(g['statistics']['n'] for g in result['groups'])
+    else:
+        fitted = result['statistics']['n']
+    if total <= fitted:
+        return ''
+    if kind == 'correlation' and result['statistics']['mode'] == 'matrix':
+        return localized(language,
+            f'{name} 的分布由 {total} 条有效记录描述，其中 {fitted} 条用于估计相关矩阵。其余 {total-fitted} 条虽有该变量的读数，但缺少计算矩阵所需的完整测量。',
+            f'The distribution of {name} uses {total} observations. The correlation matrix uses the {fitted} with complete measurements across the selected variables. The other {total-fitted} inform the marginal distribution only.')
+    estimand = localized(language, *{
+        'group_comparison': ('组间比较', 'group comparison'), 'regression': ('回归系数', 'regression coefficients'),
+        'correlation': ('相关系数','correlation coefficients'), 'roc': ('区分能力','discrimination'),
+        'survival': ('生存概率','survival probabilities'),
+    }[kind])
+    text = localized(language,
+        f'{name} 的分布由 {total} 条有效记录描述，其中 {fitted} 条进入本次推断。其余 {total-fitted} 条记录补充了分布信息，无法提高{estimand}的估计精度。',
+        f'The distribution of {name} is based on {total} observations, of which {fitted} contributed to the {method_name(result, language)}. The other {total-fitted} observations help describe the distribution but do not improve the precision of the {estimand}.')
+    if kind == 'group_comparison':
+        detail = _group_exclusions(result, total-fitted, position, language)
+        if detail:
+            text += ' ' + detail
+    return text
+
+
+def report_findings(results, items, language, report_question, *, scoped_reporting=False):
     """Keep the run/figure numbering of the actual workbook, independent of summary order."""
     question = _main_question(clean((report_question or {}).get('question')))
     comparisons = clean((report_question or {}).get('comparisons'))
@@ -388,7 +524,8 @@ def report_findings(results, items, language, report_question):
     positions = {}
     for i, item in enumerate((x for x in items if x.get('figure')), 1):
         positions.setdefault(item['result']['id'], []).append(str(i))
-    lines, brief = [], []
+    lines, brief, summaries, references = [], [], [], []
+    descriptions = [r for r in results if _kind(r) == 'descriptive'] if scoped_reporting else []
     for i, result in enumerate(results, 1):
         reference = _reference(result, i, positions.get(result['id'], []), language)
         if result['id'] in adjusted:
@@ -398,20 +535,24 @@ def report_findings(results, items, language, report_question):
             variables = {v['column']: v for v in result['variables']}
             line += _coefficient(result, adjusted[result['id']], variables, language)
         else:
-            line = _answer(result, language, focus, pair)
+            line = _answer(result, language, focus, pair, scoped_reporting=scoped_reporting)
         declaration = result.get('analysis_context', {}).get('plan', {}).get('research_request', {})
         unit = clean(declaration.get('observation_unit'))
         if unit and len(unit) <= 160:
             line += localized(language, f' 观测单位为“{unit}”。', f' The recorded observation unit was “{unit}”.')
         lines.append(line + ' ' + reference)
+        summary = (_group_result(result, language, pair, part='summary')
+                   if scoped_reporting and _kind(result) == 'group_comparison' else line)
+        summaries.append(summary + ' ' + reference)
+        references.append(reference)
         brief.append(method_name(result, language) + ' · ' + reference)
 
     lead_indices = primary or list(range(len(results)))
     lead = []
     for i in lead_indices[:3]:
-        if sum(map(len, lead)) + len(lines[i]) > MAX_NARRATIVE_FIELD_CHARS - 200:
+        if sum(map(len, lead)) + len(summaries[i]) > MAX_NARRATIVE_FIELD_CHARS - 200:
             break
-        lead.append(lines[i])
+        lead.append(summaries[i])
     abstract = ' '.join(lead)
     if adjustments and not primary:
         names = localized(language, '、'.join(adjustments), ' and '.join(adjustments))
@@ -424,8 +565,16 @@ def report_findings(results, items, language, report_question):
         abstract = scope + abstract
     if len(lead_indices) > len(lead) and not (adjustments and not primary):
         abstract += localized(language, '其余结果详见下文“主要结果”。', ' Additional findings follow in Key findings.')
-    # Retain the original source order and all references. Give the focal
-    # estimates the available space before shortening ancillary entries.
+    if scoped_reporting:
+        summarized = set(lead_indices[:len(lead)]) if not (adjustments and not primary) else set()
+        for i, result in enumerate(results):
+            scope = _sample_scope(result, descriptions, language, i+1)
+            if i not in summarized and not scope:
+                continue
+            evidence = (_supporting_result(result, language, pair) if i in summarized
+                        else lines[i].removesuffix(' ' + references[i]))
+            lines[i] = ' '.join(text for text in (evidence, scope, references[i]) if text)
+    # Give focal estimates the available space before shortening ancillary entries.
     length = len('\n\n'.join(lines))
     if length > MAX_NARRATIVE_FIELD_CHARS:
         secondary = sorted(range(len(lines)), key=lambda i: (i in primary, -len(lines[i])))
@@ -434,4 +583,5 @@ def report_findings(results, items, language, report_question):
             lines[i] = brief[i]
             if length <= MAX_NARRATIVE_FIELD_CHARS:
                 break
-    return abstract, '\n\n'.join(lines)
+    order = sorted(range(len(lines)), key=lambda i: i not in primary) if scoped_reporting else range(len(lines))
+    return abstract, '\n\n'.join(lines[i] for i in order)

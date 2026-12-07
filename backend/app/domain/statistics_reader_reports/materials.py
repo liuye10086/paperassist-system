@@ -9,6 +9,8 @@ from app.domain.research_results.statistics_package import statistics_reproducti
 from app.domain.research_results.statistics_projection import project_statistics_facts
 
 from .narrative import ADAPTER_VERSION, ORIGIN, build_reader_output, clean, localized, method_name, observations, quality
+from .limitations import report_limitations
+from .paired_evidence import paired_readings
 from .tables import projection_table, result_tables
 
 
@@ -17,7 +19,7 @@ def raw_file(name, value):
                                          default=lambda stamp: stamp.isoformat()).encode('utf-8'))
 
 
-def report_overview(sources, items, language):
+def report_overview(sources, items, language, *, scoped_reporting=False):
     facts = []
     methods = []
     summary = []
@@ -52,9 +54,15 @@ def report_overview(sources, items, language):
     gaps = []
     if any(item.get('explanation') is None for item in items):
         gaps.append(localized(language, '所选内容未包含匹配图件和已保存解释。', 'The selection does not include a matched figure and saved explanation.'))
-    limitations = [localized(language, '记录计数与独立受试者数的关系须由研究设计确认。',
-                             'Use the study design to determine how record counts relate to independent participants.')]
-    return dict(summary=summary, facts=facts, methods=methods, gaps=gaps, limitations=limitations, sources=source_index)
+    overview = dict(summary=summary, facts=facts, methods=methods, gaps=gaps, limitations=[], sources=source_index)
+    if scoped_reporting:
+        # Finding-level limitations also print in the reproduction appendix.
+        # The writer presents these method-specific limits in the report body.
+        overview['statistics_limitations'] = report_limitations([source.content['result'] for source in sources], language)
+    else:
+        overview['limitations'].append(localized(language, '记录计数与独立受试者数的关系须由研究设计确认。',
+                                                 'Use the study design to determine how record counts relate to independent participants.'))
+    return overview
 
 
 def assemble_statistics_material(*, title, language, sources, items, pngs, context_schema_version=2, report_question=None):
@@ -117,7 +125,7 @@ def assemble_statistics_material(*, title, language, sources, items, pngs, conte
             files.append(raw_file(prefix + 'configuration.json', item['configuration']))
     if sum((t['expected_rows'] + 1) * len(t['columns']) for t in tables) > 5_000_000:
         raise invalid('research_export_limit_exceeded', 422)
-    overview = report_overview(sources, items, language)
+    overview = report_overview(sources, items, language, scoped_reporting=context_schema_version >= 6)
     try:
         output = build_reader_output(language, sources, items, context_schema_version=context_schema_version,
                                      report_question=report_question)
@@ -133,14 +141,16 @@ def assemble_statistics_material(*, title, language, sources, items, pngs, conte
         else:
             from .findings import report_findings
             results = [source.content['result'] for source in sources]
-            abstract, key_findings = report_findings(results, items, language, report_question)
+            abstract, key_findings = report_findings(results, items, language, report_question,
+                                                    scoped_reporting=context_schema_version >= 6)
             overview['statistics_findings'] = dict(abstract=abstract, key_findings=key_findings)
     if context_schema_version >= 5 and tables:
         overview['source_linked_tables'] = True
         if output:
             output['source_linked_tables'] = True
     return dict(title=title, language=language, figures=figures, images=images, tables=tables, table_raws=table_raws,
-                files=files, local_output=output, local_sources=local_sources, overview=overview)
+                files=files, local_output=output, local_sources=local_sources, overview=overview,
+                paired_readings=paired_readings(sources, language))
 
 
 def local_reader_record(snapshot, material):
