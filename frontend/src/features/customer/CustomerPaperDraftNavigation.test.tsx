@@ -272,6 +272,9 @@ it('labels SCI template actions in English for a Chinese-output project', async 
   fireEvent.change(picker, {target:{value:'cell-press-research-v1'}})
   expect(screen.queryByRole('button', {name:'Drag Summary'})).toBeTruthy()
   expect(screen.queryByRole('button', {name:'Add Supplemental information'})).toBeTruthy()
+  const references = screen.getByDisplayValue('References').closest<HTMLDivElement>('.sci-template-section-row')!
+  expect(within(references).queryByText('Heading 1')).toBeNull()
+  expect(within(references).queryByRole('button', {name:'Add subheading under References'})).toBeNull()
   const addDesign = screen.getByRole('button', {name:'Add Design'})
   const designRow = addDesign.closest<HTMLDivElement>('.sci-template-format-row')!
   const designTitles = within(designRow).getAllByRole<HTMLTextAreaElement>('textbox')
@@ -351,6 +354,35 @@ it('shows the full Cell Press outline without writing tips and adds optional sec
   expect(saved.sections.map((section: {en:string}) => section.en)).toEqual([
     'Title','Summary','Introduction','Results','Discussion','Materials and Methods','Supplemental information','References',
   ])
+})
+
+it('keeps Summary subheadings together before the Cell Press Keywords row', async () => {
+  open('sci', {step:'sci-template'})
+  const picker = await screen.findByRole('combobox', {name:'SCI 模板'})
+  fireEvent.change(picker, {target:{value:'cell-press-research-v1'}})
+  const add = screen.getByRole('button', {name:'为“摘要”添加副标题'})
+  const group = add.closest('li')!
+
+  fireEvent.click(add)
+  fireEvent.click(add)
+
+  expect([...group.querySelectorAll('.sci-template-number')].map(number => number.textContent))
+    .toEqual(['5.', '5.1', '5.2', '6.'])
+  expect(screen.getByRole('textbox', {name:'第 6 项英文标题'})).toHaveProperty('value', 'Keywords')
+  expect(screen.getByRole('textbox', {name:'第 7 项英文标题'})).toHaveProperty('value', 'Introduction')
+})
+
+it('returns focus to the parent add button without scrolling when deleting a subheading', async () => {
+  open('sci', {step:'sci-template'})
+  await screen.findByRole('combobox', {name:'SCI 模板'})
+  const add = screen.getByRole('button', {name:'为“讨论”添加副标题'})
+  const focus = vi.spyOn(add, 'focus')
+  fireEvent.click(add)
+  fireEvent.click(screen.getByRole('button', {name:'删除第 6.1 章'}))
+
+  expect(screen.queryByRole('textbox', {name:'第 6.1 项中文标题'})).toBeNull()
+  expect(focus).toHaveBeenCalledWith({preventScroll:true})
+  expect(document.activeElement).toBe(add)
 })
 
 it('drags SCI chapters and their subheadings together and saves the outline around fixed endpoints', async () => {

@@ -142,7 +142,6 @@ export const customerWorkspaceMessages: Record<string, string> = {
   '论文标题样式': 'Document title',
   '为“{heading}”添加副标题': 'Add subheading under {heading}',
   '请先移除下级标题': 'Remove the subheadings first',
-  '{level} 级标题': 'Heading {level}',
   '第 {number} 章': 'Chapter {number}',
   '删除第 {number} 章': 'Remove chapter {number}',
   '章节标题不能为空，主章节标题不得重复。': 'Enter a title for each section. Main section titles must be unique.',
