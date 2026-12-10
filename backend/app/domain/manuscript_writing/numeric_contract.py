@@ -3,6 +3,7 @@ from copy import deepcopy
 import re
 from app.domain.manuscripts.illustrations import BODY_REFERENCE
 from .numeric_review import numbers, value as numeric_value
+from .school_record_identifiers import without_record_identifiers
 
 REPORTED_RESULTS_LOCATION = 'reported_results'
 REPORTED_RESULTS_INSTRUCTION = '''Numeric context at reported_results contains explicitly user-reported results. Keep the attribution and distinguish these values from system-computed results. Use the exact context alias, path and value for each reported number. The selected material aliases indicate the frozen sources for that report.'''
@@ -172,7 +173,7 @@ def output_schema(payload, *, inline_bindings=True):
     return schema
 
 
-def validate_bindings(paragraph, payload):
+def validate_bindings(paragraph, payload, *, record_ids=()):
     study, context, literature = _catalogs(payload)
     result = dict(study=[], context=[], literature=[])
     for binding in paragraph['study_numeric_bindings']:
@@ -188,7 +189,8 @@ def validate_bindings(paragraph, payload):
             kind = 'literature'
         else: raise ValueError('Unknown numeric catalog alias')
         result[kind].append(deepcopy(binding))
-    actual = set(numbers(BODY_REFERENCE.sub('', paragraph['text'])))
+    numeric_text = without_record_identifiers(BODY_REFERENCE.sub('', paragraph['text']), record_ids)
+    actual = set(numbers(numeric_text))
     supplied = {numeric_value(b['value']) for b in paragraph['study_numeric_bindings']}
     if actual != supplied: raise ValueError('Unbound or extraneous numeric expression')
     return result

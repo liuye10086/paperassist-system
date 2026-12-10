@@ -71,7 +71,7 @@ class SchoolContract(NumericContract):
     school_content_version:Literal['school-live-v1']='school-live-v1'
     school_draft_evidence_version: Literal[1, 2] | None = Field(default=None, exclude_if=lambda value: value is None)
     school_draft_length: dict | None = Field(default=None, exclude_if=lambda value: value is None)
-    school_chapter_plan_version: Literal[1, 2, 3, 4, 5, 6, 7, 8] | None = Field(default=None, exclude_if=lambda value: value is None)
+    school_chapter_plan_version: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10] | None = Field(default=None, exclude_if=lambda value: value is None)
     school_presentation_version:Literal['school-presentation-v1','school-presentation-v2']|None=Field(default=None,exclude_if=lambda value:value is None)
     skills_snapshot: WritingSkillsSnapshot | None = Field(default=None, exclude_if=lambda value: value is None)
     response_stream: DraftChatFlag = None
@@ -173,8 +173,9 @@ def validate(value):
                 or trace['tool']['id'] != 'manuscript_writing'):
             raise ValueError('Invalid initial draft skill contract')
     p=value['policy']
+    from app.domain.model_usage.sol_policy import LEGACY_SOL_MODEL
     # Saved requests retain their original wire and billing policy after a model change.
-    if (p['model'] not in (installed.MODEL,'gpt-5.4-2026-03-05') or p['prompt_version']!='sci-writing-v2' or p['tools']
+    if (p['model'] not in (installed.MODEL, LEGACY_SOL_MODEL, 'gpt-5.4-2026-03-05') or p['prompt_version']!='sci-writing-v2' or p['tools']
         or p['output_format']!='manuscript_writing_v2' or p['max_output_tokens']>installed.MAX_OUTPUT):raise ValueError('Unsupported writing contract')
     combine('fixed',value['instruction'])
     return value
@@ -361,6 +362,11 @@ def wire_parts(value,payload,*,inline_bindings=True):
                             'column headers and units to interpret them. For a quoted cell use the matching source_table '
                             'context alias, cell path and value. These tables are source material, carry no manuscript '
                             'table number, and do not establish any additional computed statistic.')
+            from .school_record_identifiers import EMPIRICAL_CHAPTER_PLAN_VERSION
+            if payload.get('chapter_guidance_revision', 0) >= EMPIRICAL_CHAPTER_PLAN_VERSION:
+                instruction += (' Copy alphanumeric record identifiers from the selected result table identifier columns '
+                                'exactly as supplied. Their digits are part of the label and require no numeric binding. '
+                                'Bind reported measurements and counts using their exact numeric catalog entries.')
         name = 'manuscript_school_writing_v1'
         schema = output_schema(payload, presentation_version=presentation_version)
         if presentation_version and not ('chapter_step' in payload and not payload['chapter_step']['final']):

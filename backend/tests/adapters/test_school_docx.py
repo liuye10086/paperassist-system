@@ -265,6 +265,71 @@ def test_numbering_continues_across_result_subsections_of_one_chapter():
     assert p['label_map']['figures']=={'1':'4.1','2':'4.2'}
 
 
+def test_clean_school_word_places_figure_at_first_displayed_reference():
+    from docx import Document
+    from app.adapters.school_docx import build_school_docx
+
+    value, analysis = fixture()
+    image = BytesIO()
+    Image.new('RGB', (32, 24), 'blue').save(image, format='PNG')
+    raw = image.getvalue()
+    results = value['sections'][4]
+    group = value['results_groups'][0]
+    group['figures'] = [dict(id='figure-a', number=1, title='Paired measurements',
+                             caption='Measured differences', panels=[], sha256=sha256(raw).hexdigest(),
+                             source_ids=['run'])]
+    results['paragraphs'] = [
+        dict(id=f'result-{i}', text=paragraph, origin='user_provided', source_ids=[], citations=[], numeric_bindings=[])
+        for i, paragraph in enumerate(('See Figure 4.10 for another comparison.',
+                                       'Figure 4.1 shows the differences.',
+                                       'The contrast in Figure 4.1 is described below.'))
+    ]
+    document = Document(BytesIO(build_school_docx(value, {'figure-a': raw}, plan(value, analysis), clean_copy=True)))
+    paragraphs = document.paragraphs
+    index = next(i for i, p in enumerate(paragraphs) if p._p.xpath('.//w:drawing'))
+    assert len(document.inline_shapes) == 1
+    assert [p.text for p in paragraphs[index-1:index+4]] == [
+        'Figure 4.1 shows the differences.', '', 'Figure 4.1  Paired measurements',
+        'Measured differences', 'The contrast in Figure 4.1 is described below.',
+    ]
+    assert paragraphs[index-1].paragraph_format.keep_with_next
+
+
+def test_clean_school_toc_caches_pages_as_native_page_references(monkeypatch):
+    from app.adapters.school_docx import build_school_docx, complete_school_fields
+
+    value, analysis = fixture()
+    export_plan = plan(value, analysis)
+    pending = build_school_docx(value, {}, export_plan, clean_copy=True)
+    package = parts(pending)
+    manifest = json.loads(E.fromstring(package['customXml/paperassist-layout.xml']).text)
+    root = E.fromstring(package['word/document.xml'])
+    titles = [
+        ''.join(root.xpath('//w:p[w:bookmarkStart[@w:name=$name]]//w:t/text()', namespaces=NS,
+                           name=target['bookmark']))
+        for target in manifest['toc_targets']
+    ]
+    cache = dict(source_sha256=sha256(pending).hexdigest(), fields={},
+                 toc_lines=[f'{title}\t{i+1}' for i, title in enumerate(titles)])
+    monkeypatch.setattr('app.adapters.pdf_renderer.update_layout_fields', lambda _: cache)
+    completed, _ = complete_school_fields(pending, export_plan)
+    final = parts(completed)
+    root = E.fromstring(final['word/document.xml'])
+    links = root.xpath('//w:hyperlink[starts-with(@w:anchor, "PATOC")]', namespaces=NS)
+    assert len(links) == len(titles)
+    for i, link in enumerate(links, 1):
+        assert link.xpath('.//w:instrText/text()', namespaces=NS) == [
+            f' PAGEREF {link.get(W + "anchor")} \\h ',
+        ]
+        assert link.xpath('.//w:t/text()', namespaces=NS)[-1] == str(i)
+        section = link.getparent().xpath('following-sibling::w:p/w:pPr/w:sectPr', namespaces=NS)[0]
+        width = int(section.find('w:pgSz', NS).get(W + 'w'))
+        margins = section.find('w:pgMar', NS)
+        width -= sum(int(margins.get(W + key, '0')) for key in ('left', 'right', 'gutter'))
+        assert link.getparent().xpath('w:pPr/w:tabs/w:tab/@w:pos', namespaces=NS) == [str(width)]
+    assert E.fromstring(final['word/settings.xml']).xpath('//w:updateFields/@w:val', namespaces=NS) == ['true']
+
+
 def test_frozen_citation_is_real_footnote_with_school_bibliography_and_page_restart():
     from app.adapters.manuscript_docx import build_manuscript_docx
     value,analysis=fixture();value['references']=[dict(number=1,project_reference_id='ref',text='Verified citation source')]

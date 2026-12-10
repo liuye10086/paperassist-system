@@ -167,7 +167,9 @@ def _render_sections(draft, payload, version, figure, section_renderer, *, skill
             raise ValueError('Unsupported explanation section renderer')
     if version==LATEST_VERSION:
         from app.domain.figure_workbench.explanation_v5 import render_sections_v5, statistical_reading_version
-        line_reading = figure['figure_kind'] == 'line' and statistical_reading_version(skills_trace) in ('1.2.2','1.2.3')
+        line_reading = figure['figure_kind'] == 'line' and statistical_reading_version(skills_trace) in (
+            '1.2.2', '1.2.3', '1.2.4',
+        )
         return render_sections_v5(draft, payload, figure=figure if section_renderer else None, line_reading=line_reading)
     from app.domain.explanation_content import render_explanation
     return render_explanation(draft,payload)

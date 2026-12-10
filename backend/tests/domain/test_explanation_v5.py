@@ -187,7 +187,7 @@ def test_statistical_skills_render_a_compact_manuscript_from_frozen_facts(langua
 
     assert 'Validated sentence frames' not in base
     snapshot = approved['skills_snapshot']
-    assert snapshot['trace']['skills'][0]['version'] == '1.2.3'
+    assert snapshot['trace']['skills'][0]['version'] == '1.2.4'
     assert approved['effective_instructions'] == base + '\n\n' + snapshot['instructions']
     manuscript = approved['payload']
     assert manuscript['facts'] == payload['facts']

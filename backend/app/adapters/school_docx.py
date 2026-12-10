@@ -26,6 +26,7 @@ STYLE_NAMES={'body':'Normal','heading1':'Heading 1','heading2':'Heading 2','head
 GS501_TEXT_STYLES={'abstract_body_en':'School English Abstract Body','reference_entry':'School Reference Entry'}
 GS501_TOC_STYLE='School Running Contents'
 TOC_STYLE_IDS={STYLE_NAMES['toc_heading'].replace(' ',''),GS501_TOC_STYLE.replace(' ','')}
+FIGURE_REFERENCE = re.compile(r'(?<![A-Za-z])(?:Figure|Fig\.?|图)\s*([0-9]+(?:[.．][0-9]+)*)', re.I)
 
 
 def _prop(parent,name):
@@ -226,10 +227,19 @@ class Footnotes:
         return write_package(parts)
 
 
-def _add_toc(content,plan,language,style_id,*,first_editable_block=0):
+def _add_toc(content,plan,language,style_id,*,first_editable_block=0,live_page_refs=False):
     from .document_layout.engine import Editor
     editor=Editor(content,LayoutOptions(toc={'depth':plan['toc']['depth']}),language,
                   first_editable_block=first_editable_block)
+    if live_page_refs:
+        editor.manifest['toc_live_page_refs'] = True
+        marker = editor.root.xpath('//w:bookmarkStart[@w:name="PA_SCHOOL_TOC"]', namespaces=NS)[0].getparent()
+        section = editor.effective_section(marker, clone=False)
+        margins = section.find(qn('w:pgMar'))
+        width = int(section.find(qn('w:pgSz')).get(qn('w:w')))
+        editor.manifest['toc_right_tab'] = width - sum(
+            int(margins.get(qn('w:' + name), '0')) for name in ('left', 'right', 'gutter')
+        )
     pending=editor.finish();parts=read_package(pending);root=parse(parts['word/document.xml']);body=root.find(qn('w:body'))
     marker=root.xpath('//w:bookmarkStart[@w:name="PA_SCHOOL_TOC"]',namespaces=NS)[0].getparent()
     title,node=body[0],body[1];body.remove(title);body.remove(node)
@@ -269,9 +279,37 @@ class _SchoolPagination2:
 CUSTOMER_SCHOOL_LAYOUT_VERSION = 'school_customer_layout_v1'
 
 
+def _school_figure(document, figure, images, plan, en, edits, clean_copy):
+    from .manuscript_docx import _figure
+
+    number = str(figure['number'])
+    item = {**figure, 'number': plan['label_map']['figures'].get(number, number)}
+    if edits:
+        item['title'] = edits.figure_titles.get(figure['id'], figure['title'])
+    width = None
+    if clean_copy:
+        section = document.sections[-1]
+        width = (section.page_width - section.left_margin - section.right_margin - (section.gutter or 0)) / Inches(1)
+    before = len(document.paragraphs)
+    _figure(document, item, images, en, content_width_inches=width)
+    picture, *captions = document.paragraphs[before:]
+    # A fixed body-text line height clips an inline drawing.
+    picture.paragraph_format.line_spacing = 1
+    for paragraph in captions:
+        paragraph.style = STYLE_NAMES['figure_caption']
+    if clean_copy:
+        for index, paragraph in enumerate([picture, *captions]):
+            paragraph.paragraph_format.keep_together = True
+            paragraph.paragraph_format.keep_with_next = index < len(captions)
+            if paragraph is picture or paragraph.style.paragraph_format.alignment == WD_ALIGN_PARAGRAPH.CENTER:
+                indent = paragraph._p.get_or_add_pPr().get_or_add_ind()
+                indent.set(qn('w:firstLine'), '0')
+                indent.set(qn('w:firstLineChars'), '0')
+
+
 def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_ids=frozenset(),customer_revision=False,
                       school_template=None,draft_paragraphs=None,draft_edits=None,clean_copy=False):
-    from .manuscript_docx import _document,_table,_figure,_save_document
+    from .manuscript_docx import _document,_table,_save_document
     validate_school_export(plan,snapshot)
     if not plan['report']['can_export']:raise StorageError('manuscript_review_blocked','学校导出存在一致性硬错误。',409)
     if clean_copy:
@@ -311,7 +349,9 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
     if submission_forms:
         from .bsu_gs501_docx import insert_submission_forms
 
-        forms,protected,english=insert_submission_forms(document,school_template,snapshot,plan)
+        forms,protected,english=insert_submission_forms(
+            document, school_template, snapshot, plan, compact_authorization=clean_copy,
+        )
         skipped={c['id'] for c in snapshot['sections'] if bsu_gs501.submission_chapter(c,front)}
         for element in forms:
             for paragraph in element.iter(qn('w:p')):
@@ -429,11 +469,25 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
             # An editable body paragraph also retains the source bookmark for a returned Word copy.
             notes.paragraph(dict(id=pending_id,text=''),bookmark+1,plan)
             bookmark+=1
+        groups = chapter_groups(snapshot, chapter)
+        labels = plan['label_map']['figures']
+        figures_by_label = {
+            labels.get(str(figure['number']), str(figure['number'])): figure
+            for group in groups for figure in group['figures']
+        } if clean_copy else {}
+        placed_figures = set()
         for item in paragraphs:
             if not clean_copy and planned and role == 'manual' and item['id'] == pending_id:
                 item = {**item, 'text': 'To be supplied by the author.' if en else '待作者填写。'}
             bookmark+=1;paragraph=notes.paragraph(item,bookmark,plan,(draft_paragraphs or {}).get(item['id']))
             if gs501 and role=='abstract' and en:paragraph.style=GS501_TEXT_STYLES['abstract_body_en']
+            if figures_by_label:
+                for label in FIGURE_REFERENCE.findall(paragraph.text):
+                    figure = figures_by_label.pop(label.replace('．', '.'), None)
+                    if figure is not None:
+                        paragraph.paragraph_format.keep_with_next = True
+                        _school_figure(document, figure, images, plan, en, draft_edits, clean_copy)
+                        placed_figures.add(figure['id'])
         if front is not None:
             last=_front_fields(document,plan,chapter['id'],current_spec['id'],mark=lambda p,identity=False:mark(p,chapter,identity),
                 section_settings=pagination.apply if pagination else None,clean_copy=clean_copy)
@@ -449,7 +503,7 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
                 paragraph.add_run(('; ' if en else '；').join(values))
             elif not clean_copy:
                 paragraph.add_run('Pending user input' if en else '待用户提供')
-        for group in chapter_groups(snapshot, chapter):
+        for group in groups:
             for table in group['tables']:
                 item=deepcopy(table)
                 label=plan['label_map']['tables'].get(str(table['number']),str(table['number']))
@@ -464,29 +518,8 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
                             _prop(paragraph._p.get_or_add_pPr(),'ind').set(qn('w:firstLineChars'),'0')
                             for run in paragraph.runs:run.font.size=Pt(10.5)
             for figure in group['figures']:
-                item=deepcopy(figure);item['number']=plan['label_map']['figures'].get(str(figure['number']),str(figure['number']))
-                if draft_edits:
-                    item['title']=draft_edits.figure_titles.get(figure['id'],item['title'])
-                before=len(document.paragraphs)
-                content_width=None
-                if clean_copy:
-                    section=document.sections[-1]
-                    width=section.page_width-section.left_margin-section.right_margin-(section.gutter or 0)
-                    content_width=width/Inches(1)
-                _figure(document,item,images,en,content_width_inches=content_width)
-                # Inline drawings need their actual height. A fixed body-text
-                # line height clips the bitmap in Word, WPS and LibreOffice.
-                picture,*captions=document.paragraphs[before:]
-                picture.paragraph_format.line_spacing=1
-                for paragraph in captions:
-                    paragraph.style=STYLE_NAMES['figure_caption']
-                if clean_copy:
-                    # A centered line still inherits the school's body first-line indent.
-                    for paragraph in [picture,*captions]:
-                        if paragraph is picture or paragraph.style.paragraph_format.alignment==WD_ALIGN_PARAGRAPH.CENTER:
-                            ind=paragraph._p.get_or_add_pPr().get_or_add_ind()
-                            ind.set(qn('w:firstLine'),'0')
-                            ind.set(qn('w:firstLineChars'),'0')
+                if figure['id'] not in placed_figures:
+                    _school_figure(document, figure, images, plan, en, draft_edits, clean_copy)
         capture(chapter)
     if plan['toc']['enabled'] and not toc_inserted:
         # All remaining eligible headings are references/acknowledgements.
@@ -502,12 +535,13 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
     if submission_forms:
         from .bsu_gs501_docx import preserve_generated_body_style
 
-        preserve_generated_body_style(document)
+        preserve_generated_body_style(document, len(forms))
     content=notes.finish(_save_document(document))
     if plan['toc']['enabled']:
         # The school's signed forms own their table headers and page flow.
         content=_add_toc(content,plan,snapshot['output_language'],toc_style_id,
-                         first_editable_block=len(forms) if clean_copy and submission_forms else 0)
+                         first_editable_block=len(forms) if clean_copy and submission_forms else 0,
+                         live_page_refs=clean_copy)
     if source_map is not None:
         from io import BytesIO
         from zipfile import ZipFile

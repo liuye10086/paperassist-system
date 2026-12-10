@@ -51,6 +51,29 @@ def test_reader_observation_count_is_distinct_from_its_sample_aggregation():
     book.close()
     assert fact['unit'] == ''
 
+def test_reader_report_keeps_caption_opening_and_last_two_notes_together():
+    from docx import Document
+    from PIL import Image
+    from app.adapters.research_report_docx import build_report
+    from tests.helpers.research_report import sample_reader_record
+
+    snapshot = sample()
+    figure = dict(config=dict(title='Source plot', caption='Original caption'))
+    snapshot['figures'] = [figure]
+    snapshot['reader_report'] = sample_reader_record(snapshot)
+    image = io.BytesIO()
+    Image.new('RGB', (32, 24), 'blue').save(image, format='PNG')
+    document = Document(io.BytesIO(build_report(snapshot, [dict(figure, content=image.getvalue())])))
+    paragraphs = document.paragraphs
+    title_index = next(i for i, p in enumerate(paragraphs) if p.text.startswith('图 1 '))
+    assert paragraphs[title_index - 1].paragraph_format.keep_with_next
+    assert paragraphs[title_index].paragraph_format.keep_with_next
+    assert paragraphs[title_index + 1].paragraph_format.keep_together
+    assert paragraphs[-2].paragraph_format.keep_with_next
+    assert paragraphs[-2].paragraph_format.space_after.pt == 3
+    assert '选定的结果表完整保留' in paragraphs[-1].text
+
+
 def test_workbook_splits_by_sheet_limit_without_truncation_and_rejects_over_budget(monkeypatch):
     from app.adapters import research_results_xlsx as module
     from openpyxl import load_workbook

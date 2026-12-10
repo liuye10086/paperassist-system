@@ -5,10 +5,11 @@ import json
 from app.core.config import ExcelSettings, local_config
 from app.core.paths import BACKEND_ROOT
 from app.domain.admin_configuration.contracts import Basic, Bundle, CATEGORIES, Entry, parse_bundle
+from app.domain.model_usage.sol_policy import DEFAULT_MODEL
 
 VALIDATOR_VERSION = 'admin-config-validator-v1'
 DOMAINS = ('models','prompts','ncbi','basic','journals','schools','review')
-INSTALLED_MODELS = ('gpt-6.1-sol',)
+INSTALLED_MODELS = (DEFAULT_MODEL,)
 
 
 def canonical(value):
@@ -28,13 +29,13 @@ def ncbi_transport_enabled():
 
 def defaults():
     from app.domain.manuscript_writing.policy import installed_policy as policy, SCI_INITIAL_MAX_INPUT
-    from app.domain.literature_live.batch06 import MODEL_POLICY
+    from app.domain.literature_assistance.contracts import installed_execution_policy
     from app.domain.review_rounds.planning import propose
     from app.domain.explanation_policy import _small_text
     config=local_config()
     models={'writing':dict(execution=dict(policy=policy().model_dump(mode='json'),
         input_token_allowance=SCI_INITIAL_MAX_INPUT),price_source='installed_code')}
-    models['literature']=dict(execution=dict(policy=MODEL_POLICY,input_token_allowance=12000),price_source='installed_code')
+    models['literature']=dict(execution=installed_execution_policy(),price_source='installed_code')
     sources={domain:'installed_code' for domain in DOMAINS}
     # Only deployment-selected known files, never user-provided paths; allowlist parse before storage.
     for name,key in [('explanation','PAPERASSIST_EXPLANATION_POLICY_FILE'),
@@ -79,6 +80,7 @@ def capabilities():
         'domain/admin_configuration/catalog.py','domain/literature_live/batch06.py',
         'domain/explanation_policy.py','domain/analysis_recommendation/policy.py','domain/manuscript_writing/policy.py',
         'domain/manuscript_writing/bundle.py','domain/plot_policy.py','domain/literature_assistance/execution.py',
+        'domain/literature_assistance/contracts.py','domain/model_usage/sol_policy.py','domain/model_usage/pricing.py',
         'domain/journals/recommendation.py','domain/journals/format_rules.py','domain/review_rounds/planning.py',
         'adapters/school_template_parser.py','domain/school_templates/service.py',
         'domain/school_templates/suggestion_contracts.py','domain/school_templates/suggestion_policy.py',
@@ -147,9 +149,9 @@ def metadata():
             workflows=[dict(id='installed-v1',editable=False,nodes=['material','policy','authorization','admission','provider','validation'])],
             templates=['sci-writing-v1','sci-writing-v2','literature_assistance_v1',
                        'analysis_explanation_v1-v4','analysis_recommendation_v1-v5','openai_figure_workbench_v1-v4','figure_explanation_v1-v5'],
-            business_constraints={'recommendation':{'model':'gpt-6.1-sol','tools':[]},
-                'writing':{'model':'gpt-6.1-sol','prompt_version':'sci-writing-v2','output_format':'manuscript_writing_v2','tools':[]},
-                'literature':{'model':'gpt-6.1-sol','prompt_version':'literature_assistance_v1','output_format':'text','tools':[],
+            business_constraints={'recommendation':{'model':DEFAULT_MODEL,'tools':[]},
+                'writing':{'model':DEFAULT_MODEL,'prompt_version':'sci-writing-v2','output_format':'manuscript_writing_v2','tools':[]},
+                'literature':{'model':DEFAULT_MODEL,'prompt_version':'literature_assistance_v1','output_format':'text','tools':[],
                               'real_provider_policy':'fixed_batch06_manifest','policy_editable':False,
                               'instruction_effect':'new_task_exact_manifest_required','real_connectivity':'not_tested'},
                 'plot':{'tools':['code_interpreter'],'output_format':'text'},'explanation':{'tools':[]}},

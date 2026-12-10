@@ -171,8 +171,13 @@ def build_bundle(base, request, frozen, *, revision_sections=None, revision_figu
         add_presentation_input(base,payload,local)
     if frozen.get('school_chapter_plan_version'):
         from .school_chapter_plan import add_chapter_plan
+        from .school_record_identifiers import record_identifiers
         if frozen['school_chapter_plan_version'] >= 2:
             payload['chapter_guidance_revision'] = frozen['school_chapter_plan_version']
+        for alias in school['writable_aliases']:
+            chapter = school['chapters'][alias]
+            if identifiers := record_identifiers(payload, chapter['allowed_source_aliases']):
+                chapter['record_identifiers'] = sorted(identifiers)
         if guidance := (frozen.get('school_draft_length') or {}).get('abstract_length_guidance'):
             payload['abstract_length_guidance'] = deepcopy(guidance)
         add_chapter_plan(payload, max_output_tokens=frozen['policy']['max_output_tokens'])
@@ -288,7 +293,7 @@ def compose(output,snapshot,bundle,call_id,provenance,composition_version=2):
             seen.add(p['id'])
             if len(set(p['source_aliases']))!=len(p['source_aliases']) or not set(p['source_aliases'])<=set(allowed):raise ValueError('Source outside school chapter scope')
             if len(set(p['evidence_aliases']))!=len(p['evidence_aliases']) or not set(p['evidence_aliases'])<=local['evidence'].keys():raise ValueError('Unknown evidence alias')
-            bindings=validate_bindings(p,payload)
+            bindings=validate_bindings(p,payload,record_ids=chapter.get('record_identifiers', ()))
             if any(b['source_alias'] not in chapter['allowed_context_aliases'] for b in bindings['context']):raise ValueError('Context outside school chapter scope')
             groups=result['results_groups'] if chapter['purpose']!='results' else chapter_groups(result,chapter)
             pid='school-writing:'+digest(dict(request=snapshot['request_id'],chapter=section['id'],index=i))
@@ -347,12 +352,16 @@ def science_report(candidate,bundle,body,raw,inherited=None):
     from app.domain.manuscript_review.writing_context import WritingCheckContext
     from app.domain.manuscript_review.checks import check_snapshot
     from app.domain.manuscripts.school import RULES_VERSION
+    from .school_record_identifiers import paragraph_record_identifiers
     paragraphs=deepcopy(inherited.paragraphs) if inherited else {}
     current={p['id']:p for s in candidate['sections'] for p in s['paragraphs']}
     original={p['id']:p for s in raw['sections'] for p in s['paragraphs']}
+    identifiers=paragraph_record_identifiers(bundle['local_manifest'], candidate['sections'])
     for d in body['paragraphs']:
         pid=d['paragraph_id']
         paragraphs[pid]=dict(paragraph=deepcopy(current[pid]),text=d['corrected_text'] if d['corrected_text'] is not None else original[pid]['text'],aliases=deepcopy(bundle['local_manifest']['sources']),numeric_version=2,numeric_contract_version=2,numeric_context=deepcopy(bundle['local_manifest']['numeric_context']))
+        if pid in identifiers:
+            paragraphs[pid]['record_identifiers'] = identifiers[pid]
     tables=deepcopy(inherited.tables) if inherited else {}
     for i,g in enumerate(candidate['results_groups']):
         owner=next((s for s in candidate['sections'] if g in chapter_groups(candidate,s)),None)

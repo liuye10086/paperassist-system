@@ -13,7 +13,28 @@ from app.domain.runtime_skills import registry, runtime
 @pytest.fixture(autouse=True)
 def use_repository_pack(monkeypatch):
     for name in ('PAPERASSIST_SKILLS_DIR', 'PAPERASSIST_SKILL_WORKFLOWS', 'PAPERASSIST_SKILLS_MANIFEST_SHA256'):
+        monkeypatch.setenv(name, '')
+
+
+def test_development_env_loads_skills_and_process_overrides_take_precedence(monkeypatch, tmp_path):
+    from app.core import config
+
+    root = runtime.skills_root()
+    installed = registry.check_release(root)
+    (tmp_path / '.env').write_text(
+        f'PAPERASSIST_SKILLS_DIR="{root.as_posix()}"\n'
+        'PAPERASSIST_SKILL_WORKFLOWS=sci_narrative_review\n'
+        f'PAPERASSIST_SKILLS_MANIFEST_SHA256={installed.sha256}\n',
+        encoding='utf-8',
+    )
+    monkeypatch.setattr(config, 'BACKEND_ROOT', tmp_path)
+    for name in ('PAPERASSIST_SKILLS_DIR', 'PAPERASSIST_SKILL_WORKFLOWS', 'PAPERASSIST_SKILLS_MANIFEST_SHA256'):
         monkeypatch.delenv(name, raising=False)
+
+    step = runtime.load_step(runtime.SCI_NARRATIVE_REVIEW, 'initial_draft')
+    assert step.trace.manifest_sha256 == installed.sha256
+    monkeypatch.setenv('PAPERASSIST_SKILL_WORKFLOWS', '')
+    assert not runtime.is_enabled(runtime.SCI_NARRATIVE_REVIEW)
 
 
 def skill(root, name='sample', *, version='1.0.0', body='Use the selected evidence.', header=None):
@@ -32,11 +53,11 @@ def test_installed_pack_is_deterministic_and_freezes_only_scoped_text(monkeypatc
     root = runtime.skills_root()
     pack = registry.check_release(root)
     assert tuple(pack.manifest.skills) == (
-        'citation-verification', 'narrative-review', 'research-article', 'research-report-reading',
+        'bio-report-reading', 'citation-verification', 'narrative-review', 'research-article', 'research-report-reading',
         'scientific-writing', 'statistical-reading', 'thesis-writing',
     )
     assert {'bulk-result-reading@1.0.0', 'single-cell-composition-reading@1.0.0'} <= pack.manifest.history.keys()
-    monkeypatch.setenv('PAPERASSIST_SKILL_WORKFLOWS', 'sci_narrative_review,statistical_explanation')
+    monkeypatch.setenv('PAPERASSIST_SKILL_WORKFLOWS', 'sci_narrative_review,statistical_explanation,research_report_reading')
     first = runtime.load_step(runtime.SCI_NARRATIVE_REVIEW, 'initial_draft').freeze_writing()
     second = runtime.load_step(runtime.SCI_NARRATIVE_REVIEW, 'initial_draft').freeze_writing()
     assert first == second
@@ -51,6 +72,9 @@ def test_installed_pack_is_deterministic_and_freezes_only_scoped_text(monkeypatc
     stats = runtime.load_step(runtime.STATISTICAL_EXPLANATION, 'explain_fixed_figure')
     assert [ref.name for ref in stats.trace.skills] == ['statistical-reading']
     assert stats.trace.manifest_sha256 == first.trace.manifest_sha256
+    bio = runtime.load_step(runtime.RESEARCH_REPORT_READING, 'explain_bio_report')
+    assert 'A library count requires its own evidence' in bio.instructions
+    assert 'library_size' in bio.instructions
 
 
 def test_statistical_step_freezes_only_the_fixed_figure_rules(monkeypatch):
@@ -59,7 +83,8 @@ def test_statistical_step_freezes_only_the_fixed_figure_rules(monkeypatch):
     loaded = runtime.load_step('statistical_explanation', 'explain_fixed_figure')
     assert loaded.trace.tool.id == 'figure_explanation'
     assert [ref.name for ref in loaded.trace.skills] == ['statistical-reading']
-    assert 'six-section' in loaded.instructions and 'short paragraph for a manuscript' in loaded.instructions
+    assert all(f'**{section}**' in loaded.instructions for section in
+               ('purpose', 'data', 'methods', 'results', 'interpretation', 'paper_text'))
 
 
 def test_frozen_snapshot_replays_without_configuration_and_rejects_changed_text(monkeypatch, tmp_path):

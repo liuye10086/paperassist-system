@@ -58,11 +58,11 @@ class Fixture:
     def create(self,**options):
         self.posts.append(options)
         if self.unknown:raise TimeoutError()
-        return self.receipt()
-    def retrieve(self,response_id,**options):self.gets.append(response_id);return self.receipt()
-    def receipt(self):
+        return self.receipt(options['policy'])
+    def retrieve(self,response_id,**options):self.gets.append(response_id);return self.receipt(options['policy'])
+    def receipt(self,policy):
         status='in_progress' if self.pending else 'completed'
-        return dict(response_id=self.response_id,request_id='synthetic',model='gpt-6.1-sol',status=status,usage=dict(input_tokens=20,output_tokens=20),
+        return dict(response_id=self.response_id,request_id='synthetic',model=policy.model,status=status,usage=dict(input_tokens=20,output_tokens=20),
             response=dict(status=status,output=[dict(type='message',content=[dict(type='output_text',text=json.dumps(self.draft))])]))
 
 def create(client,path,item):

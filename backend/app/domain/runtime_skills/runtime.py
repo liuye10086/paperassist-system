@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
 
+from app.core.config import local_config
 from app.core.exceptions import StorageError
 from app.core.paths import PROJECT_ROOT
 from app.domain.model_usage.contracts import StrictContract
@@ -115,6 +115,7 @@ SKILLS = {
     'scientific-writing': SkillSpec(),
     'statistical-reading': SkillSpec(),
     'research-report-reading': SkillSpec(),
+    'bio-report-reading': SkillSpec(),
     'narrative-review': SkillSpec(requires=('scientific-writing',)),
     'research-article': SkillSpec(requires=('scientific-writing',)),
     'thesis-writing': SkillSpec(requires=('scientific-writing',)),
@@ -131,6 +132,9 @@ STEPS = {
     ),
     (RESEARCH_REPORT_READING, 'explain_report'): Step(
         '1.0.0', 'reader_report', ('research-report-reading',),
+    ),
+    (RESEARCH_REPORT_READING, 'explain_bio_report'): Step(
+        '1.0.0', 'reader_report', ('bio-report-reading',),
     ),
     (SCI_NARRATIVE_REVIEW, 'initial_draft'): Step(
         '1.0.0', 'manuscript_writing', ('narrative-review', 'citation-verification'),
@@ -157,7 +161,7 @@ class LoadedStep:
 
 
 def skills_root() -> Path:
-    configured = os.getenv('PAPERASSIST_SKILLS_DIR')
+    configured = local_config().get('PAPERASSIST_SKILLS_DIR')
     root = Path(configured) if configured else PROJECT_ROOT / 'SKILLS'
     if not root.is_absolute():
         raise SkillError('skill package root must be absolute')
@@ -165,11 +169,12 @@ def skills_root() -> Path:
 
 
 def _installed_release() -> Release:
-    return open_release(skills_root(), expected_sha256=os.getenv('PAPERASSIST_SKILLS_MANIFEST_SHA256') or None)
+    return open_release(skills_root(), expected_sha256=local_config().get('PAPERASSIST_SKILLS_MANIFEST_SHA256') or None)
 
 
 def _requested_workflows() -> tuple[str, ...]:
-    names = (value.strip() for value in os.getenv('PAPERASSIST_SKILL_WORKFLOWS', '').split(','))
+    configured = local_config().get('PAPERASSIST_SKILL_WORKFLOWS') or ''
+    names = (value.strip() for value in configured.split(','))
     return tuple(name for name in names if name and name not in _RETIRED_WORKFLOWS)
 
 

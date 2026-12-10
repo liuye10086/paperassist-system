@@ -9,7 +9,7 @@ from app.adapters.task_store import TaskStore, DatasetTaskAssets, source_conflic
 from app.core.exceptions import StorageError
 from app.domain.dataset_preparation.service import append_checkpoint
 from app.domain.literature_assistance.service import LiteratureAssistanceService, require_snapshot, checkpoint, last_call
-from app.domain.literature_assistance.contracts import validate_result
+from app.domain.literature_assistance.contracts import installed_execution_policy, validate_result
 from app.domain.model_usage.contracts import CallRequest, ModelPolicy
 from app.domain.model_usage.service import ModelUsageService
 from app.domain.model_usage.gateway import ModelGateway, ModelGatewayError, input_digest
@@ -162,8 +162,7 @@ def execute(repository, lease, provider_factory, providers):
     if not authorized_batch and not production_review and (isinstance(provider,OpenAIResponsesProvider) or getattr(provider,'source_kind',None) != 'synthetic_fixture'):
         raise StorageError('literature_assistance_not_authorized','测试只允许注入合成模型。',409)
     if production_review and not frozen:
-        from app.domain.literature_live.batch06 import MODEL_POLICY
-        frozen = dict(policy=MODEL_POLICY, input_token_allowance=12000)
+        frozen = installed_execution_policy()
     policy = ModelPolicy.model_validate(frozen['policy'] if frozen else provider.policy)
     if policy.tools or policy.output_format!='text' or policy.prompt_version!='literature_assistance_v1':
         raise source_conflict()

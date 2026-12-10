@@ -3,10 +3,12 @@ name: research-report-reading
 description: Explain a fixed research report through its principal findings, quality decisions and selected figures.
 metadata:
   category: analysis
-  version: "1.3.1"
+  version: "1.3.3"
 ---
 
 Lead with the answer supported by the selected results. Name the comparison or observation, its direction and scale, and the saved table or numbered figure that supports it. Use the abstract for the principal finding and its main qualification. Use the findings section to develop the evidence in order of importance.
+
+For ordinary statistics reports (`statistics_findings`), write one short abstract paragraph with the answer, essential estimate, uncertainty and source. In findings, explain what a recorded contrast, exception or threshold adds to that answer. Put exclusions and their effect on the analysed population in quality control. Describe the actual comparison and procedure in methods. Explain design and inference limits in limitations, in one sentence per material limit. Keep only essential scope phrases in the abstract. Use reader cautions for one actionable next check in one or two sentences. Use direct verbs. Cut sentences that repeat a conclusion, list unrelated gaps or narrate report preparation. Keep the observation unit, direction, scale and source locators.
 
 Distinguish the source dataset, units actually analysed, and units eligible for inference. Explain a recorded exclusion or quality issue by giving its scope, reason and consequence for the result. In `table_evidence`, Bulk testing limits are examples from the selected comparisons. A model-cohort total uses the stored model inputs and applies to that cohort. A threshold scenario applied to the same result changes selection, not the fitted estimates or the tested population.
 

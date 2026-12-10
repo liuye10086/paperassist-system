@@ -423,10 +423,14 @@ def build_report(snapshot,figures,*,cluster_summaries=()):
             shown=reader_figure(record,i)
             title,caption=shown['title'],shown['caption']
             caption_language=snapshot['language']
-        doc.add_paragraph(('Figure ' if en else '图 ')+str(i)+' '+title)
+        caption_lines = [line for line in caption.splitlines() if line.strip()]
+        figure_title = doc.add_paragraph(('Figure ' if en else '图 ')+str(i)+' '+title)
+        figure_title.paragraph_format.keep_together = True
+        figure_title.paragraph_format.keep_with_next = bool(caption_lines)
         last_caption=None
-        for paragraph in caption.split('\n'):
-            if paragraph.strip():last_caption=doc.add_paragraph(local(paragraph) if record is None else paragraph)
+        for line in caption_lines:
+            last_caption = doc.add_paragraph(local(line) if record is None else line)
+            last_caption.paragraph_format.keep_together = True
         image_language = config.get('figure_language', 'unknown')
         if not source_linked or image_language != 'unknown':
             if last_caption is not None and record is not None:
@@ -438,17 +442,25 @@ def build_report(snapshot,figures,*,cluster_summaries=()):
     for conflict in finding['conflicts']:doc.add_paragraph(conflict_text(conflict,en,finding,reader=True))
     for claim in pending:doc.add_paragraph(reader_label(claim['review_decision'],snapshot['language'])+' — '+local(claim['statement']))
     if not finding['conflicts'] and not pending and not source_linked:doc.add_paragraph('None recorded.' if en else '未登记。')
+    closing_paragraphs = []
     if record is None:
         heading('局限与复现','Limitations and reproducibility')
         for text in dict.fromkeys(finding.get('limitations',[])+finding.get('warnings',[])):doc.add_paragraph(local(text))
     else:
         heading('结果表与复现资料','Result tables and reproduction material')
         for text in dict.fromkeys(finding.get('gaps',[])+finding.get('limitations',[])+finding.get('warnings',[])):
-            doc.add_paragraph(local(text))
+            closing_paragraphs.append(doc.add_paragraph(local(text)))
     if basic:
-        doc.add_paragraph('Download full tables, H5AD, methods and reproduction files from the analysis result page.' if en else
-            '完整结果表、H5AD、方法和复现文件可从分析结果页单独下载。报告仅汇总本次实际保存的结果，未执行步骤不表示已完成。')
+        closing_paragraphs.append(doc.add_paragraph('Download full tables, H5AD, methods and reproduction files from the analysis result page.' if en else
+            '完整结果表、H5AD、方法和复现文件可从分析结果页单独下载。报告仅汇总本次实际保存的结果，未执行步骤不表示已完成。'))
     elif not (source_linked and any(s.get('content', {}).get('workbook_limit_notice') for s in finding['sources'])):
-        doc.add_paragraph('The selected result tables are provided in full. Original matrices and reproduction material are kept separately.' if en else
-            '选定的结果表完整保留，原始矩阵和复现资料另行保存。')
+        closing_paragraphs.append(doc.add_paragraph('The selected result tables are provided in full. Original matrices and reproduction material are kept separately.' if en else
+            '选定的结果表完整保留，原始矩阵和复现资料另行保存。'))
+    if record is not None:
+        for paragraph in closing_paragraphs:
+            paragraph.paragraph_format.space_after = Pt(3)
+        for paragraph in closing_paragraphs[-2:]:
+            paragraph.paragraph_format.keep_together = True
+        if len(closing_paragraphs) >= 2:
+            closing_paragraphs[-2].paragraph_format.keep_with_next = True
     output=io.BytesIO();doc.save(output);return output.getvalue()

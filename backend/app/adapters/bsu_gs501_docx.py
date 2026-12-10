@@ -59,9 +59,9 @@ def _copy_layout_settings(document, original):
             settings.replace(previous, replacement)
 
 
-def preserve_generated_body_style(document):
+def preserve_generated_body_style(document, form_count):
     """Keep the renderer's paragraph default outside the copied pages."""
-    for node in document.element.body[END_OF_FRONT_MATTER:]:
+    for node in document.element.body[form_count:]:
         for paragraph in node.iter(qn('w:p')):
             if paragraph.style is None:
                 paragraph.style = 'Normal'
@@ -212,7 +212,7 @@ def _fill_known_values(forms, title, english_title, values):
     return {student, *(forms[index] for index in (13, 14, 17, 28, 32, 33, 34, 35, 38))}
 
 
-def insert_submission_forms(document, template, snapshot, plan):
+def insert_submission_forms(document, template, snapshot, plan, *, compact_authorization=False):
     if template is None or sha256(template).hexdigest() != plan['submission_forms_source_sha256']:
         raise source_conflict()
     with ZipFile(BytesIO(template)) as archive:
@@ -224,6 +224,13 @@ def insert_submission_forms(document, template, snapshot, plan):
         _connect_graphics(document, forms, archive)
     protected_nodes = _fill_known_values(forms, snapshot['title'], plan['options'].get('english_title', ''),
                                          bsu_gs501.submission_values(plan))
+    if compact_authorization:
+        # The pinned form ends with its signature date and three empty spacers.
+        # Close the section on the date line so Writer cannot paginate the
+        # trailing break onto an otherwise empty page.
+        date_paragraph, *spacers = forms[-4:]
+        date_paragraph.get_or_add_pPr().append(spacers[-1].pPr.sectPr)
+        del forms[-len(spacers):]
     complex_script_font = qn('w:cs')
     for node in forms:
         for fonts in node.iter(qn('w:rFonts')):

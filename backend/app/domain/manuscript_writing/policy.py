@@ -1,7 +1,7 @@
 """Frozen pricing, protocol and writing authorization settings."""
 from app.domain.model_usage.contracts import ModelPolicy
-MODEL = 'gpt-6.1-sol'
-PRICE_VERSION = 'openai-standard-short-2026-11-06-gpt-6.1-sol'
+from app.domain.model_usage.sol_policy import DEFAULT_MODEL as MODEL, STANDARD_PRICE_VERSION as PRICE_VERSION, standard_price
+
 POLICY_VERSION = 'writing-live-consent-v2'
 MAX_INPUT = 100_000
 SCI_INITIAL_MAX_INPUT = 200_000
@@ -15,9 +15,7 @@ EXTERNAL_STORAGE_NOTICE = 'OpenAI stores background responses; selected material
 
 def policy():
     return ModelPolicy(model=MODEL, prompt_version='sci-writing-v2', max_output_tokens=MAX_OUTPUT,
-        output_format='manuscript_writing_v2', price=dict(version=PRICE_VERSION,model=MODEL,
-        input_micro_usd_per_million=2000000,cached_input_micro_usd_per_million=100000,
-        output_micro_usd_per_million=10000000,cache_write_micro_usd_per_million=2500000))
+        output_format='manuscript_writing_v2', price=standard_price())
 
 def installed_policy():
     return policy()

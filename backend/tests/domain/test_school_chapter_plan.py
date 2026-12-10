@@ -396,6 +396,94 @@ def test_new_prose_policy_assigns_inference_limits_to_discussion_and_reports_aut
     assert 'inferential limitation' in plan.writing_instructions(first)
 
 
+def test_empirical_results_group_an_ordered_series_in_the_new_frozen_guidance():
+    data = payload()
+    data['thesis_type'] = 'empirical'
+    result = next(chapter for chapter in data['chapters'] if chapter['purpose'] == 'results')
+    steps = data['chapter_plan']['steps']
+    step_index = next(i for i, step in enumerate(steps) if result['alias'] in step['aliases'])
+    prior = [dict(sections=[dict(id=alias, paragraphs=[paragraph(alias, 'Completed chapter.')])
+                           for alias in step['aliases']]) for step in steps[:step_index]]
+    scoped = plan.step_payload(data, step_index, prior)
+    old = plan.writing_instructions(dict(scoped, chapter_guidance_revision=3))
+    new = plan.writing_instructions(dict(scoped, chapter_guidance_revision=9))
+    assert 'for each distinct result' in new and 'for each distinct result' not in old
+    assert 'hypothetical adjustments' in new and 'hypothetical adjustments' not in old
+    review = dict(scoped, thesis_type='review')
+    assert plan.writing_instructions(dict(review, chapter_guidance_revision=9)) == plan.writing_instructions(
+        dict(review, chapter_guidance_revision=8))
+
+
+@pytest.fixture
+def empirical_results_stage():
+    data = payload(low=5000, high=7000)
+    data.update(thesis_type='empirical', chapter_guidance_revision=10)
+    result = next(chapter for chapter in data['chapters'] if chapter['purpose'] == 'results')
+    source = data['sources'][0]
+    source['result_tables'] = [dict(columns=['Replica', 'Difference (mm)', 'Method note'],
+                                    rows=[['R01', '0.050', 'Q99'], ['R02', '0.070', '']])]
+    context = dict(alias='c99', kind='provided_context', origin='source_table',
+                   location=f"{source['alias']}.result_tables[0]", values=[dict(fact_path='/rows/0/1', value='0.050')])
+    data['numeric_context'].append(context)
+    result['allowed_context_aliases'].append(context['alias'])
+    plan.add_chapter_plan(data)
+    steps = data['chapter_plan']['steps']
+    index = next(i for i, step in enumerate(steps) if result['alias'] in step['aliases'])
+    prior = []
+    for i, step in enumerate(steps[:index]):
+        alias = step['aliases'][0]
+        length = plan.step_payload(data, i, prior)['chapter_step']['target']
+        prior.append(plan.step_output(data, i, dict(sections=[
+            dict(id=alias, paragraphs=[paragraph(alias, '字' * length)]),
+        ]), prior))
+    return data, index, prior, result['alias'], source['alias']
+
+
+def test_empirical_results_recognise_only_frozen_table_record_ids(empirical_results_stage):
+    data, index, prior, alias, source_alias = empirical_results_stage
+    step = plan.step_payload(data, index, prior)['chapter_step']
+    length = step['target']
+
+    def answer(label, difference='0.050'):
+        p = paragraph(alias, f'{label}的差值为{difference}毫米。' + '字' * length,
+                      dict(source_alias='c99', fact_path='/rows/0/1', value='0.050'))
+        p['source_aliases'] = [source_alias]
+        return dict(sections=[dict(id=alias, paragraphs=[p])])
+
+    assert plan.step_output(data, index, answer('R01'), prior) == answer('R01')
+    for invalid in (answer('R010'), answer('Q99'), answer('R01', '0.051')):
+        with pytest.raises(plan.ChapterValidationError, match='numeric expression'):
+            plan.step_output(data, index, invalid, prior)
+    with pytest.raises(plan.ChapterValidationError, match='numeric expression'):
+        plan.step_output(dict(data, chapter_guidance_revision=9), index, answer('R01'), prior)
+
+
+def test_empirical_result_retry_explains_the_actual_han_character_floor(empirical_results_stage):
+    data, index, prior, alias, _ = empirical_results_stage
+    scoped = plan.step_payload(data, index, prior)
+    step = scoped['chapter_step']
+    minimum = step['acceptance_minimum']
+    short = dict(sections=[dict(id=alias, paragraphs=[paragraph(alias, '字' * (minimum - 10))])])
+    with pytest.raises(plan.ChapterValidationError) as failed:
+        plan.step_output(data, index, short, prior)
+
+    assert '10 more Han characters' in str(failed.value)
+    assert 'already accepted chapters' in str(failed.value)
+    draft = failed.value.short_draft
+    assert draft == short
+    repair = plan.step_payload(data, index, prior, correction=str(failed.value), short_draft=draft)
+    assert repair['short_chapter_draft'] == short
+    assert repair['chapter_step']['additional_length']['minimum'] == 10
+    instruction = plan.writing_instructions(repair)
+    assert f'Mandatory acceptance range: {minimum} to {step["acceptance_maximum"]} Han characters' in instruction
+    assert 'digits, punctuation, Latin letters and whitespace' in instruction
+    assert 'validation feedback' in instruction
+    assert 'Return only additional paragraphs' in instruction
+    addition = dict(sections=[dict(id=alias, paragraphs=[paragraph(alias, '补' * 20)])])
+    accepted = plan.step_output(data, index, addition, prior, short_draft=draft)
+    assert [p['text'] for p in accepted['sections'][0]['paragraphs']] == ['字' * (minimum - 10), '补' * 20]
+
+
 @pytest.mark.parametrize('revision', [2,3])
 @pytest.mark.parametrize(('unit','token'), [('characters','字'),('words','word ')])
 def test_exact_body_target_can_borrow_between_chapters_and_reserves_a_reasonable_conclusion(unit, token, revision):

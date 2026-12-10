@@ -85,25 +85,28 @@ def next_call(db, task, bundle, completed):
         ORDER BY seq""", (task['id'],))]
     attempts = [item for item in rejected if item['index'] == index]
     feedback = attempts[-1]['reason'] if attempts else None
+    short_draft = next((item['short_draft'] for item in reversed(attempts) if 'short_draft' in item), None)
     frozen = bundle['execution_contract']
-    wire = step_wire(bundle['wire_json'], frozen, index, [item['output'] for item in completed], correction=feedback)
+    wire = step_wire(bundle['wire_json'], frozen, index, [item['output'] for item in completed],
+                     correction=feedback, short_draft=short_draft)
     body = json.loads(wire)
+    payload = json.loads(body['input'])
     allowance = len(wire.encode()) + frozen['protocol_allowance']
     if allowance > frozen['max_input_allowance']:
         raise StorageError('manuscript_writing_input_limit', '本章证据与前文超过本次输入上限。', 422)
     key = f'school-chapter:{index}:' + (f'repair:{len(attempts)}' if attempts else 'base')
     request = CallRequest(task_id=task['id'], expected_task_revision=task['revision'], call_key=key,
-                          input_digest=input_digest(instructions=body['instructions'], payload=json.loads(body['input'])),
+                          input_digest=input_digest(instructions=body['instructions'], payload=payload),
                           policy=ModelPolicy.model_validate(bundle['policy_json']),
                           input_token_allowance=allowance)
-    return request, wire, len(rejected)
+    return request, wire, len(rejected), payload.get('short_chapter_draft')
 
 
 def authorized_call(db, task, bundle):
     done = completed_steps(db, task['id'])
     if len(done) >= bundle['school_chapter_posts']:
         raise source_conflict()
-    request, wire, _ = next_call(db, task, bundle, done)
+    request, wire, _, _ = next_call(db, task, bundle, done)
     return request, wire
 
 
@@ -119,13 +122,13 @@ def save_step(repository, lease, service, key, data):
 def execute_chapters(repository, lease, task, service, snapshot, bundle, gateway, provenance):
     from .execution import wait
     from .live_execution import compose_live_candidate, response_json
-    from .school_chapter_plan import assemble_outputs, step_output
+    from .school_chapter_plan import ChapterValidationError, ShortChapterError, assemble_outputs, step_output
 
     payload = wire_payload(bundle['wire_json'])
     with repository.connection() as db:
         completed = completed_steps(db, task['id'])
         index = len(completed)
-        request, wire, failures = next_call(db, task, bundle, completed)
+        request, wire, failures, short_draft = next_call(db, task, bundle, completed)
         call = db.execute('SELECT * FROM model_calls WHERE task_id=%s AND call_key=%s',
                           (task['id'], request.call_key)).fetchone()
     if call and not call['provider_response_id'] and call['status'] in ('submitting', 'submission_unknown'):
@@ -146,7 +149,7 @@ def execute_chapters(repository, lease, task, service, snapshot, bundle, gateway
     final = index + 1 == bundle['school_chapter_posts']
     try:
         raw = response_json(response)
-        accepted = step_output(payload, index, raw, prior)
+        accepted = step_output(payload, index, raw, prior, short_draft=short_draft)
         if final:
             output = assemble_outputs(payload, [*prior, accepted])
             candidate = compose_live_candidate(output, snapshot, bundle, call['id'], provenance)
@@ -154,10 +157,12 @@ def execute_chapters(repository, lease, task, service, snapshot, bundle, gateway
         if failures >= bundle['execution_contract']['max_corrections']:
             save_step(repository, lease, service, 'school_chapter_exhausted', dict(index=index, call_id=call['id']))
             return repository.fail(lease, 'manuscript_writing_invalid')
-        # Only local validators supply instructions. Provider text is never used as a retry instruction.
-        from .school_chapter_plan import ChapterValidationError
+        # A short draft is previous prose to extend. Only local validators supply instructions.
         reason = str(exc) if isinstance(exc, ChapterValidationError) else 'Return complete JSON matching this step, with exact source aliases, citation anchors and numeric bindings.'
-        save_step(repository, lease, service, 'school_chapter_retry', dict(index=index, call_id=call['id'], reason=reason))
+        correction = dict(index=index, call_id=call['id'], reason=reason)
+        if isinstance(exc, ShortChapterError):
+            correction['short_draft'] = exc.short_draft
+        save_step(repository, lease, service, 'school_chapter_retry', correction)
         return repository.defer(lease, seconds=0)
     entry = dict(index=index, call_id=call['id'], output=accepted)
     if not final:

@@ -44,7 +44,7 @@ def test_new_writing_uses_requested_model_and_its_standard_prices():
     from app.domain.manuscript_writing.policy import installed_policy
     from app.domain.manuscript_writing.frozen import contract
     value = installed_policy()
-    assert value.model == value.price.model == 'gpt-6.1-sol'
+    assert value.model == value.price.model == 'gpt-6.2-sol'
     assert value.price.input_micro_usd_per_million == 2_000_000
     assert value.price.cached_input_micro_usd_per_million == 100_000
     assert value.price.output_micro_usd_per_million == 10_000_000
@@ -56,14 +56,16 @@ def test_catalog_offers_only_current_model_and_matching_business_constraints(mon
     from app.domain.admin_configuration import catalog
     monkeypatch.setattr(catalog, 'local_config', lambda: {})
     value = catalog.metadata()
-    assert value['installed']['models'] == ['gpt-6.1-sol']
+    assert value['installed']['models'] == ['gpt-6.2-sol']
     for name in ('writing', 'recommendation', 'literature'):
-        assert value['installed']['business_constraints'][name]['model'] == 'gpt-6.1-sol'
+        assert value['installed']['business_constraints'][name]['model'] == 'gpt-6.2-sol'
+    for name in ('writing', 'literature'):
+        assert value['default_bundle']['models'][name]['execution']['policy']['model'] == 'gpt-6.2-sol'
 
 
 def test_recommendation_accepts_current_model_and_keeps_legacy_snapshot_readable():
     from app.domain.analysis_recommendation.policy import validate_execution_policy
-    for model in ('gpt-6.1-sol', 'gpt-5.6-sol'):
+    for model in ('gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-5.6-sol'):
         value = dict(policy=dict(model=model, prompt_version='analysis_recommendation_v1',
             output_format='analysis_recommendation_v1', max_output_tokens=2000,
             price=dict(version='synthetic',model=model,input_micro_usd_per_million=10,
@@ -110,12 +112,12 @@ def test_frozen_writing_wire_retains_its_model_when_defaults_change(model):
     bundle = build_bundle(base, request, execution_contract=frozen)
     assert json.loads(bundle['wire_json'])['model'] == model
     assert validate_wire(bundle['wire_json'], frozen).model == model
-    assert policy.installed_policy().model == 'gpt-6.1-sol'
+    assert policy.installed_policy().model == 'gpt-6.2-sol'
 
 
 @pytest.mark.parametrize('name', ['analysis-recommendation-policy.example.json',
-    'explanation-policy.example.json', 'plot-policy.example.json'])
+    'explanation-policy.example.json', 'plot-policy.example.json', 'reader-report-policy.example.json'])
 def test_new_deployment_examples_use_the_requested_model(name):
     root = Path(__file__).resolve().parents[2]
     policy = json.loads((root/name).read_text(encoding='utf-8'))['policy']
-    assert policy['model'] == policy['price']['model'] == 'gpt-6.1-sol'
+    assert policy['model'] == policy['price']['model'] == 'gpt-6.2-sol'

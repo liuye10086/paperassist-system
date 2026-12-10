@@ -202,7 +202,7 @@ def test_installed_literature_policy_and_model_compatibility_are_explicit(admin)
     one=baseline(admin)
     literature=one['bundle']['models']['literature']
     assert literature is not None
-    assert literature['execution']['policy']['model']=='gpt-6.1-sol'
+    assert literature['execution']['policy']['model']=='gpt-6.2-sol'
     assert literature['execution']['policy']['prompt_version']=='literature_assistance_v1'
     bundle=deepcopy(one['bundle'])
     bundle['models']['writing']['execution']['policy']['model']='unsupported-model'

@@ -81,13 +81,14 @@ class ReaderReportService(ResearchResultsStore):
         from .content import binding_digest
         from .policy import bundle
 
-        skills = None
-        if runtime.is_enabled(runtime.RESEARCH_REPORT_READING):
-            skills = runtime.SkillSnapshot.from_step(runtime.load_step(runtime.RESEARCH_REPORT_READING, 'explain_report'))
         content, files, payload = self._base(db, project, report, check_revision=True)
         from .table_evidence import native_science, trajectory_import_counts
         scientific = native_science(content)
         bio = bool(scientific)
+        skills = None
+        if runtime.is_enabled(runtime.RESEARCH_REPORT_READING):
+            step = 'explain_bio_report' if bio else 'explain_report'
+            skills = runtime.SkillSnapshot.from_step(runtime.load_step(runtime.RESEARCH_REPORT_READING, step))
         if bio:
             payload['trajectory_import'] = trajectory_import_counts(self.assets, db, project, content, payload['table_raws'])
             from .spatial_findings import add_spatial_plot_readings, read_spatial_member

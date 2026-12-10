@@ -13,6 +13,23 @@ def failure():
     return StorageError('layout_field_update_failed', '本地目录或引用页码未完成更新；未发布排版文件，请重试。', 503)
 
 
+def _toc_page_runs(bookmark, page):
+    # Use a real PAGEREF inside the TOC entry, matching Word's own field
+    # structure. The initial result is still available before Office refreshes.
+    instruction = element('w:instrText')
+    instruction.set('{http://www.w3.org/XML/1998/namespace}space', 'preserve')
+    instruction.text = f' PAGEREF {bookmark} \\h '
+    for node in (element('w:fldChar', fldCharType='begin', dirty='true'), instruction,
+                 element('w:fldChar', fldCharType='separate')):
+        run = element('w:r')
+        run.append(node)
+        yield run
+    yield text_run(page)
+    run = element('w:r')
+    run.append(element('w:fldChar', fldCharType='end'))
+    yield run
+
+
 def merge_field_cache(content: bytes, cache: dict) -> bytes:
     if not isinstance(cache, dict) or cache.get('source_sha256') != hashlib.sha256(content).hexdigest():
         raise failure()
@@ -60,7 +77,8 @@ def merge_field_cache(content: bytes, cache: dict) -> bytes:
                     ppr = element('w:pPr')
                     ppr.append(element('w:ind', left=str((target['level'] - 1) * 240)))
                     tabs = element('w:tabs')
-                    tabs.append(element('w:tab', val='right', leader='dot', pos='8800'))
+                    tabs.append(element('w:tab', val='right', leader='dot',
+                                        pos=str(manifest.get('toc_right_tab', 8800))))
                     ppr.append(tabs)
                     paragraph.append(ppr)
                     link = element('w:hyperlink', anchor=target['bookmark'])
@@ -68,7 +86,10 @@ def merge_field_cache(content: bytes, cache: dict) -> bytes:
                     tab_run = element('w:r')
                     tab_run.append(element('w:tab'))
                     link.append(tab_run)
-                    link.append(text_run(page))
+                    if manifest.get('toc_live_page_refs'):
+                        link.extend(_toc_page_runs(target['bookmark'], page))
+                    else:
+                        link.append(text_run(page))
                     paragraph.append(link)
                     current.addnext(paragraph)
                     current = paragraph

@@ -41,6 +41,21 @@ def test_reservation_rounds_up_and_uses_integer_micro_dollars():
     assert reserve_micro_usd(cheap, 1, 3) == 4
 
 
+def test_gpt_62_sol_standard_price_uses_long_rates_above_272k_input_tokens():
+    from app.domain.model_usage.contracts import ModelPolicy
+    from app.domain.model_usage.pricing import estimate_usage, reserve_micro_usd
+
+    current = ModelPolicy(model='gpt-6.2-sol', prompt_version='v1', max_output_tokens=100,
+        price=dict(version='openai-standard-2026-12-10-gpt-6.2-sol', model='gpt-6.2-sol',
+            input_micro_usd_per_million=2_000_000, cached_input_micro_usd_per_million=100_000,
+            output_micro_usd_per_million=10_000_000, cache_write_micro_usd_per_million=2_500_000))
+    assert reserve_micro_usd(current, 272_000) == 681_000
+    assert reserve_micro_usd(current, 300_000) == 1_501_500
+    usage = {'input_tokens': 300_000, 'output_tokens': 100, 'input_tokens_details': {
+        'cached_tokens': 10_000, 'cache_write_tokens': 1_000}}
+    assert estimate_usage(current.price, usage)['estimated_cost_micro_usd'] == 1_164_500
+
+
 def test_quote_can_exceed_the_former_budget_ceiling():
     from app.domain.model_usage.pricing import reserve_micro_usd
     expensive = policy().model_copy(update={'price': price().model_copy(update={

@@ -7,6 +7,7 @@ from .live_notice import COMPOSITION_VERSION, update_notice
 from .numeric_review import NUMERIC_VERSION,validation_version,numbers as signed_numbers,value as numeric_value
 from .numeric_contract import REPORTED_RESULTS_LOCATION, is_numeric_v2, context_facts, written_cardinal_values
 from .frozen import wire_payload
+from .school_record_identifiers import paragraph_record_identifiers, without_record_identifiers
 
 
 def reviewed_literature_values(quote, bundle, strict, narrative):
@@ -63,6 +64,7 @@ def prepare(raw,snapshot,bundle,body,resolve_claim,*,numeric_version=NUMERIC_VER
     paper_context_sources = {alias: row['source_ids'] for alias, row in manifest.get('numeric_context', {}).items()
                              if 'source_ids' in row and (raw.get('paper_plan') or row.get('origin') == 'source_table'
                                                          or method_catalog and row.get('source_role') == 'methods')}
+    identifiers = paragraph_record_identifiers(manifest, candidate['sections']) if school else {}
     fragments={}
     for section in candidate['sections']:
         for paragraph in section['paragraphs']:
@@ -73,7 +75,8 @@ def prepare(raw,snapshot,bundle,body,resolve_claim,*,numeric_version=NUMERIC_VER
                 raise ValueError('Provided-context decisions require the frozen numeric contract')
             text=decision['corrected_text'] if decision['corrected_text'] is not None else paragraph['text']
             if digest(text)!=decision['text_sha256']: raise ValueError('Decision does not bind exact corrected text')
-            numbers=(signed_numbers if strict else NUMBER.findall)(BODY_REFERENCE.sub('',text))
+            numeric_text = without_record_identifiers(BODY_REFERENCE.sub('', text), identifiers.get(pid, ()))
+            numbers=(signed_numbers if strict else NUMBER.findall)(numeric_text)
             selected=decision.get('source_aliases')
             source_ids = []
             if selected is not None:

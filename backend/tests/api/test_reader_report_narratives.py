@@ -135,6 +135,7 @@ def test_reader_runs_both_frozen_instruction_versions_after_switching_the_skill(
         bundle = db.execute('SELECT input_snapshot FROM reader_report_narratives WHERE id=%s',
                             (enhanced['id'],)).fetchone()['input_snapshot']['bundle']
     assert bundle['skills_snapshot']['trace']['workflow'] == RESEARCH_REPORT_READING
+    assert [ref['name'] for ref in bundle['skills_snapshot']['trace']['skills']] == ['research-report-reading']
     assert enhanced_provider.posts[0]['instructions'] == bundle['instructions']
     assert bundle['instructions'].startswith(original_provider.posts[0]['instructions'] + '\n\n')
     assert client.get(endpoint + '/' + original['id']).json()['result'] is not None
@@ -203,6 +204,14 @@ def test_trajectory_reader_freezes_input_library_and_feature_counts(client, monk
     assert 'table_evidence' not in original_provider.posts[0]['payload']['facts']
     provider = Fixture(draft)
     assert worker(queued, provider)['status'] == 'succeeded'
+    with database_connection() as db:
+        bundle = db.execute('SELECT input_snapshot FROM reader_report_narratives WHERE id=%s',
+                            (queued['id'],)).fetchone()['input_snapshot']['bundle']
+    trace = bundle['skills_snapshot']['trace']
+    assert trace['workflow'] == RESEARCH_REPORT_READING
+    assert trace['step'] == 'explain_bio_report'
+    assert [ref['name'] for ref in trace['skills']] == ['bio-report-reading']
+    assert provider.posts[0]['instructions'] == bundle['instructions']
     sent = provider.posts[0]['payload']
     assert sent['facts']['table_evidence'] == preview['facts']['table_evidence']
     assert sent['figures'][0]['image_url'] == original_provider.posts[0]['payload']['figures'][0]['image_url']

@@ -34,7 +34,8 @@ def configuration():
 
 def bundle(material, *, skills=None):
     config = configuration()
-    prompt = instructions(material['language'])
+    bio_style = skills is not None and skills.trace.step == 'explain_bio_report'
+    prompt = instructions(material['language'], bio_style=bio_style)
     if 'report_question' in material['facts']:
         prompt += ('\nFor this statistics report, open the abstract with what the selected results establish about the '
                    'recorded question or project goal. Use statistics_findings to prioritize directly relevant estimates, '

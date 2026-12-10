@@ -16,6 +16,8 @@ from app.domain.literature.execution import run_literature_task
 from app.domain.manuscript_writing.bundle import build_bundle, validate_bundle
 from app.domain.manuscript_writing.execution import run_manuscript_writing_task
 from app.domain.manuscript_writing.frozen import validate_wire, wire_payload
+from app.domain.runtime_skills.registry import check_release
+from app.domain.runtime_skills.runtime import skills_root
 from app.domain.tasks.execution import run_task
 from app.domain.tasks.file_parse_execution import run_parse_file_task
 from app.main import app
@@ -166,6 +168,7 @@ def upload_research_material(client, project):
 
 @pytest.mark.parametrize('use_skills', [False, True], ids=['original', 'skills'])
 def test_customer_research_freezes_uploaded_result_numeric_context_and_figure_in_word(monkeypatch, tmp_path, use_skills):
+    monkeypatch.setenv('PAPERASSIST_SKILLS_DIR', str(Path(__file__).resolve().parents[3] / 'SKILLS'))
     monkeypatch.setenv('PAPERASSIST_SKILL_WORKFLOWS', 'sci_research_article' if use_skills else 'sci_narrative_review')
     with TestClient(app) as client, TestClient(app) as other:
         sign_in(client, 'research-to-word@manuscript.test', 'customer')
@@ -190,14 +193,15 @@ def test_customer_research_freezes_uploaded_result_numeric_context_and_figure_in
             assert [ref['name'] for ref in skills['trace']['skills']] == [
                 'scientific-writing', 'research-article', 'citation-verification',
             ]
-            assert skills['trace']['skills'][1]['version'] == '1.3.0'
-            comparison_rule = 'In the Discussion passage that interprets the comparison'
-            assert comparison_rule in skills['instructions']
+            release = check_release(skills_root())
+            assert skills['trace']['skills'][1]['version'] == release.manifest.skills['research-article'].version
+            approved_instructions = release.instructions('research-article')
+            assert approved_instructions in skills['instructions']
             baseline = {name: value for name, value in frozen.items() if name != 'skills_snapshot'}
             original = build_bundle(base_snapshot, bundle['request_json'], execution_contract=baseline)
             original_wire = json.loads(original['wire_json'])
             skill_wire = json.loads(bundle['wire_json'])
-            assert comparison_rule in skill_wire['instructions']
+            assert approved_instructions in skill_wire['instructions']
             assert original_wire.pop('instructions') != skill_wire.pop('instructions')
             assert original_wire == skill_wire
             assert original['bundle_sha256'] != bundle['bundle_sha256']
@@ -321,7 +325,8 @@ def test_customer_narrative_review_exports_suggested_excerpts_and_review_structu
             assert [skill['name'] for skill in skills['trace']['skills']] == [
                 'scientific-writing', 'narrative-review', 'citation-verification',
             ]
-            assert skills['trace']['skills'][1]['version'] == '1.3.2'
+            release = check_release(skills_root())
+            assert skills['trace']['skills'][1]['version'] == release.manifest.skills['narrative-review'].version
             assert skills['instructions_sha256'] == sha256(skills['instructions'].encode()).hexdigest()
             original_wire = json.loads(original['wire_json'])
             skills_wire = json.loads(bundle['wire_json'])

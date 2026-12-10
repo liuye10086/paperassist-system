@@ -22,6 +22,8 @@ from app.adapters.school_template_parser import inspect_school_template
 from app.db.database import database_connection
 from app.domain.literature.service import digest
 from app.domain.manuscript_writing.execution import run_manuscript_writing_task
+from app.domain.runtime_skills.registry import check_release
+from app.domain.runtime_skills.runtime import skills_root
 from app.domain.school_templates.execution import run_school_template_task
 from app.domain.tasks.execution import run_task
 from app.domain.tasks.file_parse_execution import run_parse_file_task
@@ -221,6 +223,8 @@ def observed_records(client, project):
 def test_thesis_customer_supplies_missing_records_before_generating_word(monkeypatch, exhaust_repairs):
     from tests.api.test_customer_thesis_permissions import bind, thesis_project
 
+    monkeypatch.setenv('PAPERASSIST_SKILL_WORKFLOWS', 'thesis_initial_draft')
+    monkeypatch.setenv('PAPERASSIST_SKILLS_DIR', str(Path(__file__).resolve().parents[3] / 'SKILLS'))
     monkeypatch.setattr('app.adapters.pdf_renderer.update_layout_fields', synthetic_layout_cache)
     with TestClient(app) as client:
         sign_in(client, 'supply-thesis-records@example.test', 'customer')
@@ -255,6 +259,7 @@ def test_thesis_customer_supplies_missing_records_before_generating_word(monkeyp
         selection.update(base_revision=2, selected_source_ids=[s['id'] for s in sources])
         bundle = request(client, 'POST', root + '/writing-previews', status=201, key='preview', json=selection)
         payload = json.loads(json.loads(bundle['wire_json'])['input'])
+        assert bundle['execution_contract']['school_chapter_plan_version'] == 10
         alias = next(key for key, identity in bundle['local_manifest']['sources'].items() if identity == observed['id'])
         assert next(s for s in payload['sources'] if s['alias'] == alias)['document_excerpt'] == summary['text']
         assert alias in next(ch for ch in payload['chapters'] if ch['purpose'] == 'results')['allowed_source_aliases']
@@ -353,6 +358,10 @@ def test_thesis_customer_supplies_missing_records_before_generating_word(monkeyp
         assert len(provider.posts) - paid_before_renewal == expected_new
         outgoing = [json.loads(json.loads(w)['input']) for w in provider.posts]
         assert 'correction' not in outgoing[1]['chapter_step'] and 'correction' in outgoing[2]['chapter_step']
+        assert 'Add at least ' in outgoing[2]['chapter_step']['correction']
+        assert 'already accepted chapters' in outgoing[2]['chapter_step']['correction']
+        assert outgoing[2]['short_chapter_draft']['sections'][0]['paragraphs']
+        assert outgoing[2]['chapter_step']['additional_length']['minimum'] > 0
         assert outgoing[1]['chapter_step']['aliases'] == outgoing[2]['chapter_step']['aliases']
         assert outgoing[-1]['chapter_step']['kind'] == 'abstracts' and outgoing[-1]['completed_body']
         latest_auth = request(client, 'GET', project + '/writing-authorizations/' + auth['id'])
@@ -410,7 +419,8 @@ class ChapterFixture(SchoolFixture):
         if not step['final']:
             output.pop('presentation')
         if step['kind'] == 'body' and len(self.posts) not in self.reject_posts:
-            output['sections'][0]['paragraphs'][0]['text'] = '文' * step['target'] + '。'
+            target = step.get('additional_length', step)['target']
+            output['sections'][0]['paragraphs'][0]['text'] = '文' * target + '。'
         content['text'] = json.dumps(output)
         return receipt
 
@@ -456,9 +466,11 @@ def write_candidate(client, root, sources, evidence, quote, *, use_skills, monke
     wire = json.loads(envelope['input'])
     if use_skills:
         assert skills is not None and skills['trace']['workflow'] == 'thesis_initial_draft'
+        release = check_release(skills_root())
         assert [(ref['name'], ref['version']) for ref in skills['trace']['skills'] if ref['name'] == 'thesis-writing'] == [
-            ('thesis-writing', '1.3.0'),
+            ('thesis-writing', release.manifest.skills['thesis-writing'].version),
         ]
+        assert release.instructions('thesis-writing') in skills['instructions']
         assert bundle['execution_contract']['school_presentation_version'] == 'school-presentation-v2'
         schema = envelope['text']['format']['schema']['$defs']['Presentation']['properties']
         for field in ('chapter_titles', 'figure_titles'):

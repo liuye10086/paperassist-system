@@ -42,6 +42,11 @@ _STATISTICS_LINE_ENDINGS = {
 _PREVIOUS_READER_ROOT = _LEGACY_ROOT.with_name('research_report_legacy_bd85829')
 _BATCH1_DOCX = _LEGACY_ROOT.with_name('research_report_legacy_analysis_batch1') / 'research_report_docx.py'
 _PRE_BULK_FILES = _LEGACY_ROOT.with_name('research_report_legacy_analysis_batch4')
+_PRE_WORD_LAYOUT_FILES = _LEGACY_ROOT.with_name('research_report_legacy_before_word_layout')
+_PRE_WORD_LAYOUT_ENDINGS = {
+    '46b6973bfb6749531f6ef370a32264c06d4509d58fb82ac0538715690501d6b2': b'\n',
+    'e17c87ed30f689340a9b1e1468833407ee265e5944071f9a9781140396b6a63c': b'\r\n',
+}
 _PRE_BULK_ENDINGS = {
     '18e50372773316cbecb59708e29bd692a76376489ad9be83d6d02f69d5a4756c': b'\n',
     '21043c4c527421bbc709c3a7d116880d7344f40ac602a565cf520beb8671e742': b'\r\n',
@@ -55,6 +60,7 @@ _PREVIOUS_BASE_ENDINGS = {
     '1919d9853a835a73306dc0c12c6ac9cb18cdcaa2e930ddf3e7d6f9915d472fda': b'\r\n',
     **_BATCH1_BASE_ENDINGS,
     **_PRE_BULK_ENDINGS,
+    **_PRE_WORD_LAYOUT_ENDINGS,
 }
 _PREVIOUS_STATS_ENDINGS = {
     'b5f6adfba1b3119c0d67e7d0801aad22b7ddb25a5cfdb825e1cda291e42dfd63': b'\n',
@@ -120,6 +126,10 @@ def _archived_renderer(saved):
                 path = _BATCH1_DOCX
             elif code_digest in _PRE_BULK_ENDINGS and path.name in ('research_report_docx.py','research_results_xlsx.py'):
                 path = _PRE_BULK_FILES / path.name
+            elif code_digest in _PRE_WORD_LAYOUT_ENDINGS and path.name in (
+                'research_report_docx.py', 'research_results_xlsx.py', 'research_method_text.py',
+            ):
+                path = _PRE_WORD_LAYOUT_FILES / path.name
             sources[name] = _source_bytes(path, endings[code_digest])
         if hashlib.sha256(b''.join(sources.values())).hexdigest() != code_digest:
             raise invalid()

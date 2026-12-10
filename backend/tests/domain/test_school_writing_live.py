@@ -204,6 +204,9 @@ def test_thesis_initial_draft_skills_preserve_selected_school_wire_and_replay(mo
     assert [ref.name for ref in skills.trace.skills] == [
         'scientific-writing', 'thesis-writing', 'citation-verification',
     ]
+    assert 'Report each finding once in Results' in skills.instructions
+    assert 'Keep the direction and its supporting count in a single statement' in skills.instructions
+    assert 'short_chapter_draft' in skills.instructions
     frozen = contract(schema_version=3, source_selection_version=2, school_presentation_version=PRESENTATION_VERSION,
                       skills_snapshot=skills)
     bundle = build_bundle(base, request, execution_contract=frozen) | dict(id='school-skills')
@@ -287,13 +290,23 @@ def test_school_actual_docx_inventory_has_per_chapter_language_and_option_bindin
     changed=deepcopy(options);changed['manual_fields']['author']='CHANGED AUTHOR'
     with pytest.raises(ValueError):validate_options_binding(candidate,changed,plan)
 
-def test_reviewed_study_numbers_use_authoritative_school_science_context():
+@pytest.mark.parametrize('record_identifier', ['', 'R01'], ids=['original', 'record-identifier'])
+def test_reviewed_study_numbers_use_authoritative_school_science_context(record_identifier):
     from app.domain.manuscript_writing.live_review_candidate import body_digest,target_ids,prepare,finish
     snapshot,bundle,output,_=fixture()
+    text = 'n=12'
+    if record_identifier:
+        base = snapshot['base_snapshot']
+        base['thesis_context']['thesis_type'] = 'empirical'
+        base['thesis_result_tables'] = {'run': [dict(columns=['Replica', 'Width'], rows=[[record_identifier, '7.55']])]}
+        frozen = contract(schema_version=3, school_chapter_plan_version=10)
+        bundle = build_bundle(base,snapshot['input'],execution_contract=frozen) | {'id': bundle['id']}
+        assert validate_bundle(dict(bundle, base_snapshot=base, request_json=snapshot['input']))['local_manifest'] == bundle['local_manifest']
+        text += f', including record {record_identifier}'
     target=next(s for s in output['sections'] if bundle['local_manifest']['school']['chapters'][s['id']]['purpose']=='results')
-    target['paragraphs'][0].update(text='n=12',source_aliases=['s1'],study_numeric_bindings=[dict(source_alias='s1',fact_path='/statistics/n',value='12')])
+    target['paragraphs'][0].update(text=text,source_aliases=['s1'],study_numeric_bindings=[dict(source_alias='s1',fact_path='/statistics/n',value='12')])
     raw=compose_live_candidate(output,snapshot,bundle,'call','synthetic_fixture')
-    body=dict(schema_version=3,candidate_sha256=digest(raw),paragraphs=[dict(paragraph_id=p['id'],text_sha256=digest(p['text']),corrected_text=None,classification='study_claim' if p['text']=='n=12' else 'non_claim',scientific_basis='Synthetic explicit check',claim=None,numeric_bindings=[dict(occurrence=0,value='12',kind='study',source_alias='s1',fact_path='/statistics/n',evidence_id=None)] if p['text']=='n=12' else []) for s in raw['sections'] for p in s['paragraphs'] if p['id'] in target_ids(raw,snapshot)],consistency=dict(body_sha256=body_digest(raw),title=dict(subject=True,direction=True,strength=True,basis='Frozen title checked'),abstracts={}))
+    body=dict(schema_version=3,candidate_sha256=digest(raw),paragraphs=[dict(paragraph_id=p['id'],text_sha256=digest(p['text']),corrected_text=None,classification='study_claim' if p['text']==text else 'non_claim',scientific_basis='Synthetic explicit check',claim=None,numeric_bindings=[dict(occurrence=0,value='12',kind='study',source_alias='s1',fact_path='/statistics/n',evidence_id=None)] if p['text']==text else []) for s in raw['sections'] for p in s['paragraphs'] if p['id'] in target_ids(raw,snapshot)],consistency=dict(body_sha256=body_digest(raw),title=dict(subject=True,direction=True,strength=True,basis='Frozen title checked'),abstracts={}))
     candidate,parts=prepare(raw,snapshot,bundle,body,lambda *a:None)
     reviewed,_=finish(candidate,raw,snapshot,body,None,{},'review',school_bundle=bundle)
     assert reviewed['school_content_report']['can_publish'] is True

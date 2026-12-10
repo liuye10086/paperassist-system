@@ -269,8 +269,12 @@ class LiveWritingService:
             chapter_plan_version = None
             if planned_school:
                 from .school_chapter_plan import abstract_length_guidance
+                from .school_record_identifiers import EMPIRICAL_CHAPTER_PLAN_VERSION
                 thesis_context = version['snapshot_json']['thesis_context']
-                chapter_plan_version = {'review': 8, 'design': 6}.get(thesis_context.get('thesis_type'), 3)
+                thesis_type = thesis_context.get('thesis_type')
+                chapter_plan_version = {'review': 8, 'design': 6}.get(thesis_type, 3)
+                if thesis_type == 'empirical' and skills:
+                    chapter_plan_version = EMPIRICAL_CHAPTER_PLAN_VERSION
                 guidance = abstract_length_guidance(thesis_context)
                 if guidance:
                     draft_length = dict(draft_length, abstract_length_guidance=guidance)

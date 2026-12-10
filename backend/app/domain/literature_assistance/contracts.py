@@ -1,8 +1,16 @@
 """Strict request and suggestion contracts bound to frozen evidence."""
 from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from app.domain.model_usage.contracts import ModelPolicy
+from app.domain.model_usage.sol_policy import DEFAULT_MODEL, standard_price
 
 WORKFLOW = 'literature_assistance_v1'
+
+
+def installed_execution_policy():
+    policy = ModelPolicy(model=DEFAULT_MODEL, prompt_version=WORKFLOW, max_output_tokens=3000,
+                         output_format='text', price=standard_price())
+    return dict(policy=policy.model_dump(mode='json'), input_token_allowance=12000)
 
 
 class Strict(BaseModel):

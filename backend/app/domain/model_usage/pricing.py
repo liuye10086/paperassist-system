@@ -1,5 +1,8 @@
 """Frozen-price integer estimates, preserving uncertainty rather than zeroing it."""
 from app.domain.model_usage.contracts import MAX_ACCOUNTED_MICRO_USD, MAX_MICRO_USD
+from app.domain.model_usage.sol_policy import (
+    GPT_62_SOL, GPT_62_SOL_LONG_INPUT_THRESHOLD, GPT_62_SOL_STANDARD_PRICE_VERSION,
+)
 
 MILLION = 1_000_000
 CACHE_WRITE_TTL_FIELDS = frozenset({'ttl_30m_tokens', 'ttl_12h_tokens'})
@@ -13,14 +16,23 @@ def _valid_count(count):
     return type(count) is int and 0 <= count <= MAX_MICRO_USD
 
 
+def _token_rates(price, input_tokens):
+    regular = price.input_micro_usd_per_million
+    cached = price.cached_input_micro_usd_per_million
+    writes = price.cache_write_micro_usd_per_million or 0
+    output = price.output_micro_usd_per_million
+    # This published Standard price charges the long rates for the whole request.
+    if (price.model == GPT_62_SOL and price.version == GPT_62_SOL_STANDARD_PRICE_VERSION
+            and input_tokens > GPT_62_SOL_LONG_INPUT_THRESHOLD):
+        return regular * 2, cached * 2, writes * 2, output * 3 // 2
+    return regular, cached, writes, output
+
+
 def reserve_micro_usd(policy, input_token_allowance, tool_reserve_micro_usd=0):
     """Quote the maximum token cost at the frozen rates for the usage preview."""
-    rates = [policy.price.input_micro_usd_per_million,
-             policy.price.cached_input_micro_usd_per_million]
-    if policy.price.cache_write_micro_usd_per_million is not None:
-        rates.append(policy.price.cache_write_micro_usd_per_million)
-    amount = _ceil_micro(input_token_allowance * max(rates)
-                         + policy.max_output_tokens * policy.price.output_micro_usd_per_million)
+    regular_rate, cached_rate, write_rate, output_rate = _token_rates(policy.price, input_token_allowance)
+    amount = _ceil_micro(input_token_allowance * max(regular_rate, cached_rate, write_rate)
+                         + policy.max_output_tokens * output_rate)
     return amount + tool_reserve_micro_usd
 
 
@@ -101,10 +113,9 @@ def estimate_usage(price, usage, *, tools=None, tool_cost_micro_usd=None):
         return result
     # Missing billable cache categories are not evidence that their counts are zero.
     complete = complete and (inputs == 0 or {'cached_tokens', 'cache_write_tokens'} <= details.keys())
-    amount = _ceil_micro((inputs - cached - written) * price.input_micro_usd_per_million
-        + cached * price.cached_input_micro_usd_per_million
-        + written * (price.cache_write_micro_usd_per_million or 0)
-        + outputs * price.output_micro_usd_per_million)
+    regular_rate, cached_rate, write_rate, output_rate = _token_rates(price, inputs)
+    amount = _ceil_micro((inputs - cached - written) * regular_rate
+        + cached * cached_rate + written * write_rate + outputs * output_rate)
     if tool_cost_micro_usd is not None:
         if type(tool_cost_micro_usd) is not int or not 0 <= tool_cost_micro_usd <= MAX_ACCOUNTED_MICRO_USD:
             result['reason_code'] = 'tool_cost_invalid'

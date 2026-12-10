@@ -264,8 +264,14 @@ def build_payload_v5(bundle):
     return payload
 
 
-LOGISTIC_FOREST_RENDERERS = {'1.2.1': 'logistic_forest_v1', '1.2.2': 'logistic_forest_v2', '1.2.3': 'logistic_forest_v2'}
+LOGISTIC_FOREST_RENDERERS = {
+    '1.2.1': 'logistic_forest_v1',
+    '1.2.2': 'logistic_forest_v2',
+    '1.2.3': 'logistic_forest_v2',
+    '1.2.4': 'logistic_forest_v2',
+}
 MANUSCRIPT_SKILL_VERSIONS = ('1.2.0', *LOGISTIC_FOREST_RENDERERS)
+ROC_MANUSCRIPT_SKILL_VERSIONS = ('1.2.3', '1.2.4')
 
 
 def statistical_reading_version(trace):
@@ -301,7 +307,7 @@ def manuscript_payload(payload, trace, bundle):
     version = statistical_reading_version(trace)
     if payload.get('figure_explanation_contract') != 5 or version not in MANUSCRIPT_SKILL_VERSIONS:
         return payload
-    if version == '1.2.3' and bundle['figure']['figure_kind'] == 'roc_curve':
+    if version in ROC_MANUSCRIPT_SKILL_VERSIONS and bundle['figure']['figure_kind'] == 'roc_curve':
         from app.domain.figure_workbench.roc_reading import material
         return material(payload,bundle)
     facts = payload['facts']

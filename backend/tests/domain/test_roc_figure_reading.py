@@ -21,8 +21,10 @@ def inputs(language='en'):
 
 
 @pytest.mark.parametrize('language', ['en', 'zh-CN'])
-def test_roc_native_evidence_and_historical_version(language):
+@pytest.mark.parametrize('skill_version', ['1.2.3', '1.2.4'])
+def test_roc_native_evidence_and_historical_version(language, skill_version):
     bundle, provenance = inputs(language)
+    provenance['skills_trace']['skills'][0]['version'] = skill_version
     result = bundle['result']
     stats = result['statistics']
     threshold = stats['points'][1]['threshold']

@@ -424,16 +424,23 @@ def test_customer_toc_preserves_the_official_cover_and_declaration_form_layout()
     plan = compile_school_export(value, analysis, dict(include_toc=True), submission_forms=True)
     result = build_school_docx(value, {}, plan, school_template=template, clean_copy=True, source_map=[])
 
+    # The three spacers after the authorization date belong to the template,
+    # but they must not carry the closing section break onto a blank page.
+    last_date_index = END_OF_FRONT_MATTER - 4
+
     def form_layout(docx):
         body = E.fromstring(parts(docx)['word/document.xml']).find(qn('w:body'))
-        return [(i, E.QName(prop).localname) for i, node in enumerate(body[:END_OF_FRONT_MATTER])
+        return [(i, E.QName(prop).localname) for i, node in enumerate(body[:last_date_index + 1])
                 for prop in node.xpath('.//w:tblHeader | .//w:keepNext', namespaces=NS)]
 
     assert form_layout(result) == form_layout(template)
     body = E.fromstring(parts(result)['word/document.xml']).find(qn('w:body'))
-    last_form_paragraph = body[END_OF_FRONT_MATTER - 1]
+    original = E.fromstring(parts(template)['word/document.xml']).find(qn('w:body'))
+    last_form_paragraph = body[last_date_index]
+    assert ''.join(last_form_paragraph.itertext()) == ''.join(original[last_date_index].itertext())
     assert last_form_paragraph.find('w:pPr/w:sectPr', NS) is not None
-    for node in body[:END_OF_FRONT_MATTER]:
+    assert ''.join(body[last_date_index + 1].itertext()) == value['sections'][0]['title']
+    for node in body[:last_date_index + 1]:
         empty_anchors = node.xpath('descendant-or-self::w:p[not(.//w:t/text())]'
                                    '/w:bookmarkStart[starts-with(@w:name,"PA_LANGUAGE_")]', namespaces=NS)
         assert not empty_anchors

@@ -6,7 +6,8 @@ from app.core.exceptions import StorageError
 from app.domain.admin_configuration import bindings, model_consumption
 from app.domain.external_processing import digest
 from app.domain.figure_workbench.explanation_v5 import (
-    CONTRACT_INSTRUCTIONS_V5, MANUSCRIPT_INSTRUCTIONS_V5, MANUSCRIPT_SKILL_VERSIONS, instructions_v5, manuscript_payload,
+    CONTRACT_INSTRUCTIONS_V5, MANUSCRIPT_INSTRUCTIONS_V5, MANUSCRIPT_SKILL_VERSIONS,
+    ROC_MANUSCRIPT_SKILL_VERSIONS, instructions_v5, manuscript_payload,
 )
 from app.domain.runtime_skills import runtime
 
@@ -60,7 +61,7 @@ def prepare(payload, bundle, configuration, delegation):
         base = instructions_v5(payload, use_validated_frames=True)
     elif step.trace.skills[0].version in MANUSCRIPT_SKILL_VERSIONS:
         base = MANUSCRIPT_INSTRUCTIONS_V5
-    if step.trace.skills[0].version == '1.2.3' and bundle['figure']['figure_kind'] == 'roc_curve':
+    if step.trace.skills[0].version in ROC_MANUSCRIPT_SKILL_VERSIONS and bundle['figure']['figure_kind'] == 'roc_curve':
         from app.domain.figure_workbench.roc_reading import INSTRUCTIONS
         base = INSTRUCTIONS
     return _material(payload, bundle, runtime.SkillSnapshot.from_step(step), base, configuration, delegation), base

@@ -47,6 +47,7 @@ class WritingCheckContext:
         projected=[];reviewed_nonstudy=[]
         signed=saved.get('numeric_version',1)==2
         from app.domain.manuscript_writing.numeric_review import value as numeric_value,checker_text
+        from app.domain.manuscript_writing.school_record_identifiers import without_record_identifiers
         for binding in sorted(paragraph.get('numeric_bindings',[]),key=lambda b:b['occurrence']):
             binding=deepcopy(binding)
             if signed:binding['value']=numeric_value(binding['value'])
@@ -69,7 +70,8 @@ class WritingCheckContext:
                 projected.append(deepcopy(binding));reviewed_nonstudy.append(deepcopy(binding))
             else:
                 raise ValueError('Unknown reconstructed numeric decision kind')
-        return checker_text(saved['text']) if signed else saved['text'],projected,reviewed_nonstudy
+        numeric_text = without_record_identifiers(saved['text'], saved.get('record_identifiers', ()))
+        return checker_text(numeric_text) if signed else numeric_text,projected,reviewed_nonstudy
 
     def table(self,path,table,sources):
         saved=self.tables.get(path)
@@ -118,6 +120,7 @@ def load_writing_context(manuscripts,db,project,identity,snapshot,*,check_versio
     from app.domain.manuscript_writing.language_service import LanguageReviewService
     from app.domain.manuscript_writing.authorization import LiveWritingService
     from app.domain.manuscript_writing.numeric_contract import is_numeric_v2
+    from app.domain.manuscript_writing.school_record_identifiers import paragraph_record_identifiers
     reviews=LiveReviewService(manuscripts.assets);paragraphs={};seen=set();current=snapshot;approved=None
     while current.get('writing_provenance',{}).get('schema_version')==2:
         provenance=current['writing_provenance'];request_id=provenance['request_id']
@@ -135,12 +138,14 @@ def load_writing_context(manuscripts,db,project,identity,snapshot,*,check_versio
         bundle=LiveWritingService(manuscripts.assets).bundle(db,project,frozen['execution']['bundle_id'])
         saved={p['id']:p for s in exact['sections'] for p in s['paragraphs']}
         original={p['id']:p for s in raw['candidate_json']['sections'] for p in s['paragraphs']}
+        identifiers=paragraph_record_identifiers(bundle['local_manifest'], exact['sections'])
         for decision in review['request_json']['paragraphs']:
             pid=decision['paragraph_id']
             paragraphs.setdefault(pid,dict(paragraph=deepcopy(saved[pid]),aliases=deepcopy(bundle['local_manifest']['sources']),
                 text=decision['corrected_text'] if decision['corrected_text'] is not None else original[pid]['text'],
                 numeric_version=review['report_json'].get('numeric_validation_version',1) if check_version==2 else 1,
-                **(dict(numeric_contract_version=2,numeric_context=deepcopy(bundle['local_manifest'].get('numeric_context',{}))) if is_numeric_v2(bundle) else {})))
+                **(dict(numeric_contract_version=2,numeric_context=deepcopy(bundle['local_manifest'].get('numeric_context',{}))) if is_numeric_v2(bundle) else {}),
+                **({'record_identifiers': identifiers[pid]} if pid in identifiers else {})))
         current=frozen['base_snapshot']
     if current.get('research_bridge',{}).get('base_version_id') or _retains_school_writing(current):
         inherited=load_writing_context(manuscripts,db,project,identity,current,check_version=check_version)

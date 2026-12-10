@@ -17,12 +17,15 @@ PREVIOUS_BASE_LF = 'ec81c24e6a1923650da64356b59e57614892d7b4872f7b79314ef4cfbd36
 PREVIOUS_BASE_CRLF = '1919d9853a835a73306dc0c12c6ac9cb18cdcaa2e930ddf3e7d6f9915d472fda'
 BATCH1_BASE_LF = '2574c86440ea6b092a09c2dd46778939a4b1b29d337ed068535a02fe3beb498f'
 BATCH1_BASE_CRLF = 'c060a667f5cffb3d610c83b3a567f2f87c93e8b5a1853a44d41a5d196b283d09'
+PRE_WORD_LAYOUT_LF = '46b6973bfb6749531f6ef370a32264c06d4509d58fb82ac0538715690501d6b2'
+PRE_WORD_LAYOUT_CRLF = 'e17c87ed30f689340a9b1e1468833407ee265e5944071f9a9781140396b6a63c'
 
 
 @pytest.mark.skipif(sys.platform != 'linux', reason='The frozen renderer runs as a Linux subprocess')
 @pytest.mark.parametrize('old_digest,needs_retry', [(BASE_LF, False), (BASE_CRLF, True),
                                                     (PREVIOUS_BASE_LF, False), (PREVIOUS_BASE_CRLF, True),
-                                                    (BATCH1_BASE_LF, False), (BATCH1_BASE_CRLF, True)])
+                                                    (BATCH1_BASE_LF, False), (BATCH1_BASE_CRLF, True),
+                                                    (PRE_WORD_LAYOUT_LF, False), (PRE_WORD_LAYOUT_CRLF, True)])
 def test_queued_reader_finishes_with_original_sources_and_download(client, research_reader_narrative, tmp_path,
                                                                    monkeypatch, old_digest, needs_retry):
     from app.adapters import research_report_render
@@ -103,6 +106,8 @@ def test_unknown_hash_and_changed_historical_dependencies_are_rejected():
     (PREVIOUS_BASE_CRLF, '5e56529c3c1d843ad08336374d18eeae0aac4b8a274f163b9630dac3df86dba9'),
     (BATCH1_BASE_LF, 'b5f6adfba1b3119c0d67e7d0801aad22b7ddb25a5cfdb825e1cda291e42dfd63'),
     (BATCH1_BASE_CRLF, '5e56529c3c1d843ad08336374d18eeae0aac4b8a274f163b9630dac3df86dba9'),
+    (PRE_WORD_LAYOUT_LF, 'b5f6adfba1b3119c0d67e7d0801aad22b7ddb25a5cfdb825e1cda291e42dfd63'),
+    (PRE_WORD_LAYOUT_CRLF, '5e56529c3c1d843ad08336374d18eeae0aac4b8a274f163b9630dac3df86dba9'),
 ])
 def test_frozen_statistics_wrapper_uses_its_original_base_and_labels(tmp_path, digest, adapter):
     from app.adapters.research_report_render import renderer_identity, stage_report_payload
