@@ -159,7 +159,7 @@ def _table(document, item, *, caption=None):
     document.add_paragraph().paragraph_format.space_after = Pt(0)
 
 
-def _figure(document, figure, images, en, *, content_width_inches=None):
+def _figure(document, figure, images, en, *, content_width_inches=None, sci_draft_layout=False):
     raw = images.get(figure['id'])
     if raw is None:
         raise StorageError('figure_missing', '稿件引用的图片不可用。', 409)
@@ -175,7 +175,12 @@ def _figure(document, figure, images, en, *, content_width_inches=None):
         except (ValueError,OSError) as exc:raise StorageError('figure_changed','研究图件无法按固定格式读取。',409) from exc
     image = Image.from_blob(raw)
     max_width = 6.3 if content_width_inches is None else min(6.3, content_width_inches)
-    scale = min(max_width / image.px_width, 6.0 / image.px_height)
+    max_height = 6.0
+    if sci_draft_layout:
+        section = document.sections[-1]
+        # Leave room for the first discussion and caption around a tall inline figure.
+        max_height = min(max_height, (section.page_height - section.top_margin - section.bottom_margin) / Inches(2))
+    scale = min(max_width / image.px_width, max_height / image.px_height)
     paragraph = document.add_paragraph()
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
     paragraph.paragraph_format.keep_with_next = True
@@ -187,15 +192,22 @@ def _figure(document, figure, images, en, *, content_width_inches=None):
             picture._inline.set(distance, '0')
     label = ('Figure ' if en else '图 ') + str(figure['number'])
     title, legend = figure['title'], figure['caption']
-    if figure.get('sci_figure_title_version') == 1 and not title:
-        document.add_paragraph(label + ('  ' + legend if legend else ''), style='Caption')
+    caption_as_title = figure.get('sci_figure_title_version') == 1 and not title
+    if caption_as_title:
+        lines = [label + ('  ' + legend if legend else '')]
     else:
-        caption = document.add_paragraph(label + '  ' + title, style='Caption')
-        caption.paragraph_format.keep_with_next = bool(legend)
+        lines = [label + '  ' + title]
         if legend:
-            document.add_paragraph(legend, style='Caption')
-    for panel in figure.get('panels', []):
-        document.add_paragraph(panel['label'] + '  ' + panel['description'], style='Caption')
+            lines.append(legend)
+    lines.extend(panel['label'] + '  ' + panel['description'] for panel in figure.get('panels', [])
+                 if not sci_draft_layout or panel['description'].strip())
+    for index, text in enumerate(lines):
+        caption = document.add_paragraph(text, style='Caption').paragraph_format
+        if sci_draft_layout:
+            caption.keep_together = True
+            caption.keep_with_next = index < len(lines) - 1
+        elif index == 0 and not caption_as_title:
+            caption.keep_with_next = bool(legend)
 
 
 def _full_sections(snapshot):

@@ -1,4 +1,5 @@
 """One output envelope for six typed offline B04 operations."""
+from importlib import import_module
 from pathlib import Path
 from app.adapters.bio_engine.manifest import Writer, clean
 from .transport import project_transport_payload,hydrate_single_cell_annotations
@@ -12,55 +13,37 @@ def portable(value):
     return value
 
 
+_RUNNERS = {
+    'bio_comparison': ('comparison', 'run_comparison'),
+    'bio_result_import': ('result_import', 'run_result_import'),
+    'bio_resource_import': ('resources', 'run_resource_import'),
+    'bio_enrichment': ('enrichment', 'run_enrichment'),
+    'bio_candidate': ('candidates', 'run_candidates'),
+    'bio_insight_figure': ('figures', 'run_figure'),
+    'bio_feature_extract': ('feature_extract', 'run_feature_extract'),
+    'bio_integration': ('integration', 'run_integration'),
+}
+_COMPARISONS = {
+    2: ('quantitative', 'run_quantitative'),
+    3: ('qpcr', 'run_qpcr'),
+    4: ('microbiome', 'run_microbiome'),
+    5: ('single_cell_composition', 'run_composition'),
+}
+
+
 def _runner(payload):
-    if payload.get('schema_version')!=1:raise ValueError('unsupported_insight_task')
-    if payload['kind']=='bio_comparison' and payload['config'].get('bulk_model')=='shared_wald_v1':
-        from .quantitative import run_quantitative
-        return run_quantitative
-    from app.domain.bio_insights.settings import uses_bulk_display_runtime, uses_bulk_enrichment_runtime
-    if uses_bulk_display_runtime(payload['config']) or uses_bulk_enrichment_runtime(payload['config']):
-        if payload['kind'] == 'bio_insight_figure':
-            from .figures import run_figure
-            return run_figure
-        if payload['kind'] == 'bio_candidate':
-            from .candidates import run_candidates
-            return run_candidates
-        if payload['kind'] == 'bio_resource_import':
-            from .resources import run_resource_import
-            return run_resource_import
-        if payload['kind'] == 'bio_enrichment':
-            from .enrichment import run_enrichment
-            return run_enrichment
-    from .comparison import run_comparison
-    from .result_import import run_result_import
-    from .resources import run_resource_import
-    from .enrichment import run_enrichment
-    from .candidates import run_candidates
-    from .figures import run_figure
-    from .feature_extract import run_feature_extract
-    from .integration import run_integration
-    dispatch={'bio_comparison':run_comparison,'bio_result_import':run_result_import,'bio_resource_import':run_resource_import,
-              'bio_enrichment':run_enrichment,'bio_candidate':run_candidates,'bio_insight_figure':run_figure,'bio_feature_extract':run_feature_extract,'bio_integration':run_integration}
-    if payload['kind']=='bio_integration' and payload['config'].get('schema_version')==2:
-        from .single_cell_topics import run_topics
-        dispatch['bio_integration']=run_topics
-    if payload['kind']=='bio_candidate' and payload['config'].get('schema_version')==2:
-        from .external_evidence import run_external_evidence
-        dispatch['bio_candidate']=run_external_evidence
-    if payload['kind']=='bio_comparison' and payload['config'].get('schema_version')==2:
-        from .quantitative import run_quantitative
-        dispatch['bio_comparison']=run_quantitative
-    if payload['kind']=='bio_comparison' and payload['config'].get('schema_version')==3:
-        from .qpcr import run_qpcr
-        dispatch['bio_comparison']=run_qpcr
-    if payload['kind']=='bio_comparison' and payload['config'].get('schema_version')==4:
-        from .microbiome import run_microbiome
-        dispatch['bio_comparison']=run_microbiome
-    if payload['kind']=='bio_comparison' and payload['config'].get('schema_version')==5:
-        from .single_cell_composition import run_composition
-        dispatch['bio_comparison']=run_composition
-    if payload.get('kind') not in dispatch:raise ValueError('unsupported_insight_task')
-    return dispatch[payload['kind']]
+    kind, config = payload['kind'], payload['config']
+    if payload.get('schema_version') != 1 or kind not in _RUNNERS:
+        raise ValueError('unsupported_insight_task')
+    module, handler = _RUNNERS[kind]
+    version = config.get('schema_version')
+    if kind == 'bio_comparison':
+        module, handler = _COMPARISONS.get(2 if config.get('bulk_model') == 'shared_wald_v1' else version, (module, handler))
+    elif kind == 'bio_integration' and version == 2:
+        module, handler = 'single_cell_topics', 'run_topics'
+    elif kind == 'bio_candidate' and version == 2:
+        module, handler = 'external_evidence', 'run_external_evidence'
+    return getattr(import_module('.' + module, __package__), handler)
 
 
 def run(payload):

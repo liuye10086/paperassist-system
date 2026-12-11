@@ -30,6 +30,12 @@ class ArchivedEnvironment:
     programs: tuple[tuple[str, bytes], ...]
 
 
+def figure_runtime_identity(identity, environment):
+    from .settings import runtime_environment
+
+    return identity | {'environment_digest': digest(runtime_environment(environment))}
+
+
 def _read(root, name, limit=4 * 1024**2):
     relative = PurePosixPath(name)
     if (not re.fullmatch(r'[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*', name)
@@ -76,6 +82,8 @@ def archived_environment(identity, profile):
             return None
         proof = dict(environment=environment, runtime_identity={'available': True, **{key: identity[key] for key in IDENTITY_KEYS}},
                      gate_checks=report['checks'], isolation=report['isolation'], evidence_scope='archived_actual_locked_runtime_gate')
+        if report.get('native_runtime') in ('r', 'microbiome'):
+            proof['render_runtime_identity'] = figure_runtime_identity(proof['runtime_identity'], environment)
         programs = tuple((name, _read(root, name)) for name in PROGRAM_NAMES)
         return ArchivedEnvironment(proof, tuple(code), lock, report['interpreter'], programs)
     except (OSError, ValueError, TypeError, KeyError):

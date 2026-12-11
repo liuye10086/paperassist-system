@@ -112,7 +112,7 @@ function DeliveryDownload({ projectId, delivery, label, onOpen }: {
   const members = detail?.id === delivery.id && Array.isArray(detail.members) ? detail.members : null
   const only = members?.length === 1 ? members[0] : null
   const target = !members ? null
-    : detail?.package_url === base + '/download' ? { href: detail.package_url, filename: delivery.title + '.zip' }
+    : detail?.package_url === base + '/download' ? { href: detail.package_url }
       : only && only.download_url === `${base}/members/${encodeURIComponent(only.id)}/download`
         ? { href: only.download_url, filename: only.name } : null
   return target
@@ -161,7 +161,7 @@ function ReleasedDelivery({ projectId, snapshotId, expectedDeliveryId, onBack, r
           <VersionLabel revision={delivery.revision} savedAt={delivery.published_at} />
         </p></div>
         {delivery.package_url === base + '/download' && <div className="customer-actions">
-          <CustomerDownloadLink href={delivery.package_url} filename={delivery.title + '.zip'}>{t('下载交付包')}</CustomerDownloadLink>
+          <CustomerDownloadLink href={delivery.package_url}>{t('下载交付包')}</CustomerDownloadLink>
         </div>}
       </div>
       <DeliveryMembers base={base} members={delivery.members} label={t('交付文件')} />

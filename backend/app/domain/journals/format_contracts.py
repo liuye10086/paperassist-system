@@ -1,5 +1,6 @@
 """Finite, evidence-backed author-guide and read-only formatting contracts."""
 from datetime import date
+import re
 from typing import Any,Literal
 from pydantic import Field,model_validator
 from .contracts import Strict,Material,Manuscript
@@ -12,6 +13,11 @@ SUBMISSION_KEYS = (SUBMISSION_LAYOUT, 'table_editable_at_end', 'figure_submissio
 RULE_KEYS=('word_limit','required_sections','section_order','abstract_required','abstract_headings','abstract_word_limit','figure_limit','table_limit','figure_table_limit','figure_captions','table_captions','figure_numbering','table_numbering','figure_references','table_references','reference_style','reference_limit','dpi','section_display_names',*STYLE_KEYS,*LAYOUT_QUOTES,*SUBMISSION_KEYS)
 COUNT_METHODS=('en_whitespace_body','zh_hanzi_latin_body','en_whitespace_abstract','zh_hanzi_latin_abstract')
 STATUSES=('pass','mismatch','pending_verification','manual','unsupported')
+
+
+def double_spaced_manuscript_text(quote):
+    return quote.strip().removesuffix('.').casefold() == 'manuscript text should be double-spaced'
+
 
 class Requirement(Strict):
     id:str=Field(min_length=1,max_length=100)
@@ -33,9 +39,9 @@ class Requirement(Strict):
             return self
         if self.key in STYLE_KEYS:
             validate_style(self.key,self.value)
-            import re
             unit=r'(?:multiple|倍)' if self.key.endswith('line_spacing') else r'pt'
-            if not re.search(r'(?<![\d.])'+str(self.value).removesuffix('.0')+r'(?:\.0)?\s*'+unit+r'\b',self.quote,re.I):raise ValueError('Explicit numeric value and unit required in original quote')
+            double_spacing = self.key == 'body_line_spacing' and self.value == 2 and double_spaced_manuscript_text(self.quote)
+            if not double_spacing and not re.search(r'(?<![\d.])'+str(self.value).removesuffix('.0')+r'(?:\.0)?\s*'+unit+r'\b',self.quote,re.I):raise ValueError('Explicit value and unit required in original quote')
         elif self.key=='section_display_names':
             from app.domain.manuscript_writing.contracts import SECTION_IDS
             if not isinstance(self.value,list) or len(self.value)!=7 or any(not isinstance(v,dict) or set(v)!= {'section_id','display_name'} or not isinstance(v['display_name'],str) or not v['display_name'].strip() or len(v['display_name'])>300 for v in self.value):raise ValueError('Seven explicit semantic display mappings required')

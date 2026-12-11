@@ -9,7 +9,7 @@ import {articleHeading} from '../manuscripts/articleStructure'
 import {useAnalysisWritingTransfer} from '../manuscripts/analysisWritingTransfer'
 import {emptyInput, manuscriptBase, validCandidates, validManuscript, type Candidates, type Manuscript, type ManuscriptInput} from '../manuscripts/manuscriptTypes'
 import {defaultPaperFiles, preparePaperDraft, type DraftReference} from '../manuscripts/preparePaperDraft'
-import {findPaperDraft, isPaperDraftRejected, submitPaperDraft, type DraftSkillsReview} from '../manuscripts/submitPaperDraft'
+import {findPaperDraft, isPaperDraftRejected, isWritingPreviewStale, submitPaperDraft, type DraftWritingReview} from '../manuscripts/submitPaperDraft'
 import SciLengthTarget from './SciLengthTarget'
 import ThesisLengthTarget from './ThesisLengthTarget'
 import CustomerWritingConfirm from '../manuscripts/CustomerWritingConfirm'
@@ -29,12 +29,18 @@ import './sciDraftGenerator.css'
 
 type SharedProps = {project: Project; initialSearchId?:string; onOpenProject?: () => void; onOpenOrganizer?: () => void; onOpenMaterials?: () => void; onSubmitted: (manuscriptId: string, revision: number, requestId: string) => void}
 type Props = SharedProps & {settings:SciSettings | null; searchView?: boolean; onOpenResources?: () => void; onSearchChange?: (id:string) => void}
-type ThesisProps = SharedProps & {requirements:ThesisRequirements | null}
-type Ticket = {key: string; input: ManuscriptInput; references: DraftReference[]; manuscriptId?: string; preparedId?: string; revision?: number; needsSkillsConfirmation?: true}
+type ThesisProps = SharedProps & {requirements?:ThesisRequirements | null}
+type Ticket = {key: string; input: ManuscriptInput; references: DraftReference[]; manuscriptId?: string; preparedId?: string; revision?: number; needsSkillsConfirmation?: true; writingStarted?: boolean}
 const maxPapers = 20
 const maxSciFigures = 20
 const ignoreDenied = () => undefined
 const pending = (status: string) => status === 'queued' || status === 'running'
+const receiptUnknown = '暂时无法确定这次提交是否成功。请先查看提交结果。'
+
+function hasUnconfirmedWriting(ticket: Ticket) {
+  // Older tickets recorded the confirmation screen, but could also have sent the write.
+  return !!ticket.preparedId && !!ticket.revision && (ticket.writingStarted ?? ticket.needsSkillsConfirmation === true)
+}
 
 function draftMaterials(project: Project, candidates: Candidates, current?: Manuscript) {
   const plan = candidates.paper_plan
@@ -127,6 +133,10 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     onSearchChange?.(id)
   }
   const [ticket, setTicket] = useResearchDraft<Ticket | null>(id, scope + 'submit', () => null)
+  const [checkedAttempt, setCheckedAttempt] = useState('')
+  const receiptPending = !!ticket && hasUnconfirmedWriting(ticket)
+  const receiptMissing = receiptPending && checkedAttempt === ticket.key
+  const legacyPreview = ticket?.writingStarted === undefined && ticket?.needsSkillsConfirmation
   const [purposes, setPurposes] = useResearchDraft<Record<string,SchoolPurpose>>(id, 'thesis-chapter-purposes', () => ({}))
   const [resultTargets, setResultTargets] = useResearchDraft<Record<string,string>>(id, 'thesis-result-chapter', () => ({}))
   const [tableRoles, setTableRoles] = useResearchDraft<Record<string,boolean>>(id, 'thesis-result-tables', () => ({}))
@@ -137,7 +147,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
   const [refresh, setRefresh] = useState(0), [projectRefresh, setProjectRefresh] = useState(0)
   const [busy, setBusy] = useState(''), [error, setError] = useState('')
   const [needsEvidence, setNeedsEvidence] = useState(false)
-  const [skillsReview, setSkillsReview] = useState<(DraftSkillsReview & {accept: () => void; cancel: () => void}) | null>(null)
+  const [writingReview, setWritingReview] = useState<(DraftWritingReview & {accept: () => void; cancel: () => void}) | null>(null)
   const [failedRecovery, setFailedRecovery] = useState('')
   const operation = useRef<AbortController | null>(null)
   const searchKey = useRef({signature:'', key:''})
@@ -188,15 +198,15 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     ? thesisDraftMaterials(project, requirements ?? null, candidates.data, current, purposes, resultChapter, transfer?.pending, tableRoles) : null
   const citation = thesisMaterial?.input.citation_draft
   const citationKey = citation ? citation.id + '/' + citation.revision : ''
-  const count = shortlist.data?.total
+  const count = school && shortlist.error ? 0 : shortlist.data?.total
   const carryCitation = !!citation && !count && omittedCitation !== citationKey
   if (thesisMaterial && !carryCitation) thesisMaterial.input.citation_draft = null
   const materials = thesisMaterial ? {...thesisMaterial, hasResult:false} :
     candidates.data ? draftMaterials(project, candidates.data, current) : null
   const kind = candidates.data?.paper_plan?.kind ?? settings?.article_type
+  const reviewBeforeWriting = school || kind !== 'narrative_review'
   const plan = candidates.data?.paper_plan
-  const lengthTarget = skillsReview ? skillsReview.version.snapshot.paper_plan?.length_requirement :
-    ticket ? undefined : plan?.length_requirement
+  const lengthTarget = !ticket && plan?.length_requirement
   const needsSciTemplate = !school && !!onOpenOrganizer && !plan?.sci_template
   const needsSciResources = !school && plan?.sci_figures_need_configuration === true
   const needsThesisResources = school && plan?.thesis_figures_need_configuration === true
@@ -208,17 +218,13 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     ...(formalFigures?.map(figure => figure.figure_id) ?? []),
     ...(plan?.kind !== 'research' ? plan?.materials.map(material => material.selection.id) ?? [] : [])]).size
   const readiness = candidates.data?.thesis
-  const missingDirectory = school && candidates.data && (!readiness?.ready || !readiness.confirmation_id ||
-    requirements?.template && requirements.template.confirmation_id !== readiness.confirmation_id)
+  const missingDirectory = school && candidates.data && !readiness?.ready
   const chapterInput = thesisMaterial?.input.thesis
-  const missing = school && !requirements || !school && !settings ? '请先保存项目信息。'
-    : school && requirements?.length_conflict ? apiError({code:requirements.length_conflict_code ?? 'thesis_length_conflict'},'自定篇幅与学校要求冲突，请在毕业论文需求中调整。')
+  const missing = !school && !settings ? '请先保存项目信息。'
     : needsSciResources ? '请先在资源配置中核对并保存图件。'
     : tooManySciFigures ? '一版初稿最多使用 20 张图，请在资源配置中调整。'
     : !candidates.data || !history.data || count === undefined ? ''
-    : missingDirectory ? '请先确认学校模板，初稿会按模板里的章节生成。'
-    : needsThesisResources ? '请先在资源配置中核对并保存图件。'
-    : school && plan?.kind !== 'thesis' ? '请先保存项目的写作要求。'
+    : school && (missingDirectory || plan?.kind !== 'thesis') ? '暂时无法读取毕业论文工作稿提纲。'
     : school && (!validThesisInput(chapterInput) || !chapterInput.chapter_mappings.some(ch => writableSchoolPurpose(ch.purpose)))
       ? '请核对下方章节用途，至少选择一个需要生成正文的章节。'
     : thesisMaterial?.unassignedResult ? thesisMaterial.resultChoices ? '请选择已有结果所属的章节。' : '请将用户提供的结果分配给一个结果章节。'
@@ -305,19 +311,38 @@ function Generator({project, settings, requirements, searchView, initialSearchId
       } finally {if (!controller.signal.aborted) refreshPage()}
     })
   }
+  async function restoreReceipt(saved: Ticket, controller: AbortController) {
+    if (!saved.preparedId || !saved.revision) return false
+    const receipt = await findPaperDraft({projectId:id, manuscriptId:saved.preparedId, attemptKey:saved.key, signal:controller.signal})
+    controller.signal.throwIfAborted()
+    if (!receipt) return false
+    setTicket(null)
+    onSubmitted(saved.preparedId, receipt.base_revision, receipt.id)
+    return true
+  }
+  async function returnToMaterials(saved: Ticket, controller: AbortController) {
+    if (await restoreReceipt(saved, controller)) return
+    setTicket(null)
+    refreshPage()
+    setProjectRefresh(value => value + 1)
+  }
   async function generate(controller: AbortController, recover = false) {
     const signal = controller.signal
+    setCheckedAttempt('')
     let saved = ticket
     if (!saved) {
       if (!ready || !materials) return
-      const first = await literatureRequest(lit + '/references?page=1&selection=shortlisted', controller,
-        (v): v is Page<Reference> => readPage(v, 1))
-      const selected = [...first.items]
-      if (first.total !== count) {refreshPage(); throw new Error('已选文献发生变化，请重新生成。')}
-      for (let number = 2; number <= Math.ceil(first.total / first.page_size); number++) {
-        const next = await literatureRequest(lit + '/references?page=' + number + '&selection=shortlisted', controller,
-          (v): v is Page<Reference> => readPage(v, number))
-        selected.push(...next.items)
+      const selected:Reference[] = []
+      if (!school || !shortlist.error) {
+        const first = await literatureRequest(lit + '/references?page=1&selection=shortlisted', controller,
+          (v): v is Page<Reference> => readPage(v, 1))
+        if (first.total !== count) {refreshPage(); throw new Error('已选文献发生变化，请重新生成。')}
+        selected.push(...first.items)
+        for (let number = 2; number <= Math.ceil(first.total / first.page_size); number++) {
+          const next = await literatureRequest(lit + '/references?page=' + number + '&selection=shortlisted', controller,
+            (v): v is Page<Reference> => readPage(v, number))
+          selected.push(...next.items)
+        }
       }
       signal.throwIfAborted()
       if (selected.length !== count || new Set(selected.map(item => item.id)).size !== count) {
@@ -336,39 +361,42 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     }
     let preparing = false
     try {
-      if (saved.preparedId && saved.revision) {
-        const previous = await findPaperDraft({projectId:id, manuscriptId:saved.preparedId, attemptKey:saved.key, signal})
-        signal.throwIfAborted()
-        if (previous) {setTicket(null); onSubmitted(saved.preparedId, saved.revision, previous.id); return}
-      }
+      if (await restoreReceipt(saved, controller)) return
       preparing = true
       const result = await preparePaperDraft({projectId:id, manuscriptId:saved.preparedId ?? saved.manuscriptId, input:saved.input,
         references:saved.references, attemptKey:saved.key, signal,
         ...(saved.preparedId && saved.revision ? {existingRevision:saved.revision} : {})})
       preparing = false
       signal.throwIfAborted()
-      const prepared = {...saved, preparedId:result.manuscriptId, revision:result.version.revision}
+      const prepared = {...saved, preparedId:result.manuscriptId, revision:result.version.revision,
+        writingStarted:hasUnconfirmedWriting(saved)}
       setTicket(prepared)
       const receipt = await submitPaperDraft({projectId:id, manuscriptId:result.manuscriptId, version:result.version,
         attemptKey:saved.key, sciSettings:settings, documentKind:school ? 'thesis' : 'sci', signal,
-        confirmSkills: review => new Promise<void>((resolve, reject) => {
+        onWritingRequest: () => {
+          setTicket(current => current && {...current,writingStarted:true})
+          setBusy('正在提交初稿……')
+        },
+        confirmWriting: review => new Promise<void>((resolve, reject) => {
           signal.throwIfAborted()
-          setTicket({...prepared,needsSkillsConfirmation:true})
-          const abort = () => {setSkillsReview(null); reject(signal.reason)}
+          const abort = () => {setWritingReview(null); reject(signal.reason)}
           signal.addEventListener('abort', abort, {once:true})
-          setSkillsReview({...review, accept: () => {
+          setWritingReview({...review, accept: () => {
             signal.removeEventListener('abort', abort)
-            setSkillsReview(null)
+            setWritingReview(null)
+            setBusy('正在提交初稿……')
             resolve()
           }, cancel: () => controller.abort()})
         })})
       signal.throwIfAborted()
       setTicket(null); onSubmitted(result.manuscriptId, result.version.revision, receipt.id)
     } catch (cause) {
-      if (saved.preparedId && preparing && cause instanceof TaskRequestError && cause.status >= 400 &&
-        cause.status < 500 && cause.status !== 408 && failed) setFailedRecovery(failed.id)
-      if (!signal.aborted && (isPaperDraftRejected(cause) || preparing && cause instanceof TaskRequestError &&
-        cause.status >= 400 && cause.status < 500 && cause.status !== 408)) {setTicket(null); refreshPage(); setProjectRefresh(v => v + 1)}
+      const preparationRejected = preparing && cause instanceof TaskRequestError && cause.status >= 400 && cause.status < 500 && cause.status !== 408
+      if (saved.preparedId && preparationRejected && failed) setFailedRecovery(failed.id)
+      if (!signal.aborted && (isWritingPreviewStale(cause) ||
+        !hasUnconfirmedWriting(saved) && (isPaperDraftRejected(cause) || preparationRejected))) {
+        setTicket(null); refreshPage(); setProjectRefresh(v => v + 1)
+      }
       throw cause
     }
   }
@@ -443,16 +471,22 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     </div>}
     {!school && literatureResults}
     <div className="sci-generate-panel">
-      {school && !skillsReview && !ticket && requirements?.length_target && <ThesisLengthTarget target={requirements.length_target}/>}
+      {school && !ticket && (candidates.data?.thesis?.length_pending
+        ? <p className="muted">{t('学校篇幅要求待核对，本次先按学校目录起稿。')}</p>
+        : requirements?.length_target && <ThesisLengthTarget target={requirements.length_target}/>)}
       {!school && lengthTarget && <p>{t('本次稿件篇幅要求')} · <SciLengthTarget target={lengthTarget}/></p>}
       {issueNotice}
-      {busy && <p role="status">{t(busy)}</p>}
-      {!ticket && missing && <div><p>{t(missing)}</p>{school && requirements && onOpenOrganizer && (missingDirectory || needsThesisResources || requirements.length_conflict_code === 'thesis_school_length_conflict' ||
+      {busy && !writingReview && <p role="status">{t(busy)}</p>}
+      {school && !ticket && <div>
+        <p>{t('可以先用题目和现有资料生成工作稿。学校模板、结果表、图件和文献可随后补充，缺项会标在工作稿里。')}</p>
+        {needsThesisResources && <p>{t('有图件尚未配置入稿章节或图注，本次暂不使用这些配置。')}{' '}
+          {onOpenOrganizer && <button type="button" className="button-accent" onClick={onOpenOrganizer}>{t('前往模板与资料整理')}</button>}</p>}
+        {shortlist.error && <p>{t('暂时无法读取已选文献，可以先生成不含这些文献的工作稿。')}</p>}
+      </div>}
+      {!ticket && missing && <div><p>{t(missing)}</p>{school && onOpenOrganizer && (missingDirectory ||
         thesisMaterial?.unassignedResult && !thesisMaterial.resultChoices ||
         validThesisInput(chapterInput) && !chapterInput.chapter_mappings.some(c => writableSchoolPurpose(c.purpose))) &&
         <button type="button" className="button-accent" onClick={onOpenOrganizer}>{t('前往模板与资料整理')}</button>}
-        {school && onOpenProject && (!requirements || requirements.length_conflict && requirements.length_conflict_code !== 'thesis_school_length_conflict' || !missingDirectory && !plan) &&
-          <button type="button" className="button-accent" onClick={onOpenProject}>{t('填写毕业论文需求')}</button>}
         {school && onOpenMaterials && sourceCount > 50 && <button type="button" className="button-accent" onClick={onOpenMaterials}>{t('管理上传材料')}</button>}
         {(needsSciResources || tooManySciFigures) && onOpenResources && <button type="button" className="button-accent" onClick={onOpenResources}>{t('前往资源配置')}</button>}
         {onOpenProject && kind === 'research' && !materials?.hasResult &&
@@ -473,25 +507,35 @@ function Generator({project, settings, requirements, searchView, initialSearchId
           {!!figure.title && !!figure.caption && (!academicFigureTitles || figure.caption !== figure.title) && <p>{figure.caption}</p>}
         </li>)}</ul>
       </section>}
-      {skillsReview ? <>
-        <CustomerWritingConfirm bundle={skillsReview.bundle} version={skillsReview.version} capabilities={skillsReview.capabilities}
+      {writingReview ? (
+        <CustomerWritingConfirm bundle={writingReview.bundle} version={writingReview.version} capabilities={writingReview.capabilities}
           customerThesis={school} generated={false} edited={false} unknown={false} previewUnknown={false} busy={false}
-          onSubmit={async () => skillsReview.accept()}/>
-        <button type="button" className="button-accent" onClick={skillsReview.cancel}>{t('取消')}</button>
-      </> : <>
-      <p className="muted">{t(!school && formalFigures?.length
+          onSubmit={async () => writingReview.accept()} onCancel={writingReview.cancel}/>
+      ) : <>
+      {!receiptPending && <p className="muted">{t(reviewBeforeWriting ? '准备材料免费，确认后才提交写作。' : formalFigures?.length
         ? '点击生成即同意将入稿图件、写作资料和所选摘要发送至外部写作服务。服务商将保存生成记录，本次写作会产生费用。'
-        : '点击生成即同意将本项目的写作资料和所选摘要发送至外部写作服务。服务商将保存生成记录，本次写作会产生费用。')}</p>
+        : '点击生成即同意将本项目的写作资料和所选摘要发送至外部写作服务。服务商将保存生成记录，本次写作会产生费用。')}</p>}
       {!ticket && failed && !recoverable && ready && <p>{t('当前资料已变更，请使用当前资料生成。')}</p>}
-      <button type="button" className="button-accent sci-generate-action" disabled={!!busy || !ticket && !ready}
-        onClick={() => void perform('正在提交初稿……', controller => generate(controller, !!recoverable && !(school && failedRecovery === failed?.id)))}>
-        {t(ticket && (!school || ticket.needsSkillsConfirmation) ? '继续本次生成' : school ? '生成毕业论文初稿' : recoverable ? '恢复原整理任务并生成初稿' : failed ? '使用当前资料生成' : !missing && materials?.parsing.length ? '使用现有资料继续生成' : '生成初稿')}</button>
-      {ticket?.needsSkillsConfirmation&&<button type="button" className="button-accent" disabled={!!busy} onClick={() => {
-        setTicket(null)
-        setProjectRefresh(value => value + 1)
-      }}>{t('返回修改')}</button>}
+      {receiptPending && <>{receiptMissing
+        ? <p role="status">{t('还没有找到这次提交的记录。请稍后再查看提交结果；不会自动重新提交。')}</p>
+        : !error && <p role="status">{t(receiptUnknown)}</p>}
+        <button type="button" className="button-accent" disabled={!!busy}
+          onClick={() => void perform('正在查看提交结果……', async controller => {
+            if (!await restoreReceipt(ticket, controller)) setCheckedAttempt(ticket.key)
+          })}>{t('查看提交结果')}</button>
+      </>}
+      {(!receiptPending || receiptMissing) && <button type="button" className="button-accent sci-generate-action" disabled={!!busy || !ticket && !ready}
+        onClick={() => void perform('正在准备写作材料预览……', controller => generate(controller, !!recoverable && !(school && failedRecovery === failed?.id)))}>
+        {t(reviewBeforeWriting
+          ? ticket ? '继续核对本次材料' : recoverable && !(school && failedRecovery === failed?.id) ? '恢复原整理任务并核对材料' : '核对写作材料'
+          : ticket ? '继续本次生成' : recoverable ? '恢复原整理任务并生成初稿' : failed ? '使用当前资料生成' : !missing && materials?.parsing.length ? '使用现有资料继续生成' : '生成初稿')}</button>}
+      {ticket && (!receiptPending || receiptMissing && legacyPreview) && (reviewBeforeWriting || ticket.needsSkillsConfirmation) && <>
+        {ticket.preparedId && <p className="muted">{t('继续会沿用上次保存的资料和篇幅。要使用当前设置，请返回修改后重新生成。')}</p>}
+        <button type="button" className="button-accent" disabled={!!busy}
+          onClick={() => void perform('正在查看提交结果……', controller => returnToMaterials(ticket, controller))}>{t('返回修改')}</button>
+      </>}
       {!school && !ticket && recoverable && failedRecovery === failed?.id && <button type="button" className="button-accent" disabled={!!busy || !ready}
-        onClick={() => void perform('正在提交初稿……', controller => generate(controller))}>{t('使用当前资料生成')}</button>}
+        onClick={() => void perform('正在准备写作材料预览……', controller => generate(controller))}>{t(reviewBeforeWriting ? '核对当前资料' : '使用当前资料生成')}</button>}
       </>}
     </div>
     {school && literatureResults}

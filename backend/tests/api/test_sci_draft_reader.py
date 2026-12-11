@@ -1,6 +1,7 @@
 """Customer reads and downloads a saved, unadopted draft using synthetic source material."""
 from io import BytesIO
 
+import pytest
 from docx import Document
 from fastapi.testclient import TestClient
 
@@ -66,6 +67,67 @@ def test_review_images_follow_first_in_section_mention_in_reader_and_docx():
     assert texts.index('Final paragraph.') < texts.index('Caption 2')
 
 
+def _word_with_sci_figure(*, near_reference=True, title='Distribution', caption='', panels=()):
+    from hashlib import sha256
+    from PIL import Image
+    from app.domain.sci_draft_reader import draft_word
+
+    raw = BytesIO()
+    Image.new('RGB', (400, 800), 'green').save(raw, format='PNG')
+    pixels = raw.getvalue()
+    figure = dict(id='image-1', number=1, title=title, caption=caption, panels=panels,
+                  sha256=sha256(pixels).hexdigest(), sci_figure_title_version=1)
+    first = dict(parts=[dict(text='See Figure 1A.', citations=[])])
+    last = dict(parts=[dict(text='Next paragraph.', citations=[])])
+    group = dict(title='Results', tables=[], figures=[figure])
+    if near_reference:
+        first['figures'] = [figure]
+    draft = dict(title='Research draft', output_language='en', keywords=[], acknowledgements='', references=[],
+                 sections=[dict(id='results', heading='Results', level=1, paragraphs=[first, last],
+                                groups=[] if near_reference else [group])])
+    return Document(BytesIO(draft_word(draft, {figure['id']: pixels})))
+
+
+@pytest.mark.parametrize('near_reference', [True, False], ids=['first-reference', 'section-end'])
+def test_sci_word_fits_tall_figures_within_half_the_writable_page(near_reference):
+    from docx.shared import Pt
+
+    document = _word_with_sci_figure(near_reference=near_reference)
+    [image] = document.inline_shapes
+    section = document.sections[0]
+    half_page = (section.page_height - section.top_margin - section.bottom_margin) / 2
+    assert abs(image.height - half_page) <= Pt(0.05)
+    assert abs(image.width * 2 - image.height) <= Pt(0.05)
+
+
+def test_sci_word_omits_panel_labels_without_descriptions():
+    document = _word_with_sci_figure(panels=[dict(label='A', description=''),
+                                           dict(label='B', description=' \t\n'),
+                                           dict(label='C', description='Species comparison.')])
+    assert [p.text for p in document.paragraphs if p.style.name == 'Caption'] == [
+        'Figure 1  Distribution', 'C  Species comparison.',
+    ]
+
+
+@pytest.mark.parametrize(('title', 'expected'), [
+    ('Distribution', ['Figure 1  Distribution', 'Species and mass.']),
+    ('', ['Figure 1  Species and mass.']),
+])
+def test_sci_word_keeps_image_caption_and_panel_descriptions_together(title, expected):
+    document = _word_with_sci_figure(title=title, caption='Species and mass.', panels=[
+        dict(label='A', description='Boxplots by species.'),
+        dict(label='B', description='Mass and flipper length.'),
+    ])
+    picture, *captions, following = document.paragraphs[2:]
+    assert picture._p.xpath('.//w:drawing')
+    assert picture.paragraph_format.keep_with_next is True
+    assert [p.text for p in captions] == expected + ['A  Boxplots by species.', 'B  Mass and flipper length.']
+    assert all(p.paragraph_format.keep_together is True for p in captions)
+    assert all(p.paragraph_format.keep_with_next is True for p in captions[:-1])
+    assert captions[-1].paragraph_format.keep_with_next is False
+    assert following.text == 'Next paragraph.'
+
+
 def test_saved_customer_draft_before_review_and_after_a_new_request():
     with TestClient(app) as client, TestClient(app) as other:
         sign_in(client, 'reader-owner@example.test', 'customer')
@@ -96,6 +158,8 @@ def test_saved_customer_draft_before_review_and_after_a_new_request():
         assert run_manuscript_writing_task(task['id'], 1, provider=SciFixtureProvider(sections))['status'] == 'succeeded'
         response = request(client, 'GET', url)
         assert response['status'] == 'succeeded' and response['can_revise']
+        assert response['can_review'] is False and response['published_revision'] is None
+        assert client.get(reader.rsplit('/', 1)[0] + '/review-context').status_code == 403
         manuscript = response['draft']
         theme = next(s for s in manuscript['sections'] if s['id'] == 'themes')
         citation = theme['paragraphs'][0]['parts'][0]['citations'][0]

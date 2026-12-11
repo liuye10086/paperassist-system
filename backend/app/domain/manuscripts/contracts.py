@@ -82,7 +82,7 @@ class ChapterMapping(Strict):
 
 class ThesisSelection(Strict):
     confirmation_id:str=Field(min_length=1,max_length=64)
-    profile_revision:int=Field(ge=1)
+    profile_revision:int=Field(ge=0)
     chapter_mappings:list[ChapterMapping]=Field(min_length=1,max_length=300)
 
 class ManuscriptRequest(Strict):

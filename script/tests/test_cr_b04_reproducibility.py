@@ -211,7 +211,7 @@ def test_cold_render_child_preloads_lazy_table_reader_before_isolation(tmp_path)
     worker=Path(__file__).resolve().parents[2]/'backend/app/reproduction_assets/bio_insights/render_worker.py'
     setup=tmp_path/'cold_render_fixture.py'
     setup.write_text(r'''
-import sys,types,json,runpy,importlib.abc,importlib.util,signal
+import os,sys,types,json,runpy,importlib.abc,importlib.util,signal
 signal.SIGALRM=14;signal.signal=lambda *args:None;signal.alarm=lambda *args:None
 from pathlib import Path
 isolated=False
@@ -233,21 +233,19 @@ identity={'engine_version':'fixture','code_digest':'fixture','environment_digest
 def enter(*args):
     global isolated
     isolated=True
-    return []
+    return [os.open(os.devnull,os.O_RDONLY)]
 def figure(payload,writer):
     import importlib
     assert importlib.import_module(name).read()=='bounded fixture table'
     return {'methods':{},'summary':{}}
-module('app.adapters.bio_insights_engine.worker',actual_identity=lambda:identity,warm_render_environment=lambda _:None,records=lambda _:[])
+module('app.adapters.bio_insights_engine.worker',actual_identity=lambda:identity,warm_figure_environment=lambda _:importlib.import_module(name),records=lambda _:[])
 module('app.adapters.bio_insights_engine.sandbox',enter=enter)
 module('app.adapters.bio_insights_engine.figures',run_figure=figure)
 class Writer:
     def __init__(self,*args):self.artifacts=[]
     def json(self,*args):pass
 module('app.adapters.bio_engine.manifest',Writer=Writer,canonical=lambda value:json.dumps(value).encode())
-module('app.domain.bio_insights.contracts',FigureConfig=type('Config',(),{'model_validate':staticmethod(lambda _:None)}))
 module('app.domain.bio_insights.settings',BioInsightsLimits=type('Limits',(),{'warmup_seconds':30,'compute_wall_seconds':30}))
-module('PIL',Image=type('Image',(),{'init':staticmethod(lambda:None)}))
 target=sys.argv[1];sys.argv=[target,'1'];runpy.run_path(target,run_name='__main__')
 ''',encoding='utf-8')
     output=tmp_path/'output';output.mkdir()

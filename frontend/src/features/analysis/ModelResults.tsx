@@ -1,9 +1,10 @@
 import {useI18n} from '../../shared/i18n'
 import ModelSelectionSummary from './ModelSelectionSummary'
 import type {ModelResult} from './modelResult'
+import {formatStatistic} from './formatStatistic'
 const modelNotices:Record<string,string>={'完整记录排除保留来源审计。':'完整记录排除保留来源审计。',small_residual_df:'残差自由度较小，经典推断可能不稳定。',not_reached:'随访内生存率未降至 0.5，中位生存时间未达到。',boundary_survival_interval_unavailable:'生存率位于 0 或 1 边界，log-log 区间无法计算。',pointwise_intervals:'区间为逐时点区间，不是同时置信带。',no_between_group_test:'仅描述各组生存曲线，未计算组间检验。',zero_time:'存在随访时间为零的观察。',complete_case_selection_bias:'共同完整记录可能产生选择偏差。',association_not_causation:'回归描述关联，不证明因果。',unadjusted_coefficient_inference:'系数推断未作多重比较调整。',influence_screening:'影响诊断发现需人工核查的观察，未自动删除。',sparse_data:'事件相对参数较少，Logistic 估计可能不稳定。',small_sample:'小样本结果可能不稳定。',observational_not_causal:'结果不证明因果关系；统计前提由研究者声明。',auc_not_clinical_utility:'AUC 不等于临床效用，不能证明独立验证。',evaluation_role_not_independent:'表观或未明确独立验证数据仅给经验 AUC，不计算推断区间。',insufficient_class_size:'阳性或阴性样本不足，无法计算 DeLong 区间。',degenerate_delong_variance:'DeLong 方差为零，无法计算可靠区间。',median_not_reached:'随访内生存率未降至 0.5，中位生存时间未达到。',no_events:'未观察到事件，不能估计事件驱动的区间。',survival_zero:'生存率为零，log-log 区间无法计算。',survival_one:'生存率为一，log-log 区间无法计算。',no_causal_inference:'结果不证明因果关系；统计前提由研究者声明。',high_condition_number:'设计矩阵条件数较高，效应估计可能不稳定。',influential_observations:'存在影响较大的观察，保留原数据并建议人工核查。'}
 export default function ModelResults({result:r}:{result:ModelResult}){
- const {t,locale}=useI18n();const n=(v:number|null)=>v===null?'—':new Intl.NumberFormat(locale,{maximumSignificantDigits:6,useGrouping:false}).format(v)
+ const {t,locale}=useI18n();const n=(v:number|null)=>formatStatistic(v,locale)
  const checkNotices:Record<string,string>={'完整记录缺失排除保留来源审计。':'完整记录排除保留来源审计。','非参与组排除；不会作为缺失记录。':'非参与组排除；不会作为缺失记录。','声明单位仅为标签，不转换数值。':'声明单位仅为标签，不转换数值。'}
  const notice=(code:string|null)=>t(code&&(modelNotices[code]??checkNotices[code])||'该指标无法计算，请核对方法前提与有效样本。')
  const table=(caption:string,headers:string[],rows:(string|number)[][])=><div className="field-table-scroll" role="region" aria-label={t('统计结果，可横向滚动')} tabIndex={0}><table className="field-table statistics-table"><caption>{t(caption)}</caption><thead><tr>{headers.map(h=><th scope="col" key={h}>{t(h)}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((v,j)=>j===0?<th scope="row" key={j}>{v}</th>:<td key={j}>{v}</td>)}</tr>)}</tbody></table></div>

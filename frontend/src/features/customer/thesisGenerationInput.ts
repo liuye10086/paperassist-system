@@ -35,7 +35,10 @@ export function thesisDraftMaterials(project:Project, requirements:ThesisRequire
   if (input.reported_result) resultGroups.add('reported-result')
   const planned = new Set(candidates.paper_plan?.sections.filter(s => s.purpose === 'results').map(s => s.id))
   const chapters = input.thesis?.chapter_mappings ?? []
-  for (const c of chapters) c.result_group_ids = c.result_group_ids.filter(id => planned.has(id) || resultGroups.has(id))
+  for (const c of chapters) {
+    c.purpose ||= 'other'
+    c.result_group_ids = c.result_group_ids.filter(id => planned.has(id) || resultGroups.has(id))
+  }
   const results = chapters.filter(c => c.purpose === 'results')
   if (results.length === 1) results[0].result_group_ids = [...new Set([...results[0].result_group_ids,...resultGroups])]
   const needsPlacement = !!input.reported_result && !results.some(c => c.result_group_ids.includes('reported-result'))

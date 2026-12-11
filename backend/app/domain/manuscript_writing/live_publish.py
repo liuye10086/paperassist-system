@@ -14,6 +14,8 @@ def publish(service,project,identity,request_id,request,key):
     with service.store.connection(write=True) as db:
         reviews.citations.evidence.lock(db,project)
         row,task=reviews.raw(db,project,identity,request_id)
+        if row['candidate_json'].get('thesis_work_draft'):
+            raise StorageError('manuscript_review_blocked','请补齐工作稿的待办项后重新生成，再采用为正式稿。',409)
         review=reviews.row(db,project,identity,request_id,request.review_id)
         if review['review_sha256']!=request.review_sha256 or request.expected_revision!=row['request_json']['base_revision']: raise source_conflict()
         if not row['published_revision']: reviews.assert_current(db,project,identity,request_id,review)

@@ -233,6 +233,9 @@
 .assignment-finished { margin: 0; }
 .assignment-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
 .assignment-dialog { width: min(560px, calc(100% - 32px)); }
+.assignment-history-dialog { width: min(880px, calc(100% - 32px)); }
+.assignment-history-dialog .operations-table-scroll { margin-top: 12px; max-block-size: min(32rem, 56dvh); }
+.assignment-history-dialog .operations-table-scroll table { table-layout: auto; }
 .assignment-dialog form > label, .assignment-dialog .admin-account-pager { margin-top: 12px; }
 .assignment-candidates {
   display: grid;

@@ -249,6 +249,20 @@ def test_source_revision_changed_after_preview_rejects_before_call(client):
     with database_connection() as db: assert db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n']==0
 
 
+def test_stale_authorized_preview_reports_a_definite_rejection_before_task_creation(client):
+    root, bundle = preview(client)
+    _, auth = authorize(client, root, bundle)
+    changed = post(client, root+'/versions', body(expected_revision=1), 'change-before-writing')
+    assert changed.status_code == 201, changed.text
+    endpoint = root+'/writing-requests'
+    response = post(client, endpoint, request_v2(bundle, auth), 'stale-writing')
+    assert response.status_code == 409, response.text
+    assert response.json()['detail']['code'] == 'manuscript_writing_preview_stale'
+    assert client.get(endpoint).json() == {'items': []}
+    with database_connection() as db:
+        assert db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n'] == 0
+
+
 def test_source_changed_between_slices_retrieves_and_accounts_original_response(client):
     root,bundle,path,auth,task=create_live(client);provider=LiveFixture(pending=True)
     original=provider.receipt

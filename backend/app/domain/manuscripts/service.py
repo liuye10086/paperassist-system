@@ -14,6 +14,7 @@ from app.domain.literature_citations.service import LiteratureCitationService
 from .contracts import ManuscriptRequest,METHOD_FIELDS,WORKFLOW,ExportRequest,SchoolExportOptions,require_identified
 from .draft import freeze
 from .sources import changes, customer_can_use_analysis, read_source, require_visible_snapshot
+from .thesis_outline import GENERAL_OUTLINE
 
 def now(): return datetime.now(timezone.utc)
 def missing(): return StorageError('manuscript_not_found','事实稿或版本不存在。',404)
@@ -28,12 +29,14 @@ class ManuscriptService:
         value=self.store.require_project(db,project)
         return value
 
-    def config(self,project):
+    def config(self,project,*,for_writing=False):
         with self.store.connection() as db:
             value=self.require_project(db,project)
-            from .school_binding import readiness
+            from .school_binding import readiness, writing_readiness
             from .paper_plan import current_plan
-            thesis=readiness(self,db,project,value['default_output_language']) if value['project_type']=='thesis' else None
+            thesis = None
+            if value['project_type'] == 'thesis':
+                thesis = writing_readiness(self, db, value) if for_writing else readiness(self, db, project)
             plan=current_plan(self,db,value,thesis)
         config=dict(project_id=project,project_type=value['project_type'],thesis=thesis,workflow_version=WORKFLOW,real_model_calls=False,output_languages=['zh-CN','en'])
         if plan is not None:
@@ -98,7 +101,7 @@ class ManuscriptService:
                     continue
                 snap=row['snapshot_json']
                 drafts.append(dict(id=root['id'],revision=row['revision'],title=snap['title'],usable=not bool(self.citations.current_changes(db,project,snap))))
-        config=self.config(project)
+        config=self.config(project,for_writing=True)
         excluded=set((config['thesis'] or {}).get('template_source_file_ids',[]))
         result=dict(items=[s for s in items if s['file_id'] not in excluded],citation_drafts=drafts,methods_fields=list(METHOD_FIELDS),project_type=config['project_type'],thesis=config['thesis'])
         if 'paper_plan' in config:
@@ -135,8 +138,8 @@ class ManuscriptService:
         if not request.paper_plan_token:
             return freeze(self,project,request)
         from .paper_plan import require_current_plan
-        from .school_binding import readiness
-        school=readiness(self,db,project,request.output_language) if request.thesis else None
+        from .school_binding import writing_readiness
+        school=writing_readiness(self,db,value,request.output_language) if request.thesis else None
         plan=require_current_plan(self,db,value,request,school)
         return freeze(self,project,request,paper_plan=plan)
 
@@ -334,11 +337,14 @@ class ManuscriptService:
                 task_snapshot=dict(project_id=project,manuscript_id=identity,manuscript_version_id=version_id,revision=revision,
                     output_language=request.output_language,workflow_version=WORKFLOW,snapshot_sha256=digest(snapshot))
                 task=self.task(db,project,'manuscript_draft',task_snapshot,'manuscript:'+version_id,validated_sources=snapshot['sources'])
-                if request.thesis:
+                confirmation_id = request.thesis.confirmation_id if request.thesis else None
+                if confirmation_id == GENERAL_OUTLINE:
+                    confirmation_id = None
+                if confirmation_id:
                     from app.domain.admin_configuration.rule_consumption import inherit_task
-                    inherit_task(db,task,confirmation_id=request.thesis.confirmation_id)
+                    inherit_task(db,task,confirmation_id=confirmation_id)
                 db.execute('''INSERT INTO manuscript_versions(id,project_id,user_id,idempotency_key,request_json,request_digest,manuscript_id,revision,parent_version_id,task_id,snapshot_json,snapshot_sha256,created_at,school_confirmation_id)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',(version_id,project,self.store.user_id,key,Jsonb(body),hashed,identity,revision,parent,task['id'],Jsonb(snapshot),digest(snapshot),timestamp,request.thesis.confirmation_id if request.thesis else None))
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',(version_id,project,self.store.user_id,key,Jsonb(body),hashed,identity,revision,parent,task['id'],Jsonb(snapshot),digest(snapshot),timestamp,confirmation_id))
                 from .research_sources import KINDS, bind
 
                 for source in snapshot['sources']:
@@ -627,6 +633,10 @@ class ManuscriptService:
     def school_analysis(self,db,version,*,current=True):
         from app.domain.school_templates.service import SchoolTemplateService
         context=version['snapshot_json']['thesis_context']
+        if context['confirmation_id'] == GENERAL_OUTLINE:
+            raise StorageError('school_export_input_invalid', '通用提纲工作稿可直接下载。正式导出须先确认学校模板。', 422)
+        if current and context.get('length_pending'):
+            raise StorageError('school_export_input_invalid', '工作稿可直接下载。正式导出须先核对学校篇幅要求并重新生成。', 422)
         schools=SchoolTemplateService(self.assets)
         template=schools.row(db,version['project_id'],context['template_version_id'])
         sources,task=schools.require_current(db,template) if current else schools.validate(db,template)

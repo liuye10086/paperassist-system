@@ -6,6 +6,7 @@ import { eventsFixture, legacyTaskFixture, legacyWorkspaceFixture, preparationSo
 import { setLocale } from '../../shared/i18n'
 import { clearApiSession } from '../../shared/api/client'
 import { watchProjectAccess } from '../../shared/api/projectAccess'
+import { correlationResult } from '../analysis/correlationFixtures'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); setLocale('zh-CN') })
 const props = { projectId: 'p1', taskId: 't1', onChanged: vi.fn() }
@@ -395,6 +396,27 @@ it.each([
   await screen.findByText(reason)
   expect(screen.queryByText(locale === 'en' ? 'This historical task is available for viewing only; resume and retry are unavailable.' : '此历史任务仅供查看，不支持恢复或重试。')).toBeNull()
 })
+it.each(['zh-CN', 'en'] as const)('shows only a localized explanation verification diagnosis in the analyst task detail (%s)', async locale => {
+  setLocale(locale)
+  const task = { ...taskFixture, task_type: 'figure_explanation', phase: 'interpret', status: 'failed', display_status: 'failed',
+    error_code: 'explanation_invalid', reason_code: 'execution_failed',
+    input_version: { kind: 'dataset_analysis', source: correlationResult.source, setup_revision: 1, output_language: 'zh-CN' },
+    execution_receipt: { schema_version: 1, status: 'failed', nodes: [], error_code: 'explanation_invalid',
+      explanation_verification: { section: 'results', rule: 'missing_reference', fact_categories: ['correlation'],
+        private_value: 'PRIVATE_PROVIDER_VALUE' } } }
+  const fetch = api({ ...workspaceFixture, task, source: { ...workspaceFixture.source, dataset_source: correlationResult.source }, wait: null, allowed_actions: [] })
+  const explanation = locale === 'en' ? 'Review the correlation facts in Main findings. A required fact reference is missing.'
+    : '需要核对“主要结果”中的相关分析事实。缺少必需的事实引用。'
+  const view = render(<TaskDetail {...props} />)
+  expect(await screen.findByText(explanation)).toBeTruthy()
+  expect(document.body.textContent).not.toContain('PRIVATE_PROVIDER_VALUE')
+  expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+  view.unmount()
+  render(<TaskDetail {...props} customerView />)
+  await screen.findByText(locale === 'en' ? /The explanation failed fact verification/ : /解释未通过事实核验/)
+  expect(screen.queryByText(explanation)).toBeNull()
+})
+
 it('shows the fixed detailed suite from the actual Word task workspace', async () => {
   const { readerProjection } = await import('../reports/statisticsReaderFixtures')
   const projection = readerProjection('word_report', props.taskId)

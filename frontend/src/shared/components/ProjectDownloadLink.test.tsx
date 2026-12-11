@@ -29,10 +29,21 @@ it('downloads exact successful bytes once and cleans the filename and object URL
   const fetch = vi.fn((_url: string, _init?: RequestInit) => new Promise<Response>(resolve => { finish = resolve })); vi.stubGlobal('fetch', fetch)
   mount('../目录\\实\u0000验.xlsx'); expect(link().getAttribute('href')).toBe(href)
   fireEvent.click(link()); fireEvent.click(link()); expect(fetch).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('status').textContent).toContain('正在下载')
   await act(async () => { finish(new Response('original bytes')) })
   expect(await create.mock.calls[0][0].text()).toBe('original bytes')
   expect(clicks).toEqual([{ href: 'blob:download', download: '实验.xlsx' }]); expect(revoke).toHaveBeenCalledWith('blob:download')
   expect(fetch.mock.calls[0][1]).toMatchObject({ credentials: 'same-origin' })
+  expect(screen.getByRole('status').textContent).toBe('已交给浏览器，请查看下载记录。')
+})
+it('uses the fixed attachment name when the caller does not assign a display name', async () => {
+  const filename = '分析交付 - 修订交付.zip'
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('fixed zip bytes', {headers:{
+    'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+  }})))
+  render(<ProjectDownloadLink href={href}>下载原文件</ProjectDownloadLink>)
+  fireEvent.click(link())
+  await waitFor(() => expect(clicks[0]?.download).toBe(filename))
 })
 it.each([401, 404, 410, 500])('does not download HTTP %s and allows retry for ordinary errors', async status => {
   setApiSession('owner'); const expired = vi.fn(); const off = onSessionExpired(expired)

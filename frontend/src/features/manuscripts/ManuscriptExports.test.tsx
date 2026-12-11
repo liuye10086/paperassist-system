@@ -449,3 +449,12 @@ it('generates the automatic thesis Word exactly once after the school layout che
  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,20))})
  expect(exportPosts(fetcher)).toHaveLength(1);expect(previewCalls(fetcher)).toHaveLength(1)
 })
+it('submits an automatic Word directly when the adopted school version already has the exact reviewed render',async()=>{
+ const fetcher=preflightServer(true);vi.stubGlobal('fetch',fetcher)
+ const version={...sealedVersion,snapshot:{...sealedVersion.snapshot,writing_provenance:{
+  ...sealedVersion.snapshot.writing_provenance!,school_final_render:{asset_id:'render1'},school_docx_sha256:'e'.repeat(64),
+ }}}
+ render(<ManuscriptExports {...props} version={version} customerThesis autoStart/>)
+ await waitFor(()=>expect(exportPosts(fetcher)).toHaveLength(1))
+ expect(previewCalls(fetcher)).toHaveLength(0)
+})

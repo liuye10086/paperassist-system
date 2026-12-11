@@ -3,6 +3,7 @@ import re
 
 from app.core.exceptions import StorageError
 from app.domain.manuscripts.research_sources import KINDS as RESEARCH_SOURCES, numeric as research_numeric
+from app.domain.manuscripts.thesis_outline import GENERAL_OUTLINE
 from .bundle import document_excerpt
 
 
@@ -20,6 +21,8 @@ RECORD_ID = re.compile(r'序号|编号|记录|(?:记录|样本|受试者)(?:编�
 PLAN_COLUMN = re.compile(r'计划$|^(?:计划|预计)(?:值|数|日期|时间)|\b(?:planned|scheduled|plan)\b', re.I)
 TABLE_PATH = re.compile(r'/(?:[\w.-]+:)?(?:tbl|tc)(?:\[|/|$)')
 EMPTY_RESULT_VALUES = frozenset(('', '未知', '未明确', '不确定', 'unknown', 'n/a', '—', '-'))
+LITERATURE_HEADING = re.compile(
+    r'文献(?:综述|回顾|述评)|研究(?:现状|述评)|\bliterature\s+(?:review|survey)\b|\brelated work\b', re.I)
 
 
 def _has_report(text):
@@ -65,7 +68,7 @@ def selected_result_sources(snapshot, request):
     return readable_results
 
 
-def _missing_result_chapters(snapshot, request, chapters):
+def _missing_result_chapters(snapshot, request, chapters, *, check_unassigned):
     selected = set(request['selected_source_ids'])
     readable_results = selected_result_sources(snapshot, request)
     supported_groups = set()
@@ -85,18 +88,17 @@ def _missing_result_chapters(snapshot, request, chapters):
     independent = readable_results - grouped_sources
     result_chapters = [chapter for chapter in chapters if chapter['purpose'] == 'results']
     if independent or supported_groups:
-        missing = [chapter['id'] for chapter in result_chapters if chapter['result_group_ids']
-                   and not supported_groups.intersection(chapter['result_group_ids'])]
         # An unassigned original result can supply the sole result chapter.
         if len(result_chapters) == 1 and independent:
             return None
+        missing = [chapter['id'] for chapter in result_chapters
+                   if (not supported_groups.intersection(chapter['result_group_ids']) if chapter['result_group_ids']
+                       else check_unassigned and len(result_chapters) > 1 and not independent)]
         return missing or None
     return [chapter['id'] for chapter in result_chapters]
 
 
-def require_initial_materials(snapshot, request):
-    if request['mode'] != 'full_draft' or request.get('revision_of_request_id'):
-        return
+def initial_material_gap(snapshot, request, *, check_unassigned=False):
     school = snapshot['thesis_context']
     thesis_type = school.get('thesis_type', 'empirical')
     chapters = school['chapters']
@@ -106,16 +108,40 @@ def require_initial_materials(snapshot, request):
         if request['selected_evidence_ids']:
             return
         missing = 'review_evidence'
-        affected = {'abstract', 'introduction', 'results', 'discussion', 'conclusion'}
-        titles = [chapter['title'] for chapter in chapters if chapter['purpose'] in affected]
+        affected = [chapter for chapter in chapters
+                    if chapter['purpose'] in ('abstract', 'introduction', 'results', 'discussion', 'conclusion')]
     else:
-        missing_results = _missing_result_chapters(snapshot, request, chapters)
+        missing_results = _missing_result_chapters(snapshot, request, chapters, check_unassigned=check_unassigned)
         if missing_results is None:
             return
         missing = 'study_results'
-        titles = [chapter['title'] for chapter in chapters if chapter['id'] in missing_results
-                  or chapter['purpose'] in ('abstract', 'discussion', 'conclusion')]
-    if not titles:
+        affected = [chapter for chapter in chapters if chapter['id'] in missing_results
+                    or chapter['purpose'] in ('abstract', 'discussion', 'conclusion')]
+    if affected:
+        return missing, affected
+
+
+def require_initial_materials(snapshot, request):
+    if request['mode'] != 'full_draft' or request.get('revision_of_request_id') or request.get('work_draft'):
         return
-    raise StorageError('thesis_draft_materials_required', '请补齐支撑主要结论的材料，再生成毕业论文初稿。', 422,
-                       params=dict(missing=[missing], chapters=list(dict.fromkeys(titles))))
+    if gap := initial_material_gap(snapshot, request):
+        missing, affected = gap
+        raise StorageError('thesis_draft_materials_required', '请补齐支撑主要结论的材料，再生成毕业论文初稿。', 422,
+                           params=dict(missing=[missing], chapters=list(dict.fromkeys(c['title'] for c in affected))))
+
+
+def work_draft_status(snapshot, request):
+    school = snapshot['thesis_context']
+    general = school['confirmation_id'] == GENERAL_OUTLINE
+    if not (general or school.get('length_pending') or request.get('work_draft')):
+        return
+    gap = initial_material_gap(snapshot, request, check_unassigned=True)
+    missing, affected = ([gap[0]], gap[1]) if gap else ([], [])
+    if school.get('length_pending'):
+        missing.append('length_requirement')
+    if general or missing:
+        if not request['selected_evidence_ids'] and 'review_evidence' not in missing:
+            missing.append('references')
+        return dict(outline='general' if general else 'school', missing=missing,
+                    deferred_chapter_ids=[c['id'] for c in affected
+                                          if c['purpose'] != 'introduction' or LITERATURE_HEADING.search(c['title'])])

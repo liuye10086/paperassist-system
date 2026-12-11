@@ -77,7 +77,7 @@ export function SchoolExportDetails({plan,report=plan.report,fieldUpdate,custome
 export default function SchoolExportPanel({version,value,onChange,onPreview,busy,disabled,plan,readOnly=false,customerView=false,revisedResult=false,headingRef}:{version:Pick<ManuscriptVersion,'snapshot'|'revision'>;value:SchoolExportOptions;onChange:(v:SchoolExportOptions)=>void;onPreview:()=>void;busy:boolean;disabled:boolean;plan:SchoolExportPlan|null;readOnly?:boolean;customerView?:boolean;revisedResult?:boolean;headingRef?:Ref<HTMLHeadingElement>}){
  const {t}=useI18n();const context=version.snapshot.thesis_context!;const chapters=context.chapters;const candidate=context.confirmation?.front_matter;const front=validFrontMatter(candidate)?candidate:null
  const reviewed=version.snapshot.writing_provenance?.school_final_render as {docx_renderer_version?:string}|undefined
- const reviewedForms=typeof reviewed?.docx_renderer_version==='string'&&reviewed.docx_renderer_version.endsWith('+bsu_gs501_submission_v1')
+ const reviewedForms=typeof reviewed?.docx_renderer_version==='string'&&reviewed.docx_renderer_version.split('+').includes('bsu_gs501_submission_v1')
  const officialForms=context.confirmation?.format_profile==='bsu-gs501-academic-masters-2026'&&
   (Boolean(plan?.submission_forms_source_sha256)||!readOnly||reviewedForms)
  const signingSections=new Set(['section-3','section-4'])

@@ -1,4 +1,5 @@
 import {useI18n} from '../../shared/i18n'
+import BulkEnrichmentSource from './BulkEnrichmentSource'
 import {bulkComparisonLabel, bulkEnrichmentContrast, bulkQColumns, fixedBulkEnrichmentIdentity, type BulkQColumn} from './bulk'
 import type {Config, EnrichmentCompatibility, Result, Source} from './contracts'
 import FigurePresentation from './FigurePresentation'
@@ -67,11 +68,7 @@ export default function BulkEnrichmentSetup({config,onChange,sources,projectId,a
   <BulkEnrichmentBinding {...{config,source,result,eligibleBackground}}/>
   {!gsea&&<p>{t('空前景会记录为不适用。')}</p>}
   {result&&<div className="analysis-detail">
-   <dl>
-    <dt>{t('来源命名空间')}</dt><dd>{identity.namespace??t('未登记')}</dd>
-    <dt>{t('来源参考版本')}</dt><dd>{identity.reference_version??t('未登记')}</dd>
-    <dt>{t('来源物种 taxonomy ID')}</dt><dd>{identity.species_taxon_id??t('未登记')}</dd>
-   </dl>
+   <BulkEnrichmentSource {...identity}/>
    {identity.species_taxon_id===null&&<>
     <p>{t('固定结果未登记物种。请按原始样本资料填写 taxonomy ID 与物种依据。')}</p>
     <TaxonField label="补充来源物种 taxonomy ID" value={declaration.source_taxon_id}
@@ -82,7 +79,6 @@ export default function BulkEnrichmentSetup({config,onChange,sources,projectId,a
    </>}
   </div>}
   <InsightSources projectId={projectId} active={active} value={resources} onChange={onResources} bulkResources/>
-  <p className="muted">{t('使用已发布的本地基因集。命名空间不同时请选择方向匹配的固定 ID 映射。')}</p>
   <div className="insight-grid">
    <ConfigField {...params} name="min_size" label="映射并与背景相交后最小集合大小" type="number" min={1} max={1000000}/>
    <ConfigField {...params} name="max_size" label="最大集合大小" type="number" min={1} max={1000000}/>

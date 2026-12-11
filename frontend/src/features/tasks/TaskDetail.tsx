@@ -25,6 +25,7 @@ import {statisticsFormalReportHref,validStatisticsReaderExport} from '../reports
 import TaskModelUsage from '../model-usage/TaskModelUsage'
 import TaskEvents from './TaskEvents'
 import TaskPendingAction from './TaskPendingAction'
+import ExplanationVerificationNotice from './ExplanationVerificationNotice'
 import { isWorkspace, taskPhaseName, taskDisplayName, taskNames, type TaskView, type TaskWorkspace } from './taskTypes'
 import { taskErrorMessage, taskRequest, TaskRequestError } from './taskApi'
 import { useDocumentVisible } from './useDocumentVisible'
@@ -155,6 +156,7 @@ function Detail({ projectId, taskId, onChanged, onOpenFiles, onOpenLiterature, o
       {data.task.error_code && (data.task.origin === 'legacy' ? <div className="warning-panel">
         <p>{t(historicalErrorReason(data.task.error_code))}</p><p>{t('此历史任务仅供查看，不支持恢复或重试。')}</p>
       </div> : <p className="warning-panel">{t(taskErrorMessage(data.task.error_code, '任务暂未完成，请查看处理说明。', customerView))}</p>)}
+      {!customerView && <ExplanationVerificationNotice task={data.task} />}
       </div>
       <div hidden={!shown('actions')} className="task-actions-view"><InsightTaskLinks task={data.task} artifact={data.artifacts.bio_insights}/><BioTaskLinks task={data.task}/><ResearchTaskLinks task={data.task} artifact={data.artifacts.research_results} reportReturn={reportReturn}/>{data.task.input_version.kind==='bio_import'&&<p><a href={`#project=${encodeURIComponent(projectId)}&section=analysis&view=bio-import&import=${encodeURIComponent(data.task.input_version.import_id)}`}>{t('查看生信导入与结果')}</a></p>}
       <AnalysisActivity registerLeaveGuard={registerLeaveGuard}>

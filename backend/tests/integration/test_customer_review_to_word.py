@@ -13,30 +13,18 @@ from app.domain.manuscripts.school_changes import SchoolChangeService
 from app.main import app
 from tests.api.test_customer_sci_workflow import sci_project
 from tests.api.test_customer_workspace import sign_in
-from tests.api.test_manuscripts import body
 from tests.api.test_review_continuations import next_request
 from tests.api.test_review_rounds import upload_parsed
 from tests.domain.test_school_writing_live import synthetic_layout_cache
-from tests.integration.test_customer_sci_to_word import DOCX, create_fact, request, upload_research_material
+from tests.integration.test_customer_sci_to_word import DOCX, create_fact, request, selected_pubmed_reference
 from tests.integration.test_customer_thesis_to_word import (
-    AUTHOR, DECLARATION, METHOD, SCHOOL, TITLE, export_word, freeze_citation, parse_template, review_language_and_freeze,
-    review_science, school_options, start_template, template_confirmation, thesis_request,
+    AUTHOR, DECLARATION, METHOD, SCHOOL, TITLE, export_word, observed_records, parse_template,
+    review_language_and_freeze, review_science, school_options, start_template, template_confirmation, thesis_request,
     upload_illustration, write_candidate,
 )
 
 
-def sci_parent(client):
-    project = sci_project(client)
-    source, _, _ = upload_research_material(client, project)
-    root, _ = create_fact(client, project, body(
-        sources=[source], methods={'study_design': 'The method uses the supplied engineering records.'},
-        method_source_ids={'study_design': [source['id']]},
-    ))
-    base = request(client, 'GET', root + '/versions/1')
-    return project, root, base, {}
-
-
-def thesis_parent(client):
+def thesis_parent(client, monkeypatch, tmp_path):
     draft = request(client, 'POST', '/api/v1/projects', status=201, key='b04-thesis', json=dict(
         name=TITLE, research_topic='合成返修工程验收', project_type='thesis',
     ))
@@ -52,34 +40,35 @@ def thesis_parent(client):
         confirmation_id=confirmation['id'], expected_revision=profile['revision'],
     ))
     sources, _ = upload_illustration(client, project)
-    citation_draft, citation = freeze_citation(client, project)
+    citation_draft, literature, search, reference, quote = selected_pubmed_reference(client, project, 'zh-CN')
     groups = [dict(id='fixture-figure', title='合成图片观察', analysis_run_ids=[], figure_ids=[sources[1]['id']])]
+    observed, summary = observed_records(client, project)
+    sources.append(observed)
     data = thesis_request(confirmation, profile, sources=sources, methods=dict(study_design=METHOD),
                           method_source_ids=dict(study_design=[sources[0]['id']]),
-                          citation_draft=dict(id=citation_draft['id'], revision=1), results_groups=groups)
+                          citation_draft=citation_draft, reported_result=summary, results_groups=groups)
     root, _ = create_fact(client, project, data)
-    path, context = write_candidate(client, root, sources, citation_draft, citation[-1])
+    base_snapshot = request(client, 'GET', root + '/versions/1')['snapshot']
+    selected = base_snapshot['citation_snapshot']['paragraphs'][0]['fragments'][0]['bindings'][0]
+    citation = (literature, search, reference, selected['metadata_source'], quote)
+    path, context = write_candidate(client, root, sources, selected['evidence'][0], quote,
+                                    use_skills=False, monkeypatch=monkeypatch, tmp_path=tmp_path)
     science = review_science(client, path, context, citation)
     options = school_options(confirmation['chapters'])
     base = review_language_and_freeze(client, root, path, science, options)
     return project, root, base, {'school': options}
 
 
-def start_round(client, reviews, root, base, *, thesis):
+def start_round(client, reviews, root, base):
     version = dict(id=root.rsplit('/', 1)[-1], revision=base['revision'], version_id=base['id'])
     inputs = request(client, 'GET', reviews + '/inputs')
     available = next(m for m in inputs['manuscripts'] if m['id'] == version['id'])
     assert any(v['id'] == base['id'] and v['status'] == 'published' for v in available['versions'])
-    if thesis:
-        sources = [dict(role='advisor', label='合成导师', format='text', text='请澄清绪论措辞。'),
-                   dict(role='evaluator', label='合成评阅', format='text', text='请保留现有局限性说明。'),
-                   dict(role='defense', label='合成答辩', format='text', text='请补做独立实验。')]
-        confirmation = base['snapshot']['thesis_context']['confirmation_id']
-    else:
-        sources = [dict(role='editor', label='Synthetic editor', format='text', text='Clarify the method wording.'),
-                   dict(role='reviewer', label='Synthetic reviewer', format='text', text='Add an independent experiment.')]
-        confirmation = None
-    body = dict(title='合成返修轮次', project_type='thesis' if thesis else 'sci', synthetic=True,
+    sources = [dict(role='advisor', label='合成导师', format='text', text='请澄清绪论措辞。'),
+               dict(role='evaluator', label='合成评阅', format='text', text='请保留现有局限性说明。'),
+               dict(role='defense', label='合成答辩', format='text', text='请补做独立实验。')]
+    confirmation = base['snapshot']['thesis_context']['confirmation_id']
+    body = dict(title='合成返修轮次', project_type='thesis', synthetic=True,
                 manuscript=version, sources=sources, materials=[], school_confirmation_id=confirmation)
     started = request(client, 'POST', reviews + '/rounds', status=202, key='b04-round', json=body)
     replay = request(client, 'POST', reviews + '/rounds', key='b04-round', json=body)
@@ -96,11 +85,11 @@ def start_round(client, reviews, root, base, *, thesis):
     return path, request(client, 'GET', path)
 
 
-def adopt_revision(client, reviews, path, root, base, review, *, thesis):
+def adopt_revision(client, reviews, path, root, base, review):
     context = request(client, 'GET', path + '/revision-context')
-    section_id = next(s['id'] for s in base['snapshot']['sections'] if s['purpose'] == 'introduction') if thesis else 'materials_and_methods'
+    section_id = next(s['id'] for s in base['snapshot']['sections'] if s['purpose'] == 'introduction')
     location = next(row for row in context['locations'] if row['section_id'] == section_id and row['kind'] == 'paragraph')
-    text = location['text'] + (' 该说明限于所提供的合成材料。' if thesis else ' The description remains limited to the supplied materials.')
+    text = location['text'] + ' 该说明限于所提供的合成材料。'
     operations = [dict(item_id=review['items'][0]['id'], kind='replace_paragraph', location_id=location['id'],
                        text=text, evidence_ids=[context['evidence'][0]['id']], reason='核对指定材料后澄清现有表述。')]
     body = dict(plan_revision=review['revision'], expected_current_revision=context['expected_current_revision'], operations=operations)
@@ -122,26 +111,15 @@ def adopt_revision(client, reviews, path, root, base, review, *, thesis):
     return run, fixed, text
 
 
-def export_review_document(client, reviews, run, kind, expected_text, monkeypatch, *, interrupt=False):
+def export_comparison(client, reviews, run, expected_text):
+    kind = 'comparison'
     document = request(client, 'POST', reviews + '/revisions/' + run['id'] + '/documents', status=201,
                        key='create-' + kind, json={'kind': kind})
     path = reviews + '/documents/' + document['id']
     request(client, 'POST', path + '/confirm', key='confirm-' + kind, json={'expected_version': document['version']})
     export = request(client, 'POST', path + '/exports', status=202, key='export-' + kind, json={})
     task = '/api/v1/tasks/' + export['task_id']
-    attempt = 1
-    if interrupt:
-        def fail(_):
-            raise OSError('Interrupted isolated Word export')
-
-        with monkeypatch.context() as isolated:
-            isolated.setattr('app.domain.review_rounds.document_execution.render_review_document', fail)
-            assert run_task(export['task_id'], attempt)['status'] == 'failed'
-        failed = request(client, 'GET', task)
-        retry = request(client, 'POST', task + '/retry', status=202, json={'expected_revision': failed['revision']})
-        attempt = retry['revision']
-        request(client, 'POST', task + '/retry', status=409, json={'expected_revision': failed['revision']})
-    assert run_task(export['task_id'], attempt)['status'] == 'succeeded'
+    assert run_task(export['task_id'], 1)['status'] == 'succeeded'
     saved = request(client, 'GET', reviews + '/document-exports/' + export['id'])
     downloaded = client.get(saved['download_url'])
     assert downloaded.status_code == 200 and downloaded.headers['Content-Type'] == DOCX
@@ -162,10 +140,10 @@ def export_review_document(client, reviews, run, kind, expected_text, monkeypatc
     return saved, downloaded.content
 
 
-def return_and_continue(client, reviews, path, review, root, run, fixed, exported, raw, text, *, thesis):
+def return_and_continue(client, reviews, path, review, root, run, fixed, exported, raw, text):
     doc = Document(BytesIO(raw))
     paragraph = next(p for p in doc.paragraphs if p.text == text)
-    paragraph.runs[-1].text += ' 已补充普通说明。' if thesis else ' The customer supplied an extra wording clarification.'
+    paragraph.runs[-1].text += ' 已补充普通说明。'
     buffer = BytesIO()
     doc.save(buffer)
     source = upload_parsed(client, review['project_id'], buffer.getvalue(), 'b04-revised-return.docx')
@@ -192,38 +170,39 @@ def return_and_continue(client, reviews, path, review, root, run, fixed, exporte
     return saved
 
 
-@pytest.mark.parametrize('kind', ['sci', 'thesis', 'thesis-legacy-migration'])
-def test_customer_review_revises_exports_and_starts_next_round(kind, monkeypatch):
-    thesis = kind != 'sci'
+def test_customer_sci_legacy_review_rounds_are_closed():
+    with TestClient(app) as client:
+        sign_in(client, 'sci-v01-revision@manuscript.test', 'customer')
+        project = sci_project(client)
+        denied = request(client, 'GET', project + '/reviews/inputs', status=403)
+        assert denied['detail']['code'] == 'customer_project_type_forbidden'
+
+
+@pytest.mark.parametrize('kind', ['thesis', 'thesis-legacy-migration'])
+def test_customer_review_revises_exports_and_starts_next_round(kind, monkeypatch, tmp_path):
     monkeypatch.setattr('app.adapters.pdf_renderer.update_layout_fields', synthetic_layout_cache)
     with TestClient(app) as client, TestClient(app) as other:
         sign_in(client, f'{kind}-b04-revision@manuscript.test', 'customer')
         other_id = sign_in(other, 'b04-foreign@manuscript.test', 'customer')
-        project, root, base, school = (thesis_parent if thesis else sci_parent)(client)
+        project, root, base, school = thesis_parent(client, monkeypatch, tmp_path)
         original_export, original = export_word(client, root, base, school, 'b04-original')
         reviews = project + '/reviews'
-        path, review = start_round(client, reviews, root, base, thesis=thesis)
-        run, fixed, text = adopt_revision(client, reviews, path, root, base, review, thesis=thesis)
+        path, review = start_round(client, reviews, root, base)
+        run, fixed, text = adopt_revision(client, reviews, path, root, base, review)
         revised, raw = export_word(client, root, fixed, {}, 'b04-revised')
         assert raw != original
         revised_doc = Document(BytesIO(raw))
         paragraphs = {p.text for p in revised_doc.paragraphs}
         assert text in paragraphs
-        names = {'en': ('Revised manuscript.docx', 'Revised thesis.docx'),
-                 'zh-CN': ('SCI论文修订稿.docx', '毕业论文修订稿.docx')}
-        assert revised['filename'] == names[fixed['snapshot']['output_language']][thesis]
+        assert revised['filename'] == '毕业论文修订稿.docx'
         assert not any(fixed['id'] in p or '学校论文工程稿' in p or 'School thesis engineering draft' in p for p in paragraphs)
-        if thesis:
-            assert revised_doc.styles['Normal'].font.size.pt == 14
-            assert {METHOD, DECLARATION, '作者姓名：' + AUTHOR, '目录', 'Abstract'} <= paragraphs
-            assert fixed['snapshot']['references'] == base['snapshot']['references']
-        comparison, comparison_bytes = export_review_document(client, reviews, run, 'comparison', text, monkeypatch, interrupt=not thesis)
-        if thesis:
-            request(client, 'POST', reviews + '/revisions/' + run['id'] + '/documents', status=422,
-                    key='invalid-thesis-reply', json={'kind': 'reply'})
-        else:
-            export_review_document(client, reviews, run, 'reply', text, monkeypatch)
-        returned = return_and_continue(client, reviews, path, review, root, run, fixed, revised, raw, text, thesis=thesis)
+        assert revised_doc.styles['Normal'].font.size.pt == 14
+        assert {METHOD, DECLARATION, '作者姓名：' + AUTHOR, '目录', 'Abstract'} <= paragraphs
+        assert fixed['snapshot']['references'] == base['snapshot']['references']
+        comparison, comparison_bytes = export_comparison(client, reviews, run, text)
+        request(client, 'POST', reviews + '/revisions/' + run['id'] + '/documents', status=422,
+                key='invalid-thesis-reply', json={'kind': 'reply'})
+        returned = return_and_continue(client, reviews, path, review, root, run, fixed, revised, raw, text)
         for url in (path, reviews + '/revisions/' + run['id'], comparison['download_url'], revised['download_url'],
                     returned['original_download_url'], '/api/v1/tasks/' + run['task']['id'] + '/workspace'):
             assert other.get(url).status_code == 404
@@ -231,9 +210,8 @@ def test_customer_review_revises_exports_and_starts_next_round(kind, monkeypatch
         assert client.get(revised['download_url']).content == raw
         assert client.get(comparison['download_url']).content == comparison_bytes
         assert client.post(project + '/pdf-exports', json={}).status_code == 405
-        if thesis:
-            migrate_returned_thesis(client, project, root, revised, raw, monkeypatch, other_id,
-                                    inherited_return=kind == 'thesis-legacy-migration')
+        migrate_returned_thesis(client, project, root, revised, raw, monkeypatch, other_id,
+                                inherited_return=kind == 'thesis-legacy-migration')
 
 
 def migrate_returned_thesis(client, project, root, historical_export, historical_bytes, monkeypatch, other_id, *, inherited_return):

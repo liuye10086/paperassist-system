@@ -1,5 +1,6 @@
 """Bounded, source-preserving sequence feature extraction."""
 from collections import Counter
+from app.domain.bio_insights.feature_contracts import FeatureExtractConfig
 
 STANDARD_AMINO_ACIDS = 'ACDEFGHIKLMNPQRSTVWY'
 NUCLEOTIDES = {'dna': 'ACGT', 'rna': 'ACGU'}
@@ -206,7 +207,6 @@ def run_feature_extract(payload,writer):
     from .inputs import document
     from .resources import text_lines
     from .candidates import apply_recipe
-    from app.domain.bio_insights.feature_contracts import FeatureExtractConfig
     config=FeatureExtractConfig.model_validate(payload['config']);sources={s['source_id']:s for s in payload['sources']}
     selections={s.resource_source_id:s for s in config.structure_selections}
     rows=[];excluded=[];atoms=[];residues=[];warnings=[];origins=[];total_chars=total_sequences=total_atoms=0

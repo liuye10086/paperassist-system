@@ -62,9 +62,8 @@ function serve(server:Server){
  vi.stubGlobal('fetch',fetcher)
  return fetcher
 }
-const generate=()=>screen.getByRole('button',{name:/^(生成正文初稿|再次生成正文)$/})
-const confirmBox=()=>screen.getByLabelText('我确认用以上材料生成正文，接受本次写作费用和外部保存范围。')
-async function ready(){await waitFor(()=>expect(screen.getByText('本次将使用以下材料生成正文')).toBeTruthy());await waitFor(()=>expect(confirmBox().matches(':disabled')).toBe(false))}
+const generate=()=>screen.getByRole('button',{name:'确认并生成'})
+async function ready(canGenerate=true){await screen.findByText('本次将使用以下材料生成正文');if(canGenerate)await waitFor(()=>expect(generate().matches(':disabled')).toBe(false))}
 
 beforeEach(()=>{vi.stubGlobal('crypto',webcrypto)})
 afterEach(()=>{cleanup();sessionStorage.clear();vi.useRealTimers();vi.unstubAllGlobals()})
@@ -84,15 +83,16 @@ it('prepares one writing preview on entry and reuses a preview with the same req
  expect(fetcher.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0)
 })
 
-it('keeps the button disabled until the materials are checked and the customer confirms',async()=>{
- serve({previews:[],auths:[],requests:[],enabled:true})
+it('offers one paid confirmation with no checkbox after the free preview is prepared',async()=>{
+ const fetcher=serve({previews:[],auths:[],requests:[],enabled:true})
  render(<WritingLive {...props}/>)
- await ready()
- expect(generate().matches(':disabled')).toBe(true)
- fireEvent.click(confirmBox())
- expect(generate().matches(':disabled')).toBe(false)
- fireEvent.click(confirmBox())
- expect(generate().matches(':disabled')).toBe(true)
+ await screen.findByText('本次将使用以下材料生成正文')
+ const panel=within(screen.getByRole('region',{name:'生成正文确认'}))
+ expect(panel.queryByRole('checkbox')).toBeNull()
+ expect(panel.getByText(/预计费用 US\$0\.19/)).toBeTruthy()
+ await waitFor(()=>expect(panel.getByRole('button',{name:'确认并生成'}).matches(':disabled')).toBe(false))
+ expect(posts(fetcher,'/writing-authorizations')).toHaveLength(0)
+ expect(posts(fetcher,'/writing-requests')).toHaveLength(0)
 })
 
 it('gives the generation action the primary style and full width on narrow screens',async()=>{
@@ -109,10 +109,9 @@ it('shows the approved English writing and overwrite confirmations',async()=>{
  render(<WritingLive {...props}/>);await ready()
  try{
   act(()=>setLocale('en'))
-  expect(screen.getByRole('button',{name:'Generate draft text'})).toBeTruthy()
-  expect(screen.getByRole('checkbox',{name:'I confirm generating the text from the materials above and accept the writing charge and external storage scope for this run.'})).toBeTruthy()
+  expect(screen.getByRole('button',{name:'Confirm and generate'})).toBeTruthy()
+  expect(screen.getByText(/By selecting .Confirm and generate., you agree to send the materials shown/)).toBeTruthy()
   expect(screen.getByText(/^These materials will be sent to OpenAI; the generated result is stored by the provider \(.+\)\.$/)).toBeTruthy()
-  expect(translate('再次生成正文')).toBe('Generate again')
   expect(translate('这一版已经生成过正文。再次生成会产生新的写作费用，之前的生成结果仍可查看。')).toBe('This version already has generated text. Generating again incurs a new writing charge; the earlier result stays available.')
   expect(translate('保存后，这份稿件会按新材料更新为第 {next} 版。第 {revision} 版已生成的正文和核对结果不会带到新版本，需要重新生成正文并重新核对，重新生成会再次产生写作费用。',{next:3,revision:2})).toBe('After saving, this manuscript will be updated to version 3 with the new materials. The text and checks generated for version 2 will not carry over: you will need to generate the text again and recheck it, and generating again incurs a new writing charge.')
   expect(translate('第 {revision} 版、已下载的 Word 和已开始的返修保持原样，可以在历史中查看。',{revision:2})).toBe('Version 2, downloaded Word files and revision rounds already started stay unchanged and remain available in the history.')
@@ -124,7 +123,7 @@ it('creates one exact authorization and then sends the unchanged writing request
  const fetcher=serve(server)
  render(<WritingLive {...props}/>)
  await ready()
- fireEvent.click(confirmBox());fireEvent.click(generate())
+ fireEvent.click(generate())
  await waitFor(()=>expect(posts(fetcher,'/writing-requests')).toHaveLength(1))
  const bundle=server.previews[0]
  const authPosts=posts(fetcher,'/writing-authorizations')
@@ -143,7 +142,7 @@ it('reuses an unused exact authorization and sends only the writing request',asy
  server.auths=[makeAuth([{logical_task_id:'task-1',bundles:[{bundle_id:bundle.id,bundle_sha256:bundle.bundle_sha256}]}],0)]
  fetcher=serve(server)
  render(<WritingLive {...props}/>);await ready()
- fireEvent.click(confirmBox());fireEvent.click(generate())
+ fireEvent.click(generate())
  await waitFor(()=>expect(posts(fetcher,'/writing-requests')).toHaveLength(1))
  expect(posts(fetcher,'/writing-authorizations')).toHaveLength(0)
  expect(body(posts(fetcher,'/writing-requests')[0])).toMatchObject({authorization_id:authIds[0],logical_task_id:'task-1'})
@@ -153,7 +152,7 @@ it('sends neither POST when the local digest does not match the frozen preview',
  const fetcher=serve({previews:[],auths:[],requests:[],enabled:true,tamper:true})
  render(<WritingLive {...props}/>)
  await screen.findByText('材料已变化，请重新预览本次写作材料。')
- fireEvent.click(confirmBox());fireEvent.click(generate())
+ fireEvent.click(generate())
  await act(async()=>{await Promise.resolve()})
  expect(posts(fetcher,'/writing-authorizations')).toHaveLength(0)
  expect(posts(fetcher,'/writing-requests')).toHaveLength(0)
@@ -165,7 +164,7 @@ it('asks to check the result after an unknown writing request and never resends 
  let fetcher=serve(server)
  const first=render(<WritingLive {...props}/>)
  await ready()
- fireEvent.click(confirmBox());fireEvent.click(generate())
+ fireEvent.click(generate())
  await screen.findByText('暂时无法确定这次提交是否成功。请先查看提交结果。')
  expect(screen.getByRole('button',{name:'查看提交结果'})).toBeTruthy()
  expect(generate().matches(':disabled')).toBe(true)
@@ -190,7 +189,6 @@ it.each([
  const initial=serve(server)
  const first=render(<WritingLive {...props}/>)
  await ready()
- fireEvent.click(confirmBox())
  fireEvent.click(generate())
  await screen.findByText('暂时无法确定这次提交是否成功。请先查看提交结果。')
  const submission=JSON.parse(String(posts(initial,'/writing-requests')[0][1].body))
@@ -212,7 +210,7 @@ it('resolves an unknown authorization by its exact manifest and still waits for 
  let fetcher=serve(server)
  render(<WritingLive {...props}/>)
  await ready()
- fireEvent.click(confirmBox());fireEvent.click(generate())
+ fireEvent.click(generate())
  await screen.findByText('暂时无法确定这次提交是否成功。请先查看提交结果。')
  const sent=body(posts(fetcher,'/writing-authorizations')[0])
  server.auths=[makeAuth(sent.tasks as Authorization['manifest']['tasks'],0)]
@@ -220,7 +218,7 @@ it('resolves an unknown authorization by its exact manifest and still waits for 
  fireEvent.click(screen.getByRole('button',{name:'查看提交结果'}))
  await waitFor(()=>expect(screen.queryByText('暂时无法确定这次提交是否成功。请先查看提交结果。')).toBeNull())
  expect(fetcher.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0)
- fireEvent.click(confirmBox());fireEvent.click(generate())
+ fireEvent.click(generate())
  await waitFor(()=>expect(posts(fetcher,'/writing-requests')).toHaveLength(1))
  expect(posts(fetcher,'/writing-authorizations')).toHaveLength(0)
  expect(body(posts(fetcher,'/writing-requests')[0])).toMatchObject({authorization_id:authIds[0]})
@@ -230,7 +228,6 @@ it('creates one authorization and one writing request when the button is clicked
  const fetcher=serve({previews:[],auths:[],requests:[],enabled:true})
  render(<WritingLive {...props}/>)
  await ready()
- fireEvent.click(confirmBox())
  const button=generate()
  fireEvent.click(button);fireEvent.click(button);fireEvent.click(button)
  await waitFor(()=>expect(posts(fetcher,'/writing-requests')).toHaveLength(1))
@@ -250,7 +247,7 @@ it('warns before generating again and creates a new authorization for the same p
  render(<WritingLive {...props}/>);await ready()
  expect(screen.getByText('这一版已经生成过正文。再次生成会产生新的写作费用，之前的生成结果仍可查看。')).toBeTruthy()
  expect(screen.queryByRole('button',{name:'生成正文初稿'})).toBeNull()
- fireEvent.click(confirmBox());fireEvent.click(screen.getByRole('button',{name:'再次生成正文'}))
+ fireEvent.click(generate())
  await waitFor(()=>expect(posts(fetcher,'/writing-requests')).toHaveLength(1))
  expect(posts(fetcher,'/writing-authorizations')).toHaveLength(1)
  expect(body(posts(fetcher,'/writing-requests')[0])).toMatchObject({authorization_id:authIds[1]})
@@ -263,16 +260,15 @@ it.each([
  const server:Server={previews:[],auths:[],requests:[],enabled:true,noCalls:true,requestStatus}
  let fetcher=serve(server)
  const first=render(<WritingLive {...props}/>);await ready()
- fireEvent.click(confirmBox());fireEvent.click(generate())
+ fireEvent.click(generate())
  await waitFor(()=>expect(posts(fetcher,'/writing-requests')).toHaveLength(1))
  expect(server.requests[0].model_calls).toEqual([])
  first.unmount()
  fetcher=serve(server)
- render(<WritingLive {...props}/>);await ready()
+ render(<WritingLive {...props}/>);await ready(requestStatus.status!=='queued')
  if(requestStatus.status==='queued'){
   // Still being generated: the page follows it and offers no second generation.
   await screen.findByText('正在生成正文，完成后会自动打开核对。')
-  fireEvent.click(confirmBox())
   expect(generate().matches(':disabled')).toBe(true)
   fireEvent.click(generate())
   await act(async()=>{await Promise.resolve()})
@@ -280,7 +276,7 @@ it.each([
   expect(posts(fetcher,'/writing-authorizations')).toHaveLength(0)
   return
  }
- fireEvent.click(confirmBox());fireEvent.click(generate())
+ fireEvent.click(generate())
  await waitFor(()=>expect(posts(fetcher,'/writing-requests')).toHaveLength(1))
  expect(posts(fetcher,'/writing-authorizations')).toHaveLength(1)
  expect(body(posts(fetcher,'/writing-requests')[0])).toMatchObject({authorization_id:authIds[1]})
@@ -333,7 +329,7 @@ it('opens the science check by itself once the writing task succeeds',async()=>{
  const server:Server={previews:[],auths:[],requests:[],enabled:true}
  const fetcher=serve(server)
  render(<WritingLive {...props}/>);await ready()
- fireEvent.click(confirmBox());fireEvent.click(generate())
+ fireEvent.click(generate())
  await screen.findByText('正在生成正文，完成后会自动打开核对。')
  server.requests=[{...server.requests[0],candidate:rawSnapshot,task:{...server.requests[0].task,status:'succeeded',display_status:'succeeded'}}]
  await act(async()=>{await vi.advanceTimersByTimeAsync(3000)})
@@ -347,7 +343,7 @@ it('opens the science check by itself once the writing task succeeds',async()=>{
 it.each([['budget_exceeded','model_budget_missing'],['model_budget_missing',null]])('offers original task review for historical %s waits without suggesting an allowance change',async(reason,error)=>{
  const fetcher=serve({previews:[],auths:[],requests:[],enabled:true,requestStatus:{status:'waiting_confirmation',reason_code:reason,error_code:error}})
  render(<WritingLive {...props}/>);await ready()
- fireEvent.click(confirmBox());fireEvent.click(generate())
+ fireEvent.click(generate())
  await screen.findByRole('button',{name:'核对原写作任务'})
  expect(posts(fetcher,'/writing-requests')).toHaveLength(1)
  expect(document.body.textContent).not.toMatch(/model_budget_missing|budget_exceeded|管理员/)
@@ -396,7 +392,7 @@ it('shows no hashes, internal identifiers or controlled-writing wording before a
  expect(document.body.textContent).not.toMatch(forbidden)
  expect(screen.queryByRole('region',{name:'写作批次授权'})).toBeNull()
  expect(screen.queryByLabelText('授权逻辑任务')).toBeNull()
- fireEvent.click(confirmBox());fireEvent.click(generate())
+ fireEvent.click(generate())
  await screen.findByText('正在生成正文，完成后会自动打开核对。')
  expect(scan()).toEqual([])
  expect(document.body.textContent).not.toMatch(forbidden)
@@ -423,7 +419,7 @@ it('adds an optional method source to the writing preview only after selection a
  expect(body(posts(fetcher,'/writing-previews')[1]).selected_source_ids).toEqual(['result','method'])
  expect(posts(fetcher,'/writing-authorizations')).toHaveLength(0)
  expect(posts(fetcher,'/writing-requests')).toHaveLength(0)
- fireEvent.click(confirmBox());fireEvent.click(generate())
+ fireEvent.click(generate())
  await waitFor(()=>expect(posts(fetcher,'/writing-requests')).toHaveLength(1))
  const [updated,original]=server.previews
  expect(updated.bundle_sha256).not.toBe(original.bundle_sha256)

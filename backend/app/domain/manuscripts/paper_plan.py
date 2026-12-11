@@ -147,6 +147,7 @@ def current_plan(service, db, project, school=None):
     if review and any(item['kind'] == 'figure' for item in materials):
         plan['review_figure_placement_version'] = 1
     if kind == 'thesis':
+        plan['research_topic'] = project['research_topic'] or title
         assigned = {item['chapter_id'] for item in materials if 'chapter_id' in item}
         assigned.update(image['chapter_id'] for image in thesis_figures)
         if assigned:
@@ -184,8 +185,7 @@ def require_current_plan(service, db, project, request, school):
     plan.pop('omitted_count')
     if plan.pop('sci_figures_need_configuration', False):
         raise StorageError('sci_resources_invalid', '请先完成正图的入稿章节和图注配置。', 422)
-    if plan.pop('thesis_figures_need_configuration', False):
-        raise StorageError('thesis_figure_resources_invalid', '请先核对正图对应的学校模板章节和图注。', 422)
+    plan.pop('thesis_figures_need_configuration', None)
     planned_files = {selection['file_id'] for selection in planned_selections(plan)}
     composed_panels = panel_file_ids(plan.get('thesis_figures', []))
     if any(source.file_id in planned_files

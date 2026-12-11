@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError,useI18n} from '../../shared/i18n'
+import BulkEnrichmentSource from './BulkEnrichmentSource'
 import {ConfigField,DataDetails,Field,Toggle,type ConfigProps} from './InsightShared'
 import {text} from './state'
 import {bulkModelDefaults,newSampleContrast,readQuantitativeSamples,sampleKey,type SampleContrast,type SampleCovariate,type SampleKey,type SampleRow,type SampleScale} from './quantitative'
@@ -105,6 +106,7 @@ export default function QuantitativeComparisonSetup({projectId,config,onChange,s
     <legend>{t('分组与配对')}</legend>
     <div className="insight-grid">{designField}{pairingField}</div>
     <div className="bulk-sample-actions">{sampleReader('读取固定样本')}{scaleDiffers&&adoptScale}</div>
+    {scale&&<div className="analysis-detail"><BulkEnrichmentSource {...scale}/></div>}
     {simpleContrast&&(conditions.length>0||current.groups.some(item=>item.sample_keys.length>0))&&<div className="insight-grid">
      {current.groups.map((item,i)=><Field key={i} label={i===0?'分子组（比较组）':'分母组（参照组）'}
       value={item.sample_keys.length?item.label:''} onChange={condition=>assignCondition(i,condition)}>
@@ -178,7 +180,8 @@ export default function QuantitativeComparisonSetup({projectId,config,onChange,s
   {multiple&&!counts&&<ConfigField {...p} name="posthoc" label="多组后续比较" options={{none:'不请求',all_pairs_holm:'全部两两比较与 Holm 校正'}}/>}
   <div className="insight-grid"><Field label="物种 taxonomy ID（未知或混合可留空）" value={typeof config.species_taxon_id==='number'?config.species_taxon_id:''} type="number" min={1} onChange={v=>onChange({...config,species_taxon_id:v===''?null:Number(v)})}/><ConfigField {...p} name="namespace" label="特征 ID 命名空间"/><ConfigField {...p} name="reference_version" label="参考／特征 ID 版本"/></div>
   {reviewed&&adoptScale}
-  <p>{t('无适用 gene ID 映射时仍可比较和筛选候选，富集另行核对资源兼容性。')}</p>
+  {counts&&scale?<div className="analysis-detail"><BulkEnrichmentSource {...scale}/></div>
+   :<p>{t('无适用 gene ID 映射时仍可比较和筛选候选，富集另行核对资源兼容性。')}</p>}
   <h3>{t('冻结比较族与样本组')}</h3>
   <p>{t(multiple&&!counts?'多组整体检验没有自然分子／分母，整体效应按不可适用记录。':'第一组为分子、第二组为分母；正效应表示第一组更高。未选样本不自动进入对照。')}</p>
   {reviewed&&<p>{t('同一条件在每个比较中使用相同样本。所有指定比较共享同一次拟合。')}</p>}

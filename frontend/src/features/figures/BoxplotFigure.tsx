@@ -3,7 +3,7 @@ import SourceSummary from '../analysis/SourceSummary'
 import { validAnalysisTaskSource, validOptionalSource, type DatasetAnalysisSource } from '../analysis/datasetSource'
 import { useI18n, apiError, safeError } from '../../shared/i18n'
 import { apiFetch, onApiSessionChanged } from '../../shared/api/client'
-import { ArtifactRequestError as RequestError, createArtifactSubmission, isArtifactState, isExplicitRejection, type ArtifactSubmission } from '../../shared/api/artifactSubmission'
+import { ArtifactRequestError as RequestError, artifactErrorCode, createArtifactSubmission, isArtifactSourceConflict, isArtifactState, isExplicitRejection, type ArtifactSubmission } from '../../shared/api/artifactSubmission'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ExternalSendReview from '../../shared/components/ExternalSendReview'
 import { isArtifactDisclosure, type ArtifactReviewDraft, type ExternalProcessingConfirmation } from '../../shared/api/artifactDisclosure'
@@ -26,7 +26,7 @@ async function rawRequest<T>(url: string, controller: AbortController, init?: Re
   try {
     return await Promise.race([apiFetch(url, { ...init, signal: controller.signal }).then(async response => {
       const body = await response.json().catch(() => null)
-      if (!response.ok) throw new RequestError(apiError(body, '图表请求失败，请重新读取图表。'), response.status)
+      if (!response.ok) throw new RequestError(apiError(body, '图表请求失败，请重新读取图表。'), response.status, artifactErrorCode(body))
       return body as T
     }), new Promise<never>((_, reject) => {
       timer = window.setTimeout(() => { controller.abort(); reject(new Error('图表请求超时，后端可能仍在处理。请先重新读取图表，确认状态。')) }, 30_000)
@@ -55,7 +55,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
     if (value && typeof value === 'object' && 'figure' in value) {
       const item = (value as unknown as State).figure
       if ((value as unknown as State).generation_compatible===false&&(!legacyFallbackAllowed||outputLanguage!=='en'||figureKind!=='boxplot'||item&&(item.language!=='zh-CN'||item.engine?.id!=='openai_boxplot_v1'))) throw new Error('数据来源或版本不一致，请重新载入配置。')
-      if (item && (!validOptionalSource(item, source) || modern&&(comparison||artifactVersion===4||(value as unknown as State).is_current)&&(value as unknown as State).generation_compatible!==false&&(item.schema_version!==(artifactVersion===4?4:comparison?3:2)||(comparison||artifactVersion===4)&&planSha!==undefined&&item.plan_sha256!==planSha||item.figure_kind!==figureKind||item.language!==outputLanguage||item.engine.id!==(artifactVersion===4?'openai_modeling_plot_v4':comparison?'openai_comparison_plot_v3':'openai_analysis_plot_v2')||item.verification.status!=='matched'||item.analysis_run_id!==runId||item.setup_revision!==revision))) throw new Error('数据来源或版本不一致，请重新载入配置。')
+      if (item && (item.analysis_run_id!==runId || item.setup_revision!==revision || !validOptionalSource(item, source) || modern&&(comparison||artifactVersion===4||(value as unknown as State).is_current)&&(value as unknown as State).generation_compatible!==false&&(item.schema_version!==(artifactVersion===4?4:comparison?3:2)||(comparison||artifactVersion===4)&&planSha!==undefined&&item.plan_sha256!==planSha||item.figure_kind!==figureKind||item.language!==outputLanguage||item.engine.id!==(artifactVersion===4?'openai_modeling_plot_v4':comparison?'openai_comparison_plot_v3':'openai_analysis_plot_v2')||item.verification.status!=='matched'))) throw new Error('数据来源或版本不一致，请重新载入配置。')
     }
     if (value && typeof value === 'object' && ('task' in value && value.task && !validAnalysisTaskSource(value.task, source, revision, outputLanguage) || url.startsWith('/api/v1/tasks/') && !validAnalysisTaskSource(value, source, revision, outputLanguage))) throw new Error('数据来源或版本不一致，请重新载入配置。')
     return value
@@ -69,6 +69,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [sourceConflict, setSourceConflict] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState(false)
   const [sessionValid, setSessionValid] = useState(true)
   const submission = useRef<ArtifactSubmission | null>(null)
@@ -158,11 +159,11 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
       try {
         const value = await request<State>(endpoint, controller)
         if (disposed || controller.signal.aborted) return
-        setState(value); setError('')
+        setState(value); setError(''); setSourceConflict(false)
         if (!value.is_current || value.current_revision !== revision) { clearReview(); clearSubmission() }
         if (needsPoll(value)) poll = window.setTimeout(() => void read(), 3000)
       } catch (cause) { if (!disposed) {
-        setError(message(cause))
+        setError(message(cause)); setSourceConflict(isArtifactSourceConflict(cause))
         if (cause instanceof RequestError && [403, 404, 409, 410].includes(cause.status)) { clearReview(); clearSubmission(); setState(previous => previous ? { ...previous, is_current: false } : previous) }
       } }
       finally { if (reading.current === controller) reading.current = null; if (!disposed) setLoading(false) }
@@ -178,7 +179,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
     const body = { expected_revision: revision, ...(retry ? { retry: true, expected_predecessor_id: task?.id ?? state?.job?.id, ...(task ? { expected_predecessor_revision: task.revision } : {}) } : {}) }
     const controller = new AbortController(); preview.current = controller
     reading.current?.abort(); reading.current = null
-    setPreviewing(true); setError('')
+    setPreviewing(true); setError(''); setSourceConflict(false)
     try {
       const value = await request<unknown>(`${endpoint}/disclosure`, controller)
       if (!active.current || controller.signal.aborted || preview.current !== controller) return
@@ -186,7 +187,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
       if (value.has_saved_result) { reload(); return }
       setReview({ disclosure: value, body })
     } catch (cause) { if (active.current && preview.current === controller) {
-      setError(message(cause))
+      setError(message(cause)); setSourceConflict(isArtifactSourceConflict(cause))
       if (cause instanceof RequestError && [403, 404, 409, 410].includes(cause.status)) { clearReview(); clearSubmission(); setState(previous => previous ? { ...previous, is_current: false } : previous) }
     } } finally { if (preview.current === controller) { preview.current = null; if (active.current) setPreviewing(false) } }
   }
@@ -200,7 +201,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
     if (identity) submission.current = identity
     const controller = new AbortController(); action.current = controller
     reading.current?.abort(); reading.current = null
-    setSubmitting(true); setError(''); setAttempt(value => value + 1)
+    setSubmitting(true); setError(''); setSourceConflict(false); setAttempt(value => value + 1)
     try {
       const value = !identity && resume && task
         ? { ...state!, task: await request<Task>(`/api/v1/tasks/${encodeURIComponent(task.id)}/retry`, controller, {
@@ -212,7 +213,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
       setState(value); setImageError(false)
       if (needsPoll(value)) setAttempt(value => value + 1)
     } catch (cause) { if (active.current && action.current === controller) {
-      setError(message(cause))
+      setError(message(cause)); setSourceConflict(isArtifactSourceConflict(cause))
       if (identity && submission.current === identity) {
         if (isExplicitRejection(cause)) clearSubmission()
         else setUnconfirmed(true)
@@ -222,9 +223,10 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
     finally { if (action.current === controller) { action.current = null; if (active.current) setSubmitting(false) } }
   }
   const figure = state?.figure
+  const staleRevision = state?.current_revision != null && state.current_revision !== revision ? state.current_revision : null
   function reload() {
     clearReview()
-    setLoading(true); setError(''); setImageError(false); setImageAttempt(value => value + 1); setAttempt(value => value + 1)
+    setLoading(true); setError(''); setSourceConflict(false); setImageError(false); setImageAttempt(value => value + 1); setAttempt(value => value + 1)
   }
   return <>
     <WorkflowReadStatus stages={['explanation', 'report']} loading={loading} error={error}
@@ -239,6 +241,9 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
     {!canGenerate && !originalRecovery && <p className="warning-panel">{t("请保存当前字段并执行对应配置的描述统计后，再生成图表。")}</p>}
     {state?.generation_compatible===false&&<p className="warning-panel">{t('已保存的旧中文成果仍可查看和下载；生成新成果将使用已确认的英文任务语言。')}</p>}
     {figure && (!state.is_current || state.current_revision !== revision) && <p className="warning-panel">{t('以下图表对应旧配置，仍可查看和下载。')}</p>}
+    {staleRevision!==null && <p className="warning-panel">{t(figureKind==='boxplot'
+      ?'此箱线图绑定统计配置修订 {number}，当前修订为 {current}。请载入已发布分析计划并完成对应统计，再预览外发材料。'
+      :'此图表绑定统计配置修订 {number}，当前修订为 {current}。请载入已发布分析计划并完成对应统计，再预览外发材料。',{number:revision,current:staleRevision})}</p>}
     {legacyRecover&&<p className="warning-panel">{t(legacyMode==='local_candidate'?'原候选已保留；仅本地恢复，不新建收费调用。':'恢复需读取原远端响应，不会新建生成调用。')}</p>}
     {legacyBlocked&&<p className="warning-panel">{t('原候选无法安全恢复，请联系管理员核对。')}</p>}
     {retry && !unconfirmed && <p className="warning-panel">{t("上次生成失败。")}{t("再次调用 API 可能产生额外费用，请确认后点击重试。")}</p>}
@@ -259,7 +264,9 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
       : state?.job ? t(apiError({ code: state.job.message_code ?? `task_${state.job.status}`, params: state.job.message_params }, '任务状态暂不可用。')) : t("正在提交 OpenAI 绘图任务，请稍候……")}</p>}
     {(retry || resume || storageFailure) && task?.error_code && <p role="status">{t(apiError({ code: task.error_code }, '任务状态暂不可用。'))}</p>}
     {retry && !task && state?.job && <p role="status">{t(apiError({ code: state.job.message_code ?? `task_${state.job.status}`, params: state.job.message_params }, '任务状态暂不可用。'))}</p>}
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
+    {error && <div role="alert" className="error-panel"><p>{t(error)}</p>{sourceConflict&&staleRevision===null&&<p>{t(figureKind==='boxplot'
+      ?'此箱线图绑定统计配置修订 {number}。请重新读取图表，回到分析方案核对已发布版本后再次预览。'
+      :'此图表绑定统计配置修订 {number}。请重新读取图表，回到分析方案核对已发布版本后再次预览。',{number:revision})}</p>}</div>}
     {imageError && <p role="alert" className="error-panel">{t("图片读取失败，请点击“重新读取图表”重试。")}</p>}
     {figure && <figure>
       <p className="artifact-status">{t(state?.is_current && state.current_revision === revision ? "当前结果" : "历史结果")}</p>

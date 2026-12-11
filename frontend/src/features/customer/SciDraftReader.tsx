@@ -95,8 +95,8 @@ function Recovery({projectId, requestId, refresh}: {projectId: string; requestId
     onChanged={() => { recovery.refresh(); refresh() }}/>
 }
 
-export function SciDraftProgress({projectId, requestId, read, reply = false, sections = [], onReveal}: Pick<DraftRequest,'projectId' | 'requestId'> & {
-  read: DraftRead; reply?: boolean; sections?: Pick<Section, 'id' | 'heading'>[]; onReveal?: () => void
+export function SciDraftProgress({projectId, requestId, read, thesis, reply = false, sections = [], onReveal}: Pick<DraftRequest,'projectId' | 'requestId'> & {
+  read: DraftRead; thesis?: boolean; reply?: boolean; sections?: Pick<Section, 'id' | 'heading'>[]; onReveal?: () => void
 }) {
   const { t } = useI18n()
   const { data: detail, error, refresh } = read
@@ -113,6 +113,7 @@ export function SciDraftProgress({projectId, requestId, read, reply = false, sec
       : detail.status === 'queued' ? '初稿已排队，完成后将自动显示。' : '正在生成正文，完成后将自动显示。'
   const partials = reply ? detail.partial_reply ?? [] : []
   return <section className={reply ? 'sci-revision-reply sci-revision-progress' : 'manuscript-panel'}>
+    {thesis && <p className="muted">{t('写作任务编号 {id}', {id:detail.request_id})}</p>}
     {detail.chapter_progress && <p>{t('已保存 {completed}/{total} 步',{
       completed:detail.chapter_progress.completed,total:detail.chapter_progress.total})}
       {!!detail.chapter_progress.reused && <> · {t('沿用上次完成的 {count} 步',{count:detail.chapter_progress.reused})}</>}
@@ -129,14 +130,27 @@ export function SciDraftProgress({projectId, requestId, read, reply = false, sec
   </section>
 }
 
-export function SciDraftWordDownload({read, thesis}: {read: DraftRead; thesis?: boolean}) {
+export function SciDraftWordDownload({read, thesis, workingDraft}: {read: DraftRead; thesis?: boolean; workingDraft?: boolean}) {
   const { t } = useI18n()
   const detail = read.data
   if (detail?.status !== 'succeeded' || !detail.draft) return null
+  const title = detail.draft.title.slice(0, 80).replace(/[\\/]/g, '-').trimEnd()
+  const work = workingDraft || !!detail.draft.thesis_work_draft
+  const revision = !thesis && detail.previous_request_id
+    ? ` - ${t('修订稿')} ${detail.request_id.slice(0, 8)}` : ''
   return <CustomerDownloadLink href={`${read.base}/word?revision=${detail.revision}`}
-    filename={detail.draft.title.slice(0, 80).replace(/[\\/]/g, '-') + '.docx'} timeoutMs={RESEARCH_TIMEOUT_MS}>
-    {t(thesis ? '按学校模板下载 Word' : '下载 Word')}
+    filename={title + (work ? ' - ' + t('工作稿') : revision) + '.docx'} timeoutMs={RESEARCH_TIMEOUT_MS}>
+    {t(thesis && work ? '下载工作稿 Word' : thesis ? '按学校模板下载 Word' : '下载 Word')}
   </CustomerDownloadLink>
+}
+
+export function SciDraftFormalButton({read, onClick}: {read:DraftRead;onClick:()=>void}) {
+  const {t} = useI18n()
+  const detail = read.data
+  if (detail?.status !== 'succeeded') return null
+  const adopted = detail.published_revision === detail.revision + 1
+  if (!detail.can_review && !adopted) return null
+  return <button type="button" onClick={onClick}>{t(adopted ? '查看正式稿与 Word' : '正式审核与 Word')}</button>
 }
 
 export function SciDraftChanges({changes}: {changes: DraftChange[]}) {
@@ -155,8 +169,9 @@ export function SciDraftView({ projectId, manuscriptId, revision, requestId, the
 }) {
   const { t } = useI18n()
   const { base, data: detail } = read
-  if (detail?.status !== 'succeeded' || !detail.draft) return <SciDraftProgress projectId={projectId} requestId={requestId} read={read}/>
+  if (detail?.status !== 'succeeded' || !detail.draft) return <SciDraftProgress projectId={projectId} requestId={requestId} read={read} thesis={thesis}/>
   const draft = detail.draft
+  const work = draft.thesis_work_draft
   const length = draft.length_summary
   const thesisLength = draft.thesis_length
   const thesisCount = (count:number,unit:'words'|'characters') => t(unit==='words' ? '{count} 词':'{count} 个汉字',{count})
@@ -194,6 +209,14 @@ export function SciDraftView({ projectId, manuscriptId, revision, requestId, the
     </details>}
     <article lang={draft.output_language} className="sci-draft-body">
       {thesis && <h2>{draft.title}</h2>}
+      {work && <div className="sci-draft-status">
+        <p><strong>{t('工作稿。请补齐待办项后再正式提交。')}</strong></p>
+        {work.outline === 'general' && <p>{t('当前使用通用提纲，尚未绑定学校模板。')}</p>}
+        {work.missing.includes('study_results') && <p>{t('依赖实际结果的章节已标记待补。')}</p>}
+        {work.missing.includes('review_evidence') && <p>{t('依赖已核验文献的章节已标记待补。')}</p>}
+        {work.missing.includes('references') && <p>{t('尚未选用已核验的参考文献，可在后续补充。')}</p>}
+        {work.missing.includes('length_requirement') && <p>{t('学校篇幅要求待核对。')}</p>}
+      </div>}
       {draft.sections.map(section => <Fragment key={section.id}>
         <section lang={section.output_language}
           data-sci-revision-section={revisionScope?.editable.has(section.id) ? section.id : undefined}

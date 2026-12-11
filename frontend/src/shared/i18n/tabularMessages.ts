@@ -46,6 +46,7 @@ export const tabularMessages:Record<string,string> = {
  '上游定量与处理方法':'Upstream quantification and processing',
  '已有变换（每行一个）':'Existing transformations (one per line)',
  '特征标识命名空间':'Feature identifier namespace',
+ 'ORA 和 GSEA 会核对物种及 ID 命名空间。原始资料使用 NCBI Gene ID 时填写 entrez_gene_id，无法确认时保留 unknown。':'ORA and GSEA check the species and ID namespace. Enter entrez_gene_id if the source uses NCBI Gene IDs. Keep unknown if you cannot verify the namespace.',
  '参考版本':'Reference version',
  '物种 Taxon ID（未知留空）':'Species Taxon ID (leave blank if unknown)',
  '零值含义':'Meaning of zero',

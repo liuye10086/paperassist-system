@@ -17,13 +17,20 @@ def quote_has_count(quote, value):
     return any(number.replace(',', '') == str(value) for number in matches)
 
 def extract_requirements(text,*,location_prefix='line'):
+    from .format_contracts import Requirement, double_spaced_manuscript_text
+
     output=[]
     for line_no,line in enumerate(text.splitlines(),1):
         raw=line.strip()
         # Optional explicit [article type] qualifier is part of the saved quote.
         match=re.fullmatch(r'(?:\[([^\]]+)\]\s*)?([^:：]+)[:：]\s*(.+)',raw)
-        if not match:continue
-        article,label,value=match.groups();label=label.strip();value=value.strip();count=None;status='known'
+        if double_spaced_manuscript_text(raw):
+            article, label, value = None, 'Body line spacing', '2 multiple'
+        elif match:
+            article, label, value = match.groups()
+        else:
+            continue
+        label=label.strip();value=value.strip();count=None;status='known'
         if label in STYLE_LABELS:
             key=STYLE_LABELS[label];unit=r'(?:multiple|倍)' if key.endswith('line_spacing') else 'pt'
             numeric=re.fullmatch(r'(\d+(?:\.\d+)?)\s*'+unit,value,re.I)
@@ -36,7 +43,6 @@ def extract_requirements(text,*,location_prefix='line'):
             pairs=[p.strip().split('=',1) for p in value.split('|')]
             if any(len(p)!=2 for p in pairs):continue
             key='section_display_names';value=[dict(section_id=p[0].strip(),display_name=p[1].strip()) for p in pairs]
-            from .format_contracts import Requirement
             try:Requirement(id='check',key=key,value=value,status='known',quote=raw,location='line:'+str(line_no))
             except ValueError:continue
         elif label in NUMBER_LABELS:

@@ -354,7 +354,11 @@ def operate(root,operation,output=None,resources=None,manifest_sha256=None,pytho
     if output is None or output.exists() or output.resolve().is_relative_to(root):raise ValueError('Output must be a new directory outside the immutable package')
     output.mkdir(parents=True);artifacts=output/'artifacts';artifacts.mkdir()
     payload=hydrate(payload,root,package,resources)
-    payload['output_directory']=str(artifacts.resolve());payload['_runtime_identity']=package['runtime_identity']
+    runtime=package['runtime_identity']
+    if operation=='render' and (render_runtime:=package['environment_proof'].get('render_runtime_identity')):
+        runtime=render_runtime
+        payload['identity'].update({key:runtime[key] for key in ('engine_version','code_digest','environment_digest','lock_sha256')})
+    payload['output_directory']=str(artifacts.resolve());payload['_runtime_identity']=runtime
     payload=project_for_pipe(root,payload)
     interpreter=python or package['interpreter']
     script=relative_file(root,'render_worker.py' if operation=='render' else 'code/app/adapters/bio_insights_engine/worker.py')

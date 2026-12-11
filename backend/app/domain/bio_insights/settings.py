@@ -3,8 +3,9 @@ from pydantic import BaseModel, ConfigDict, Field
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from app.domain.bioinformatics.settings import BioLimits
+from .runtime_dependencies import r_method, task_native_runtime
 
 
 class BioInsightsLimits(BaseModel):
@@ -39,6 +40,19 @@ def uses_bulk_enrichment_runtime(config):
             or kind == 'figure' and config.get('bulk_enrichment_render') is True)
 
 
+def runtime_environment(report, *, native_runtime='python'):
+    environment = {key: report[key] for key in ('python', 'packages', 'lock_sha256', 'limits')}
+    libraries = []
+    for library in report['native_libraries']:
+        location = PurePosixPath(library['filepath'])
+        if location.is_relative_to('/opt/paperassist-single-cell-r') and native_runtime != 'r':
+            continue
+        if 'scikit_bio.libs' in location.parts and native_runtime != 'microbiome':
+            continue
+        libraries.append(library)
+    return environment | {'native_libraries': libraries}
+
+
 def engine_code_files():
     """All first-party code directly executable in the fixed scientific child."""
     root = Path(__file__).resolve().parents[2]
@@ -47,6 +61,7 @@ def engine_code_files():
     paths += [root/name for name in ('__init__.py','adapters/__init__.py','domain/__init__.py',
         'adapters/bio_engine/__init__.py','adapters/bio_engine/manifest.py','adapters/excel_sandbox.py',
         'domain/bio_insights/__init__.py','domain/bio_insights/contracts.py','domain/bio_insights/design.py','domain/bio_insights/settings.py',
+        'domain/bio_insights/runtime_dependencies.py',
         'domain/bio_insights/figure_size.py','domain/bio_insights/single_cell_composition_contracts.py','domain/bio_insights/single_cell_composition.py',
         'domain/bio_insights/single_cell_topic_contracts.py','domain/bio_insights/single_cell_topics.py',
         'adapters/single_cell_r/topics_resource.json',
@@ -75,7 +90,7 @@ def engine_lock_digest():
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def runtime_identity(*, bulk_model=False, bulk_display=False, bulk_enrichment=False):
+def runtime_identity(*, bulk_model=False, bulk_display=False, bulk_enrichment=False, native_runtime='python'):
     """Only a fresh, complete actual Linux gate admits numerical methods."""
     blocked = {'available': False, 'reason': 'bio_insights_environment_unavailable'}
     if bulk_model and (bulk_display or bulk_enrichment):
@@ -107,7 +122,7 @@ def runtime_identity(*, bulk_model=False, bulk_display=False, bulk_enrichment=Fa
                 or report['bulk_limits'] != BioLimits().model_dump()):
             return blocked
         identity = {key: report[key] for key in ['engine_version', 'code_digest', 'lock_sha256']}
-        environment = {key: report[key] for key in ['python', 'packages', 'native_libraries', 'lock_sha256', 'limits']}
+        environment = runtime_environment(report, native_runtime=native_runtime)
         identity['environment_digest'] = hashlib.sha256(json.dumps(environment, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         return {'available': True, **identity}
     except (KeyError, TypeError, ValueError, OSError):
@@ -134,8 +149,8 @@ def qpcr_runtime_identity():
     return {'available':False,'reason':'bio_insights_environment_unavailable'}
 
 
-def microbiome_runtime_identity():
-    actual=runtime_identity()
+def microbiome_runtime_identity(*, native_runtime='microbiome'):
+    actual=runtime_identity(native_runtime=native_runtime)
     if not actual.get('available'):return actual
     try:
         checks=json.loads(Path(os.environ[RUNTIME_MANIFEST_ENV]).read_bytes())['checks']
@@ -165,7 +180,7 @@ def integration_runtime_identity():
 
 
 def composition_runtime_identity():
-    actual=runtime_identity()
+    actual=runtime_identity(native_runtime='r')
     if not actual.get('available'):return actual
     try:
         report=json.loads(Path(os.environ[RUNTIME_MANIFEST_ENV]).read_bytes())
@@ -176,10 +191,41 @@ def composition_runtime_identity():
 
 
 def topic_runtime_identity(method):
-    actual=runtime_identity()
+    actual=runtime_identity(native_runtime='r')
     if not actual.get('available'):return actual
     try:
         checks=json.loads(Path(os.environ[RUNTIME_MANIFEST_ENV]).read_bytes())['checks']
         if method in ('slingshot','genie3','cellchat') and checks.get('topic_'+method) is True:return actual
     except (KeyError,TypeError,ValueError,OSError):pass
     return {'available':False,'reason':'single_cell_topic_environment_unavailable'}
+
+
+def task_runtime_identity(config):
+    kind, version = config.get('kind'), config.get('schema_version')
+    figure = config.get('figure_type', '')
+    if uses_bulk_enrichment_runtime(config):
+        return runtime_identity(bulk_enrichment=True)
+    if uses_bulk_display_runtime(config):
+        return runtime_identity(bulk_display=True)
+    if kind == 'integration' and version == 2:
+        return topic_runtime_identity(config['method'])
+    if kind == 'comparison':
+        if config.get('bulk_model'):
+            return runtime_identity(bulk_model=True)
+        if version == 2:
+            return quantitative_runtime_identity()
+        if version == 3:
+            return qpcr_runtime_identity()
+        if version == 4:
+            return microbiome_runtime_identity()
+        if version == 5 and r_method(config):
+            return composition_runtime_identity()
+    if kind in ('integration', 'sample_correspondence', 'object_correspondence') or figure.startswith('integration_'):
+        return integration_runtime_identity()
+    if kind in ('feature_extract', 'sequence', 'structure') or figure.startswith('feature_'):
+        return feature_runtime_identity()
+    if figure.startswith('microbiome_'):
+        return microbiome_runtime_identity(native_runtime='python')
+    if figure == 'qpcr_samples':
+        return qpcr_runtime_identity()
+    return runtime_identity()

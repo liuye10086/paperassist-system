@@ -1,5 +1,6 @@
 """Fixed numerical failure reasons, safe process envelopes and unchanged limits."""
 import json
+import sys
 
 import pytest
 
@@ -54,6 +55,18 @@ def assert_failed_receipt(code):
     assert receipt['error_code'] == code
     assert receipt['output_bytes'] is None
     assert receipt['cache_hit'] is False
+
+
+@pytest.mark.parametrize('kind', ['descriptive', 'boxplot_series'])
+def test_boxplot_workflow_uses_the_real_sandbox_without_loading_unrelated_native_kernels(kind, monkeypatch):
+    configure_test_runner(monkeypatch, '''class UnexpectedNativeImport:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.partition('.')[0] in ('numpy', 'scipy', 'statsmodels'):
+            raise ImportError('Unused native dependency in the boxplot worker')
+sys.meta_path.insert(0, UnexpectedNativeImport())''')
+    result = bounded.compute_bounded(kind, [float(i) for i in range(342)], {})
+    assert (result['n'], result['q1'], result['median'], result['q3']) == (342, 85.25, 170.5, 255.75)
+    assert bounded.last_execution_receipt()['isolation'] == 'linux_landlock_seccomp'
 
 
 @pytest.mark.parametrize('kind,rows,code', [
@@ -217,6 +230,16 @@ def test_limit_values_are_unchanged():
     validate_request('descriptive', [1.] * 100000, {})
     for kind in ('regression', 'roc', 'survival'):
         validate_request(kind, [{}] * 10000, {})
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='requires the real Linux worker')
+def test_pure_kernel_bootstrap_cannot_dispatch_another_kind():
+    from app.adapters.fixed_statistics_process import run_statistics_isolated
+    request=b'{"task_type":"boxplot_series","rows":[1,2,3],"selection":{}}'
+    rejected=run_statistics_isolated(request,timeout_seconds=8,bootstrap_kind='descriptive')
+    assert (rejected['status'],rejected['code'])==('error','numeric_invalid_input')
+    accepted=run_statistics_isolated(request,timeout_seconds=8,bootstrap_kind='boxplot_series')
+    assert accepted['status']=='ok' and accepted['result']['n']==3
 
 
 def test_expanded_effect_limit_has_its_own_reason():

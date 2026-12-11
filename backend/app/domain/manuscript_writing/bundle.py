@@ -23,8 +23,20 @@ LOCAL_PATH = re.compile(r'(?i)(?:\\|(?<![a-z0-9])[a-z]:\S|(?<![a-z0-9_./])(?:\.{
 CREDENTIAL = re.compile(r'(?i)(?:sk-[a-zA-Z0-9_-]{8,}|bearer\s+\S+|(?:api[_ -]?key|access[_ -]?token|password)\s*[:=])')
 
 
-def material_blocked():
-    return StorageError('manuscript_writing_material_blocked','所选文字包含本地路径、非白名单链接或凭据样式，请移除后重新预览。',422)
+class MaterialBlocked(StorageError):
+    def __init__(self, reason, offset, *, location=None, filename=None):
+        super().__init__('manuscript_writing_material_blocked', '所选文字含本地路径、不支持的链接或凭据样式，请移除后重新预览。',
+                         422, params={'reason':reason})
+        self.offset = offset
+        if location:
+            self.locate(location, filename=filename)
+
+    def locate(self, location, *, filename=None, position=None):
+        self.params['location'] = location
+        if position is not None:
+            self.params['position'] = position
+        if isinstance(filename, str) and not CREDENTIAL.search(filename):
+            self.params['file'] = filename
 
 
 def citation_token(value):
@@ -56,17 +68,28 @@ def public_citation_url(value):
     return False
 
 
-def safe_text(value):
+def safe_text(value, *, location=None, filename=None):
     if not isinstance(value,str): raise ValueError('Text required')
-    if CREDENTIAL.search(value): raise material_blocked()
+    if match := CREDENTIAL.search(value):
+        raise MaterialBlocked('credential', match.start(), location=location, filename=filename)
     def allowed_url(match):
-        if not public_citation_url(citation_token(match[0])): raise material_blocked()
+        if not public_citation_url(citation_token(match[0])):
+            raise MaterialBlocked('unsupported_link', match.start(), location=location, filename=filename)
         return ' ' * len(match[0])
     # Mask only validated URLs for path recognition; preserve original bytes.
     # Bare DOI/unit slashes are not path roots and need no blanket text exemption.
     prose=URL.sub(allowed_url,value)
-    if LOCAL_PATH.search(prose): raise material_blocked()
+    if match := LOCAL_PATH.search(prose):
+        raise MaterialBlocked('local_path', match.start(), location=location, filename=filename)
     return value
+
+
+def safe_figure_text(value, number, location):
+    try:
+        return safe_text(value)
+    except MaterialBlocked as error:
+        error.locate(location, position=number)
+        raise
 
 
 def check_text_leaves(value):
@@ -137,14 +160,33 @@ def document_excerpt(source, *, include_item=None):
         if room > 0:
             fragment = text[:room]
             if include_item is None or include_item(source['content']['items'][index]):
-                excerpt.append(fragment)
+                excerpt.append((index, fragment))
             length += len(fragment) + bool(length)
         if len(text) > room:
             truncated = True
             break
     if not excerpt:
         return {}
-    return dict(document_excerpt=safe_text('\n'.join(excerpt)),
+    try:
+        text = safe_text('\n'.join(fragment for _, fragment in excerpt))
+    except MaterialBlocked as error:
+        # Use the offset in the exact joined text so checks spanning a newline
+        # still point to the original item, including after filter/truncation.
+        offset = error.offset
+        for index, fragment in excerpt:
+            if offset < len(fragment):
+                location = source['content']['items'][index].get('location') or {}
+                paragraph = (re.fullmatch(r'正文段落 ([1-9][0-9]{0,5})', location.get('label') or '')
+                             if location.get('part') == 'word/document.xml' else None)
+                filename = (source['content'].get('source') or {}).get('filename')
+                if filename is None and source['kind'] == 'document_version':
+                    filename = source.get('label')
+                error.locate('document_paragraph' if paragraph else 'document_item',
+                             filename=filename, position=int(paragraph[1]) if paragraph else index + 1)
+                break
+            offset -= len(fragment) + 1
+        raise
+    return dict(document_excerpt=text,
                 document_excerpt_truncated=truncated or bool(source['content'].get('text_truncated')),
                 document_excerpt_scope='user_provided_context')
 
@@ -193,7 +235,7 @@ def build_bundle(base, request, *, execution_contract=None, include_reported_res
         entry=dict(alias=alias,kind=safe_text(source['kind']),role=safe_text(source['role']),facts=numeric,labels=descriptions)
         description = (base.get('paper_plan') or {}).get('file_descriptions', {}).get(source.get('file_id'))
         if description:
-            entry['file_description'] = safe_text(description)
+            entry['file_description'] = safe_text(description, location='file_description', filename=source.get('label'))
         if request.get('document_context_version') == 'selected-text-v1':
             entry.update(document_excerpt(source))
         from app.domain.manuscripts.research_sources import KINDS,numeric as research_numeric
@@ -247,12 +289,16 @@ def build_bundle(base, request, *, execution_contract=None, include_reported_res
                     entry.update(columns=[safe_text(str(v)) for v in item['columns']],rows=[[safe_text(str(v)) for v in row] for row in item['rows']])
                 else:
                     for field in ('title','caption'):
-                        if isinstance(item.get(field),str): entry[field]=safe_text(item[field])
-                    entry['panels']=[dict(label=safe_text(p['label']),description=safe_text(p.get('description',''))) for p in item.get('panels',[])]
+                        if isinstance(item.get(field),str):
+                            entry[field] = safe_figure_text(item[field], item['number'], 'figure_' + field)
+                    entry['panels'] = [dict(label=safe_figure_text(p['label'], item['number'], 'figure_panel'),
+                                           description=safe_figure_text(p.get('description',''), item['number'], 'figure_panel'))
+                                       for p in item.get('panels',[])]
                 illustrations.append(entry)
     payload=dict(schema_version=2,mode=request['mode'],target_section=request['target_section'],
-        output_language=request['output_language'],instructions=safe_text(request['instructions']),
-        keywords=[safe_text(v) for v in request['keywords']],acknowledgements=safe_text(request['acknowledgements']),
+        output_language=request['output_language'],instructions=safe_text(request['instructions'], location='instructions'),
+        keywords=[safe_text(v, location='keywords') for v in request['keywords']],
+        acknowledgements=safe_text(request['acknowledgements'], location='acknowledgements'),
         context=context,sources=selected,evidence=evidence_wire,illustrations=illustrations)
     if compact_projection and evidence_wire:
         payload['bibliography'] = _share_bibliography(evidence_wire, local['evidence'])
@@ -301,7 +347,8 @@ def finish_bundle(payload, frozen, local, omitted, *, revision_sections=None, re
                     or not isinstance(figure['image_url'], str)):
                 raise ValueError('Figure lies outside the writing scope')
             contexts.append(dict(number=number, section_ids=[safe_text(sid) for sid in section_ids],
-                                 title=safe_text(figure['title']), caption=safe_text(figure['caption'])))
+                                 title=safe_figure_text(figure['title'], number, 'figure_title'),
+                                 caption=safe_figure_text(figure['caption'], number, 'figure_caption')))
             urls.append(figure['image_url'])
         payload[figure_context_key(frozen)] = contexts
         omitted = [key for key in omitted if key != 'binary_images']

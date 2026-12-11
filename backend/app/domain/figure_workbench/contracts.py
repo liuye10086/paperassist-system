@@ -59,8 +59,16 @@ class SaveConfiguration(Strict):
 class ConfirmProjection(Strict):
     input_sha256:str=Field(pattern=r'^[0-9a-f]{64}$')
     approved:Literal[True]
+class ProjectionBinding(Strict):
+    analysis_run_id:str=Field(min_length=1,max_length=128)
+    setup_revision:int=Field(ge=1)
+    figure_config_version_id:str=Field(min_length=1,max_length=128)
+    configuration_sha256:str=Field(pattern=r'^[0-9a-f]{64}$')
+    projection_id:str=Field(min_length=1,max_length=128)
+    projection_sha256:str=Field(pattern=r'^[0-9a-f]{64}$')
 class GenerateFigure(Strict):
     idempotency_key:str=Field(min_length=1,max_length=128,pattern=r'^[\x21-\x7e]+$')
     external_processing:dict
+    projection_binding:ProjectionBinding|None=None
 class ReuseExplanation(Strict):
     source_explanation_id:str=Field(min_length=1,max_length=64)

@@ -150,6 +150,115 @@ it('returns a customer to the language review of the record sealed from the same
  render(<WritingScienceReview {...props} customerSci autoLoad/>)
  expect(await screen.findByRole('region',{name:'语言核对'})).toBeTruthy()
 })
+it('reopens the server-sealed science review for an exact draft even in a new session',async()=>{
+ sessionStorage.clear()
+ const fetcher=customerScienceFetch({done:true})
+ vi.stubGlobal('fetch',fetcher)
+ render(<WritingScienceReview {...props} customerSci autoLoad/>)
+ expect(await screen.findByRole('region',{name:'语言核对'})).toBeTruthy()
+ expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
+})
+
+it('recovers a saved science review when the tab kept a draft without its receipt',async()=>{
+ sessionStorage.clear()
+ const sealed={done:true}
+ sessionStorage.setItem('paperassist.research-draft.v1:anonymous:p1:writing-science-review:w1',JSON.stringify({
+  candidate:reviewContext.candidate_sha256,decisions:{},checks:{},titleBasis:'',abstractBasis:'',abstractBases:{},
+ }))
+ const fetcher=customerScienceFetch(sealed)
+ vi.stubGlobal('fetch',fetcher)
+ render(<WritingScienceReview {...props} customerSci autoLoad/>)
+ fireEvent.click(await screen.findByRole('button',{name:'恢复已完成的科学核对'}))
+ expect(await screen.findByRole('region',{name:'语言核对'})).toBeTruthy()
+ expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
+})
+
+it('requires a new language decision for changed items and keeps the decisions for matching items',async()=>{
+ const first=languageContext.inventory
+ const second=first.map((item,i)=>i===0?item:{...item,text:'Updated group',content_sha256:'a'.repeat(64)})
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>Response.json(url.endsWith('/language-context')
+  ? init?.method==='POST'?{...languageContext,inventory:second}:languageContext:{items:[]})))
+ render(<WritingLanguageReview projectId="p1" manuscriptId="m1" baseRevision={1} review={scienceReview} onPublished={vi.fn()} customerSci/>)
+ fireEvent.click(screen.getByRole('button',{name:'开始语言核对'}))
+ await screen.findByRole('group',{name:/核对项目 2/})
+ await waitFor(()=>expect(screen.getAllByLabelText('此项语言决定')[0].matches(':disabled')).toBe(false))
+ for(const select of screen.getAllByLabelText('此项语言决定'))fireEvent.change(select,{target:{value:'target_language'}})
+ for(const reason of screen.getAllByLabelText('此项语言审核理由'))fireEvent.change(reason,{target:{value:'已核对本项'}})
+ fireEvent.change(screen.getByLabelText('局部语言修正'),{target:{value:'Updated group'}})
+ fireEvent.click(screen.getByRole('button',{name:'预览修改后的清单'}))
+ const matching=within(await screen.findByRole('group',{name:/核对项目 1/}))
+ const changed=within(screen.getByRole('group',{name:/核对项目 2/}))
+ expect(matching.getByLabelText('此项语言决定')).toHaveProperty('value','target_language')
+ expect(matching.getByLabelText('此项语言审核理由')).toHaveProperty('value','已核对本项')
+ expect(changed.getByLabelText('此项语言决定')).toHaveProperty('value','')
+ expect(screen.getByRole('button',{name:'完成语言核对'}).matches(':disabled')).toBe(true)
+})
+
+it('reuses unchanged sealed language items from the previous science review after a fresh load',async()=>{
+ sessionStorage.clear()
+ const newer={...scienceReview,id:'science2',review_sha256:'5'.repeat(64)}
+ const oldInventory=languageContext.inventory.map(item=>({...item,target_language:'en'}))
+ const nextInventory=[oldInventory[0],{...oldInventory[1],target_language:'zh-CN'}]
+ const saved={...languageArtifact,inventory:oldInventory,request:{
+  schema_version:2,review_id:scienceReview.id,review_sha256:scienceReview.review_sha256,edits:[],figure_versions:[],
+  decisions:oldInventory.map(item=>({location:item.location,content_sha256:item.content_sha256,
+   decision:'target_language',reason:'已核对准确字句',exceptions:[]})),
+ }}
+ const fetcher=vi.fn(async(url:string)=>Response.json(url.endsWith('/language-context')
+  ?{...languageContext,review_id:newer.id,review_sha256:newer.review_sha256,inventory:nextInventory}
+  :url.endsWith('/language1')?saved:{items:[]}))
+ vi.stubGlobal('fetch',fetcher)
+ render(<WritingLanguageReview projectId="p1" manuscriptId="m1" baseRevision={1} review={newer} onPublished={vi.fn()} customerSci
+  previousReview={{review:scienceReview,id:saved.id}}/>)
+ fireEvent.click(screen.getByRole('button',{name:'开始语言核对'}))
+ const matching=within(await screen.findByRole('group',{name:/核对项目 1/}))
+ const changed=within(screen.getByRole('group',{name:/核对项目 2/}))
+ expect(matching.getByLabelText('此项语言审核理由')).toHaveProperty('value','已核对准确字句')
+ expect(changed.getByLabelText('此项语言决定')).toHaveProperty('value','')
+ expect(screen.queryByRole('button',{name:'采用这份稿件'})).toBeNull()
+})
+
+it('retries the read of a sealed language review without repeating its checks',async()=>{
+ let attempts=0
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url.endsWith('/language-reviews'))return Response.json({items:[{id:'language1',created_at:'2026-11-19T08:30:00Z'}]})
+  if(url.endsWith('/language1')){
+   attempts++
+   return attempts===1? new Response(null,{status:503}):Response.json(languageArtifact)
+  }
+  throw new Error('Unexpected request '+url)
+ }))
+ render(<WritingLanguageReview projectId="p1" manuscriptId="m1" baseRevision={1} review={scienceReview} onPublished={vi.fn()} customerSci/>)
+ const restore=await screen.findByRole('button',{name:'恢复已完成的语言核对'})
+ await waitFor(()=>expect(restore.matches(':disabled')).toBe(false))
+ fireEvent.click(restore)
+ expect(await screen.findByRole('button',{name:'采用这份稿件'})).toBeTruthy()
+ expect(attempts).toBe(2)
+})
+
+it('can reopen the sealed language review when its history arrived after a new preview',async()=>{
+ let returnHistory:(value:Response)=>void=()=>{}
+ const history=new Promise<Response>(resolve=>{returnHistory=resolve})
+ const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.endsWith('/language-context'))return Response.json(languageContext)
+  if(url.endsWith('/language-reviews/'+languageArtifact.id))return Response.json(languageArtifact)
+  if(url.endsWith('/language-reviews')&&init?.method!=='POST')return history
+  return Response.json({items:[]})
+ })
+ vi.stubGlobal('fetch',fetcher)
+ render(<WritingLanguageReview projectId="p1" manuscriptId="m1" baseRevision={1} review={scienceReview} onPublished={vi.fn()} customerSci/>)
+ fireEvent.click(screen.getByRole('button',{name:'开始语言核对'}))
+ await screen.findByText('本版稿件的语言核对清单')
+ returnHistory(Response.json({items:[{id:languageArtifact.id,created_at:'2026-11-19T07:40:00Z'}]}))
+ const restore=await screen.findByRole('button',{name:'恢复已完成的语言核对'})
+ await waitFor(()=>expect(restore.matches(':disabled')).toBe(false))
+ expect(screen.queryByRole('button',{name:'采用这份稿件'})).toBeNull()
+ fireEvent.click(restore)
+ expect(await screen.findByRole('button',{name:'采用这份稿件'})).toBeTruthy()
+ expect(screen.queryByText('本版稿件的语言核对清单')).toBeNull()
+ expect(fetcher.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0)
+})
+
 it('keeps the explicit science review choice for internal roles',async()=>{
  sessionStorage.clear()
  const sealed={done:false};vi.stubGlobal('fetch',customerScienceFetch(sealed))

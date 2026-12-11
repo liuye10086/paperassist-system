@@ -158,6 +158,8 @@ def _enrichment(fig,ax,source,config,zh):
                       if len(config.palette)>1 else ListedColormap(config.palette))
             image=ax.scatter(values,y,c=[-math.log10(max(number(r[qcol]),1e-300)) for r in display],
                 s=[max(15,min(200,math.sqrt(float(r.get('k') or r.get('set_size') or 1))*15)) for r in display],cmap=cmap)
+            # Long term labels can shrink the GridSpec slot beyond what tight_layout measured for the colorbar.
+            fig.set_layout_engine('constrained')
             fig.colorbar(image,ax=ax,label='-log10('+qcol+')')
         ax.set_yticks(y,labels,fontsize=7);ax.invert_yaxis();ax.set_xlabel('NES' if is_gsea else 'GeneRatio (hits / foreground)');empty=False
         if config.q_threshold is not None:
@@ -397,7 +399,7 @@ def run_figure(payload,writer):
         ax.set_title(title+'\n'+restrictions+('\n'+notice if notice else ''),fontsize=10)
         if config.figure_type=='gsea':fig.tight_layout(rect=(0,.16,1,.82))
         elif data.get('actual_figure_type')=='upset':_layout_upset(fig,ax,config,zh)
-        else:fig.tight_layout()
+        elif not (config.figure_type=='enrichment' and config.enrichment_style=='dot' and not empty):fig.tight_layout()
         if config.figure_type=='volcano' and source['metadata'].get('plan_config',{}).get('kind')=='comparison' and source['metadata']['plan_config'].get('schema_version')==2:
             _place_small_sample_volcano_legend(fig,ax)
         if config.figure_type in ('bulk_volcano','bulk_ma'):

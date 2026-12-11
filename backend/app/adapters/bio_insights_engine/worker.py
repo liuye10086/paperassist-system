@@ -8,28 +8,22 @@ os.environ.update(MPLBACKEND='Agg',MPLCONFIGDIR='/tmp/b04-mpl',XDG_CACHE_HOME='/
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[3]))
-from app.adapters.single_cell_r.bootstrap import preload_runtime_libraries
-preload_runtime_libraries()
 import codecs
-import hashlib
+from contextlib import redirect_stdout
 import importlib
-import importlib.metadata
 import json
 import signal
 import struct
 import tempfile
+import time
 import resource
 import traceback
-from app.adapters.bio_engine.manifest import canonical
-from app.adapters.bio_insights_engine.pipeline import run
-from app.adapters.bio_insights_engine.sandbox import enter
-from app.adapters.bio_insights_engine.transport import project_result_transport
-from app.adapters.bio_insights_engine.runtime_probe import exercise,warm_bulk_model,warm_bulk_display,warm_plot_formats
-from app.domain.bio_insights.settings import (BioInsightsLimits, engine_code_digest, engine_lock_digest,
-    uses_bulk_display_runtime, uses_bulk_enrichment_runtime)
+from app.domain.bio_insights.runtime_dependencies import r_method, task_native_runtime
 
 
 def records(payload):
+    from app.domain.bio_insights.settings import BioInsightsLimits
+
     result=[]
     for source in payload.get('sources',[]):
         for container in (source,source.get('raw',{})):
@@ -39,39 +33,97 @@ def records(payload):
 
 
 def actual_identity():
-    # Attest the same locked native inventory for every assay and reproduction entry.
-    # Import only: no beta calculation or assay-specific warmup is needed here.
-    import skbio.stats.distance
-    from threadpoolctl import threadpool_info
-    packages={dist.metadata['Name'].lower().replace('_','-'):dist.version for dist in importlib.metadata.distributions()}
-    libraries=sorted(threadpool_info(),key=lambda library:library['filepath'])
-    for library in libraries:
-        library['sha256']=hashlib.sha256(Path(library['filepath']).read_bytes()).hexdigest()
-        if library['num_threads']!=1:raise ValueError('numeric_threads_invalid')
-    environment=dict(python=sys.version,packages=packages,native_libraries=libraries,lock_sha256=engine_lock_digest(),limits=BioInsightsLimits().model_dump())
-    return dict(available=True,engine_version='bio_insights_v1.0.0',code_digest=engine_code_digest(),lock_sha256=engine_lock_digest(),
+    import hashlib
+    from app.adapters.bio_insights_engine.runtime_probe import measured_environment
+    from app.domain.bio_insights.settings import engine_code_digest
+
+    environment=measured_environment()
+    return dict(available=True,engine_version='bio_insights_v1.0.0',code_digest=engine_code_digest(),lock_sha256=environment['lock_sha256'],
                 environment_digest=hashlib.sha256(json.dumps(environment,sort_keys=True,separators=(',',':')).encode()).hexdigest())
 
 
-def warm_render_environment(output):
-    """Load the locked environment and fonts without invoking any analysis."""
-    import numpy
-    import pandas
-    from scipy import sparse
-    from pydeseq2.dds import DeseqDataSet
-    from pydeseq2.ds import DeseqStats
-    from pydeseq2.default_inference import DefaultInference
-    import gseapy
-    from tqdm import tqdm
-    tqdm.monitor_interval=0
-    warm_plot_formats(output)
+def warm_render_environment(output, formats=('png', 'svg', 'tiff')):
+    from app.adapters.bio_insights_engine.runtime_probe import warm_plot_formats
+
+    warm_plot_formats(output, formats)
 
 
 def warm_microbiome_environment():
-    import skbio
-    from skbio.stats.distance import permanova, permdisp
+    from app.adapters.bio_engine import tabular_assays
     from app.adapters.bio_insights_engine.microbiome import beta_tests
     beta_tests([[0.,.1,.2,.7,.8,.9],[.1,0.,.1,.6,.7,.8],[.2,.1,0.,.5,.6,.7],[.7,.6,.5,0.,.1,.2],[.8,.7,.6,.1,0.,.1],[.9,.8,.7,.2,.1,0.]],['a','a','a','b','b','b'],permutations=0)
+
+
+def warm_figure_environment(config):
+    from app.adapters.bio_insights_engine import figures, tables
+    from app.domain.bio_insights.contracts import FigureConfig
+
+    options = FigureConfig.model_validate(config)
+    figure = options.figure_type
+    if figure == 'distribution' or (figure == 'heatmap' and options.sample_groups):
+        from app.adapters.bio_insights_engine import quantitative_figures
+    elif figure == 'single_cell_composition':
+        from app.adapters.bio_insights_engine import single_cell_composition
+    elif figure == 'qpcr_samples':
+        from app.adapters.bio_insights_engine import qpcr_figures
+    elif figure.startswith(('feature_', 'integration_', 'microbiome_', 'topic_', 'evidence_')):
+        name = figure.split('_', 1)[0] + '_figures'
+        importlib.import_module('app.adapters.bio_insights_engine.' + name)
+    with tempfile.TemporaryDirectory(prefix='bio-insight-plot-') as warm:
+        warm_render_environment(Path(warm), options.formats)
+
+
+def warm_task_runtime(payload):
+    method = r_method(payload['config'])
+    r_scratch = None
+    if method:
+        # Both R bridge modules pin the native C++ ABI on import. Do that
+        # before the task runner imports NumPy or other numerical extensions.
+        r_scratch = Path(tempfile.mkdtemp(prefix='b04-propeller-', dir='/tmp'))
+        with redirect_stdout(sys.stderr):
+            if method == 'propeller':
+                from app.adapters.single_cell_r.bridge import initialize_propeller
+                initialize_propeller(r_scratch)
+            else:
+                from app.adapters.single_cell_r.topics import initialize_topics
+                initialize_topics(r_scratch, method)
+
+    from app.adapters.bio_insights_engine.pipeline import _runner
+    from app.adapters.bio_insights_engine import tables
+    from app.adapters.bio_insights_engine.runtime_probe import warm_deseq2,warm_gsea
+    _runner(payload)
+    codecs.lookup('utf-8-sig')
+    kind, config = payload['kind'], payload['config']
+    version = config.get('schema_version', 1)
+    if kind == 'bio_comparison':
+        if version == 1 and config['mode'] in ('donor_paired', 'donor_unpaired'):
+            from app.domain.bio_insights import single_cell_composition
+            warm_deseq2()
+        elif version == 2 and config['mode'] == 'bulk_counts':
+            from app.adapters.bio_insights_engine import counts_model
+            from app.domain.bio_insights import bulk_model_design
+            warm_deseq2()
+        elif version == 4:
+            warm_microbiome_environment()
+    elif kind == 'bio_enrichment' and config['kind'] == 'gsea_prerank':
+        warm_gsea()
+    elif kind == 'bio_feature_extract':
+        from app.adapters.bio_insights_engine import candidates, resources
+    elif kind == 'bio_resource_import':
+        if config['kind'] in ('sample_correspondence', 'object_correspondence'):
+            from app.adapters.bio_insights_engine import integration
+        elif config['kind'] in ('sequence', 'structure'):
+            from app.adapters.bio_insights_engine import feature_extract
+    if ((kind == 'bio_resource_import' and config['kind'] == 'structure')
+            or (kind == 'bio_feature_extract' and config.get('structure_selections'))):
+        import Bio.PDB.MMCIF2Dict
+        import Bio.PDB.Polypeptide
+    if kind == 'bio_insight_figure':
+        warm_figure_environment(config)
+    elif (kind == 'bio_comparison' and version == 5) or (kind == 'bio_integration' and version == 2):
+        with tempfile.TemporaryDirectory(prefix='bio-insight-plot-') as warm:
+            warm_render_environment(Path(warm), ('png',))
+    return r_scratch
 
 
 def main():
@@ -92,38 +144,23 @@ def main():
         payload=json.loads(body,object_pairs_hook=pairs,parse_constant=lambda _:(_ for _ in ()).throw(ValueError('nonfinite_json')))
         candidate=Path(payload['output_directory'])
         if candidate.is_symlink() or not candidate.is_dir() or any(candidate.iterdir()):raise ValueError('output_not_empty')
-        output=candidate;phase='warmup'
+        output=candidate;phase='warmup';warm_started=time.monotonic()
         def deadline(*_):raise TimeoutError('bio_insights_deadline')
+        dependency=r_method(payload['config'])
+        if dependency:
+            from app.adapters.single_cell_r.bootstrap import preload_runtime_libraries
+            preload_runtime_libraries()
+        from app.domain.bio_insights.settings import BioInsightsLimits
         limits=BioInsightsLimits();signal.signal(signal.SIGALRM,deadline);signal.setitimer(signal.ITIMER_REAL,limits.warmup_seconds)
-        from PIL import Image
-        Image.init();codecs.lookup('utf-8-sig')
         reviewed_bulk = payload['kind']=='bio_comparison' and payload['config'].get('bulk_model')=='shared_wald_v1'
-        r_scratch = None
-        if reviewed_bulk:
-            warm_bulk_model()
-        elif uses_bulk_display_runtime(payload['config']) or uses_bulk_enrichment_runtime(payload['config']):
-            with tempfile.TemporaryDirectory(prefix='bulk-display-warm-') as warm:
-                warm_bulk_display(Path(warm))
-        else:
-            # Import all trusted code before Landlock denies the application tree.
-            for name in ('comparison','result_import','resources','enrichment','candidates','figures','bulk_figures','quantitative','counts_model','quantitative_figures','qpcr','qpcr_figures','microbiome','microbiome_figures','feature_extract','feature_figures','integration','integration_figures','external_evidence','evidence_figures','single_cell_composition','single_cell_topics','topic_figures'):
-                importlib.import_module('app.adapters.bio_insights_engine.'+name)
-            import Bio.PDB.MMCIF2Dict
-            import Bio.PDB.Polypeptide
-            if payload['config'].get('schema_version')==4 or payload['config'].get('figure_type','').startswith('microbiome_'):warm_microbiome_environment()
-            with tempfile.TemporaryDirectory(prefix='b04-warm-') as warm:
-                read_only_candidates = payload['kind'] == 'bio_candidate' and payload['config'].get('schema_version') == 2
-                if read_only_candidates or payload['kind'] in ('bio_insight_figure','bio_feature_extract','bio_integration') or payload['kind']=='bio_resource_import' and payload['config'].get('kind') in ('sequence','structure','sample_correspondence','object_correspondence') or payload['kind']=='bio_comparison' and payload['config'].get('schema_version') in (3,4,5):warm_render_environment(Path(warm))
-                else:exercise(Path(warm))
-            from app.adapters.single_cell_r.bridge import initialize_propeller
-            r_scratch=Path(tempfile.mkdtemp(prefix='b04-propeller-',dir='/tmp'))
-            from contextlib import redirect_stdout
-            with redirect_stdout(sys.stderr):
-                if payload['kind']=='bio_integration' and payload['config'].get('schema_version')==2:
-                    from app.adapters.single_cell_r.topics import initialize_topics
-                    initialize_topics(r_scratch,payload['config']['method'])
-                else:initialize_propeller(r_scratch)
+        r_scratch=warm_task_runtime(payload)
+        from app.adapters.bio_engine.manifest import canonical
+        from app.adapters.bio_insights_engine.pipeline import run
+        from app.adapters.bio_insights_engine.sandbox import enter
+        from app.adapters.bio_insights_engine.transport import project_result_transport
         actual=actual_identity()
+        warmup_ms=round((time.monotonic()-warm_started)*1000)
+        dependency=dependency or task_native_runtime(payload['config'])
         phase='environment_identity'
         if actual!=payload['_runtime_identity']:raise RuntimeError('bio_insights_environment_unavailable')
         if any(payload['identity'].get(key)!=actual[key] for key in ('engine_version','code_digest','environment_digest','lock_sha256')):
@@ -135,7 +172,8 @@ def main():
         signal.setitimer(signal.ITIMER_REAL,limits.compute_wall_seconds)
         phase='isolation';pinned=enter(files,output,int(sys.argv[1]),r_scratch=r_scratch);phase='analysis'
         result=run(payload)
-        result['resources']={'child_peak_rss_kib':resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}
+        result['resources']=dict(child_peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                                 runtime_dependency=dependency,warmup_ms=warmup_ms)
         answer=canonical({'result':project_result_transport(result) if reviewed_bulk else result})
         if len(answer)>2*1024**2:raise ValueError('output_transport_limit')
     except Exception as exc:
@@ -154,9 +192,9 @@ def main():
                 frames=[dict(file=Path(frame.filename).name,line=frame.lineno,function=frame.name)
                         for frame in traceback.extract_tb(exc.__traceback__)[-20:]],
                 child_peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-            try:(output/'failure-diagnostics.json').write_bytes(canonical(diagnostic))
+            try:(output/'failure-diagnostics.json').write_text(json.dumps(diagnostic),encoding='utf-8')
             except OSError:pass
-        answer=canonical({'error':{'code':code}})
+        answer=json.dumps({'error':{'code':code}}).encode()
     finally:
         for fd in pinned:os.close(fd)
     sys.stdout.buffer.write(answer);sys.stdout.buffer.flush()

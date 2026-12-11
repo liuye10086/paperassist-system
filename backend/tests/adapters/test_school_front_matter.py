@@ -246,6 +246,41 @@ def test_customer_gs501_toc_links_abstracts_directory_and_manual_back_matter_in_
     assert titles[-2:] == ['附  录', '个人简历']
 
 
+def test_gs501_customer_body_uses_portable_indent_and_line_height():
+    from app.adapters.school_docx import build_school_docx
+
+    value, analysis = bsu_material()
+    confirmation = value['thesis_context']['confirmation']
+    for rule in confirmation['rules']:
+        if rule['category'] == 'body' and rule['id'].endswith('.line_spacing'):
+            rule['value'] = '360'
+        if rule['category'] == 'body' and rule['id'].endswith('.line_rule'):
+            rule['value'] = 'auto'
+    confirmation['rules'].append(dict(id='body.first_line_chars', category='body', value='200',
+        source=dict(part='word/document.xml', path='/p/body', text='首行缩进两字符')))
+    value['thesis_context']['confirmation_sha256'] = digest(confirmation)
+    planned = plan(value, analysis)
+
+    def paragraphs(clean_copy):
+        raw = build_school_docx(value, {}, planned, clean_copy=clean_copy)
+        return Document(BytesIO(raw)).paragraphs
+
+    customer = paragraphs(True)
+    zh = next(p for p in customer if p.text == '中文摘要正文。')
+    english = next(p for p in customer if p.text == 'English abstract text.')
+    style = zh.style.element.pPr
+    assert style.spacing.get(qn('w:lineRule')) == 'atLeast'
+    assert style.spacing.get(qn('w:line')) == '468'
+    assert style.ind.get(qn('w:firstLineChars')) == '200'
+    assert style.ind.get(qn('w:firstLine')) == '480'
+    assert english.style.element.pPr.spacing.get(qn('w:lineRule')) == 'auto'
+    assert next(p for p in customer if p.text == '中文摘要正文。').style != english.style
+
+    legacy = next(p for p in paragraphs(False) if p.text == '中文摘要正文。')
+    assert legacy.style.element.pPr.spacing.get(qn('w:lineRule')) == 'auto'
+    assert planned['styles']['body']['line_rule'] == 'auto'
+
+
 def test_gs501_format_uses_english_roles_and_live_section_headers():
     from app.adapters.school_docx import build_school_docx, final_school_source_map
     from lxml import etree as E
@@ -444,6 +479,200 @@ def test_customer_toc_preserves_the_official_cover_and_declaration_form_layout()
         empty_anchors = node.xpath('descendant-or-self::w:p[not(.//w:t/text())]'
                                    '/w:bookmarkStart[starts-with(@w:name,"PA_LANGUAGE_")]', namespaces=NS)
         assert not empty_anchors
+    # Fit the frozen label and declaration in their original pages without
+    # removing a form cell, signature space or any declaration text.
+    for index in (19, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48):
+        assert ''.join(body[index].itertext()) == ''.join(original[index].itertext())
+    assert body[19].xpath('w:tr[1]/w:tc[1]/w:tcPr/w:tcMar/w:right/@w:w', namespaces=NS) == ['0']
+    assert body[44].xpath('w:pPr/w:spacing[@w:lineRule="exact"]/@w:line', namespaces=NS) == ['624']
+    table_spacing = body[45].xpath('w:tr/w:tc/w:p/w:pPr/w:spacing[@w:lineRule="exact"]/@w:line', namespaces=NS)
+    assert table_spacing == ['468'] * len(body[45].xpath('w:tr/w:tc/w:p', namespaces=NS))
+
+
+def test_long_gs501_title_reclaims_only_the_empty_title_page_spacers():
+    from lxml import etree as E
+    from app.adapters.school_docx import build_school_docx
+    from app.domain.manuscripts.school_export import compile_school_export
+
+    source_path = environ.get('PAPERASSIST_TEST_GS501_SOURCE')
+    if not source_path:
+        pytest.skip('Requires the locally retained official GS501 upload.')
+    template = Path(source_path).read_bytes()
+    value, analysis = bsu_material()
+    value['title'] = '公开企鹅观测资料中不同种群体重分布和数据记录条件的比较研究'
+    english_title = 'Comparison of body mass across Palmer Penguins groups and observational records'
+    planned = compile_school_export(value, analysis, dict(english_title=english_title), submission_forms=True)
+    raw = build_school_docx(value, {}, planned, school_template=template, clean_copy=True)
+    body = E.fromstring(parts(raw)['word/document.xml']).find(qn('w:body'))
+    assert ''.join(body[25].itertext()) == value['title']
+    assert ''.join(body[26].itertext()) == english_title
+    assert all(not ''.join(p.itertext()).strip() for p in body[36:38])
+    assert [p.xpath('w:pPr/w:snapToGrid/@w:val', namespaces=NS) for p in body[36:38]] == [['0'], ['0']]
+    assert body[38].find('w:pPr/w:sectPr', NS) is not None
+
+
+@pytest.mark.parametrize('clean_copy, gs501_pagination', [(True, False), (False, True)])
+def test_gs501_full_width_figure_reserves_space_and_keeps_unmodified_image_with_captions(clean_copy, gs501_pagination):
+    from hashlib import sha256
+    from PIL import Image
+    from app.adapters.school_docx import build_school_docx
+
+    value, analysis = bsu_material()
+    analysis['sections'][-1]['page'].update(margin_left_cm=3.2, margin_right_cm=3.2)
+    confirmation = value['thesis_context']['confirmation']
+    confirmation['analysis_sha256'] = digest(analysis)
+    value['thesis_context']['confirmation_sha256'] = digest(confirmation)
+    buffer = BytesIO()
+    Image.new('RGB', (800, 400), 'white').save(buffer, format='PNG')
+    blob = buffer.getvalue()
+    value['results_groups'][0]['figures'] = [dict(id='wide-figure', number=1, title='原始数据图',
+        caption='原始图注', panels=[], sha256=sha256(blob).hexdigest(), source_ids=['run'])]
+    planned = plan(value, analysis)
+    raw = build_school_docx(value, {'wide-figure': blob}, planned, clean_copy=clean_copy, gs501_pagination=gs501_pagination)
+    document = Document(BytesIO(raw))
+    shape, = list(document.inline_shapes)
+    section = document.sections[-1]
+    body_width = section.page_width - section.left_margin - section.right_margin
+    assert abs(shape.width - body_width * .96) <= 1
+    assert abs(shape.width - shape.height * 2) <= 1
+    assert blob in [payload for member, payload in parts(raw).items() if member.startswith('word/media/')]
+    index = next(i for i, p in enumerate(document.paragraphs) if p._p.xpath('.//wp:inline'))
+    picture, title, caption = document.paragraphs[index:index+3]
+    assert title.text.endswith('原始数据图') and caption.text == '原始图注'
+    assert all(p.paragraph_format.keep_together for p in (picture, title, caption))
+    assert picture.paragraph_format.keep_with_next and title.paragraph_format.keep_with_next
+    assert caption.paragraph_format.keep_with_next is False
+
+
+@pytest.mark.parametrize('dimensions', [(900, 500), (500, 900)])
+def test_gs501_reserves_figure_and_caption_height_without_shrinking_portrait(dimensions):
+    from hashlib import sha256
+    from PIL import Image
+    from app.adapters.school_docx import build_school_docx
+
+    value, analysis = bsu_material()
+    analysis['sections'][-1]['page'].update(margin_left_cm=3.2, margin_right_cm=3.2, margin_top_cm=3.8, margin_bottom_cm=3.8)
+    confirmation = value['thesis_context']['confirmation']
+    confirmation['analysis_sha256'] = digest(analysis)
+    for rule in confirmation['rules']:
+        if rule['id'] == 'figure_caption.line_rule':
+            rule['value'] = 'exact'
+        elif rule['id'] == 'figure_caption.line_spacing':
+            rule['value'] = '440'
+    value['thesis_context']['confirmation_sha256'] = digest(confirmation)
+    buffer = BytesIO()
+    Image.new('RGB', dimensions, 'white').save(buffer, format='PNG')
+    blob = buffer.getvalue()
+    value['results_groups'][0]['figures'] = [dict(id='budget-figure', number=1, title='图题',
+        caption='完整的作者图注。', panels=[], sha256=sha256(blob).hexdigest(), source_ids=['run'])]
+    raw = build_school_docx(value, {'budget-figure': blob}, plan(value, analysis), gs501_pagination=True)
+    result = Document(BytesIO(raw))
+    shape, = list(result.inline_shapes)
+    section = result.sections[-1]
+    lines = (section.page_height - section.top_margin - section.bottom_margin) // Pt(23.4)
+    expected = lines * Pt(23.4) * .40 - Pt(44) if dimensions[0] > dimensions[1] else Pt(432)
+    assert abs(shape.height - expected) <= 1
+    assert abs(shape.width - shape.height * dimensions[0] / dimensions[1]) <= 2
+    assert '完整的作者图注。' in text(raw)
+    assert blob in [payload for member, payload in parts(raw).items() if member.startswith('word/media/')]
+
+
+def test_gs501_long_result_table_fits_the_current_section_without_changing_rows():
+    from lxml import etree as E
+    from app.adapters.school_docx import build_school_docx
+
+    value, analysis = bsu_material()
+    analysis['sections'][-1]['page'].update(margin_left_cm=3.2, margin_right_cm=3.2)
+    context = value['thesis_context']
+    next(chapter for chapter in value['sections'] if chapter['id'] == 'outcomes')['output_language'] = 'zh-CN'
+    next(chapter for chapter in context['chapters'] if chapter['id'] == 'outcomes')['output_language'] = 'zh-CN'
+    confirmation = context['confirmation']
+    confirmation['analysis_sha256'] = digest(analysis)
+    value['thesis_context']['confirmation_sha256'] = digest(confirmation)
+    columns = ['编号', '左列', '尾列']
+    rows = [[f'SAMPLE-{i:03}', f'START-{i:03}', f'END-{i:03}'] for i in range(1, 86)]
+    value['results_groups'][0]['tables'] = [dict(id='long-result', number=1, title='完整长表', columns=columns, rows=rows)]
+    raw = build_school_docx(value, {}, plan(value, analysis), clean_copy=True)
+    table, = E.fromstring(parts(raw)['word/document.xml']).xpath('//w:body/w:tbl', namespaces=NS)
+    section = table.xpath('following-sibling::w:p/w:pPr/w:sectPr', namespaces=NS)[0]
+    width = int(section.find('w:pgSz', NS).get(qn('w:w')))
+    margins = section.find('w:pgMar', NS)
+    width -= sum(int(margins.get(qn('w:' + key), '0')) for key in ('left', 'right', 'gutter'))
+    assert table.xpath('w:tblPr/w:tblW[@w:type="dxa"]/@w:w', namespaces=NS) == [str(width)]
+    grid = table.xpath('w:tblGrid/w:gridCol/@w:w', namespaces=NS)
+    assert sum(map(int, grid)) == width
+    for tr, values in zip(table.findall('w:tr', NS), [columns, *rows], strict=True):
+        assert tr.xpath('w:tc/w:tcPr/w:tcW/@w:w', namespaces=NS) == grid
+        assert tr.xpath('w:tc/w:p/w:r/w:t/text()', namespaces=NS) == values
+        assert tr.xpath('w:tc/w:p/w:pPr/w:spacing[@w:lineRule="atLeast"]/@w:line', namespaces=NS) == ['273'] * len(columns)
+    assert table.xpath('count(w:tr/w:trPr/w:tblHeader)', namespaces=NS) == 1
+    assert not table.xpath('w:tr/w:trPr/w:cantSplit', namespaces=NS)
+
+
+def test_gs501_fresh_formal_render_has_a_new_cache_key_and_keeps_frozen_word(tmp_path, monkeypatch):
+    import json
+    from lxml import etree as E
+
+    from app.domain.manuscript_writing.school_render_cache import materialize
+    from app.domain.manuscripts.school_export import compile_school_export
+    from app.domain.school_templates import bsu_gs501
+    from tests.domain.test_school_writing_live import synthetic_layout_cache
+
+    source_path = environ.get('PAPERASSIST_TEST_GS501_SOURCE')
+    if not source_path:
+        pytest.skip('Requires the locally retained official GS501 upload.')
+    template = Path(source_path).read_bytes()
+    value, analysis = bsu_material()
+    value['sections'][0]['title'] = value['thesis_context']['chapters'][0]['title'] = bsu_gs501.ORIGINALITY_TITLE
+    confirmation = value['thesis_context']['confirmation']
+    confirmation['chapters'][0]['title'] = bsu_gs501.ORIGINALITY_TITLE
+    for chapters in (value['sections'], value['thesis_context']['chapters'], confirmation['chapters'], analysis['chapters']):
+        next(c for c in chapters if c['id'] == 'abstract-en')['title'] = 'ABSTRACT II'
+    confirmation['analysis_sha256'] = digest(analysis)
+    value['thesis_context']['confirmation_sha256'] = digest(confirmation)
+    options = dict(include_toc=True, field_values={'degree': '确认作者姓名', 'signature': '不接受的代签文字'})
+    planned = compile_school_export(value, analysis, options, submission_forms=True)
+    calls = []
+
+    def render(content):
+        calls.append(content)
+        update = synthetic_layout_cache(content)
+        roman = {'摘  要': 'I', 'ABSTRACT II': 'II', '目录': 'III'}
+        for i, line in enumerate(update['toc_lines']):
+            heading, page = line.rsplit('\t', 1)
+            update['toc_lines'][i] = heading + '\t' + roman.get(heading, page)
+        return update
+
+    monkeypatch.setattr('app.adapters.pdf_renderer.update_layout_fields', render)
+    args = (tmp_path, 'owner', 'project', value, {}, planned)
+    with monkeypatch.context() as old_renderer:
+        old_renderer.setattr(bsu_gs501, 'pagination_renderer', lambda plan: None, raising=False)
+        previous, old_receipt, old_proof = materialize(*args, school_template=template)
+
+    current, receipt, proof = materialize(*args, school_template=template)
+    assert proof['key'] != old_proof['key']
+    assert bsu_gs501.PAGINATION_RENDERER in proof['docx_renderer_version'].split('+')
+    assert bsu_gs501.reviewed_submission_forms(old_proof) and bsu_gs501.reviewed_submission_forms(proof)
+    assert proof['mapper_version'] == old_proof['mapper_version']
+    assert len(calls) == 2 and previous != current
+    assert '确认作者姓名' in text(current) and '不接受的代签文字' not in text(current)
+    body = E.fromstring(parts(current)['word/document.xml']).find(qn('w:body'))
+    assert body[44].xpath('w:pPr/w:spacing[@w:lineRule="exact"]/@w:line', namespaces=NS) == ['624']
+    manifest = json.loads(E.fromstring(parts(current)['customXml/paperassist-layout.xml']).text)
+    assert manifest['toc_live_page_refs'] is True
+    labels = {row['text']: row['toc_target'] for row in receipt['source_map'] if row.get('toc_target')}
+    assert {'目录', 'ABSTRACT II', '摘  要'} <= set(labels)
+    toc, = body.xpath('w:p/w:hyperlink[@w:anchor=$name]', namespaces=NS, name=labels['目录'])
+    assert toc.xpath('w:r/w:t/text()', namespaces=NS) == ['目录', 'III']
+    assert materialize(*args, school_template=template) == (current, receipt, proof)
+
+    def no_renderer(*args, **kwargs):
+        raise AssertionError('Frozen Word must be read without rendering')
+
+    monkeypatch.setattr('app.adapters.pdf_renderer.renderer_identity', no_renderer)
+    monkeypatch.setattr('app.adapters.pdf_renderer.update_layout_fields', no_renderer)
+    assert materialize(*args, frozen=old_proof) == (previous, old_receipt, old_proof)
+    assert materialize(*args, frozen=proof) == (current, receipt, proof)
 
 
 @pytest.mark.parametrize('entered, expected', [

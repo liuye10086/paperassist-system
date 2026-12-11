@@ -8,7 +8,7 @@ import json
 import math
 import re
 from app.core.exceptions import PlotError, StorageError
-from app.domain.explanation_content import TOKEN, SECTIONS, unsafe_prose
+from app.domain.explanation_content import TOKEN, SECTIONS, has_unbound_number, unsafe_prose
 from app.domain.explanation_guards import unsafe_modern_prose
 
 KINDS = {
@@ -25,8 +25,46 @@ KINDS = {
 }
 
 
-def _invalid():
-    raise PlotError('explanation_invalid', '解释缺少完整句、关键事实或含不支持的断言。解释未保存，请重新生成。')
+_FACT_CATEGORIES = {
+    'scope': 'figure_context', 'purpose': 'figure_context', 'variables': 'figure_context',
+    'figure': 'figure_context', 'axis': 'figure_context', 'data': 'records',
+    'method': 'method', 'design': 'method', 'limitation': 'limitations',
+    'correlation': 'correlation', 'matrix': 'correlation', 'modeling': 'model',
+    'projection': 'projection', 'overall': 'summary', 'groups': 'summary',
+    'comparison': 'comparison', 'pairwise': 'comparison',
+}
+_RESULT_CATEGORIES = {'correlation', 'model', 'projection', 'summary', 'comparison'}
+
+
+def _fact_categories(refs):
+    return sorted({_FACT_CATEGORIES[ref.split('.', 1)[0]] for ref in refs
+                   if ref.split('.', 1)[0] in _FACT_CATEGORIES})
+
+
+class ExplanationVerificationError(PlotError):
+    def __init__(self, rule, *, refs=()):
+        super().__init__('explanation_invalid', '解释缺少完整句、关键事实或含不支持的断言。解释未保存。')
+        self.rule = rule
+        self.section = None
+        self.fact_categories = _fact_categories(refs)
+
+    def with_section(self, section, required):
+        self.section = section
+        if not self.fact_categories and self.rule in ('unbound_number', 'unsupported_claim', 'fact_binding'):
+            categories = _fact_categories(required)
+            self.fact_categories = ([value for value in categories if value in _RESULT_CATEGORIES]
+                                    if section == 'results' else categories)
+        return self
+
+    def receipt(self):
+        # No provider text, identifiers, values or labels enter the task receipt.
+        return dict(schema_version=1, status='failed', nodes=[], error_code=self.code,
+                    explanation_verification=dict(section=self.section, rule=self.rule,
+                                                  fact_categories=self.fact_categories))
+
+
+def _invalid(rule='fact_binding', *, refs=()):
+    raise ExplanationVerificationError(rule, refs=refs)
 
 
 def _input_invalid():
@@ -928,60 +966,76 @@ def _line_grammar_view(text, facts):
         r'\{\{(?P<limit>limitation\.\d+)\}\})', descriptive, text, flags=re.I)
 
 
-def validate_draft_v5(draft,payload,*,line_reading=False):
+def _validate_section_v5(section, text, payload, *, logistic_forest, line_reading):
     from app.domain.figure_workbench.explanation_facts import validate_draft
-    if not isinstance(draft,dict) or set(draft)!=set(SECTIONS): _invalid()
-    if any(not isinstance(text, str) or not text.strip() or len(text) > 4000 for text in draft.values()):
-        _invalid()
+    refs=set(TOKEN.findall(text));prose=TOKEN.sub('',text)
+    if refs.difference(payload['facts']): _invalid('unknown_reference')
+    required = payload['required_references']
+    missing = set(required[section]).difference(refs)
+    if missing: _invalid('missing_reference', refs=missing)
+    manuscript = section == 'paper_text' and payload.get('paper_text_format') == 'manuscript_v1'
+    if manuscript:
+        results = required['results']
+        if logistic_forest:
+            results = [ref for ref in results if ref.startswith('modeling.coefficients.')
+                       and payload['facts'][ref]['raw']['column'] is not None]
+        # Precision, local verification and visual review are the last three notes.
+        if not refs.intersection(results): _invalid('missing_reference', refs=results)
+        if not refs.intersection(required['interpretation'][:-3]): _invalid('missing_reference', refs=('limitation.',))
+    guard_view=_scientific_guard_view_v5(text,payload,line_reading=line_reading);guard_prose=TOKEN.sub('',guard_view)
+    extra_metrics=[name for names in (*_SCALAR_METRICS_V5.values(),*_MODEL_METRICS_V5.values()) for name in names]
+    extra_metrics.extend(name for ref in payload['facts'] for name in _metric_aliases_v5(ref))
+    # A preceding causal caveat cannot authorize a separate affirmative
+    # therapeutic assertion. Match the positive predicate itself; explicit
+    # local negation and fact-bound limitation descriptions remain intact.
+    if re.search(r'\b(?:treatment[ -]+(?:effectiveness|efficacy)|therapeutic[ -]+efficacy)\s+(?:is|are|was|were|has been|have been)\s+(?:confirmed|established|demonstrated|proven|verified|supported)\b',guard_prose,re.I):_invalid('unsupported_claim')
+    if unsafe_prose(guard_prose): _invalid('unbound_number' if has_unbound_number(guard_prose) else 'unsupported_claim')
+    if (unsafe_modern_prose(guard_prose)
+        or re.search(r'\b(?:'+_metric_pattern_v5(extra_metrics)+r'|independently|both)\b',guard_prose,re.I)
+        or re.search(r'\b(?:unweighted|weighted|weighting|geometric(?:ally)?|harmonic(?:ally)?|re[ -]?(?:estimat\w*|comput\w*|calculat\w*)|standardi[sz]\w*|normali[sz]\w*|adjusted|unadjusted)\b',guard_prose,re.I)): _invalid('unsupported_claim')
+    if payload['language']=='zh-CN':
+        names={name for ref in payload['facts'] for name in _cn_metric_aliases_v5(ref,payload)}
+        metric_names='|'.join(re.escape(name).replace(r'\ ',r'\s*') for name in sorted(names,key=len,reverse=True))
+        if re.search(metric_names+r'|(?:共同|投影|原始|原统计)?(?:有效|完整|排除)?记录数|行数|调整|校正|修正|加权|几何|调和|重新(?:计算|估计|拟合)|标准化|归一化',guard_prose,re.I):_invalid('unsupported_claim')
+    if payload['language']=='en' and re.search(r'[\u4e00-\u9fff]',prose): _invalid('language_mismatch')
+    if payload['language']=='zh-CN' and len(re.findall('[A-Za-z]',prose))>20 and not re.search(r'[\u4e00-\u9fff]',prose): _invalid('language_mismatch')
+    validate_draft({section:guard_view},payload)
+    # Placeholder values are opaque data. A marker retains the presence of
+    # a fact inside parentheses, while ignoring literal punctuation in it.
+    # A standalone limitation already supplies its own subject and predicate.
+    clauses_text = re.sub(r'(^|[.!?。！？]\s*)\{\{limitation\.\d+\}\}(?=\s*(?:[.!?。！？]|$))',
+                          r'\1The interpretation remains limited' if payload['language'] == 'en' else r'\1解释仍受到限制', text) if manuscript else text
+    if line_reading:
+        clauses_text = _line_grammar_view(clauses_text, payload['facts'])
+    structure=TOKEN.sub('BOUNDFACT',clauses_text)
+    if re.search(r'[.;。；!?！？]\s*[.;。；!?！？]|[;；]\s*$|[（(]\s*[）)]',structure): _invalid('incomplete_sentence')
+    # Check every sentence/clause, not just one verb somewhere in a section.
+    clauses=[clause for clause in re.split(r'[.;。；!?！？]',structure) if clause.strip()]
+    def complete(clause):
+        return (_complete_english_clause_v5 if payload['language'] == 'en' else _complete_chinese_clause_v5)(clause, manuscript=manuscript)
+    if not clauses or any(not complete(clause) for clause in clauses): _invalid('incomplete_sentence')
+
+
+def validate_draft_v5(draft,payload,*,line_reading=False):
+    if not isinstance(draft,dict) or set(draft)!=set(SECTIONS): _invalid('invalid_sections')
+    for section, text in draft.items():
+        if not isinstance(text, str) or not text.strip() or len(text) > 4000:
+            raise ExplanationVerificationError('invalid_sections').with_section(section, ())
     logistic_forest = 'method.outcome_encoding' in payload['facts']
     line_reading = line_reading and payload['language'] == 'en' and payload['facts']['purpose.kind']['raw'] == 'line'
     if logistic_forest:
         # Check the model's manuscript and its selected terms. The other sections use frozen facts.
         draft = {**sentence_draft_v5(payload), 'paper_text': draft['paper_text']}
-    for section,text in draft.items():
-        refs=TOKEN.findall(text);prose=TOKEN.sub('',text)
-        if any(ref not in payload['facts'] for ref in refs) or not set(payload['required_references'][section]).issubset(refs): _invalid()
-        manuscript = section == 'paper_text' and payload.get('paper_text_format') == 'manuscript_v1'
-        if manuscript:
-            required = payload['required_references']
-            results = required['results']
-            if logistic_forest:
-                results = [ref for ref in results if ref.startswith('modeling.coefficients.')
-                           and payload['facts'][ref]['raw']['column'] is not None]
-            # Precision, local verification and visual review are the last three notes.
-            if not set(refs).intersection(results) or not set(refs).intersection(required['interpretation'][:-3]):
-                _invalid()
-        guard_view=_scientific_guard_view_v5(text,payload,line_reading=line_reading);guard_prose=TOKEN.sub('',guard_view)
-        extra_metrics=[name for names in (*_SCALAR_METRICS_V5.values(),*_MODEL_METRICS_V5.values()) for name in names]
-        extra_metrics.extend(name for ref in payload['facts'] for name in _metric_aliases_v5(ref))
-        # A preceding causal caveat cannot authorize a separate affirmative
-        # therapeutic assertion. Match the positive predicate itself; explicit
-        # local negation and fact-bound limitation descriptions remain intact.
-        if re.search(r'\b(?:treatment[ -]+(?:effectiveness|efficacy)|therapeutic[ -]+efficacy)\s+(?:is|are|was|were|has been|have been)\s+(?:confirmed|established|demonstrated|proven|verified|supported)\b',guard_prose,re.I):_invalid()
-        if (unsafe_prose(guard_prose) or unsafe_modern_prose(guard_prose)
-            or re.search(r'\b(?:'+_metric_pattern_v5(extra_metrics)+r'|independently|both)\b',guard_prose,re.I)
-            or re.search(r'\b(?:unweighted|weighted|weighting|geometric(?:ally)?|harmonic(?:ally)?|re[ -]?(?:estimat\w*|comput\w*|calculat\w*)|standardi[sz]\w*|normali[sz]\w*|adjusted|unadjusted)\b',guard_prose,re.I)): _invalid()
-        if payload['language']=='zh-CN':
-            names={name for ref in payload['facts'] for name in _cn_metric_aliases_v5(ref,payload)}
-            metric_names='|'.join(re.escape(name).replace(r'\ ',r'\s*') for name in sorted(names,key=len,reverse=True))
-            if re.search(metric_names+r'|(?:共同|投影|原始|原统计)?(?:有效|完整|排除)?记录数|行数|调整|校正|修正|加权|几何|调和|重新(?:计算|估计|拟合)|标准化|归一化',guard_prose,re.I):_invalid()
-        if payload['language']=='en' and re.search(r'[\u4e00-\u9fff]',prose): _invalid()
-        if payload['language']=='zh-CN' and len(re.findall('[A-Za-z]',prose))>20 and not re.search(r'[\u4e00-\u9fff]',prose): _invalid()
-        validate_draft({section:guard_view},payload)
-        # Placeholder values are opaque data. A marker retains the presence of
-        # a fact inside parentheses, while ignoring literal punctuation in it.
-        # A standalone limitation already supplies its own subject and predicate.
-        clauses_text = re.sub(r'(^|[.!?。！？]\s*)\{\{limitation\.\d+\}\}(?=\s*(?:[.!?。！？]|$))',
-                              r'\1The interpretation remains limited' if payload['language'] == 'en' else r'\1解释仍受到限制', text) if manuscript else text
-        if line_reading:
-            clauses_text = _line_grammar_view(clauses_text, payload['facts'])
-        structure=TOKEN.sub('BOUNDFACT',clauses_text)
-        if re.search(r'[.;。；!?！？]\s*[.;。；!?！？]|[;；]\s*$|[（(]\s*[）)]',structure): _invalid()
-        # Check every sentence/clause, not just one verb somewhere in a section.
-        clauses=[clause for clause in re.split(r'[.;。；!?！？]',structure) if clause.strip()]
-        def complete(clause):
-            return (_complete_english_clause_v5 if payload['language'] == 'en' else _complete_chinese_clause_v5)(clause, manuscript=manuscript)
-        if not clauses or any(not complete(clause) for clause in clauses): _invalid()
+    for section, text in draft.items():
+        required = payload['required_references'][section]
+        try:
+            _validate_section_v5(section, text, payload, logistic_forest=logistic_forest, line_reading=line_reading)
+        except ExplanationVerificationError as exc:
+            exc.with_section(section, required)
+            raise
+        except PlotError as exc:
+            if exc.code != 'explanation_invalid': raise
+            raise ExplanationVerificationError('unsupported_claim').with_section(section, required) from None
     return draft
 
 

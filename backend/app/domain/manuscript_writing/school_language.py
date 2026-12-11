@@ -40,7 +40,8 @@ def inventory(candidate,images,image_items,analysis,options,*,cache=None,frozen=
         mapped=receipt['source_map'];p['school_final_render']=proof
     else:
         from app.adapters.school_docx import complete_school_fields,final_school_source_map
-        mapped=[];pending=build_school_docx(candidate,images,plan,source_map=mapped,school_template=school_template)
+        mapped=[];pending=build_school_docx(candidate,images,plan,source_map=mapped,school_template=school_template,
+                                           gs501_pagination=bool(bsu_gs501.pagination_renderer(plan)))
         raw,receipt=complete_school_fields(pending,plan)
         if receipt.get('status')!=('updated' if plan['toc']['enabled'] else 'not_requested'):raise ValueError('School final fields were not completed')
         mapped=final_school_source_map(pending,raw,mapped,candidate['output_language'])

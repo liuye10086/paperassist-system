@@ -52,8 +52,9 @@ function errorMessage(cause: unknown, aborted: boolean) {
 }
 
 type AnalysisDataset = Pick<DatasetSummary, 'id' | 'file_id' | 'structure_id' | 'version' | 'sheet_index' | 'sheet_name'>
+type FieldsStatus = 'checking' | 'saved' | 'needs_plan' | 'unsaved'
 function SheetAnalysis({ base, projectId, fileId, sheetName, dataset, structure, expectedSource, saved, onSaved, onBusyChange, onMatchChange, onConflict, onPlanPublished, running, beforeSave, qualityBlocked }: {
-  qualityBlocked: boolean; beforeSave: () => boolean; base: string; projectId: string; fileId: string; sheetName: string; dataset: AnalysisDataset; structure: StructureVersion | null; expectedSource?: DatasetAnalysisSource; running: boolean; onMatchChange: (match: boolean) => void; onConflict: (message: string) => void; onPlanPublished: (id: string, revision: number) => void; saved: Saved | null; onSaved: (value: Saved) => void; onBusyChange: (value: boolean) => void
+  qualityBlocked: boolean; beforeSave: () => boolean; base: string; projectId: string; fileId: string; sheetName: string; dataset: AnalysisDataset; structure: StructureVersion | null; expectedSource?: DatasetAnalysisSource; running: boolean; onMatchChange: (status: FieldsStatus) => void; onConflict: (message: string) => void; onPlanPublished: (id: string, revision: number) => void; saved: Saved | null; onSaved: (value: Saved) => void; onBusyChange: (value: boolean) => void
 }) {
   const { t } = useI18n()
   const previous = saved?.selection.task_type==='descriptive_boxplot' && saved?.selection.sheet_name === sheetName && isDatasetSource(expectedSource) && sameSource(saved.source, expectedSource) ? saved.selection : null
@@ -128,7 +129,9 @@ function SheetAnalysis({ base, projectId, fileId, sheetName, dataset, structure,
   }
 
   const fieldsMatch = saved&&saved.selection.task_type!=='descriptive_boxplot'?!!profile&&!loading&&!loadError&&!!expectedSource&&sameSource(saved.source,expectedSource)&&sameAnalysisSelection(saved.selection,planSelection):!!profile && !loading && !loadError && !!previous && saved?.source?.dataset_id === dataset.id && numeric === previous.numeric_column && (group || null) === previous.group_column && unit === previous.unit
-  useEffect(() => { onMatchChange(fieldsMatch); return () => onMatchChange(false) }, [fieldsMatch, onMatchChange])
+  const fieldsStatus: FieldsStatus = !profile||loading||loadError ? 'checking' : fieldsMatch ? 'saved'
+    : expectedSource?.kind==='prepared_dataset_version' ? 'needs_plan' : 'unsaved'
+  useEffect(() => { onMatchChange(fieldsStatus); return () => onMatchChange('checking') }, [fieldsStatus, onMatchChange])
   if (loading) return <p role="status">{t("正在检查整张工作表……")}</p>
   if (loadError || !profile) return <div className="error-panel" role="alert">{t(loadError || '字段信息不可用。')}{' '}
     <button type="button" onClick={() => { setLoading(true); setLoadError(''); setAttempt(value => value + 1) }}>{t("重试字段检查")}</button>
@@ -224,7 +227,7 @@ function FileAnalysisContent({ active: viewActive, projectId, fileId, filename, 
   const [listError, setListError] = useState('')
   const [busy, setBusy] = useState(false)
   const [running, setRunning] = useState(false)
-  const [fieldsMatch, setFieldsMatch] = useState(false)
+  const [fieldsStatus, setFieldsStatus] = useState<FieldsStatus>('checking')
   const [sourceKind, setSourceKind] = useState<'raw' | 'prepared'>('raw')
   const [preparedList, setPreparedList] = useState<PreparedPage | null>(null)
   const [prepared, setPrepared] = useState<PreparedVersion | null>(null)
@@ -232,6 +235,11 @@ function FileAnalysisContent({ active: viewActive, projectId, fileId, filename, 
   const refreshedPlans = useRef(new Set<string>())
   const dataset: AnalysisDataset | undefined = sourceKind === 'prepared' ? prepared ? { id: prepared.id, file_id: prepared.file_id, structure_id: prepared.source.structure_id, version: prepared.version, sheet_index: prepared.source.sheet_index, sheet_name: prepared.source.sheet_name } : undefined : selected?.datasets.find(d => d.id === datasetId)
   const hasDataset=!!dataset
+  const sourceChange = dataset && saved?.source && dataset.id !== saved.source.dataset_id ? {
+    selected:`${t(sourceKind==='prepared'?'整理数据':'原始数据')} · ${dataset.sheet_name} v${dataset.version}`,
+    saved:`${t(saved.source.kind==='prepared_dataset_version'?'整理数据':'原始数据')} · ${saved.source.sheet_name} v${saved.source.dataset_version}`,
+    stage:sourceKind==='prepared'?'plan' as const:'setup' as const,
+  } : undefined
   const requireQuality = !!navigation?.requireQuality
   const qualityBlocked = requireQuality && (sourceKind !== 'prepared' || prepared?.quality_confirmed !== true)
   const allowLegacySavedReport = ready && saved?.selection.task_type === 'descriptive_boxplot' && !saved.source
@@ -295,13 +303,13 @@ function FileAnalysisContent({ active: viewActive, projectId, fileId, filename, 
       {!ready && !error && <p role="status">{t('正在载入工作表和已保存配置……')}</p>}
       {ready && <>
         {saved && <><SourceSummary source={saved.source} filename={filename} />{!saved.source && saved.selection.task_type==='descriptive_boxplot' && <p>{t('历史字段配置：工作表 {sheet}；数值列 {numeric}；分组列 {group}；单位 {unit}。', { sheet: saved.selection.sheet_name, numeric: saved.selection.numeric_column, group: saved.selection.group_column ?? t('不分组'), unit: saved.selection.unit || t('未填写') })}</p>}</>}
-        <div className="analysis-field-grid"><label>{t('数据来源类型')}<select value={sourceKind} disabled={busy || running} onChange={e => { if (!canLeave()) return; setFieldsMatch(false); setSourceKind(e.target.value as 'raw' | 'prepared'); setPage(1) }}><option value="raw">{t('原始数据')}</option><option value="prepared">{t('整理数据')}</option></select></label></div>
-        {sourceKind === 'prepared' ? <div className="analysis-field-grid"><label>{t('整理数据版本')}<select value={prepared?.id ?? ''} disabled={busy || running} onChange={e => { if (!canLeave()) return; setFieldsMatch(false); setPrepared(preparedOptions.find(v => v.id === e.target.value) ?? null) }}><option value="">{t('请选择整理版本')}</option>{preparedOptions.map(v => <option key={v.id} value={v.id}>{v.source.sheet_name} · {requireQuality && <>v{v.version} · {t(v.quality_confirmed === true ? '已确认质控' : '待质控')} · </>}{new Date(v.created_at).toLocaleString(locale)}</option>)}</select></label></div> : <div className="analysis-field-grid"><label>{t('原始数据版本')}<select value={selected?.id ?? ''} disabled={busy || running} onChange={event => {
+        <div className="analysis-field-grid"><label>{t('数据来源类型')}<select value={sourceKind} disabled={busy || running} onChange={e => { if (!canLeave()) return; setFieldsStatus('checking'); setSourceKind(e.target.value as 'raw' | 'prepared'); setPage(1) }}><option value="raw">{t('原始数据')}</option><option value="prepared">{t('整理数据')}</option></select></label></div>
+        {sourceKind === 'prepared' ? <div className="analysis-field-grid"><label>{t('整理数据版本')}<select value={prepared?.id ?? ''} disabled={busy || running} onChange={e => { if (!canLeave()) return; setFieldsStatus('checking'); setPrepared(preparedOptions.find(v => v.id === e.target.value) ?? null) }}><option value="">{t('请选择整理版本')}</option>{preparedOptions.map(v => <option key={v.id} value={v.id}>{v.source.sheet_name} · {requireQuality && <>v{v.version} · {t(v.quality_confirmed === true ? '已确认质控' : '待质控')} · </>}{new Date(v.created_at).toLocaleString(locale)}</option>)}</select></label></div> : <div className="analysis-field-grid"><label>{t('原始数据版本')}<select value={selected?.id ?? ''} disabled={busy || running} onChange={event => {
           if (!canLeave()) return
           const value = options.find(v => v.id === event.target.value) ?? null
-          setFieldsMatch(false); setSelected(value); setDatasetId('')
+          setFieldsStatus('checking'); setSelected(value); setDatasetId('')
         }}><option value="">{t('请选择成功的数据版本')}</option>{options.map(v => <option key={v.id} value={v.id}>{t('解析时间')} · {new Date(v.completed_at??v.created_at).toLocaleString(locale)}</option>)}</select></label>
-        <label>{t('分析工作表')}<select value={datasetId} disabled={!selected || busy || running} onChange={event => { if (!canLeave()) return; setFieldsMatch(false); setDatasetId(event.target.value) }}>
+        <label>{t('分析工作表')}<select value={datasetId} disabled={!selected || busy || running} onChange={event => { if (!canLeave()) return; setFieldsStatus('checking'); setDatasetId(event.target.value) }}>
           <option value="">{t(selected ? '请选择工作表' : '请先选择数据版本')}</option>{selected?.datasets.map(d => <option key={d.id} value={d.id}>{d.sheet_name}</option>)}</select></label></div>}
         <p className="muted">{t(sourceKind === 'prepared' ? '使用已确认的数据区域。单位是可编辑的分析标签，不会转换数值。' : '第一行用作字段名；从第 2 行至最后含值行分析完整数据，保留中间空行，不自动清洗。')}</p>
         {!dataset && !requireQuality && <p className="warning-panel">{t(sourceKind === 'prepared' ? '新分析需明确选择整理数据版本，检查并保存配置。' : '新分析需明确选择原始数据版本，检查并保存配置。')}</p>}
@@ -310,14 +318,14 @@ function FileAnalysisContent({ active: viewActive, projectId, fileId, filename, 
         <span>{t('第 {page} 页', { page })}</span><button type="button" disabled={sourceKind === 'prepared' ? !preparedList || page * 5 >= preparedList.total || busy || running : !list || page * 5 >= list.total || busy || running} onClick={() => { setList(null); setPage(n => n + 1) }}>{t('下一页数据版本')}</button></div>}
     </WorkflowStage>
     {ready && !dataset && navigation && ['profile','plan'].includes(navigation.stage) && <div className="workflow-empty"><p>{t('请先在字段配置中明确选择数据版本与工作表。')}</p><button type="button" onClick={()=>navigation.setStage('setup')}>{t('前往字段配置')}</button></div>}
-    {dataset && (selected || prepared) && <SheetAnalysis qualityBlocked={qualityBlocked} beforeSave={() => resultCanLeave.current()} key={dataset.id} base={base} projectId={projectId} fileId={fileId} sheetName={dataset.sheet_name} dataset={dataset} structure={sourceKind === 'raw' ? selected : null} expectedSource={sourceKind === 'prepared' ? prepared?.source : saved?.source?.kind === 'dataset_version' && saved.source.dataset_id === dataset.id ? saved.source : undefined} saved={saved}
-      running={running || !ready} onSaved={setSaved} onBusyChange={setBusy} onMatchChange={setFieldsMatch} onConflict={message => { reload(); setError(message) }} onPlanPublished={(id, revision) => {
+    {ready && dataset && (selected || prepared) && <SheetAnalysis qualityBlocked={qualityBlocked} beforeSave={() => resultCanLeave.current()} key={dataset.id} base={base} projectId={projectId} fileId={fileId} sheetName={dataset.sheet_name} dataset={dataset} structure={sourceKind === 'raw' ? selected : null} expectedSource={sourceKind === 'prepared' ? prepared?.source : saved?.source?.kind === 'dataset_version' && saved.source.dataset_id === dataset.id ? saved.source : undefined} saved={saved}
+      running={running || !ready} onSaved={setSaved} onBusyChange={setBusy} onMatchChange={setFieldsStatus} onConflict={message => { reload(); setError(message) }} onPlanPublished={(id, revision) => {
         if ((saved?.revision ?? 0) >= revision || refreshedPlans.current.has(id)) return
         refreshedPlans.current.add(id); setPublishedPlan(true)
       }} />}
     {publishedPlan&&<div className="workflow-read-status"><p role="status">{t('分析计划已发布，重新载入分析配置后继续。')}</p><button type="button" disabled={busy||running} onClick={()=>{if(canLeave())reload()}}>{t('载入已发布分析计划')}</button></div>}
     <AnalysisActivity onCanLeave={guard => { resultCanLeave.current = guard }}>{initialized && <StatisticsResults key={`${base}:${saved?.revision ?? 0}`} base={base} savedRevision={saved?.revision ?? null} savedSelection={saved?.selection} savedSource={saved?.source} savedPlan={saved?.analysis_plan}
-      qualityBlocked={qualityBlocked} fieldsMatch={ready && fieldsMatch && !!saved?.source} allowLegacySavedReport={allowLegacySavedReport} disabled={busy || !ready} onBusyChange={setRunning} />}</AnalysisActivity>
+      qualityBlocked={qualityBlocked} fieldsMatch={ready && fieldsStatus==='saved' && !!saved?.source} planChanged={fieldsStatus==='needs_plan'} sourceChange={sourceChange} allowLegacySavedReport={allowLegacySavedReport} disabled={busy || !ready || publishedPlan} onBusyChange={setRunning} onReloadSetup={()=>{if(canLeave())reload()}} />}</AnalysisActivity>
   </>
 }
 

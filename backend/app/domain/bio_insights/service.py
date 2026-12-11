@@ -436,59 +436,13 @@ class BioInsightsService(BioInsightsStore):
                 (project,self.store.user_id,page_size,(page-1)*page_size)).fetchall()
         return dict(items=[self.get_plan(project,r['id'],r['current_version_id']) for r in rows],total=total,page=page,page_size=page_size)
 
-    def _runtime(self):
-        from .settings import runtime_identity
-        runtime=runtime_identity()
-        if not runtime['available']:raise invalid('bio_insights_environment_unavailable',422)
-        return {key:runtime[key] for key in ('engine_version','environment_digest','code_digest','lock_sha256')}
-
     def _runtime_for(self,config):
-        if config.kind=='integration' and getattr(config,'schema_version',None)==2:
-            from .settings import topic_runtime_identity
-            runtime=topic_runtime_identity(config.method)
-            if not runtime.get('available'):raise invalid('bio_insights_environment_unavailable',422)
-            return {key:runtime[key] for key in ('engine_version','environment_digest','code_digest','lock_sha256')}
         if config.kind=='figure' and 'pdf' in config.formats:
             raise invalid('bio_figure_pdf_export_retired',422)
-        from .settings import runtime_identity, uses_bulk_display_runtime, uses_bulk_enrichment_runtime
-        wire = config.model_dump(mode='json')
-        bulk_enrichment = uses_bulk_enrichment_runtime(wire)
-        if bulk_enrichment or uses_bulk_display_runtime(wire):
-            runtime = runtime_identity(bulk_enrichment=True) if bulk_enrichment else runtime_identity(bulk_display=True)
-            if not runtime.get('available'):
-                raise invalid('bio_insights_environment_unavailable', 422)
-            return {key: runtime[key] for key in ('engine_version','environment_digest','code_digest','lock_sha256')}
-        if config.kind in ('integration','sample_correspondence','object_correspondence') or config.kind=='figure' and config.figure_type.startswith('integration_'):
-            from .settings import integration_runtime_identity
-            runtime=integration_runtime_identity()
-            if not runtime.get('available'):raise invalid('bio_insights_environment_unavailable',422)
-            return {key:runtime[key] for key in ('engine_version','environment_digest','code_digest','lock_sha256')}
-        elif config.kind in ('feature_extract','sequence','structure') or config.kind=='figure' and config.figure_type.startswith('feature_'):
-            from .settings import feature_runtime_identity
-            runtime=feature_runtime_identity()
-            if not runtime.get('available'):raise invalid('bio_insights_environment_unavailable',422)
-            return {key:runtime[key] for key in ('engine_version','environment_digest','code_digest','lock_sha256')}
-        if config.kind=='comparison' and getattr(config,'schema_version',None)==5:
-            from .settings import composition_runtime_identity
-            runtime=composition_runtime_identity()
-            if not runtime.get('available'):raise invalid('bio_insights_environment_unavailable',422)
-            return {key:runtime[key] for key in ('engine_version','environment_digest','code_digest','lock_sha256')}
-        if config.kind=='comparison' and getattr(config,'schema_version',None)==4 or config.kind=='figure' and config.figure_type.startswith('microbiome_'):
-            from .settings import microbiome_runtime_identity
-            runtime=microbiome_runtime_identity()
-            if not runtime.get('available'):raise invalid('bio_insights_environment_unavailable',422)
-            return {key:runtime[key] for key in ('engine_version','environment_digest','code_digest','lock_sha256')}
-        if config.kind=='comparison' and getattr(config,'schema_version',None)==3 or config.kind=='figure' and config.figure_type=='qpcr_samples':
-            from .settings import qpcr_runtime_identity
-            runtime=qpcr_runtime_identity()
-            if not runtime.get('available'):raise invalid('bio_insights_environment_unavailable',422)
-            return {key:runtime[key] for key in ('engine_version','environment_digest','code_digest','lock_sha256')}
-        if config.kind=='comparison' and getattr(config,'schema_version',None)==2:
-            from .settings import quantitative_runtime_identity
-            runtime=runtime_identity(bulk_model=True) if config.bulk_model else quantitative_runtime_identity()
-            if not runtime.get('available'):raise invalid('bio_insights_environment_unavailable',422)
-            return {key:runtime[key] for key in ('engine_version','environment_digest','code_digest','lock_sha256')}
-        return self._runtime()
+        from .settings import task_runtime_identity
+        runtime=task_runtime_identity(config.model_dump(mode='json'))
+        if not runtime.get('available'):raise invalid('bio_insights_environment_unavailable',422)
+        return {key:runtime[key] for key in ('engine_version','environment_digest','code_digest','lock_sha256')}
 
     def _new_task(self,db,project,task_id,task_type,snapshot,file_ids):
         task=dict(id=task_id,project_id=project,user_id=self.store.user_id,task_type=task_type,idempotency_key=task_type+':'+task_id,

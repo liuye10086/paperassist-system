@@ -23,6 +23,7 @@ from app.domain.tasks.boxplot_execution import unknown_submission
 from app.core.exceptions import StorageError,PlotError
 from app.domain.regression.common import NumericError
 from app.domain.tasks.numeric_failure import fail_numeric_task
+from app.domain.figure_workbench.explanation_v5 import ExplanationVerificationError
 logger=logging.getLogger(__name__)
 
 
@@ -256,6 +257,8 @@ def _run(task_id,task_revision,*,config=None,directory=None,provider_factory=Non
             call=_call(repository,lease)
             if call and call['status']=='reserved' and not call.get('provider_state') and not call.get('provider_response_id'):
                 ModelUsageService(call['user_id'],repository.config).release_unsubmitted(call['id'],event_key='figure:unsubmitted_failure:v1',reason_code=exc.code)
+            if explanation and isinstance(exc, ExplanationVerificationError):
+                return repository.fail(lease, exc.code, execution_receipt=exc.receipt())
             return repository.fail(lease,exc.code)
         logger.warning('figure persistence unavailable task=%s code=%s',task_id,exc.code);return None
     except Exception as exc:

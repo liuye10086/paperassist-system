@@ -14,7 +14,7 @@ from threading import Event, Thread
 
 from app.adapters.bio_insights_engine.transport import RESULT_MANIFEST_METADATA
 from app.core.exceptions import StorageError
-from app.domain.bio_insights.settings import BioInsightsLimits, INTERPRETER, runtime_identity
+from app.domain.bio_insights.settings import BioInsightsLimits, INTERPRETER, task_runtime_identity
 from app.domain.bioinformatics.settings import BioLimits
 from app.domain.bio_insights.task_contracts import INSIGHT_TASKS
 
@@ -452,36 +452,10 @@ def _validate_scientific_contract(result,items,payload):
 
 def execute_bio_insights(payload,output_directory,*,cancel_event=None):
     from app.adapters.bio_child_cancel import require_not_revoked,terminate_revoked_child
-    from app.domain.bio_insights.settings import uses_bulk_display_runtime, uses_bulk_enrichment_runtime
     require_not_revoked(cancel_event)
     if sys.platform!='linux' or not Path(INTERPRETER).is_file():raise invalid('bio_insights_environment_unavailable')
-    config = payload['config']
-    if uses_bulk_enrichment_runtime(config):
-        runtime = runtime_identity(bulk_enrichment=True)
-    elif uses_bulk_display_runtime(config):
-        runtime = runtime_identity(bulk_display=True)
-    else:
-        runtime = runtime_identity()
+    runtime=task_runtime_identity(payload['config'])
     limits=BioInsightsLimits();output=Path(output_directory).absolute()
-    if payload.get('kind')=='bio_comparison' and payload.get('config',{}).get('schema_version')==5:
-        from app.domain.bio_insights.settings import composition_runtime_identity
-        runtime=composition_runtime_identity()
-    if (payload.get('kind')=='bio_comparison' and payload.get('config',{}).get('schema_version')==3
-            or payload.get('kind')=='bio_insight_figure' and payload.get('config',{}).get('figure_type')=='qpcr_samples'):
-        from app.domain.bio_insights.settings import qpcr_runtime_identity
-        runtime=qpcr_runtime_identity()
-    if payload.get('kind')=='bio_comparison' and payload.get('config',{}).get('schema_version')==2:
-        from app.domain.bio_insights.settings import quantitative_runtime_identity
-        runtime=runtime_identity(bulk_model=True) if payload['config'].get('bulk_model') else quantitative_runtime_identity()
-    if payload.get('kind')=='bio_integration' and payload.get('config',{}).get('schema_version')==2:
-        from app.domain.bio_insights.settings import topic_runtime_identity
-        runtime=topic_runtime_identity(payload['config']['method'])
-    elif payload.get('kind')=='bio_integration' or payload.get('kind')=='bio_resource_import' and payload.get('config',{}).get('kind') in ('sample_correspondence','object_correspondence') or payload.get('kind')=='bio_insight_figure' and payload.get('config',{}).get('figure_type','').startswith('integration_'):
-        from app.domain.bio_insights.settings import integration_runtime_identity
-        runtime=integration_runtime_identity()
-    elif payload.get('kind')=='bio_feature_extract' or payload.get('kind')=='bio_resource_import' and payload.get('config',{}).get('kind') in ('sequence','structure') or payload.get('kind')=='bio_insight_figure' and payload.get('config',{}).get('figure_type','').startswith('feature_'):
-        from app.domain.bio_insights.settings import feature_runtime_identity
-        runtime=feature_runtime_identity()
     if not runtime.get('available'):raise invalid('bio_insights_environment_unavailable')
     if payload.get('kind') not in INSIGHT_TASKS:raise invalid('bio_insights_input_invalid')
     if output.is_symlink() or not output.is_dir() or any(output.iterdir()):raise invalid()

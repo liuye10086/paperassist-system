@@ -17,6 +17,13 @@ def test_composition_http_plan_freezes_sources_and_label_edit_invalidates_only_d
     annotation=client.post(base+'/bio-annotation-sets',json=annotation_body,headers={'Idempotency-Key':'b5-label'})
     assert annotation.status_code==201,annotation.text
     label=annotation.json();selections=[]
+    def fixed_annotation(version_id):
+        return client.get(base+f'/bio-insights/sources/bio_annotation_version/{version_id}/observations',params={'page_size':1})
+    saved=fixed_annotation(label['id'])
+    assert saved.status_code==200,saved.text
+    assert saved.json()['annotation_version']==dict(id=label['id'],name='Reviewed T',version=1,labels=[dict(id='T',name='T cell')])
+    assert saved.json()['processed_dataset_version_id']==processed
+    assert saved.json()['items'][0]['label_id']=='T'
     for kind,source_id,role in [('bio_processed_dataset_version',processed,'processed'),('bio_annotation_version',label['id'],'annotation'),('bio_observation_map_version',mapping.json()['id'],'observation_map')]:
         catalog=client.get(base+'/bio-insights/sources',params=dict(source_kind=kind)).json()
         selected=next(i for i in catalog['items'] if i['source_id']==source_id)
@@ -40,6 +47,9 @@ def test_composition_http_plan_freezes_sources_and_label_edit_invalidates_only_d
     edit={**annotation_body,'expected_revision':1,'labels':[dict(id='T',name='Edited T',status='uncertain',cell_ids=['c1'])]}
     changed=client.post(base+f"/bio-annotation-sets/{label['set_id']}/versions",json=edit,headers={'Idempotency-Key':'b5-label-edit'})
     assert changed.status_code==201,changed.text
+    changed_id=changed.json()['id']
+    assert fixed_annotation(changed_id).json()['annotation_version']==dict(id=changed_id,name='Reviewed T',version=2,labels=[dict(id='T',name='Edited T')])
+    assert fixed_annotation(label['id']).status_code==409
     # Historical run metadata stays readable; source-sensitive plan/execution is rejected.
     stale=client.get(base+f"/bio-insight-plans/{plan['plan_id']}/versions/{plan['id']}")
     assert stale.status_code==409,stale.text

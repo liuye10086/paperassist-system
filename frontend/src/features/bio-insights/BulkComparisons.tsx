@@ -2,8 +2,9 @@ import {useState,type FormEvent,type ReactNode} from 'react'
 import {useI18n} from '../../shared/i18n'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
 import {projectBase} from './api'
+import BulkEnrichmentSource from './BulkEnrichmentSource'
 import {
-  bulkComparisonLabel, bulkFigureLabels, bulkQColumns, validBulkSelection,
+  bulkComparisonLabel, bulkFigureLabels, bulkQColumns, fixedBulkEnrichmentIdentity, validBulkSelection,
   type BulkComparisonPage, type BulkFigureType, type BulkPlanSeed, type BulkQColumn,
   type BulkSelection, type BulkSubset,
 } from './bulk'
@@ -149,6 +150,7 @@ export default function BulkComparisons({projectId,result,active,onPlan,allowNew
       <button type="button" disabled={!actionsReady} onClick={startCandidate}>{t('保存当前筛选为候选计划')}</button>
     </div>
     <p className="muted">{t('图件和候选使用整个固定比较的阈值与方向。特征搜索和分页只影响此处浏览。')}</p>
+    <div className="analysis-detail"><BulkEnrichmentSource {...fixedBulkEnrichmentIdentity(result)}/></div>
     <div className="intake-actions">
       <button type="button" disabled={!actionsReady} onClick={()=>startEnrichment('ora')}>{t('用当前筛选配置 ORA')}</button>
       <button type="button" disabled={!comparisonReady} onClick={()=>startEnrichment('gsea_prerank')}>{t('用完整 Wald 排名配置 GSEA')}</button>

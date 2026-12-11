@@ -6,7 +6,24 @@ export function createArtifactSubmission(body: unknown): ArtifactSubmission {
 
 export class ArtifactRequestError extends Error {
   status: number
-  constructor(text: string, status: number) { super(text); this.status = status }
+  readonly code?: string
+
+  constructor(text: string, status: number, code?: string) {
+    super(text)
+    this.status = status
+    this.code = code
+  }
+}
+
+export function artifactErrorCode(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return
+  const detail = 'detail' in value && value.detail && typeof value.detail === 'object' ? value.detail : value
+  return 'code' in detail && typeof detail.code === 'string' ? detail.code : undefined
+}
+
+export function isArtifactSourceConflict(cause: unknown) {
+  return cause instanceof ArtifactRequestError && cause.status === 409
+    && ['setup_conflict', 'source_conflict', 'task_source_conflict'].includes(cause.code ?? '')
 }
 
 // A server failure or transport loss may occur after the task was accepted.

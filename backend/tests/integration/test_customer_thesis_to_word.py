@@ -166,7 +166,7 @@ def school_options(chapters):
     )
 
 
-def start_template(client, project, version, *, previous=None, **fixture):
+def start_template(client, project, version, *, previous=None, supplement_text=REQUIREMENTS, **fixture):
     raw = school_template_bytes(**fixture)
     filename = f'synthetic-school-{version}.docx'
     uploads, batch, item, _ = register(client, {'id': project.rsplit('/', 1)[-1]}, raw, filename, key='upload-' + version)
@@ -176,7 +176,7 @@ def start_template(client, project, version, *, previous=None, **fixture):
     parsed = run_parse_file_task(file_task['id'], file_task['revision'], parser=parse_docx)
     assert parsed['status'] == 'succeeded', parsed
     data = dict(name='合成学校论文模板', school=SCHOOL, version_label=version,
-                template_file_id=uploaded['file_id'], supplement_text=REQUIREMENTS)
+                template_file_id=uploaded['file_id'], supplement_text=supplement_text)
     if previous is not None:
         data['previous_version_id'] = previous
     item = request(client, 'POST', project + '/school-templates', status=202, key='template-' + version, json=data)
@@ -217,6 +217,116 @@ def observed_records(client, project):
     file_id = uploaded['id']
     source = dict(kind='original', id=file_id, file_id=file_id, role='user_results')
     return source, dict(text=text, source_ids=[file_id])
+
+
+@pytest.mark.parametrize(('confirmed', 'language', 'missing', 'length_conflict'), [
+    (False, 'zh-CN', 'study_results', False), (True, 'zh-CN', 'study_results', False),
+    (False, 'en', 'review_evidence', False), (True, 'zh-CN', 'study_results', True),
+], ids=['general-outline', 'school-outline', 'review-without-literature', 'school-length-conflict'])
+def test_thesis_topic_alone_is_downloadable_as_a_marked_working_draft(monkeypatch, confirmed, language, missing, length_conflict):
+    from pathlib import Path
+    from tests.api.test_customer_thesis_permissions import bind, thesis_project
+
+    monkeypatch.setenv('PAPERASSIST_SKILL_WORKFLOWS', 'thesis_initial_draft')
+    monkeypatch.setenv('PAPERASSIST_SKILLS_DIR', str(Path(__file__).resolve().parents[3] / 'SKILLS'))
+    monkeypatch.setattr('app.adapters.pdf_renderer.update_layout_fields', synthetic_layout_cache)
+    with TestClient(app) as client:
+        sign_in(client, 'r01-working-thesis@example.test', 'customer')
+        if missing == 'review_evidence':
+            created = request(client, 'POST', '/api/v1/projects', status=201, key='review-project',
+                              json=dict(name='Campus libraries and reading habits', research_topic='Review scope',
+                                        project_type='thesis', default_output_language='en', thesis_requirements=dict(
+                                            thesis_type='review', title='Campus libraries and reading habits',
+                                            education_level='本科', school='Example University',
+                                            keywords=['campus', 'library', 'reading', 'review'])))
+            project = '/api/v1/projects/' + created['id']
+        else:
+            project = thesis_project(client)
+        if confirmed:
+            supplement = REQUIREMENTS
+            if length_conflict:
+                supplement += '正文不少于14000字。正文不超过12000字。'
+            template = parse_template(client, project, start_template(client, project, 'working', supplement_text=supplement))
+            confirmation = request(client, 'POST', project + '/school-templates/' + template['id'] + '/confirm',
+                                   status=201, key='working-confirm', json=template_confirmation(template))
+            bind(client, project, confirmation, 0)
+        config = request(client, 'GET', project + '/manuscripts/candidates')
+        school, plan = config['thesis'], config.get('paper_plan')
+        assert school['ready'] and plan
+        if confirmed:
+            assert school['confirmation_id'] == confirmation['id']
+            if length_conflict:
+                strict = request(client, 'GET', project + '/manuscripts/config')['thesis']
+                assert strict['blocking_reasons'] == ['thesis_school_length_conflict']
+        else:
+            assert school['confirmation_id'] == 'general-thesis-v1'
+            assert school['profile']['revision'] == (1 if missing == 'review_evidence' else 0)
+            assert not request(client, 'GET', project + '/manuscripts/config')['thesis']['ready']
+        purposes = {'摘要':'abstract', '绪论':'introduction', '研究方法':'materials_and_methods',
+                    '结果':'results', '讨论':'discussion', '结论':'conclusion', '参考文献':'references'}
+        purposes.update({'Abstract':'abstract', 'Introduction':'introduction', 'Methods':'materials_and_methods',
+                         'Results':'results', 'Discussion':'discussion', 'Conclusion':'conclusion', 'References':'references'})
+        if confirmed:
+            purposes.update({title: purpose for title, (purpose, _) in CHAPTER_PURPOSES.items()})
+        inputs = dict(title=plan['title'], output_language=language, paper_plan_token=plan['token'], sources=[],
+                      thesis=dict(confirmation_id=school['confirmation_id'], profile_revision=school['profile']['revision'],
+                                  chapter_mappings=[dict(chapter_id=c['id'], purpose=purposes[c['title']])
+                                                    for c in school['chapters']]))
+        saved = request(client, 'POST', project + '/manuscripts', status=201, key='working-base', json=inputs)
+        assert run_task(saved['versions'][0]['task_id'], 1)['status'] == 'succeeded'
+        root = project + '/manuscripts/' + saved['id']
+        preview = dict(schema_version=3, base_revision=1, mode='full_draft', output_language=language,
+                       document_context_version='selected-text-v1', selected_source_ids=[], selected_evidence_ids=[],
+                       work_draft=True)
+        bundle = request(client, 'POST', root + '/writing-previews', status=201, key='working-preview', json=preview)
+        assert not bundle['execution_contract'].get('skills_snapshot') and not bundle.get('school_chapter_posts')
+        wire = json.loads(json.loads(bundle['wire_json'])['input'])
+        assert wire['research_topic']
+        assert 'length_target' not in wire
+        assert {c['purpose'] for c in wire['chapters']} == {'introduction', 'materials_and_methods'}
+        assert not wire['sources'] and not wire['evidence']
+        auth = request(client, 'POST', project + '/writing-authorizations', status=201, key='working-consent',
+                       json=dict(schema_version=2, confirmed=True, tasks=[dict(logical_task_id='task-0',
+                                 bundles=[dict(bundle_id=bundle['id'], bundle_sha256=bundle['bundle_sha256'])])]))
+        body = request_v2(bundle, auth)
+        task = request(client, 'POST', root + '/writing-requests', status=202, key='working-write', json=body)['task']
+        assert_customer_writing_queued(client, root, task)
+        assert request(client, 'POST', root + '/writing-requests', status=200, key='working-write', json=body)['task']['id'] == task['id']
+        provider = SchoolFixture()
+        finished = run_manuscript_writing_task(task['id'], task['revision'], provider=provider)
+        assert finished['status'] == 'succeeded', finished
+        assert len(provider.posts) == 1
+        endpoint = root + '/writing-requests/' + task['id'] + '/draft-reader'
+        detail = request(client, 'GET', endpoint + '?revision=1')
+        missing_items = [missing, 'length_requirement'] if length_conflict else [missing]
+        if missing == 'study_results':
+            missing_items.append('references')
+        assert detail['draft']['thesis_work_draft']['missing'] == missing_items
+        assert not set(detail['editable_section_ids']) & set(detail['draft']['thesis_work_draft']['deferred_chapter_ids'])
+        marker = 'Pending verified literature.' if language == 'en' else '本章待补。请提供本研究的实际结果。'
+        actual_results = [p['parts'][0]['text'] for s in detail['draft']['sections'] if s['purpose'] == 'results' for p in s['paragraphs']]
+        assert actual_results and all(text == marker for text in actual_results)
+        word = client.get(endpoint + '/word?revision=1')
+        assert word.status_code == 200, word.text[:300]
+        paragraphs = '\n'.join(p.text for p in Document(BytesIO(word.content)).paragraphs)
+        assert ('Working draft' if language == 'en' else '工作稿') in paragraphs
+        assert marker in paragraphs and plan['title'] in paragraphs
+        if missing == 'study_results':
+            assert '尚未选用已核验的参考文献，可在后续补充。' in paragraphs
+        if length_conflict:
+            assert '学校篇幅要求待核对' in paragraphs
+        if confirmed:
+            revision = dict(preview, revision_of_request_id=task['id'], instructions='补充题目的研究范围',
+                            target_sections=[detail['editable_section_ids'][0]])
+            legacy_revision = {key: value for key, value in revision.items() if key != 'work_draft'}
+            request(client, 'POST', root + '/writing-previews', status=409, key='working-revision-legacy', json=legacy_revision)
+            revision_bundle = request(client, 'POST', root + '/writing-previews', status=201,
+                                      key='working-revision', json=revision)
+            assert revision_bundle['local_manifest']['thesis_work_draft'] == detail['draft']['thesis_work_draft']
+        publish = dict(schema_version=2, expected_revision=1, review_id='unused', review_sha256='0'*64,
+                       language_review_id='unused', language_review_sha256='0'*64)
+        assert request(client, 'POST', root + '/writing-requests/' + task['id'] + '/publish',
+                       status=409, key='working-formal', json=publish)['detail']['code'] == 'manuscript_review_blocked'
 
 
 @pytest.mark.parametrize('exhaust_repairs', [False, True], ids=['continue', 'renew-consent'])

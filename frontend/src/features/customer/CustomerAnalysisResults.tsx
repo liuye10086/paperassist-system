@@ -186,7 +186,7 @@ function AnalysisResult({ project, snapshotId, purpose, returnTarget, onPick }: 
           <VersionLabel revision={detail.revision} savedAt={detail.published_at} />
         </p></div>
         {detail.package_url === base + '/download' && <div className="customer-actions">
-          <CustomerDownloadLink href={detail.package_url} filename={detail.title + '.zip'}
+          <CustomerDownloadLink href={detail.package_url}
             onDownloaded={() => picked(detail.members.map(member => member.name))}>{t('下载全部文件')}</CustomerDownloadLink>
         </div>}
       </div>

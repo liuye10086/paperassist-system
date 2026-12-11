@@ -1,5 +1,6 @@
 import type {SchoolExportOptions} from './schoolExportTypes'
 import type {ThesisLengthTarget} from '../customer/thesisProjectRequirements'
+import type {ThesisWorkDraft} from './thesisTypes'
 import {isTask,type TaskView} from '../tasks/taskTypes'
 import {object,identifier,integer,text,language,validEvidence} from '../literature/evidenceApi'
 import {validSnapshot,sectionIds,type Snapshot,type SectionId} from './manuscriptTypes'
@@ -35,13 +36,13 @@ export type ParagraphPlan={id:string;section_id:string;source_paragraph_ids:stri
 export type BriefLimits={max_words:number|null;max_figures:number|null}
 export type LegacyPreviewInput={schema_version:2|3;base_revision:number;mode:'full_draft'|'rewrite_section';target_section:string|null;output_language:'en'|'zh-CN';instructions:string;keywords:string[];acknowledgements:string;selected_source_ids:string[];selected_evidence_ids:string[]}
 export type ArticlePreviewInput={schema_version:4;base_revision:number;document_kind:'sci'|'thesis';article_type:ArticleType;mode:WritingMode;target_section:string|null;target_sections:string[];target_paragraph_ids:string[];paragraph_plan:ParagraphPlan[];brief_limits:BriefLimits|null;output_language:'en'|'zh-CN';instructions:string;keywords:string[];acknowledgements:string;selected_source_ids:string[];selected_evidence_ids:string[];validation_source_ids?:string[]}
-export type PreviewInput={schema_version:2|3|4;revision_of_request_id?:string;draft_advice?:true;document_context_version?:'selected-text-v1';base_revision:number;mode:WritingMode;target_section:string|null;output_language:'en'|'zh-CN';instructions:string;keywords:string[];acknowledgements:string;selected_source_ids:string[];selected_evidence_ids:string[];document_kind?:'sci'|'thesis';article_type?:ArticleType;target_sections?:string[];target_paragraph_ids?:string[];paragraph_plan?:ParagraphPlan[];brief_limits?:BriefLimits|null;validation_source_ids?:string[]}
-export type NumericContext={kind:'provided_context';location:string;origin:'user_provided'|'frozen_illustration';text:string;values:{fact_path:string;value:string}[]}
+export type PreviewInput={schema_version:2|3|4;revision_of_request_id?:string;draft_advice?:true;work_draft?:true;document_context_version?:'selected-text-v1';base_revision:number;mode:WritingMode;target_section:string|null;output_language:'en'|'zh-CN';instructions:string;keywords:string[];acknowledgements:string;selected_source_ids:string[];selected_evidence_ids:string[];document_kind?:'sci'|'thesis';article_type?:ArticleType;target_sections?:string[];target_paragraph_ids?:string[];paragraph_plan?:ParagraphPlan[];brief_limits?:BriefLimits|null;validation_source_ids?:string[]}
+export type NumericContext={kind:'provided_context';location:string;origin:'user_provided'|'frozen_illustration'|'source_table';text:string;values:{fact_path:string;value:string}[]}
 export type SchoolManifest={schema_version:1;chapters:Record<string,{chapter_id:string;title:string;level:number;purpose:string;output_language:'en'|'zh-CN';result_group_ids:string[];allowed_source_aliases?:string[]}>;writable_aliases:string[]}
 const chapterId=(v:unknown):v is string=>text(v)&&v.length>0&&v.length<=200
 export const schoolWritablePurposes=['abstract','introduction','materials_and_methods','results','discussion','conclusion'] as const
 export const writableSchoolPurpose=(purpose:unknown)=>schoolWritablePurposes.includes(purpose as typeof schoolWritablePurposes[number])
-export type LocalManifest={school?:SchoolManifest;protected_identity?:{sha256:string};sources:Record<string,string>;evidence:Record<string,{evidence_id:string;binding:ResolvedBinding}>;numeric_context?:Record<string,NumericContext>}
+export type LocalManifest={school?:SchoolManifest;thesis_work_draft?:ThesisWorkDraft;protected_identity?:{sha256:string};sources:Record<string,string>;evidence:Record<string,{evidence_id:string;binding:ResolvedBinding}>;numeric_context?:Record<string,NumericContext>}
 export type Bundle={id:string;project_id:string;manuscript_id:string;base_version_id:string;request_json:PreviewInput;wire_json:string;bundle_sha256:string;wire_sha256:string;wire_bytes:number;input_token_allowance:number;reserved_micro_usd?:number|null;gateway_digest:string;policy_version:string;policy_json:{model:string;max_output_tokens:number;price:{version:string;input_micro_usd_per_million:number;cached_input_micro_usd_per_million:number;output_micro_usd_per_million:number}};omitted_manifest:unknown;local_manifest:LocalManifest;school_chapter_posts?:number;school_chapter_resume?:{request_id:string;completed_steps:number;total_steps:number;prefix_sha256:string};execution_contract?:{school_draft_length?:ThesisLengthTarget;[key:string]:unknown}|null}
 
 export function writingSkillsWorkflow(bundle: Bundle) {
@@ -67,7 +68,7 @@ export const requestUsesGroup=(item:LiveRequest,group:ExecutionGroup)=>{
  return (!!item.execution&&same(item.execution))||item.model_calls.some(same)
 }
 export type ScienceReview={id:string;request_id:string;candidate_sha256:string;review_sha256:string;reviewed_candidate_sha256:string;candidate:Snapshot;report:Record<string,unknown>;request:Record<string,unknown>}
-export type ReviewContext={schema_version:2;request_id:string;candidate:Snapshot;candidate_sha256:string;body_sha256:string;required_paragraph_ids:string[];claim_contexts:Record<string,string>;local_manifest:LocalManifest;base_revision:number;reviews:ScienceReview[];language_status:'pending';paragraph_languages?:Record<string,'en'|'zh-CN'>;abstract_chapter_ids?:string[]}
+export type ReviewContext={schema_version:2;request_id:string;candidate:Snapshot;candidate_sha256:string;body_sha256:string;required_paragraph_ids:string[];claim_contexts:Record<string,string>;local_manifest:LocalManifest;base_revision:number;reviews:ScienceReview[];language_status:'pending';paragraph_languages?:Record<string,'en'|'zh-CN'>;abstract_chapter_ids?:string[];latest_language_review?:{id:string;review_id:string}}
 export type NumericBinding={occurrence:number;value:string;kind:'study'|'context';source_alias:string;fact_path:string}|{occurrence:number;value:string;kind:'literature';evidence_id:string}
 export type ScienceParagraph={paragraph_id:string;text_sha256:string;corrected_text:string;classification:'non_claim'|'study_claim'|'context_claim'|'literature_claim'|'mixed_claim';scientific_basis:string;claim:ClaimFragment|null;numeric_bindings:NumericBinding[];source_aliases?:string[]}
 export type LanguageException={start:number;end:number;kind:'proper_name'|'unit'|'reference_metadata';reason:string}
@@ -76,7 +77,7 @@ export type LanguageEdit={path:string;original_sha256:string;text:string;reason:
 export type FigureDecision={figure_id:string;version_id:string;original_sha256:string}
 export type LanguagePreparation={schema_version:2|3;school?:SchoolExportOptions;review_id:string;review_sha256:string;edits:LanguageEdit[];figure_versions:FigureDecision[]}
 export type LanguageContext={schema_version:2|3;review_id:string;review_sha256:string;output_language:'en'|'zh-CN';candidate:Snapshot;inventory:InventoryItem[];inventory_sha256:string;editable_fields:{path:string;text:string;original_sha256:string}[];renderer_version:string}
-export type LanguageArtifact={id:string;request_id:string;review_id:string;review_sha256:string;candidate:Snapshot;candidate_sha256:string;inventory:InventoryItem[];inventory_sha256:string;artifact_sha256:string}
+export type LanguageArtifact={id:string;request_id:string;review_id:string;review_sha256:string;candidate:Snapshot;candidate_sha256:string;inventory:InventoryItem[];inventory_sha256:string;artifact_sha256:string;request?:LanguagePreparation&{decisions:{location:string;content_sha256:string;decision:'target_language'|'no_text'|'provided_literal';reason:string;exceptions:LanguageException[]}[]}}
 export type FigureVersion={schema_version:1;id:string;output_language:'en'|'zh-CN';mode:'local_boxplot'|'uploaded_replacement'|'no_text_confirmation';original:{kind:'figure'|'original'|'document_version';id:string;file_id:string;image_id?:string|null;sha256:string};sha256:string;snapshot_sha256:string;data_fingerprint:string|null;geometry_fingerprint:string|null;text_manifest:{location:string;text:string;sha256:string}[];title:string;caption:string;download_url:string}
 const articleTypes:ArticleType[]=['research','brief','narrative_review','methods']
 const articleModes:WritingMode[]=['full_draft','rewrite_section','results_discussion','expand_restructure','polish']
@@ -89,6 +90,7 @@ function validArticlePreviewInput(v:Record<string,unknown>):v is ArticlePreviewI
 export function validPreviewInput(v:unknown):v is PreviewInput{
  if(!object(v)||!integer(v.base_revision,1))return false
  const revisionProtocol=v.schema_version===3||v.schema_version===4&&v.document_kind==='sci'
+ if(v.work_draft!==undefined&&(v.work_draft!==true||v.schema_version!==3||v.mode!=='full_draft'))return false
  if(v.draft_advice!==undefined&&(v.draft_advice!==true||!revisionProtocol||
     !identifier(v.revision_of_request_id)||!Array.isArray(v.target_sections)||!v.target_sections.length))return false
  if(v.document_context_version!==undefined&&(v.schema_version===2||v.document_context_version!=='selected-text-v1'))return false
@@ -100,17 +102,29 @@ export function validPreviewInput(v:unknown):v is PreviewInput{
     !v.target_sections.every(chapterId)||new Set(v.target_sections).size!==v.target_sections.length))return false
  return (v.schema_version===2||v.schema_version===3)&&['full_draft','rewrite_section'].includes(String(v.mode))&&(v.mode==='full_draft'?v.target_section===null:v.schema_version===3?chapterId(v.target_section):v.target_section!=='references'&&sectionIds.includes(v.target_section as SectionId))&&language(v.output_language)&&text(v.instructions)&&strings(v.keywords)&&text(v.acknowledgements)&&strings(v.selected_source_ids)&&strings(v.selected_evidence_ids)
 }
-export const isTableNumericLocation=(location:string)=>/^illustrations\[(0|[1-9]\d*)\]\.table_cells$/.test(location)
-function validNumericContext(v:unknown):v is Record<string,NumericContext>{
+const illustrationTableLocation=/^illustrations\[(0|[1-9]\d*)\]\.table_cells$/
+const sourceTableLocation=/^(s[1-9]\d*)\.result_tables\[(0|[1-9]\d*)\]$/
+const tableCellPath=/^\/(?:rows\/(?:0|[1-9]\d*)\/(?:0|[1-9]\d*)|columns\/(?:0|[1-9]\d*))$/
+const rawCellPath=/^\/raw_cells\/(?:0|[1-9]\d*)\/value$/
+const numberPath=/^\/numbers\/(?:0|[1-9]\d*)$/
+export const isTableNumericLocation=(location:string)=>illustrationTableLocation.test(location)||sourceTableLocation.test(location)
+function validNumericContext(v:unknown,sources:Record<string,unknown>):v is Record<string,NumericContext>{
  return object(v)&&Object.entries(v).every(([alias,c])=>{
-  if(!/^c[1-9][0-9]*$/.test(alias)||!object(c)||c.kind!=='provided_context'||!text(c.location)||!c.location.trim()||!['user_provided','frozen_illustration'].includes(String(c.origin))||!text(c.text)||!Array.isArray(c.values))return false
-  const table=isTableNumericLocation(c.location)
-  const path=table?/^\/(?:rows\/(?:0|[1-9]\d*)\/(?:0|[1-9]\d*)|columns\/(?:0|[1-9]\d*))$/:/^\/numbers\/(?:0|[1-9]\d*)$/
-  return (!table||c.origin==='frozen_illustration')&&c.values.every(n=>object(n)&&text(n.fact_path)&&path.test(n.fact_path)&&text(n.value)&&!!n.value.trim())&&new Set(c.values.map(n=>(n as {fact_path:string}).fact_path)).size===c.values.length
+  if(!/^c[1-9]\d*$/.test(alias)||!object(c)||c.kind!=='provided_context'||!text(c.location)||!c.location.trim()||!text(c.text)||!Array.isArray(c.values))return false
+  const sourceTable=sourceTableLocation.exec(c.location)
+  const illustration=illustrationTableLocation.test(c.location)
+  if(c.origin==='source_table'){
+   if(!sourceTable||!Object.hasOwn(sources,sourceTable[1])||!Array.isArray(c.source_ids)||
+      c.source_ids.length!==1||c.source_ids[0]!==sources[sourceTable[1]])return false
+  }else if(sourceTable||!(c.origin==='frozen_illustration'||c.origin==='user_provided'&&!illustration))return false
+  const pathMatches=(path:string)=>sourceTable?tableCellPath.test(path)||rawCellPath.test(path)
+   :illustration?tableCellPath.test(path):numberPath.test(path)
+  return c.values.every(n=>object(n)&&text(n.fact_path)&&pathMatches(n.fact_path)&&text(n.value)&&!!n.value.trim())
+   &&new Set(c.values.map(n=>(n as {fact_path:string}).fact_path)).size===c.values.length
  })
 }
 function validSchoolManifest(v:unknown):v is SchoolManifest{return object(v)&&v.schema_version===1&&object(v.chapters)&&Object.keys(v.chapters).length>0&&Object.entries(v.chapters).every(([alias,c])=>/^chapter[1-9][0-9]*$/.test(alias)&&object(c)&&chapterId(c.chapter_id)&&text(c.title)&&integer(c.level,1)&&text(c.purpose)&&language(c.output_language)&&strings(c.result_group_ids))&&strings(v.writable_aliases)&&new Set(v.writable_aliases).size===v.writable_aliases.length&&v.writable_aliases.every(alias=>object(v.chapters)&&(alias in v.chapters)&&writableSchoolPurpose((v.chapters[alias] as SchoolManifest['chapters'][string]).purpose))}
-export function validManifest(v:unknown):v is LocalManifest{return object(v)&&object(v.sources)&&Object.values(v.sources).every(identifier)&&object(v.evidence)&&Object.values(v.evidence).every(e=>object(e)&&identifier(e.evidence_id)&&object(e.binding)&&identifier(e.binding.project_reference_id)&&identifier(e.binding.metadata_version_id)&&validMetadata(e.binding.metadata)&&Array.isArray(e.binding.evidence)&&e.binding.evidence.every(item=>object(item)&&identifier(item.claim_id)&&integer(item.claim_revision,1)&&validEvidence(item,item.claim_id,item.claim_revision))&&e.binding.evidence.some(item=>object(item)&&item.id===e.evidence_id))&&(v.numeric_context===undefined||validNumericContext(v.numeric_context))&&(v.school===undefined||validSchoolManifest(v.school)&&object(v.protected_identity)&&sha(v.protected_identity.sha256))}
+export function validManifest(v:unknown):v is LocalManifest{return object(v)&&object(v.sources)&&Object.values(v.sources).every(identifier)&&object(v.evidence)&&Object.values(v.evidence).every(e=>object(e)&&identifier(e.evidence_id)&&object(e.binding)&&identifier(e.binding.project_reference_id)&&identifier(e.binding.metadata_version_id)&&validMetadata(e.binding.metadata)&&Array.isArray(e.binding.evidence)&&e.binding.evidence.every(item=>object(item)&&identifier(item.claim_id)&&integer(item.claim_revision,1)&&validEvidence(item,item.claim_id,item.claim_revision))&&e.binding.evidence.some(item=>object(item)&&item.id===e.evidence_id))&&(v.numeric_context===undefined||validNumericContext(v.numeric_context,v.sources))&&(v.school===undefined||validSchoolManifest(v.school)&&object(v.protected_identity)&&sha(v.protected_identity.sha256))}
 export function validBundle(v:unknown,p:string,m?:string):v is Bundle{return object(v)&&identifier(v.id)&&v.project_id===p&&identifier(v.manuscript_id)&&(!m||v.manuscript_id===m)&&identifier(v.base_version_id)&&validPreviewInput(v.request_json)&&text(v.wire_json)&&sha(v.bundle_sha256)&&v.wire_sha256===v.bundle_sha256&&integer(v.wire_bytes,1)&&integer(v.input_token_allowance,1)&&(v.reserved_micro_usd==null||integer(v.reserved_micro_usd))&&sha(v.gateway_digest)&&text(v.policy_version)&&object(v.policy_json)&&text(v.policy_json.model)&&integer(v.policy_json.max_output_tokens,1)&&object(v.policy_json.price)&&text(v.policy_json.price.version)&&['input_micro_usd_per_million','cached_input_micro_usd_per_million','output_micro_usd_per_million'].every(k=>integer((v.policy_json as Bundle['policy_json']).price[k as keyof Bundle['policy_json']['price']]))&&validManifest(v.local_manifest)&&(!(v.request_json.schema_version===3||v.request_json.schema_version===4&&v.request_json.document_kind==='thesis')||!!v.local_manifest.school&&!!v.local_manifest.protected_identity)}
 const grant=(v:unknown):v is Grant=>object(v)&&text(v.logical_task_id)&&!!v.logical_task_id&&Array.isArray(v.bundles)&&v.bundles.length>0&&v.bundles.every(b=>object(b)&&identifier(b.bundle_id)&&sha(b.bundle_sha256))
 export function validAuthorization(v:unknown,p:string):v is Authorization{return object(v)&&identifier(v.id)&&v.project_id===p&&['active','closed','revoked'].includes(String(v.status))&&integer(v.revision,1)&&sha(v.manifest_sha256)&&object(v.manifest)&&Array.isArray(v.manifest.tasks)&&v.manifest.tasks.length>=1&&v.manifest.tasks.length<=4&&v.manifest.tasks.every(grant)&&new Set(v.manifest.tasks.map(t=>t.logical_task_id)).size===v.manifest.tasks.length&&integer(v.manifest.max_posts,1)&&integer(v.manifest.max_corrections)&&Array.isArray(v.manifest.materials)&&integer(v.occupied_posts)&&Array.isArray(v.logical_task_usage)&&v.logical_task_usage.every(u=>object(u)&&text(u.logical_task_id)&&integer(u.occupied_posts))}

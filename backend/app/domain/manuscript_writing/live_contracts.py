@@ -48,12 +48,15 @@ class SchoolPreviewRequest(WritingRequest):
     target_sections: list[ChapterId] | None = Field(default=None, min_length=1, max_length=300,
                                                  exclude_if=lambda value: value is None)
     draft_advice: DraftChatFlag = None
+    work_draft: DraftChatFlag = None
     output_language:Literal['en','zh-CN']
     selected_source_ids:list[str]=Field(max_length=100)
     selected_evidence_ids:list[str]=Field(max_length=100)
 
     @model_validator(mode='after')
     def unique_school_selection(self):
+        if self.work_draft and self.mode != 'full_draft':
+            raise ValueError('A thesis work draft requires full draft mode')
         if self.revision_of_request_id and (self.mode != 'full_draft' or not self.instructions.strip()):
             raise ValueError('School revision requires a full draft and advisor feedback')
         if self.target_sections and (not self.revision_of_request_id or len(set(self.target_sections)) != len(self.target_sections)):

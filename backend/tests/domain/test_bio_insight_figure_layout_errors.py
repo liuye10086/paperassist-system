@@ -18,7 +18,7 @@ def test_layout_size_error_reaches_public_parent_response(tmp_path, monkeypatch)
     code = 'bio_insights_figure_layout_too_small'
     monkeypatch.setattr(bio_insights_process.sys, 'platform', 'linux')
     monkeypatch.setattr(bio_insights_process, 'INTERPRETER', sys.executable)
-    monkeypatch.setattr(bio_insights_process, 'runtime_identity', lambda: {'available': True})
+    monkeypatch.setattr(bio_insights_process, 'task_runtime_identity', lambda _config: {'available': True})
     monkeypatch.setattr(bio_insights_process, 'input_records', lambda payload: [])
     monkeypatch.setattr(transport, 'project_transport_payload', lambda payload: payload)
     monkeypatch.setattr(excel_process, '_run_child', lambda *args, **kwargs: {'error': {'code': code}})

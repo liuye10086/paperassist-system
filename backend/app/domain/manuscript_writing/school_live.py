@@ -4,9 +4,10 @@ import json
 import re
 from typing import Literal
 from pydantic import Field
+from app.core.exceptions import StorageError
 from app.domain.literature.service import digest
 from app.domain.manuscripts.school import WRITABLE_PURPOSES as WRITABLE
-from app.domain.manuscripts.school import chapter_groups,validate_chapters,school_content_report
+from app.domain.manuscripts.school import chapter_groups, pending, validate_chapters, school_content_report
 from .contracts import Strict
 from .live_contracts import LiveParagraph, scoped_draft_revision
 
@@ -32,7 +33,7 @@ def chapter_aliases(sections):
     return {section['id']: f'chapter{i}' for i, section in enumerate(sections, 1)}
 
 
-def layout(base,request):
+def layout(base,request,work=None):
     from .context import normalize_sections
     sections=normalize_sections(base)
     aliases = chapter_aliases(sections)
@@ -45,6 +46,12 @@ def layout(base,request):
         writable = [alias for alias in writable if chapters[alias]['chapter_id'] in targets]
         if len(writable) != len(targets):
             raise ValueError('A protected chapter is outside the school revision scope')
+    if work and not request.get('revision_of_request_id'):
+        deferred = set(work['deferred_chapter_ids'])
+        writable = [a for a in writable if chapters[a]['chapter_id'] not in deferred]
+        if not writable:
+            raise StorageError('thesis_work_draft_no_writable_chapter',
+                               '当前目录没有可起稿的章节。请调整章节用途，或补充支撑待补章节的资料。', 422)
     if not writable:raise ValueError('No eligible school chapter target')
     if request['output_language']!=base['output_language']:raise ValueError('School project language remains frozen')
     return dict(schema_version=1,chapters=chapters,writable_aliases=writable)
@@ -55,9 +62,11 @@ def build_bundle(base, request, frozen, *, revision_sections=None, revision_figu
     from .frozen import initial_draft_workflow
     from .numeric_contract import add_literature_numbers,add_reported_results,text_facts
     from .paper_context import add_illustration_context, add_notes, add_school_result_tables, is_note, place_illustrations
+    from .school_materials import selected_result_sources, work_draft_status
     if (skills := frozen.get('skills_snapshot')) and initial_draft_workflow(request) != skills['trace']['workflow']:
         raise ValueError('Frozen skills do not match the initial draft workflow')
-    school=layout(base,request)
+    work = work_draft_status(base, request)
+    school=layout(base,request,work)
     scoped = scoped_draft_revision(request)
     if scoped != bool(frozen.get('response_stream')) or bool(revision_figures) != bool(frozen.get('scope_figure_input')):
         raise ValueError('School revision does not match the frozen chat contract')
@@ -71,7 +80,7 @@ def build_bundle(base, request, frozen, *, revision_sections=None, revision_figu
         if any(not original[c['chapter_id']] for c in writable.values()):
             raise ValueError('A scoped school revision requires existing prose')
         if request.get('draft_advice'):
-            payload = dict(output_language=request['output_language'], instructions=safe_text(request['instructions']),
+            payload = dict(output_language=request['output_language'], instructions=safe_text(request['instructions'], location='instructions'),
                            draft_sections=[dict(id=alias, heading=safe_text(c['title']), output_language=c['output_language'],
                                                 paragraphs=[safe_text(p['text']) for p in original[c['chapter_id']]])
                                            for alias, c in writable.items()])
@@ -96,7 +105,8 @@ def build_bundle(base, request, frozen, *, revision_sections=None, revision_figu
     payload=json.loads(json.loads(seed['wire_json'])['input']);local=seed['local_manifest']
     payload.update(schema_version=3,school_content_version=VERSION,numeric_contract_version=2,context=[],keywords=[],acknowledgements='')
     thesis_context = base['thesis_context']
-    if target := frozen.get('school_draft_length') or thesis_context.get('length_target'):
+    target = None if work else frozen.get('school_draft_length') or thesis_context.get('length_target')
+    if target:
         length_fields = ('scope', 'language', 'unit', 'minimum', 'maximum')
         payload['length_target'] = {key: target[key] for key in length_fields}
         if target.get('additional_requirements'):
@@ -134,13 +144,17 @@ def build_bundle(base, request, frozen, *, revision_sections=None, revision_figu
     add_school_result_tables(base, payload, local)
     if base.get('paper_plan'):
         writable_aliases={c['chapter_id']:alias for alias,c in school['chapters'].items() if c['purpose'] in WRITABLE}
-        payload['keywords']=[safe_text(word) for word in base['keywords']]
+        payload['keywords']=[safe_text(word, location='keywords') for word in base['keywords']]
         add_notes(base, request, payload, local, writable_aliases)
         place_illustrations(base, payload, writable_aliases)
         add_illustration_context(base, payload, local)
     add_literature_numbers(payload['evidence'])
-    if frozen.get('school_draft_evidence_version') == 2:
-        from .school_materials import selected_result_sources
+    if work:
+        local['thesis_work_draft'] = work
+        payload['working_draft'] = True
+        payload['research_topic'] = safe_text((base.get('paper_plan') or {}).get('research_topic') or base['title'],
+                                              location='research_topic')
+    if work or frozen.get('school_draft_evidence_version') == 2:
         local['school_result_sources'] = sorted(selected_result_sources(base, request))
     for alias,c in school['chapters'].items():
         c['allowed_source_aliases']=allowed_sources(base,local,c)
@@ -310,7 +324,18 @@ def compose(output,snapshot,bundle,call_id,provenance,composition_version=2):
                 paragraphs[-1] = old
         original['paragraphs']=paragraphs
     target = bundle['execution_contract'].get('school_draft_length') or result['thesis_context'].get('length_target') or {}
-    if target.get('draft_body_maximum') and snapshot['input']['mode'] == 'full_draft' and not snapshot['input'].get('revision_of_request_id'):
+    if work := local.get('thesis_work_draft'):
+        result['thesis_work_draft'] = work
+        review = 'review_evidence' in work['missing']
+        for chapter_id in work['deferred_chapter_ids']:
+            chapter = by_id[chapter_id]
+            paragraph = pending(chapter)
+            if chapter['output_language'] == 'en':
+                paragraph['text'] = 'Pending verified literature.' if review else 'Pending actual study results.'
+            else:
+                paragraph['text'] = '本章待补。请补充已核验的文献。' if review else '本章待补。请提供本研究的实际结果。'
+            chapter['paragraphs'] = [paragraph]
+    if not work and target.get('draft_body_maximum') and snapshot['input']['mode'] == 'full_draft' and not snapshot['input'].get('revision_of_request_id'):
         from app.domain.journals.format_rules import count_text
         prose = '\n'.join(p['text'] for section in result['sections']
                          if section['purpose'] in WRITABLE and section['purpose'] != 'abstract'

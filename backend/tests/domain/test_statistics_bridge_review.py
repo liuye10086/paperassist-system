@@ -104,6 +104,35 @@ def test_english_statistics_figure_keeps_chinese_source_group_labels_legible():
         warnings.filterwarnings('error', message=r'Glyph .* missing from font')
         assert render_statistics_figure(source, language='en').startswith(b'\x89PNG')
 
+def test_chinese_logistic_forest_keeps_log_tick_minus_glyphs(monkeypatch, caplog):
+    from matplotlib.figure import Figure
+    from app.domain.research_results.statistics_figures import render_statistics_figure
+
+    source = SimpleNamespace(content={'result': {
+        'selection': {'method': 'logistic'},
+        'statistics': {'n': 20, 'coefficients': [
+            {'term': 'G', 'or_value': .01, 'or_ci_low': .001, 'or_ci_high': .1},
+        ]},
+    }})
+    savefig = Figure.savefig
+    checked = []
+
+    def check_fonts(figure, *args, **kwargs):
+        ax = figure.axes[0]
+        ticks = [tick for tick in ax.get_xticklabels()
+                 if '^{' in tick.get_text() and ('-' in tick.get_text() or '−' in tick.get_text())]
+        assert ticks
+        assert all(tick.get_fontproperties().get_file() is None for tick in ticks)
+        assert ax.xaxis.label.get_fontproperties().get_file() is not None
+        checked.append(True)
+        return savefig(figure, *args, **kwargs)
+
+    monkeypatch.setattr(Figure, 'savefig', check_fonts)
+    with caplog.at_level('WARNING', logger='matplotlib.mathtext'):
+        assert render_statistics_figure(source, language='zh-CN').startswith(b'\x89PNG')
+    assert checked
+    assert 'substituting with a dummy symbol' not in caplog.text
+
 @pytest.mark.parametrize('column,row,expected',[
     ('effect_value',{'effect_unit':'log2 relative expression'},'log2 relative expression'),
     ('statistical_effect_value',{'statistical_scale':'delta_cq'},'Cq'),

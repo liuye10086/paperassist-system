@@ -38,8 +38,22 @@ def test_projection_wait_confirmation_does_not_modify_analysis_setup(client):
         wait=db.execute('SELECT * FROM task_waits WHERE task_id=%s',(check['task']['id'],)).fetchone()
         assert wait['status']=='resolved'
     assert before==after
-    payload=store.external_preview(*args,version)['payload']
+    preview=store.external_preview(*args,version)
+    payload=preview['payload']
     assert not any('row' in entry for entry in payload['observations'])
+    assert preview['projection_binding']=={
+        'analysis_run_id':result['id'],'setup_revision':result['setup_revision'],
+        'figure_config_version_id':version,'configuration_sha256':saved['version']['sha256'],
+        'projection_id':projection['id'],'projection_sha256':projection['sha256']}
+    assert 'projection_binding' not in payload
+    base=f"/api/v1/projects/{project}/files/{result['file_id']}/analysis-runs/{result['id']}/figure-workbench"
+    rejected=client.post(base+f'/versions/{version}/generate',json={'idempotency_key':'different-projection',
+        'projection_binding':{**preview['projection_binding'],'projection_sha256':'0'*64},
+        'external_processing':{'confirmed':True,'payload_sha256':preview['payload_sha256']}})
+    assert rejected.status_code==409 and rejected.json()['detail']['code']=='task_source_conflict'
+    with database_connection() as db:
+        assert db.execute("SELECT count(*) AS n FROM tasks WHERE task_type='figure_workbench'").fetchone()['n']==0
+        assert db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n']==0
 
 
 def test_style_version_reuses_projection_but_has_new_identity(client):
@@ -52,6 +66,9 @@ def test_style_version_reuses_projection_but_has_new_identity(client):
     assert second['version']['id']!=v
     assert second['projection']['id']==first['id']
     assert check_projection(store,*args,second['version']['id'])['requires_confirmation'] is False
+    binding=store.external_preview(*args,second['version']['id'])['projection_binding']
+    assert binding['figure_config_version_id']==second['version']['id'] and binding['configuration_sha256']==second['version']['sha256']
+    assert binding['projection_id']==first['id'] and binding['projection_sha256']==first['sha256']
 
 
 def test_projection_approval_receipt_corruption_is_rejected(client):

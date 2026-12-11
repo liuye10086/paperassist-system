@@ -156,15 +156,19 @@ def _ascii_word_char(char):
     return char.isascii() and char.isalnum()
 
 
-def _compact_title_page_spacers(forms, title, english_title):
+def _compact_title_page_spacers(forms, title, english_title, *, fit_pages):
     # Longer titles can add two lines at the template's original font sizes.
     # Recover that height from the two empty lines above the date.
     if _units(title) <= 46 and _units(english_title) <= 60:
         return
     for paragraph in forms[36:38]:
-        spacing = paragraph.get_or_add_pPr().get_or_add_spacing()
-        spacing.set(qn('w:line'), '20')
-        spacing.set(qn('w:lineRule'), 'exact')
+        _set_exact_line(paragraph, 20)
+        if fit_pages:
+            # Empty lines must not expand to the source section's grid pitch.
+            props = paragraph.get_or_add_pPr()
+            snap = OxmlElement('w:snapToGrid')
+            snap.set(qn('w:val'), '0')
+            props.spacing.addprevious(snap)
 
 
 def _balanced_title_break(title):
@@ -193,7 +197,6 @@ def _fill_known_values(forms, title, english_title, values):
     _set_cover_title(forms[4], forms[5], title)
     _replace(forms[25], title, _balanced_title_break(title))
     _replace(forms[26], english_title)
-    _compact_title_page_spacers(forms, title, english_title)
     for index, keys in (
         (10, ('college',)), (11, ('discipline',)), (12, ('specialty',)),
         (13, ('author',)), (14, ('supervisor',)), (28, ('author', 'supervisor')),
@@ -212,7 +215,31 @@ def _fill_known_values(forms, title, english_title, values):
     return {student, *(forms[index] for index in (13, 14, 17, 28, 32, 33, 34, 35, 38))}
 
 
-def insert_submission_forms(document, template, snapshot, plan, *, compact_authorization=False):
+def _set_exact_line(paragraph, twips):
+    spacing = paragraph.get_or_add_pPr().get_or_add_spacing()
+    spacing.set(qn('w:line'), str(twips))
+    spacing.set(qn('w:lineRule'), 'exact')
+
+
+def _fit_submission_forms(forms):
+    # The fixed classification label fits its original cell without the
+    # inherited right padding. Keep the neighbouring entry cell and widths.
+    label_cell = forms[19].tr_lst[0].tc_lst[0]
+    margins = OxmlElement('w:tcMar')
+    right = OxmlElement('w:right')
+    right.set(qn('w:w'), '0')
+    right.set(qn('w:type'), 'dxa')
+    margins.append(right)
+    label_cell.tcPr.insert_element_before(margins, 'w:textDirection', 'w:tcFitText', 'w:vAlign')
+
+    # Writer snaps the 1.5-line instruction and approval cells to a taller
+    # grid than Word/WPS. Use the original native line pitches for this form.
+    _set_exact_line(forms[44], 624)
+    for paragraph in forms[45].xpath('./w:tr/w:tc/w:p'):
+        _set_exact_line(paragraph, 468)
+
+
+def insert_submission_forms(document, template, snapshot, plan, *, fit_pages=False):
     if template is None or sha256(template).hexdigest() != plan['submission_forms_source_sha256']:
         raise source_conflict()
     with ZipFile(BytesIO(template)) as archive:
@@ -222,9 +249,12 @@ def insert_submission_forms(document, template, snapshot, plan, *, compact_autho
         _copy_layout_settings(document, parse_xml(archive.read('word/settings.xml')))
         document.part.part_related_by(RELATIONSHIP_TYPE.THEME)._blob = archive.read('word/theme/theme1.xml')
         _connect_graphics(document, forms, archive)
-    protected_nodes = _fill_known_values(forms, snapshot['title'], plan['options'].get('english_title', ''),
-                                         bsu_gs501.submission_values(plan))
-    if compact_authorization:
+    title = snapshot['title']
+    english_title = plan['options'].get('english_title', '')
+    protected_nodes = _fill_known_values(forms, title, english_title, bsu_gs501.submission_values(plan))
+    _compact_title_page_spacers(forms, title, english_title, fit_pages=fit_pages)
+    if fit_pages:
+        _fit_submission_forms(forms)
         # The pinned form ends with its signature date and three empty spacers.
         # Close the section on the date line so Writer cannot paginate the
         # trailing break onto an otherwise empty page.

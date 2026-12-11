@@ -90,21 +90,25 @@ it('submits the full frozen research draft with the selected files and distinct 
   expect(new Set(posts.map(p => p.key)).size).toBe(3)
 })
 
-it.each(['sci_research_article', 'thesis_initial_draft','school_chapter_plan'])('waits for explicit confirmation of %s before authorizing the exact bundle', async (workflow) => {
-  const {posts} = server({changeBundle: bundle => ({...bundle, ...(workflow === 'school_chapter_plan' && {school_chapter_posts:6}),
-    execution_contract: workflow === 'school_chapter_plan' ? {school_chapter_plan_version:1} : {skills_snapshot: {trace: {workflow}}}})})
+it.each([
+  ['research, no Skills', false, undefined], ['thesis, no Skills', true, undefined],
+  ['research, Skills', false, 'sci_research_article'], ['thesis, Skills', true, 'thesis_initial_draft'],
+  ['thesis, chapter plan', true, 'school_chapter_plan'],
+] as const)('waits for explicit confirmation of %s before authorizing the exact bundle', async (_name, thesis, workflow) => {
+  const {posts} = server({changeBundle: bundle => workflow ? {...bundle, ...(workflow === 'school_chapter_plan' && {school_chapter_posts:6}),
+    execution_contract: workflow === 'school_chapter_plan' ? {school_chapter_plan_version:1} : {skills_snapshot: {trace: {workflow}}}} : bundle})
   const school = {confirmation_id: 'confirmed', chapters: [{id: 'custom-methods', purpose: 'materials_and_methods'}]} as NonNullable<ManuscriptVersion['snapshot']['thesis_context']>
-  const draft = workflow !== 'sci_research_article' ?
+  const draft = thesis ?
     {...version, snapshot: {...version.snapshot, thesis_context: school}} : version
   let approve: () => void = () => { throw new Error('Preview has not been shown') }
-  const confirmSkills = vi.fn(async () => new Promise<void>(resolve => { approve = resolve }))
-  const submission = submitPaperDraft({...options(), version: draft, confirmSkills})
+  const confirmWriting = vi.fn(async () => new Promise<void>(resolve => { approve = resolve }))
+  const submission = submitPaperDraft({...options(), version: draft, confirmWriting})
   await vi.waitFor(() => {
-    expect(confirmSkills).toHaveBeenCalledWith(expect.objectContaining({bundle: expect.objectContaining({
+    expect(posts.map(post => post.endpoint)).toEqual(['writing-previews'])
+    expect(confirmWriting).toHaveBeenCalledWith(expect.objectContaining({bundle: expect.objectContaining({
       bundle_sha256: bundleFixture().bundle_sha256,
     })}))
   })
-  expect(posts.map(post => post.endpoint)).toEqual(['writing-previews'])
   approve()
   await submission
   expect(posts.map(post => post.endpoint)).toEqual(['writing-previews', 'writing-authorizations', 'writing-requests'])
@@ -144,12 +148,15 @@ it.each([true,false])('continues the same frozen thesis only with the quoted com
 
 it('includes review literature and its planned illustrations while excluding original study results', async () => {
   const {posts} = server()
-  await submitPaperDraft({...options(), version: {...version, snapshot: {...version.snapshot,
+  const confirmWriting = vi.fn(async () => {})
+  await submitPaperDraft({...options(), confirmWriting, version: {...version, snapshot: {...version.snapshot,
     paper_plan: {kind: 'narrative_review', title: 'Review', keywords: [], sections: [{id: 'theme', label: 'Theme', text: 'Theme'}],
       materials: [{section_id: 'theme', kind: 'figure', filename: 'map.png', result: 'Summary', selection: figure}]},
     sources: [document, run, figure, source('other', 'original', 'user_results')]}}})
   expect(posts[0].body).toMatchObject({schema_version: 4, article_type: 'narrative_review',
     selected_source_ids: ['methods', 'illustration'], selected_evidence_ids: ['e2', 'e1']})
+  expect(confirmWriting).not.toHaveBeenCalled()
+  expect(posts.map(p => p.endpoint)).toEqual(['writing-previews', 'writing-authorizations', 'writing-requests'])
 })
 
 it('uses project article settings for historical SCI snapshots without paper plan or keywords', async () => {
@@ -188,13 +195,43 @@ it('uses the full school chapter contract and includes sources and excerpts in t
   await submitPaperDraft({...options(), version: {...version, snapshot: {...version.snapshot, thesis_context: school}}})
   expect(posts[0].body).toEqual({schema_version: 3, base_revision: 1, mode: 'full_draft', target_section: null, output_language: 'en',
     instructions: '', keywords: [], acknowledgements: '', document_context_version: 'selected-text-v1',
-    selected_source_ids: ['methods', 'run', 'illustration'], selected_evidence_ids: ['e2', 'e1']})
+    selected_source_ids: ['methods', 'run', 'illustration'], selected_evidence_ids: ['e2', 'e1'], work_draft: true})
 })
 
 it('rejects a thesis preparation without a frozen school context before writing', async () => {
   const {posts} = server()
   await expect(submitPaperDraft({...options(),documentKind:'thesis'})).rejects.toThrow()
   expect(posts).toEqual([])
+})
+
+it('confirms a frozen school preview with a source table before authorizing and submitting the task', async () => {
+  const table = source('results-table', 'document_version', 'user_results')
+  const school = {confirmation_id: 'confirmed', chapters: [{id:'custom-methods', purpose:'materials_and_methods'}]} as NonNullable<ManuscriptVersion['snapshot']['thesis_context']>
+  const {posts, records} = server({changeBundle: b => ({...b, school_chapter_posts:12, local_manifest:{
+    ...b.local_manifest, sources:{s1:table.id}, numeric_context:{c1:{
+      kind:'provided_context', origin:'source_table', location:'s1.result_tables[0]', source_ids:[table.id],
+      text:'Observed values in the supplied source table.', values:[{fact_path:'/rows/0/1',value:'1375.35'}],
+    }},
+  }})})
+  const beforeRequest = vi.fn(() => expect(posts.map(p => p.endpoint)).toEqual(['writing-previews','writing-authorizations']))
+  const confirmWriting = vi.fn(async () => expect(posts.map(p => p.endpoint)).toEqual(['writing-previews']))
+  const receipt = await submitPaperDraft({...options(), documentKind:'thesis',
+    version:{...version,snapshot:{...version.snapshot,thesis_context:school,sources:[table]}},
+    confirmWriting, onWritingRequest:beforeRequest})
+  expect(confirmWriting).toHaveBeenCalledOnce()
+  expect(beforeRequest).toHaveBeenCalledOnce()
+  expect(receipt).toEqual(records[0])
+  expect(receipt.task.status).toBe('queued')
+  expect((await findPaperDraft(options()))?.id).toBe(receipt.id)
+  expect(posts.map(p => p.endpoint)).toEqual(['writing-previews','writing-authorizations','writing-requests'])
+})
+
+it('reports an unreadable successful preview as unsubmitted and leaves no writing or authorization request', async () => {
+  const {posts} = server({changeBundle: b => ({...b, wire_bytes:0})})
+  const cause = await submitPaperDraft(options()).catch(e => e)
+  expect(isPaperDraftRejected(cause)).toBe(true)
+  expect(cause.message).toBe('写作材料预览无法读取，写作任务尚未提交。请重新准备预览。')
+  expect(posts.map(p => p.endpoint)).toEqual(['writing-previews'])
 })
 
 it.each([
@@ -253,6 +290,18 @@ it('distinguishes actionable rejections from a lost receipt for preserving the o
   expect(isPaperDraftRejected(rejected)).toBe(true)
   server({loseReply: true})
   expect(isPaperDraftRejected(await submitPaperDraft(options()).catch(e => e))).toBe(false)
+})
+
+it('recognizes the explicit stale-preview rejection from the writing POST', async () => {
+  const {fetcher} = server()
+  const code = 'manuscript_writing_preview_stale'
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) =>
+    url.endsWith('writing-requests') && init?.method === 'POST'
+      ? Response.json({detail:{code}}, {status:409}) : fetcher(url, init)))
+  const error = await submitPaperDraft(options()).catch(e => e)
+  expect(error).toBeInstanceOf(TaskRequestError)
+  expect(error.code).toBe(code)
+  expect(isPaperDraftRejected(error)).toBe(true)
 })
 
 it('reads versioned upload excerpts only on supported school and article preview contracts', async () => {

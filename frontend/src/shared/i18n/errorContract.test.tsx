@@ -94,6 +94,36 @@ it('uses a local fallback for unknown codes and untrusted exception text', () =>
 })
 
 it.each([
+  ['zh-CN', ['研究资料.docx', '第 7 段', '不受支持的链接', '作者、出处和 DOI']],
+  ['en', ['研究资料.docx', 'paragraph 7', 'unsupported link', 'authors, publication or dataset, and DOI']],
+] as const)('locates rejected writing material and explains how to cite it in %s', (locale, required) => {
+  const id = apiError({detail: {code: 'manuscript_writing_material_blocked', message: 'PRIVATE TRACE',
+    params: {file: '研究资料.docx', location: 'document_paragraph', position: 7, reason: 'unsupported_link',
+      fragment: 'https://example.org/research-data'}}}, fallback)
+  setLocale(locale)
+  const text = translate(id)
+  for (const meaning of required) expect(text).toContain(meaning)
+  expect(text).not.toMatch(/PRIVATE TRACE|example\.org/)
+})
+
+it('keeps the material rejection readable when only a field or a legacy error code is available', () => {
+  const code = 'manuscript_writing_material_blocked'
+  const withField = apiError({code, params: {file: 'C:\\private\\notes.docx', location: 'instructions', reason: 'local_path'}}, fallback)
+  expect(translate(withField)).toContain('写作补充要求')
+  expect(translate(withField)).not.toContain('private')
+  expect(translate(apiError({code, params: {reason: 'PRIVATE TRACE'}}, fallback))).toContain('所选文字')
+})
+
+it('identifies the figure caption that must be edited', () => {
+  const id = apiError({code: 'manuscript_writing_material_blocked', params: {
+    location: 'figure_caption', position: 4, reason: 'unsupported_link',
+  }}, fallback)
+  expect(translate(id)).toContain('图 4 的图注与出处')
+  setLocale('en')
+  expect(translate(id)).toContain('the caption and source for Figure 4')
+})
+
+it.each([
   ['zh-CN', ['v2', '候选', '精确文本科学审核', '全文语言审核', '受控写作工作区']],
   ['en', ['v2', 'candidate', 'exact-text scientific review', 'full-text language review', 'controlled writing workspace']],
 ] as const)('explains both v2 candidate readiness and required publication reviews in %s', (locale, required) => {

@@ -112,7 +112,7 @@ class GuideService(JournalService):
                 from .display import STYLE_KEYS
                 if rule['status']=='known' and rule['key'] in (*STYLE_KEYS,'section_display_names') and not explicit:raise invalid('显示规则必须使用明确对象、数值及单位的完整有限原句；不能更换标题/正文适用对象。',422)
                 if any(r.get('count_method')!=rule.get('count_method') or r.get('article_type')!=rule.get('article_type') for r in explicit):raise invalid('人工纠正须保留原句明确文章类型及计数口径；未知口径不能仅靠选择升级。',422)
-                if rule['status']=='known':
+                if rule['status']=='known' and rule['key'] not in STYLE_KEYS:
                     values=rule['value'].values() if isinstance(rule['value'],dict) else rule['value'] if isinstance(rule['value'],list) else [rule['value']]
                     for value in values:
                         if type(value) is int:

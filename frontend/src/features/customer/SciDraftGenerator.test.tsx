@@ -8,7 +8,7 @@ import {literatureTask} from '../literature/fixtures'
 import {manuscriptFixture} from '../manuscripts/manuscriptFixtures'
 import {methodFields, validManuscript, type Candidates} from '../manuscripts/manuscriptTypes'
 import {preparePaperDraft} from '../manuscripts/preparePaperDraft'
-import {submitPaperDraft} from '../manuscripts/submitPaperDraft'
+import {findPaperDraft, submitPaperDraft} from '../manuscripts/submitPaperDraft'
 import {TaskRequestError} from '../tasks/taskApi'
 import {bundleFixture,liveRequest} from '../manuscripts/writingLiveFixtures'
 import type {Project} from '../projects/projectTypes'
@@ -86,6 +86,27 @@ function mountThesis(onSubmitted = vi.fn(), onOpenOrganizer = vi.fn()) {
   return render(<ThesisDraftGenerator project={{...project,project_type:'thesis'}} requirements={thesisRequirements}
     onOpenMaterials={vi.fn()} onOpenProject={vi.fn()} onOpenOrganizer={onOpenOrganizer} onSubmitted={onSubmitted}/>)
 }
+it('starts a thesis working draft from the general outline without saving requirements or uploading anything', async () => {
+  const outline = 'general-thesis-v1'
+  serve('research', url => {
+    if (url.endsWith('/manuscripts')) return Response.json({items:[]})
+    if (url.endsWith('/manuscripts/candidates')) return Response.json({...thesisCandidates, items:[],
+      thesis:{...thesisCandidates.thesis,confirmation_id:outline,profile:{...thesisCandidates.thesis.profile,
+        revision:0,bound_confirmation_id:null}, template_source_file_ids:[],template_source_filenames:[],protected_chapter_purposes:{},
+        chapters:[{id:'introduction',title:'Introduction',level:1},{id:'results',title:'Results',level:1}]},
+      paper_plan:{...thesisCandidates.paper_plan,title:'A test research question',sections:[],materials:[]}})
+  })
+  const submitted = vi.fn()
+  render(<ThesisDraftGenerator project={{...project,project_type:'thesis'}} onSubmitted={submitted}/>)
+  const generate = await screen.findByRole('button',{name:'核对写作材料'})
+  await waitFor(() => expect(generate).toHaveProperty('disabled',false))
+  fireEvent.click(generate)
+  await waitFor(() => expect(submitted).toHaveBeenCalledOnce())
+  expect(preparePaperDraft).toHaveBeenCalledWith(expect.objectContaining({references:[],input:expect.objectContaining({
+    title:'A test research question',expected_revision:0,sources:[],thesis:expect.objectContaining({confirmation_id:outline,profile_revision:0}),
+  })}))
+  expect(screen.getByText('通用提纲（未绑定学校模板）')).toBeTruthy()
+})
 it('takes a customer from a missing results notice back to their uploaded material', async () => {
   serveThesis()
   const code='thesis_draft_materials_required'
@@ -95,7 +116,7 @@ it('takes a customer from a missing results notice back to their uploaded materi
   render(<ThesisDraftGenerator project={{...project,project_type:'thesis'}} requirements={thesisRequirements}
     onOpenMaterials={open} onSubmitted={done}/>)
   fireEvent.change(await screen.findByRole('combobox',{name:'独立专题'}),{target:{value:'discussion'}})
-  fireEvent.click(screen.getByRole('button',{name:'生成毕业论文初稿'}))
+  fireEvent.click(screen.getByRole('button',{name:'核对写作材料'}))
   const alert=await screen.findByRole('alert')
   expect(alert.textContent).toContain('摘要 · 结果 · 结论')
   fireEvent.click(within(alert).getByRole('button',{name:'管理上传材料'}))
@@ -109,13 +130,13 @@ it('uses an already uploaded table as a thesis result source without another upl
   mountThesis(submitted)
   fireEvent.click(await screen.findByRole('checkbox',{name:/逐对测量.*作为本研究结果表/}))
   fireEvent.change(screen.getByRole('combobox',{name:'独立专题'}),{target:{value:'discussion'}})
-  fireEvent.click(screen.getByRole('button',{name:'生成毕业论文初稿'}))
+  fireEvent.click(screen.getByRole('button',{name:'核对写作材料'}))
   await waitFor(()=>expect(submitted).toHaveBeenCalledOnce())
   expect(vi.mocked(preparePaperDraft).mock.calls[0][0].input.sources).toEqual([
     {kind:'document_version',id:'paired',file_id:'paired-file',role:'user_results'},
   ])
 })
-it('uses the school outline, saved requirements and shortlisted abstracts and only asks about the ambiguous chapter', async () => {
+it('uses the school outline and saved materials and allows an optional change to an ambiguous chapter', async () => {
   serveThesis()
   const done = vi.fn()
   mountThesis(done)
@@ -123,8 +144,9 @@ it('uses the school outline, saved requirements and shortlisted abstracts and on
   expect(screen.getAllByRole('combobox')).toHaveLength(1)
   expect(screen.getByRole('textbox',{name:'检索词'})).toHaveProperty('value','sleep')
   for (const name of ['学院目录.docx','报告.docx','评分.png','采用连续入组。','观察组评分较高。']) expect(screen.getByText(name)).toBeTruthy()
-  const generate = screen.getByRole('button',{name:'生成毕业论文初稿'})
-  expect(generate).toHaveProperty('disabled',true)
+  const generate = screen.getByRole('button',{name:'核对写作材料'})
+  expect(choose).toHaveProperty('value','other')
+  expect(generate).toHaveProperty('disabled',false)
   fireEvent.change(choose,{target:{value:'discussion'}})
   fireEvent.click(await screen.findByRole('checkbox',{name:'Study title'}))
   await waitFor(() => expect(screen.getByRole('checkbox',{name:'Study title'})).toHaveProperty('checked',true))
@@ -140,33 +162,106 @@ it('uses the school outline, saved requirements and shortlisted abstracts and on
   expect(submitPaperDraft).toHaveBeenCalledWith(expect.objectContaining({documentKind:'thesis'}))
 })
 
-it('reopens the same prepared thesis after cancelling the Skills confirmation', async () => {
+it('reopens the same prepared thesis after cancelling the material and cost confirmation', async () => {
   vi.stubGlobal('crypto',webcrypto)
   serveThesis()
   const submitted = vi.fn()
-  vi.mocked(submitPaperDraft).mockImplementation(async ({version, confirmSkills}) => {
-    if (!confirmSkills) throw new Error('Missing preview confirmation')
-    await confirmSkills({version,bundle:bundleFixture(),capabilities:{real_calls_enabled:true}})
+  vi.mocked(submitPaperDraft).mockImplementation(async ({version, confirmWriting}) => {
+    if (!confirmWriting) throw new Error('Missing preview confirmation')
+    await confirmWriting({version,bundle:bundleFixture(),capabilities:{real_calls_enabled:true}})
     return liveRequest
   })
   mountThesis(submitted)
   fireEvent.change(await screen.findByRole('combobox',{name:'独立专题'}),{target:{value:'discussion'}})
-  fireEvent.click(screen.getByRole('button',{name:'生成毕业论文初稿'}))
+  fireEvent.click(screen.getByRole('button',{name:'核对写作材料'}))
   const review = await screen.findByRole('region',{name:'生成正文确认'})
-  expect(within(review).getByRole('button',{name:'生成正文初稿'})).toHaveProperty('disabled',true)
+  expect(screen.queryByText('正在提交初稿……')).toBeNull()
+  expect(within(review).queryByRole('checkbox')).toBeNull()
   expect(submitted).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:'取消'}))
   await waitFor(() => expect(screen.queryByRole('region',{name:'生成正文确认'})).toBeNull())
   expect(submitted).not.toHaveBeenCalled()
-  fireEvent.click(await screen.findByRole('button',{name:'继续本次生成'}))
+  fireEvent.click(await screen.findByRole('button',{name:'继续核对本次材料'}))
   const next = await screen.findByRole('region',{name:'生成正文确认'})
   const [first, second] = vi.mocked(preparePaperDraft).mock.calls.map(([options])=>options)
   expect(second).toMatchObject({attemptKey:first.attemptKey,manuscriptId:'m1',existingRevision:1})
-  const consent = within(next).getByRole('checkbox')
-  await waitFor(() => expect(consent).toHaveProperty('disabled',false))
-  fireEvent.click(consent)
-  fireEvent.click(within(next).getByRole('button',{name:'生成正文初稿'}))
+  const confirm = within(next).getByRole('button',{name:'确认并生成'})
+  await waitFor(() => expect(confirm).toHaveProperty('disabled',false))
+  fireEvent.click(confirm)
   await waitFor(() => expect(submitted).toHaveBeenCalledOnce())
+})
+
+it('recovers the original thesis receipt after a reload without preparing or submitting again', async () => {
+  serveThesis()
+  const submitted = vi.fn()
+  vi.mocked(submitPaperDraft).mockImplementationOnce(async ({onWritingRequest}) => {
+    onWritingRequest?.()
+    throw new Error('暂时无法确定这次提交是否成功。请先查看提交结果。')
+  })
+  const first = mountThesis(submitted)
+  fireEvent.change(await screen.findByRole('combobox',{name:'独立专题'}),{target:{value:'discussion'}})
+  fireEvent.click(screen.getByRole('button',{name:'核对写作材料'}))
+  await screen.findByRole('button',{name:'查看提交结果'})
+  const {attemptKey} = vi.mocked(submitPaperDraft).mock.calls[0][0]
+  expect(screen.queryByRole('button',{name:'返回修改'})).toBeNull()
+  first.unmount()
+
+  mountThesis(submitted)
+  const check = await screen.findByRole('button',{name:'查看提交结果'})
+  expect(screen.queryByRole('button',{name:'继续核对本次材料'})).toBeNull()
+  fireEvent.click(check)
+  await screen.findByText(/还没有找到这次提交的记录/)
+  expect(submitted).not.toHaveBeenCalled()
+  expect(preparePaperDraft).toHaveBeenCalledOnce()
+  expect(submitPaperDraft).toHaveBeenCalledOnce()
+
+  vi.mocked(findPaperDraft).mockResolvedValueOnce(liveRequest)
+  fireEvent.click(check)
+  await waitFor(() => expect(submitted).toHaveBeenCalledWith('m1',1,liveRequest.id))
+  expect(findPaperDraft).toHaveBeenLastCalledWith(expect.objectContaining({attemptKey,manuscriptId:'m1'}))
+  expect(preparePaperDraft).toHaveBeenCalledOnce()
+  expect(submitPaperDraft).toHaveBeenCalledOnce()
+})
+
+it('lets an older thesis preview return to the current materials after checking for its receipt', async () => {
+  const key = 'older-thesis-preview'
+  sessionStorage.setItem(`paperassist.research-draft.v1:${getApiUserId()??'anonymous'}:p1:thesis-simple-submit`,JSON.stringify({
+    key, input:manuscriptFixture.versions[0].input, references:[], preparedId:'m1', revision:1,
+  }))
+  const changedToken = 'c'.repeat(64)
+  serveThesis({...thesisCandidates,paper_plan:{...thesisCandidates.paper_plan,token:changedToken}})
+  mountThesis()
+  fireEvent.click(await screen.findByRole('button',{name:'返回修改'}))
+  expect(findPaperDraft).toHaveBeenCalledWith(expect.objectContaining({attemptKey:key,manuscriptId:'m1'}))
+  expect(submitPaperDraft).not.toHaveBeenCalled()
+
+  await waitFor(() => expect(screen.queryByRole('button',{name:'返回修改'})).toBeNull())
+  const chapter = await screen.findByRole('combobox',{name:'独立专题'})
+  await waitFor(() => expect(chapter).toHaveProperty('disabled',false))
+  fireEvent.change(chapter,{target:{value:'discussion'}})
+  await waitFor(() => expect(screen.getByRole('button',{name:'核对写作材料'})).toHaveProperty('disabled',false))
+  fireEvent.click(screen.getByRole('button',{name:'核对写作材料'}))
+  await waitFor(() => expect(submitPaperDraft).toHaveBeenCalledOnce())
+  const [preparation] = vi.mocked(preparePaperDraft).mock.calls[0]
+  expect(preparation.attemptKey).not.toBe(key)
+  expect(preparation.existingRevision).toBeUndefined()
+  expect(preparation.input).toMatchObject({paper_plan_token:changedToken,expected_revision:1})
+})
+
+it('lets a legacy confirmation ticket return to materials after confirming no writing receipt exists', async () => {
+  const key = 'legacy-confirmation'
+  sessionStorage.setItem(`paperassist.research-draft.v1:${getApiUserId()??'anonymous'}:p1:thesis-simple-submit`,JSON.stringify({
+    key, input:manuscriptFixture.versions[0].input, references:[], preparedId:'m1', revision:1, needsSkillsConfirmation:true,
+  }))
+  serveThesis()
+  mountThesis()
+  const check = await screen.findByRole('button',{name:'查看提交结果'})
+  expect(screen.queryByRole('button',{name:'返回修改'})).toBeNull()
+  fireEvent.click(check)
+  fireEvent.click(await screen.findByRole('button',{name:'返回修改'}))
+  await screen.findByRole('button',{name:'核对写作材料'})
+  expect(findPaperDraft).toHaveBeenCalledWith(expect.objectContaining({attemptKey:key,manuscriptId:'m1'}))
+  expect(submitPaperDraft).not.toHaveBeenCalled()
 })
 it('blocks generation when the school directory is unavailable and links to its repair step', async () => {
   serveThesis({...thesisCandidates, thesis:{...thesisCandidates.thesis,ready:false,blocking_reasons:['school_template_not_ready']}})
@@ -175,7 +270,7 @@ it('blocks generation when the school directory is unavailable and links to its 
   const repair = await screen.findByRole('button',{name:'前往模板与资料整理'})
   fireEvent.click(repair)
   expect(open).toHaveBeenCalledOnce()
-  expect(screen.getByRole('button',{name:'生成毕业论文初稿'})).toHaveProperty('disabled',true)
+  expect(screen.getByRole('button',{name:'核对写作材料'})).toHaveProperty('disabled',true)
 })
 
 it('shows assigned thesis figures and keeps only independent originals as automatic image inputs', async () => {
@@ -196,20 +291,20 @@ it('shows assigned thesis figures and keeps only independent originals as automa
   expect(panel.getByText(figure.chapter_label)).toBeTruthy()
   expect(panel.getByText(figure.caption)).toBeTruthy()
   fireEvent.change(screen.getByRole('combobox',{name:'独立专题'}),{target:{value:'discussion'}})
-  fireEvent.click(screen.getByRole('button',{name:'生成毕业论文初稿'}))
+  fireEvent.click(screen.getByRole('button',{name:'核对写作材料'}))
   await waitFor(() => expect(preparePaperDraft).toHaveBeenCalledOnce())
   const input = vi.mocked(preparePaperDraft).mock.calls[0][0].input
   expect(input.sources.map(source => source.id)).toEqual(['doc','independent'])
   expect(input.figure_notes).toEqual([])
 })
 
-it('sends an obsolete thesis figure assignment back to the school organizer', async () => {
+it('keeps a working draft available when optional figure placement is outdated', async () => {
   const candidates = {...thesisCandidates,paper_plan:{...thesisCandidates.paper_plan,thesis_figures_need_configuration:true}}
   const open = vi.fn()
   serveThesis(candidates)
   mountThesis(vi.fn(),open)
-  await screen.findByText('请先在资源配置中核对并保存图件。')
-  expect(screen.getByRole('button',{name:'生成毕业论文初稿'})).toHaveProperty('disabled',true)
+  await screen.findByText('有图件尚未配置入稿章节或图注，本次暂不使用这些配置。')
+  expect(screen.getByRole('button',{name:'核对写作材料'})).toHaveProperty('disabled',false)
   fireEvent.click(screen.getByRole('button',{name:'前往模板与资料整理'}))
   expect(open).toHaveBeenCalledOnce()
 })
@@ -233,7 +328,7 @@ it('classifies the university outline, keeps the full order collapsed and asks o
   expect(within(outlineList).getAllByRole('listitem')).toHaveLength(26)
   expect(outlineList.closest('details')).toBeNull()
   fireEvent.change(choose,{target:{value:'discussion'}})
-  fireEvent.click(screen.getByRole('button',{name:'生成毕业论文初稿'}))
+  fireEvent.click(screen.getByRole('button',{name:'核对写作材料'}))
   await waitFor(() => expect(preparePaperDraft).toHaveBeenCalledOnce())
   const mappings = vi.mocked(preparePaperDraft).mock.calls[0][0].input.thesis!.chapter_mappings
   expect(mappings.map(m => m.chapter_id)).toEqual(outline.map(c => c.id))
@@ -271,7 +366,7 @@ it('shows carried thesis evidence and reported findings and honors an explicit r
   expect(screen.getByText(finding.text)).toBeTruthy()
   fireEvent.click(keep)
   fireEvent.change(screen.getByRole('combobox',{name:'独立专题'}),{target:{value:'discussion'}})
-  fireEvent.click(screen.getByRole('button',{name:'生成毕业论文初稿'}))
+  fireEvent.click(screen.getByRole('button',{name:'核对写作材料'}))
   await waitFor(() => expect(preparePaperDraft).toHaveBeenCalledOnce())
   const {input} = vi.mocked(preparePaperDraft).mock.calls[0][0]
   expect(input.citation_draft).toBeNull()
@@ -288,7 +383,7 @@ it('lets the customer place a carried finding when a changed school outline has 
     url.endsWith('/manuscripts') ? Response.json({items:[{...manuscriptFixture,versions:[previous]}]}) : undefined)
   mountThesis()
   const select = await screen.findByRole('combobox',{name:'已有结果属于哪个章节？'})
-  const generate = screen.getByRole('button',{name:'生成毕业论文初稿'})
+  const generate = screen.getByRole('button',{name:'核对写作材料'})
   expect(generate).toHaveProperty('disabled',true)
   fireEvent.change(select,{target:{value:'second-results'}})
   fireEvent.click(generate)
@@ -389,7 +484,7 @@ it('asks just for results on an empty research project and never sends an unrela
   expect(await screen.findByText('请在项目信息中补充主要结果。')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', {name:'补充主要结果'}))
   expect(onOpenProject).toHaveBeenCalledOnce()
-  expect(screen.getByRole('button', {name:'生成初稿'})).toHaveProperty('disabled',true)
+  expect(screen.getByRole('button', {name:'核对写作材料'})).toHaveProperty('disabled',true)
   expect(preparePaperDraft).not.toHaveBeenCalled()
 })
 
@@ -618,7 +713,7 @@ it.each([
   expect(await screen.findByRole('checkbox',{name:'Study title'})).toBeTruthy()
 })
 
-it('names unparsed files and requires the explicit available-materials action', async () => {
+it('identifies unparsed files before the customer reviews the available materials', async () => {
   serve('research', url => {
     if (url.endsWith('/manuscripts/candidates')) return Response.json({project_type:'sci', methods_fields:[...methodFields], citation_drafts:[],
       items:[{kind:'original',id:'f1',file_id:'f1',label:'Pending.docx',version:null,allowed_roles:['methods'],download_url:null}],
@@ -628,6 +723,6 @@ it('names unparsed files and requires the explicit available-materials action', 
   render(<SciDraftGenerator project={project} settings={{...settings,article_type:'research',figure_findings:[],proposed_title:'Paper'}} onSubmitted={vi.fn()}/>)
   expect(await screen.findByText('Pending.docx')).toBeTruthy()
   expect(screen.getByText('以下文件尚无可读正文。本次仅使用已保存的文件说明。')).toBeTruthy()
-  expect(screen.getByRole('button',{name:'使用现有资料继续生成'})).toHaveProperty('disabled',false)
+  expect(screen.getByRole('button',{name:'核对写作材料'})).toHaveProperty('disabled',false)
   expect(preparePaperDraft).not.toHaveBeenCalled()
 })

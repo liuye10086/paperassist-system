@@ -41,19 +41,18 @@ def validate_setup(store, project_id, file_id, setup, *, recompute=False):
     from app.domain.analysis import source
     frozen_source = setup.get('source')
     if frozen_source is not None:
-        # The existing raw-data form saves a descriptive setup directly against
-        # an immutable dataset. Prepared data and other methods require a plan.
-        raw_description = (frozen_source['kind'] == 'dataset_version'
-                           and setup['selection']['task_type'] == 'descriptive_boxplot')
-        if not raw_description and not setup.get('analysis_plan'):
-            raise source_conflict()
         load_dataset(store, project_id, file_id, frozen_source['dataset_id'], expected_source=frozen_source)
     else:
         if setup.get('schema_version') is not None or setup['selection']['task_type'] != 'descriptive_boxplot':
             raise source_conflict()
         source(store, project_id, file_id)
-    # v5 validates read-only by default; the worker explicitly asks for numerical verification.
-    return validate_plan_reference(store, project_id, file_id, setup, recompute=recompute)
+    # A directly saved raw-data descriptive setup is supported without a plan.
+    # Validate the source and any published binding before classifying a missing plan.
+    plan = validate_plan_reference(store, project_id, file_id, setup, recompute=recompute)
+    if plan is None and frozen_source is not None and (frozen_source['kind'] != 'dataset_version'
+            or setup['selection']['task_type'] != 'descriptive_boxplot'):
+        raise StorageError('analysis_plan_required', '请先确认并发布分析计划，再对此字段和数据版本执行统计。', 409)
+    return plan
 
 
 def create(project_id, file_id, request, assets, *, db=None):

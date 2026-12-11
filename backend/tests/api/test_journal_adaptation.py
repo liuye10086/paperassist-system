@@ -29,6 +29,78 @@ def test_adaptation_requires_matching_successful_check(client):
     assert response.status_code==404,response.text
     assert client.get(base+'/adaptations').status_code==200
 
+
+def test_plos_one_double_spacing_is_applied_from_original_guide(client, tmp_path):
+    from docx import Document
+    from app.domain.tasks.execution import run_task
+    from tests.api.test_journals import profile, request
+    from tests.helpers.journal_adaptation import nonempty_published
+
+    root, version = nonempty_published(client)
+    base = root.rsplit('/manuscripts/', 1)[0] + '/journals'
+    source = 'https://journals.plos.org/plosone/s/submission-guidelines'
+    quote = 'Manuscript text should be double-spaced.'
+    p = post(client, base+'/profiles', profile(name='PLOS ONE', source_type='user_provided',
+        source_url=source, source_text='PLOS ONE Submission Guidelines', fields={}, conditions='Local QA'), 'plos-p')
+    assert p.status_code == 201, p.text
+    saved_profile = p.json()
+    g = post(client, base+'/guides', guide(saved_profile, name='PLOS ONE Submission Guidelines',
+        source_type='user_provided', source_url=source, source_text=quote, conditions='Local QA of the body spacing rule'), 'plos-g')
+    assert g.status_code == 201, g.text
+    saved_guide = g.json()
+    assert [(row['key'], row['value'], row['quote']) for row in saved_guide['requirements']] == [
+        ('body_line_spacing', 2.0, quote)]
+    wrong = dict(id='wrong', key='body_line_spacing', value=1.0, status='known', quote=quote, location='line:1')
+    body = guide(saved_profile, name='PLOS ONE Submission Guidelines', source_type='user_provided',
+                 source_url=source, source_text=quote, requirements=[wrong], extract=False)
+    assert post(client, base+'/guides', body, 'plos-wrong').status_code == 422
+    assert post(client, base+'/guides', body | {'requirements': [wrong | {'value': 2, 'key': 'heading_line_spacing'}]},
+                'plos-heading').status_code == 422
+    corrected = post(client, base+'/guides', body | {'requirements': [wrong | {'value': 2}]}, 'plos-manual')
+    assert corrected.status_code == 201, corrected.text
+
+    r = post(client, base+'/recommendations', request(title='Penguin research formatting QA', topics=['penguins'],
+        hard_filters=[], profile_ids=[saved_profile['id']]), 'plos-r')
+    assert r.status_code == 202, r.text
+    recommendation = r.json()
+    assert run_task(recommendation['task']['id'], 1)['status'] == 'succeeded'
+    t = post(client, base+'/targets', target(saved_profile, recommendation, saved_guide), 'plos-target')
+    assert t.status_code == 201, t.text
+    parent = dict(id=root.rsplit('/', 1)[-1], revision=version['revision'])
+    fixed = dict(target_id=t.json()['id'], manuscript=parent)
+    c = post(client, base+'/checks', fixed, 'plos-check')
+    assert c.status_code == 202, c.text
+    check = c.json()
+    assert run_task(check['task']['id'], 1)['status'] == 'succeeded'
+    adaptation = fixed | dict(check_id=check['id'], manuscript=parent | {'version_id': version['id']})
+    p = client.post(base+'/adaptations/preview', json=adaptation)
+    assert p.status_code == 200, p.text
+    preview = p.json()
+    assert [(a['key'], a['after']) for a in preview['actions']] == [('body_line_spacing', 2.0)]
+    a = post(client, base+'/adaptations', adaptation | dict(expected_current_revision=version['revision'],
+             preview_sha256=preview['preview_sha256'], selected_action_ids=[preview['actions'][0]['id']]), 'plos-adapt')
+    assert a.status_code == 202, a.text
+    attempt = a.json()
+    assert run_task(attempt['task']['id'], 1)['status'] == 'succeeded'
+    output = client.get(base+'/adaptations/'+attempt['id']).json()['result']['output']
+    assert run_task(output['task_id'], 1)['status'] == 'succeeded'
+    ver = root+'/versions/'+str(output['revision'])
+    snapshot = client.get(ver).json()['snapshot']
+    for key in ('sections', 'results_groups', 'references', 'sources'):
+        assert snapshot[key] == version['snapshot'][key]
+    e = post(client, ver+'/exports', {}, 'plos-word')
+    assert e.status_code == 201, e.text
+    export = e.json()
+    assert run_task(export['task_id'], 1)['status'] == 'succeeded'
+    receipt = client.get(root+'/exports/'+export['id']).json()
+    download = client.get(receipt['download_url'])
+    assert download.status_code == 200
+    path = tmp_path/'plos-one-adapted.docx'
+    path.write_bytes(download.content)
+    doc = Document(path)
+    assert doc.styles['Normal'].paragraph_format.line_spacing == 2.0
+    assert doc.tables and doc.inline_shapes
+
 def adaptation_ready(client,*,permission='allowed',fixture=None,real_guide=False):
     from tests.api.test_manuscript_review_v2_bridge import published
     from tests.api.test_journals import profile,request

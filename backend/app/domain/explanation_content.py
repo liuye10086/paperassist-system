@@ -30,9 +30,13 @@ LIMITATION_PREFIX = re.compile(r'(?:不能|无法|不足以|不应|不宜|尚不
     r'(?:未|没有|不)(?:进行|开展|计算|提供|报告).{0,16}$')
 
 
-def unsafe_prose(prose):
+def has_unbound_number(prose):
     # isnumeric also covers full-width, Chinese/financial and other Unicode numerals.
-    if any(char.isnumeric() or char in '两兩俩倆半幺' for char in NON_QUANTITIES.sub('', prose)) or re.search(r'[{}<>]', prose):
+    return any(char.isnumeric() or char in '两兩俩倆半幺' for char in NON_QUANTITIES.sub('', prose))
+
+
+def unsafe_prose(prose):
+    if has_unbound_number(prose) or re.search(r'[{}<>]', prose):
         return True
     for match in UNSUPPORTED.finditer(prose):
         clause = re.split(r'[，,。；;！？!?\n]|但是|然而|但|而且|且|却|仍', prose[:match.end()])[-1]

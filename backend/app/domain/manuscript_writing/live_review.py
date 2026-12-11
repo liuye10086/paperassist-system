@@ -65,6 +65,13 @@ class LiveReviewService:
                 claim_contexts={pid:claim_context(request_id,row['candidate_sha256'],pid) for pid in target_ids(row['candidate_json'],snap)},
                 local_manifest=bundle['local_manifest'],base_revision=snap['input']['base_revision'],
                 reviews=[self.view(self.row(db,project,identity,request_id,r['id'])) for r in reviews],language_status='pending')
+            if self.assets.customer:
+                latest=db.execute('''SELECT id,review_id FROM manuscript_writing_language_reviews
+                    WHERE project_id=%s AND user_id=%s AND manuscript_id=%s AND request_id=%s AND base_version_id=%s
+                    ORDER BY created_at DESC,id DESC LIMIT 1''',
+                    (project,self.store.user_id,identity,request_id,row['base_version_id'])).fetchone()
+                if latest:
+                    result['latest_language_review']=dict(latest)
             if row['candidate_json'].get('thesis_context'):
                 result.update(paragraph_languages={p['id']:s['output_language'] for s in row['candidate_json']['sections'] for p in s['paragraphs']},abstract_chapter_ids=[s['id'] for s in row['candidate_json']['sections'] if s['purpose']=='abstract'])
             return result

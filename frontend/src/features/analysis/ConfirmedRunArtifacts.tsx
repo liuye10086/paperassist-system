@@ -3,23 +3,16 @@ import {useEffect,useRef,useState} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError,useI18n} from '../../shared/i18n'
 import FigureWorkbench from '../figure-workbench/FigureWorkbench'
-import {workbenchRequest} from '../figure-workbench/api'
-import {identifier,object,text} from '../figure-workbench/contracts'
 import ReportCollections from '../report-collections/ReportCollections'
 import {WorkflowStage} from './AnalysisWorkflow'
 import {useWorkflowNavigation} from './analysisWorkflowContext'
-import {isDatasetSource} from './datasetSource'
 import SourceSummary from './SourceSummary'
 import SendAnalysisToWriting from '../manuscripts/SendAnalysisToWriting'
 import QualityProvenance from '../datasetPreparation/QualityProvenance'
-import {validStatisticsContext} from './statisticsContext'
+import {readConfirmedStatisticsHistory,validHistoricalResult} from './confirmedStatisticsHistory'
 import type {Result} from './StatisticsResults'
 
 type Props={base:string;current?:Result|null;disabled:boolean;onHistoricalSelection:(selected:boolean)=>void}
-function validHistoricalResult(value:unknown,base:string):value is Result{
- if(!object(value)||!identifier(value.id)||!text(value.filename)||!text(value.completed_at)||!Number.isFinite(Date.parse(value.completed_at))||!Number.isSafeInteger(value.setup_revision)||!isDatasetSource(value.source)||value.source.kind!=='prepared_dataset_version'||value.source_sha256!==value.source.source_sha256||!object(value.selection)||value.selection.sheet_name!==value.source.sheet_name||!object(value.analysis_context)||!object(value.analysis_context.plan))return false
- return validStatisticsContext(value as Result,base)
-}
 const methodLabels:Record<string,string>={correlation:'相关分析',group_comparison:'组间比较',regression:'回归分析',roc:'ROC 分析',survival:'生存分析'}
 
 export default function ConfirmedRunArtifacts(props:Props){return <Artifacts key={props.base} {...props}/>}
@@ -39,8 +32,8 @@ function Artifacts({base,current,disabled,onHistoricalSelection}:Props){
   if(active.current||!session)return
   const controller=new AbortController();active.current=controller;setLoading(true);setError('')
   try{
-   const value=await workbenchRequest(`${base}/analysis-runs`,controller.signal,(v):v is {items:Result[]}=>object(v)&&Array.isArray(v.items)&&v.items.every(item=>validHistoricalResult(item,base))&&new Set(v.items.map(item=>item.id)).size===v.items.length)
-   if(!controller.signal.aborted)setItems(value.items)
+   const rows=await readConfirmedStatisticsHistory(base,controller.signal)
+   if(!controller.signal.aborted)setItems(rows)
   }catch(cause){if(!controller.signal.aborted)setError(safeError(cause,'图表与报告请求失败，请重新读取后重试。'))}
   finally{if(active.current===controller)active.current=null;if(!controller.signal.aborted)setLoading(false)}
  }
@@ -63,7 +56,7 @@ function Artifacts({base,current,disabled,onHistoricalSelection}:Props){
   </section>
   {session&&visitedRuns.map(run=>run.source&&<div key={run.id} hidden={selected?.id!==run.id}>
    <SendAnalysisToWriting fileId={run.source.file_id} runId={run.id} disabled={disabled||selected?.id!==run.id}/>
-   <div hidden={!!navigation&&!['figure','explanation'].includes(navigation.stage)}><FigureWorkbench view={navigation?(navigation.stage==='explanation'?'explanation':'figure'):undefined} registerLeaveGuard={registerLeaveGuard} base={base} runId={run.id} source={run.source} language={run.analysis_context?.plan.research_request?.output_language??'zh-CN'} resultType={run.result_type} mode={run.result_type==='correlation'?run.selection.mode:run.result_type==='group_comparison'?run.selection.design:undefined} disabled={disabled} onChanged={()=>setRefresh(n=>n+1)}/></div>
+   <div hidden={!!navigation&&!['figure','explanation'].includes(navigation.stage)}><FigureWorkbench view={navigation?(navigation.stage==='explanation'?'explanation':'figure'):undefined} registerLeaveGuard={registerLeaveGuard} base={base} runId={run.id} setupRevision={run.setup_revision} source={run.source} language={run.analysis_context?.plan.research_request?.output_language??'zh-CN'} resultType={run.result_type} mode={run.result_type==='correlation'?run.selection.mode:run.result_type==='group_comparison'?run.selection.design:undefined} disabled={disabled} onChanged={()=>setRefresh(n=>n+1)}/></div>
    <WorkflowStage stage="report"><ReportCollections taskLayout={!!navigation} registerLeaveGuard={registerLeaveGuard} currentRunId={run.id} projectId={decodeURIComponent(base.split('/')[4])} fileId={run.source.file_id} source={run.source} language={run.analysis_context?.plan.research_request?.output_language??'zh-CN'} refreshKey={refresh} disabled={disabled}/></WorkflowStage>
   </div>)}
  </div>

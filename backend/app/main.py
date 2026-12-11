@@ -157,6 +157,9 @@ async def storage_error_handler(request, exc: StorageError):
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request, exc):
     # Pydantic errors can contain passwords, request input and arbitrary context.
+    if any(error['type'] == 'bio_insight_resource_release_characters' and error['loc'] == ('body', 'release')
+           for error in exc.errors()):
+        return error_response(422, 'bio_insight_resource_release_characters', '资源版本名不能包含斜杠、反斜杠或控制字符。')
     if request.url.path.endswith('/ocr-review/decision'):
         message = '替换文字不能为空；无法辨认请使用 unreadable。'
         if any(str(error.get('ctx', {}).get('error', '')) == message for error in exc.errors()):

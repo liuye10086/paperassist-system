@@ -100,7 +100,7 @@ def test_publish_cannot_overwrite_concurrent_setup_and_legacy_new_revision_stays
     assert failed['status']=='failed' and failed['error_code']=='setup_conflict'
     assert client.get(base+'/analysis-setup').json()==direct.json()
     blocked=statistics_post(client, base+'/analysis-runs',json={'expected_revision':1})
-    assert blocked.status_code==409 and blocked.json()['detail']['code']=='task_source_conflict'
+    assert blocked.status_code==409 and blocked.json()['detail']['code']=='analysis_plan_required'
 
 
 @pytest.mark.parametrize('damage',['plan','decision','check','source','setup_ref','result_ref','delete_setup_ref','delete_result_ref'])
@@ -138,7 +138,9 @@ def test_confirmed_history_survives_direct_new_setup_without_plan(client):
     assert client.get(base+'/analysis-plans/'+view['result']['id']).json()==view['result']
     assert client.get(base+'/analysis-result').json()['result']==old
     blocked=statistics_post(client, base+'/analysis-runs',json={'expected_revision':2})
-    assert blocked.status_code==409 and blocked.json()['detail']['code']=='task_source_conflict'
+    assert blocked.status_code==409 and blocked.json()['detail']['code']=='analysis_plan_required'
+    stale=client.post(base+'/analysis-runs',json={'expected_revision':1})
+    assert stale.status_code==409 and stale.json()['detail']['code']=='setup_conflict'
     request=dict(dataset_id=prepared['id'],expected_setup_revision=2,selection=new.json()['selection'])
     pending=seed_legacy_plan(client,base+'/analysis-plans',json=request,headers={'Idempotency-Key':'approve-new-selection'})
     assert pending.status_code==202,pending.text

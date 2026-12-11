@@ -8,6 +8,8 @@ import { TaskRequestError } from '../tasks/taskApi'
 import { SciDraftGenerator, ThesisDraftGenerator } from './SciDraftGenerator'
 import { SciDraftReader } from './SciDraftReader'
 import { SciDraftRevision } from './SciDraftRevision'
+import CustomerFormalManuscript from './CustomerFormalManuscript'
+import type { DraftRequest } from './useSciDraftRead'
 import type { UpdatePaperRoute } from './customerPaperNavigation'
 import { fixedRevision, validCustomerRouteId } from './customerReviewNavigation'
 import type { ThesisRequirements } from './thesisProjectRequirements'
@@ -90,10 +92,8 @@ export default function CustomerSciWorkflow({ project, params, headingRef, onDet
     content = <>
       {search && draft && <button type="button" className="button-accent" onClick={() =>
         show(draft.manuscript_id, draft.revision, draft.request_id)}>{t('返回初稿')}</button>}
-      {thesis ? (requirements.error ? <p role="alert">{t(requirements.error)} <button onClick={requirements.refresh}>{t('重试')}</button></p>
-        : !requirements.data ? <p role="status">{t('正在读取毕业论文需求……')}</p>
-        : <ThesisDraftGenerator project={project} requirements={requirements.data} onOpenProject={onDetails} onOpenMaterials={onMaterials} onOpenOrganizer={onOrganizer}
-            onSubmitted={show} initialSearchId={searchId}/>)
+      {thesis ? <ThesisDraftGenerator project={project} requirements={requirements.data} onOpenProject={onDetails} onOpenMaterials={onMaterials} onOpenOrganizer={onOrganizer}
+          onSubmitted={show} initialSearchId={searchId}/>
         : settings.error ? <p role="alert">{t(settings.error)} <button onClick={settings.refresh}>{t('重试')}</button></p>
         : !settings.data ? <p role="status">{t('正在读取 SCI 建项资料……')}</p>
         : !settings.data.settings && !search ? <p>{t('此项目尚未填写 SCI 建项资料。')} <button onClick={onDetails}>{t('补充 SCI 建项资料')}</button></p>
@@ -105,10 +105,16 @@ export default function CustomerSciWorkflow({ project, params, headingRef, onDet
     const props = { thesis, projectId: project.id, manuscriptId: draft.manuscript_id, revision: draft.revision, requestId: draft.request_id }
     const adjustSources = () => onUpdateRoute({ manuscript: props.manuscriptId,
       revision: props.revision, writingRequest: props.requestId, view: 'select' })
-    if (!thesis && view === 'body') {
+    const openFormal = (fixed: DraftRequest) => onUpdateRoute({...clear, view:'formal',
+      manuscript:fixed.manuscriptId, revision:fixed.revision, writingRequest:fixed.requestId}, true)
+    if (thesis && view === 'formal') {
+      content = <CustomerFormalManuscript key={props.requestId} projectId={props.projectId} manuscriptId={props.manuscriptId}
+        revision={props.revision} requestId={props.requestId}
+        onBack={()=>show(props.manuscriptId, props.revision, props.requestId)}/>
+    } else if (!thesis && view === 'body') {
       content = <>{currentButton}<SciDraftReader key={props.requestId} {...props}/></>
     } else {
-      content = <SciDraftRevision key={props.requestId} {...props} onAdjustSources={adjustSources}
+      content = <SciDraftRevision key={props.requestId} {...props} onAdjustSources={adjustSources} onFormal={thesis?openFormal:undefined}
         onContinued={id=>show(props.manuscriptId,props.revision,id)}/>
     }
   } else if (current.error) {

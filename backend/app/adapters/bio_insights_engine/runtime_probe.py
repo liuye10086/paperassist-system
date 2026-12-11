@@ -5,10 +5,7 @@ for _name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'NUM
     os.environ[_name] = '1'
 os.environ.update(MPLBACKEND='Agg', MPLCONFIGDIR='/tmp/b04-mpl', XDG_CACHE_HOME='/tmp/b04-cache',
                   HDF5_PLUGIN_PATH='/nonexistent', HDF5_PLUGIN_PRELOAD='::')
-from app.adapters.single_cell_r.bootstrap import preload_runtime_libraries
-preload_runtime_libraries()
-import hashlib
-import importlib.metadata
+import importlib
 import json
 import resource
 import signal
@@ -86,9 +83,38 @@ def warm_bulk_model():
     for name in ('pipeline','quantitative','counts_model'):
         importlib.import_module('app.adapters.bio_insights_engine.'+name)
     import app.domain.bio_insights.bulk_model_design
+    warm_deseq2()
+
+
+def warm_deseq2():
     import pydeseq2.dds
     import pydeseq2.ds
     import pydeseq2.default_inference
+
+
+def warm_gsea():
+    from gseapy.gse import prerank_rs
+    from tqdm import tqdm
+    tqdm.monitor_interval = 0
+
+
+def measured_environment():
+    """Fingerprint the common numeric ABI and every additional loaded kernel."""
+    import hashlib
+    import importlib.metadata
+    from scipy import linalg
+    from sklearn.utils import _openmp_helpers
+    from threadpoolctl import threadpool_info
+    from app.domain.bio_insights.settings import BioInsightsLimits, engine_lock_digest
+    packages = {dist.metadata['Name'].lower().replace('_', '-'): dist.version
+                for dist in importlib.metadata.distributions()}
+    libraries = sorted(threadpool_info(), key=lambda library: library['filepath'])
+    for library in libraries:
+        library['sha256'] = hashlib.sha256(Path(library['filepath']).read_bytes()).hexdigest()
+        if library['num_threads'] != 1:
+            raise ValueError('numeric_threads_invalid')
+    return dict(python=sys.version, packages=packages, native_libraries=libraries,
+                lock_sha256=engine_lock_digest(), limits=BioInsightsLimits().model_dump())
 
 
 def exercise_bulk_model():
@@ -126,15 +152,17 @@ def exercise_bulk_model():
     return {'bulk_shared_wald':True,'bulk_model_shape':list(counts.shape),'bulk_model_contrasts':3}
 
 
-def warm_plot_formats(output):
+def warm_plot_formats(output, formats=('png', 'svg', 'tiff')):
+    from PIL import Image
     from matplotlib import pyplot as plt
     from matplotlib.font_manager import FontProperties
 
+    Image.init()
     fig, ax = plt.subplots()
     try:
         ax.plot([0, 1], [0, 1])
         ax.set_title('图形环境验证', fontproperties=FontProperties(fname='/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc'))
-        for fmt in ('png', 'svg', 'tiff'):
+        for fmt in formats:
             fig.savefig(output / ('warm.' + fmt), format=fmt)
     finally:
         plt.close(fig)
@@ -150,7 +178,7 @@ def warm_bulk_display(output):
     codecs.lookup('utf-8-sig')
     for name in ('pipeline', 'tables', 'bulk_figures', 'figures', 'candidates', 'resources', 'enrichment'):
         importlib.import_module('app.adapters.bio_insights_engine.' + name)
-    importlib.import_module('gseapy.gse')
+    warm_gsea()
     warm_plot_formats(output)
 
 
@@ -252,11 +280,14 @@ def exercise_bulk_enrichment(output):
 
 
 def probe(*, bulk_model=False, bulk_display=False):
+    if not (bulk_model or bulk_display):
+        # Only the complete release gate exercises the installation's R methods.
+        from app.adapters.single_cell_r.bootstrap import preload_runtime_libraries
+        preload_runtime_libraries()
     from app.domain.bio_insights.settings import BioInsightsLimits, engine_code_digest
     from app.domain.bioinformatics.settings import BioLimits
     from app.adapters.bio_insights_engine.sandbox import enter
     from PIL import Image
-    from threadpoolctl import threadpool_info
     limits = BioInsightsLimits()
     signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError('bio_insights_deadline')))
     signal.alarm(limits.warmup_seconds)
@@ -284,22 +315,13 @@ def probe(*, bulk_model=False, bulk_display=False):
         from app.adapters.single_cell_r.topics import initialize_topics,exercise_topics
         with redirect_stdout(sys.stderr):
             for method in ('slingshot','genie3','cellchat'):initialize_topics(r_scratch,method)
-    # Match actual_identity() in the normal Worker; scikit-bio owns an
-    # additional OpenMP library even when this task does not use beta analysis.
-    import skbio.stats.distance
-    packages = {dist.metadata['Name'].lower().replace('_', '-'): dist.version
-                for dist in importlib.metadata.distributions()}
-    libraries = sorted(threadpool_info(), key=lambda library: library['filepath'])
-    for library in libraries:
-        library['sha256'] = hashlib.sha256(Path(library['filepath']).read_bytes()).hexdigest()
-        assert library['num_threads'] == 1
+        # Record the microbiome kernel in the installation inventory.
+        import skbio.stats.distance
     report = {'schema_version': 1, 'engine_version': 'bio_insights_v1.0.0',
-              'interpreter': sys.executable, 'python': sys.version, 'packages': packages,
-              'native_libraries': libraries, 'numeric_threads': 1,
-              'warm_threads': len(os.listdir('/proc/self/task')), 'limits': limits.model_dump(),
+              'interpreter': sys.executable, 'numeric_threads': 1,
+              'warm_threads': len(os.listdir('/proc/self/task')), **measured_environment(),
               'bulk_limits': BioLimits().model_dump(),
-              'code_digest': engine_code_digest(),
-              'lock_sha256': hashlib.sha256(Path('/app/requirements-bio-insights.lock.txt').read_bytes()).hexdigest()}
+              'code_digest': engine_code_digest()}
     if bulk_model:
         report['profile']='bulk_model'
     elif bulk_display:

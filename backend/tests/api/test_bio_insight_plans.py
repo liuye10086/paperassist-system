@@ -83,7 +83,7 @@ def test_run_freezes_confirmed_version_and_validates_sources_on_every_read(clien
     from pathlib import Path
     import pytest
     runtime=dict(engine_version='bio_insights_v1.0.0',environment_digest='e'*64,code_digest='c'*64,lock_sha256='f'*64)
-    monkeypatch.setattr(BioInsightsService,'_runtime',lambda self:runtime)
+    monkeypatch.setattr(BioInsightsService,'_runtime_for',lambda self,config:runtime)
     project=create_project(client)['id'];source=source_file(client,project);base=f'/api/v1/projects/{project}'
     plan=client.post(base+'/bio-insight-plans',json=import_plan(source,'confirmed'),headers={'Idempotency-Key':'frozen-plan'}).json()
     body=dict(plan_version_id=plan['id'],expected_plan_revision=1,source_digest=plan['source_digest'])

@@ -485,7 +485,7 @@ test('assigned analyst can use a QC-derived filter and switching sources restore
   source: {...accepted.source, dataset_id: 'filter', dataset_version: 3, schema_version: 3, dataset_schema_version: 3, transform_version: 'excel_prepare_v3'},
   base_source: accepted.source}
  const sibling = {...filter, id: 'sibling', source: {...filter.source, dataset_id: 'sibling'}, base_source: baseVersion.source, quality_confirmed: false}
- const fetch = mockApi({saved: {...saved, source: accepted.source}}), original = fetch.getMockImplementation()!
+ const fetch = mockApi({saved: {...saved, source: accepted.source, analysis_plan:{plan_id:'published-plan',sha256:'a'.repeat(64),resolutions:{}}}}), original = fetch.getMockImplementation()!
  fetch.mockImplementation(async (url, init) => {
   if (url.endsWith('/prepared-dataset-versions/pd2')) return Response.json(accepted)
   if (url.includes('/prepared-dataset-versions?')) return Response.json({items: [accepted, filter, sibling], total: 3, page: 1, page_size: 5})
@@ -502,6 +502,9 @@ test('assigned analyst can use a QC-derived filter and switching sources restore
  expect(picker.querySelector('option[value="filter"]')?.textContent).toContain('已确认质控')
  expect(picker.querySelector('option[value="sibling"]')?.textContent).toContain('待质控')
  await user.selectOptions(picker, 'filter')
+ await user.click(screen.getByRole('button', {name: '统计结果'}))
+ expect(await screen.findByText(/所选来源为整理数据.+v3，已保存配置使用整理数据.+v2/)).toBeTruthy()
+ expect((screen.getByRole('button', {name: '执行描述统计'}) as HTMLButtonElement).disabled).toBe(true)
  await user.click(screen.getByRole('button', {name: '分析方案'}))
  expect((await screen.findByLabelText('研究问题') as HTMLTextAreaElement).disabled).toBe(false)
  await user.click(screen.getByRole('button', {name: '字段配置'}))

@@ -37,7 +37,6 @@ def test_integration_formal_resources_confirmation_publication_and_research(clie
     from app.domain.bio_insights.contracts import ResourceImportRequest,ResultImportConfig
     from app.domain.bio_insights.integration_contracts import IntegrationConfig,SAMPLE_COLUMNS,OBJECT_COLUMNS
     runtime=dict(engine_version='bio_insights_v1.0.0',code_digest='c'*64,environment_digest='e'*64,lock_sha256='f'*64)
-    monkeypatch.setattr(BioInsightsService,'_runtime',lambda self:runtime)
     monkeypatch.setattr(BioInsightsService,'_runtime_for',lambda self,config:runtime)
     root=Path(__file__).resolve().parents[3];app=root/'backend/app';attempt=[0]
     def engine(payload,output):

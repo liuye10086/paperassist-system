@@ -44,7 +44,45 @@ def test_projection_environment_failure_is_saved_and_never_auto_replayed(client,
     assert run_projection_task(queued['id'],queued['revision']) is None
     entry=store.state(*args)['configurations'][0]
     assert entry['projection'] is None and entry['projection_task']['id']==queued['id']
-    assert store.check(*args,v)['task']['status']=='failed'
+    checked=store.check(*args,v)
+    assert checked['task']['status']=='failed' and checked['retryable'] is False
+
+def test_timed_out_projection_retries_same_frozen_check_only_after_explicit_intent(client,monkeypatch):
+    from app.domain.figure_workbench import sources
+    from app.domain.figure_workbench.projection_execution import run_projection_task
+    from app.domain.regression.common import NumericError
+    from app.db.database import database_connection
+
+    store,project,result=source(client);args=(project,result['file_id'],result['id'])
+    version=store.save(*args,SaveConfiguration(config={'figure_kind':'line','language':'en',
+        'projection':{'x_column':'A','y_column':'C'}}))['version']['id']
+    queued=store.check(*args,version)['task'];task_url=f"/api/v1/tasks/{queued['id']}"
+    def timeout(*args,**kwargs):
+        raise NumericError('numeric_timeout','Injected deadline')
+    with monkeypatch.context() as patch:
+        patch.setattr(sources,'compute_bounded',timeout)
+        failed=run_projection_task(queued['id'],queued['revision'])
+    assert failed['status']=='failed' and failed['error_code']=='numeric_timeout'
+    checked=store.check(*args,version)
+    assert checked['task']['revision']==failed['revision'] and checked['retryable'] is True
+    workspace=client.get(task_url+'/workspace')
+    assert workspace.status_code==200,workspace.text
+    assert workspace.json()['allowed_actions']==['retry']
+    assert client.post(task_url+'/retry',json={'expected_revision':queued['revision']}).status_code==409
+    retry=client.post(task_url+'/retry',json={'expected_revision':failed['revision']})
+    assert retry.status_code==202,retry.text
+    requeued=retry.json()
+    assert requeued['id']==failed['id'] and requeued['input_version']==failed['input_version']
+    assert requeued['execution_receipt'] is None
+    waiting=run_projection_task(requeued['id'],requeued['revision'])
+    assert waiting['status']=='waiting_confirmation',waiting
+    assert store.check(*args,version)['check']['valid_n']==4
+    with database_connection() as db:
+        attempts=db.execute('SELECT status,error_code FROM task_attempts WHERE task_id=%s ORDER BY attempt_no',(queued['id'],)).fetchall()
+        assert list(attempts)==[{'status':'failed','error_code':'numeric_timeout'},
+            {'status':'waiting_confirmation','error_code':None}]
+        assert db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n']==0
+
 
 def test_legacy_projection_wait_can_finish_asynchronously_and_remains_readable(client):
     from app.db.database import database_connection

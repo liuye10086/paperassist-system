@@ -1,7 +1,8 @@
 import {useState} from 'react'
-import {cleanup,fireEvent,render,screen} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen} from '@testing-library/react'
 import {afterEach,expect,it} from 'vitest'
 import SingleCellTopicSetup,{defaultSingleCellTopic} from './SingleCellTopicSetup'
+import SingleCellTopicSummary from './SingleCellTopicSummary'
 import {planIssues,buildPlan} from './state'
 import type {Config,Source} from './contracts'
 import {setLocale} from '../../shared/i18n'
@@ -28,6 +29,29 @@ it('can set the original topic PNG size and GENIE3 edge count',()=>{
  expect(latest).not.toHaveProperty('regulation_top_n')
 })
 const sources:Source[]=[{source_kind:'bio_processed_dataset_version',source_id:'p',title:'PBMC',role:'processed',sha256:'a'.repeat(64),locator:{kind:'object'}}]
+it('switches Slingshot setup text to English and preserves the selected root',()=>{
+ try {
+  render(<SingleCellTopicSetup projectId="p1" config={{...defaultSingleCellTopic('p'),root_cluster:'1'}} sources={sources} onChange={()=>{}}/>)
+  expect(screen.getByRole('heading',{name:'单细胞可选专题'})).toBeTruthy()
+  act(()=>setLocale('en'))
+  expect(screen.getByRole('heading',{name:'Optional single-cell analyses'})).toBeTruthy()
+  expect((screen.getByLabelText('Root cluster ID') as HTMLInputElement).value).toBe('1')
+  expect(screen.getByRole('button',{name:'Load cells, clusters and donors'})).toBeTruthy()
+  expect(screen.getByText(/cannot be interpreted as real time or causality/)).toBeTruthy()
+ } finally {cleanup();setLocale('zh-CN')}
+})
+it('switches the Slingshot result and its interpretation to English',()=>{
+ const result={summary:{topic_method:'slingshot',selected_cells:12,donor_count:0,unit_count:1,status:'succeeded',
+  lineage_count:2,uncovered_cells:3}}
+ try {
+  render(<SingleCellTopicSummary result={result}/>)
+  expect(screen.getByRole('heading',{name:'Slingshot 轨迹结果'})).toBeTruthy()
+  act(()=>setLocale('en'))
+  expect(screen.getByRole('heading',{name:'Slingshot trajectory results'})).toBeTruthy()
+  expect(screen.getByText(/Branches: 2 · Uncovered cells: 3/)).toBeTruthy()
+  expect(screen.getByText(/retain NA/)).toBeTruthy()
+ } finally {cleanup();setLocale('zh-CN')}
+})
 it('requires a root and its basis before a trajectory plan can run',()=>{
  let latest:Config=defaultSingleCellTopic('p')
  function Editor(){const[c,set]=useState(latest);return <SingleCellTopicSetup projectId="p1" config={c} sources={sources} onChange={v=>{latest=v;set(v)}}/>}

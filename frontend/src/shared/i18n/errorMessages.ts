@@ -1,7 +1,28 @@
+export const writingMaterialLocations: Record<string, {zh: string; en: string}> = {
+  document_paragraph: {zh: '第 {position} 段', en: 'paragraph {position}'},
+  document_item: {zh: '资料预览第 {position} 项', en: 'item {position} in the source preview'},
+  figure_title: {zh: '图 {position} 的图题', en: 'the title for Figure {position}'},
+  figure_caption: {zh: '图 {position} 的图注与出处', en: 'the caption and source for Figure {position}'},
+  figure_panel: {zh: '图 {position} 的分面标签和说明', en: 'the panel labels and descriptions for Figure {position}'},
+  file_description: {zh: '文件说明', en: 'the file description'},
+  instructions: {zh: '写作补充要求', en: 'the writing instructions'},
+  keywords: {zh: '关键词', en: 'the keywords'},
+  acknowledgements: {zh: '致谢', en: 'the acknowledgements'},
+  length_requirement: {zh: '篇幅要求', en: 'the length requirement'},
+}
+
+export const writingMaterialReasons: Record<string, {zh: string; en: string}> = {
+  unsupported_link: {zh: '此处含不受支持的链接。', en: 'This text contains an unsupported link.'},
+  local_path: {zh: '此处含本地路径。', en: 'This text contains a local path.'},
+  credential: {zh: '此处含疑似密钥、令牌或密码。', en: 'This text appears to contain a key, token or password.'},
+}
+
 // Public server codes only. Never render arbitrary server exception text.
 export const errorMessages: Record<string, {
  zh: string; en: string }> = {
+ bio_insight_resource_release_characters:{zh:'资源版本名不能包含斜杠、反斜杠或控制字符。',en:'The resource version name cannot contain slashes, backslashes, or control characters.'},
  thesis_draft_materials_required:{zh:'请补齐支撑主要结论的材料，再生成毕业论文初稿。',en:'Add the evidence for the main findings before generating the thesis draft.'},
+ thesis_work_draft_no_writable_chapter:{zh:'当前目录没有可起稿的章节。请调整章节用途，或补充支撑待补章节的资料。',en:'There are no chapters that can be drafted yet. Update the chapter purposes or add materials for the pending chapters.'},
  thesis_length_conflict:{zh:'自定篇幅与学校要求冲突，请调整篇幅范围。',en:'The requested length conflicts with the school requirement. Adjust the range.'},
  thesis_draft_length_limit:{zh:'请输入初稿正文上限以内的篇幅。中文最多 15,000 个汉字，英文最多 7,500 词。',en:'Choose a draft body length of at most 15,000 Chinese characters or 7,500 English words.'},
  thesis_school_length_conflict:{zh:'学校模板内的篇幅规定互相冲突，请核对并确认适用的条款。',en:'The school template contains conflicting length requirements. Confirm the applicable clause.'},
@@ -241,6 +262,7 @@ export const errorMessages: Record<string, {
  manuscript_writing_not_authorized:{zh:'当前环境未授权真实写作；合成模拟仅用于隔离流程验证。',en:'Real writing is not authorized in this environment. Synthetic fixtures are for isolated workflow validation only.'},
  manuscript_writing_authorization_closed:{zh:'所选写作授权已关闭。请重新读取授权并选择有效授权。',en:'The selected writing authorization is closed. Reload authorizations and choose an active one.'},
  manuscript_writing_sources_refresh:{zh:'请按当前选择重新冻结外发预览，再核对并授权。',en:'Freeze a new preview with the current source selection before reviewing and authorizing it.'},
+ manuscript_writing_preview_stale:{zh:'本次写作预览已失效，未创建写作任务。请核对当前材料。',en:'This writing preview is out of date. No writing task was created. Review the current materials.'},
  manuscript_writing_invalid:{zh:'写作候选未通过来源、数值、引用或章节保留校验，请核对任务资料。',en:'The writing candidate failed source, numeric, citation or section-preservation checks. Review task materials.'},
   pdf_source_not_found:{zh:"DOCX 来源不存在或无权访问，请重新读取。",en:"The DOCX source is unavailable or inaccessible. Reload it."},
   pdf_source_not_ready:{zh:"此历史 PDF 的 Word 来源尚未保存完成。",en:"The Word source for this historical PDF was not saved successfully."},
@@ -506,6 +528,7 @@ numeric_failure: {zh:'本地统计进程异常退出，未发布结果。请联�
   result_mismatch: { zh: '原始数据复算与已保存结果不一致，请另存配置并重新统计。', en: 'Recalculated data does not match the saved result. Save a new configuration and calculate again.' },
   result_not_found: { zh: '当前文件中没有此统计结果，请重新读取。', en: 'This statistical result is not available for the current file. Reload the results.' },
   setup_conflict: { zh: '分析配置已变化，请读取当前配置并重新执行统计。', en: 'The analysis configuration has changed. Load the current configuration and calculate again.' },
+  analysis_plan_required: { zh: '请先确认并发布分析计划，再对此字段和数据版本执行统计。', en: 'Approve and publish the analysis plan for these fields and this dataset version before running statistics.' },
   sheet_not_found: { zh: '工作表不存在，请重新选择。', en: 'The worksheet does not exist. Select another worksheet.' },
   source_conflict: { zh: '数据来源或版本不一致。请重新读取并核对冻结的来源；更换来源须建立新方案并重新确认，原任务不会自动换源。', en: 'The data sources or versions do not match. Reload and review the frozen source. A source change requires a new plan and confirmation; the original task does not switch sources automatically.' },
   storage_unavailable: { zh: '暂时无法访问或保存数据，请稍后重试或联系管理员。', en: 'Data cannot be accessed or saved right now. Retry later or contact the administrator.' },

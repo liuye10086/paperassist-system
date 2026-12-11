@@ -369,6 +369,7 @@ export default function CustomerWorkspace() {
                 onContinue={() => chooseStep('materials', true)} onLanguageChanged={details.refresh} registerLeaveGuard={registerLeaveGuard} />}
             </div>
             <footer className="customer-step-actions">
+              {isThesis && <button type="button" className="button-accent" onClick={() => chooseStep('manuscripts', false, 'select')}>{t('去生成工作稿')}</button>}
               <button type="button" className="button-primary" onClick={() => chooseStep(isAnalysis ? 'upload' : 'materials')}>{t('下一步 上传资料')}</button>
             </footer>
           </div>}

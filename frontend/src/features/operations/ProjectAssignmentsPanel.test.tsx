@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { clearApiSession, setApiSession } from '../../shared/api/client'
+import { setLocale } from '../../shared/i18n'
 import ProjectAssignmentsPanel from './ProjectAssignmentsPanel'
 
 const base = '/api/v1/admin/project-assignments'
@@ -45,6 +46,7 @@ afterEach(() => {
   })
   vi.unstubAllGlobals()
   clearApiSession()
+  setLocale('zh-CN')
 })
 
 function mount() {
@@ -114,4 +116,42 @@ it('labels the revoke field as the revoke reason', async () => {
   fireEvent.change(dialog.getByLabelText('撤回理由'), { target: { value: '短' } })
   fireEvent.submit(dialog.getByRole('button', { name: '确认撤回' }).closest('form')!)
   expect(await dialog.findByText('请填写 5 至 500 字的撤回理由。')).toBeTruthy()
+})
+
+it('opens the selected project’s paged assignment records, including a revoked assignment, without changing access', async () => {
+  rows = [row('p1', '验收项目', { revision: 2 }), row('p2', '另一项目')]
+  const readList = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (!url.startsWith(base + '/p1/events?')) return readList(url, init)
+    const page = Number(new URL(url, 'http://test').searchParams.get('page'))
+    return Response.json({ page, page_size: 10, total: 11, items: [{
+      id: 'event-' + page, revision: page === 1 ? 2 : 1, actor_email: 'operator@example.test',
+      previous_analyst_email: page === 1 ? analyst.email : null, analyst_email: page === 1 ? null : analyst.email,
+      reason: page === 1 ? '本轮复测结束' : '指派验收任务', created_at: '2026-12-11T07:00:00Z',
+    }] })
+  })
+  mount()
+  const audit = within((await screen.findByText('验收项目')).closest('tr')!).getByRole('button', { name: '分配记录' })
+  expect(within(screen.getByText('另一项目').closest('tr')!).queryByRole('button', { name: '分配记录' })).toBeNull()
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/events?'))).toBe(false)
+  audit.focus()
+  fireEvent.click(audit)
+  const dialog = within(await screen.findByRole('dialog', { name: '分配记录' }))
+  expect(dialog.getByText('验收项目')).toBeTruthy()
+  expect(await dialog.findByText('本轮复测结束')).toBeTruthy()
+  expect(dialog.getByText('operator@example.test')).toBeTruthy()
+  expect(dialog.getByText(analyst.email)).toBeTruthy()
+  expect(dialog.getByText('未分配')).toBeTruthy()
+  fireEvent.click(dialog.getByRole('button', { name: '下一页' }))
+  expect(await dialog.findByText('指派验收任务')).toBeTruthy()
+  expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/events?')).map(([url, init]) => [
+    new URL(String(url), 'http://test').pathname, init?.method ?? 'GET',
+  ])).toEqual([[base + '/p1/events', 'GET'], [base + '/p1/events', 'GET']])
+  act(() => setLocale('en'))
+  expect(screen.getByRole('dialog', { name: 'Assignment history' })).toBeTruthy()
+  expect(dialog.getByRole('columnheader', { name: 'Analyst after change' })).toBeTruthy()
+  expect(dialog.getByText('Unassigned')).toBeTruthy()
+  fireEvent.click(dialog.getByRole('button', { name: 'Close details' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(audit)
 })

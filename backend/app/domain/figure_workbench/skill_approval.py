@@ -61,6 +61,9 @@ def prepare(payload, bundle, configuration, delegation):
         base = instructions_v5(payload, use_validated_frames=True)
     elif step.trace.skills[0].version in MANUSCRIPT_SKILL_VERSIONS:
         base = MANUSCRIPT_INSTRUCTIONS_V5
+        if bundle['figure']['figure_kind'] == 'scatter' and bundle['result']['statistics']['method'] == 'pearson':
+            from app.domain.figure_workbench.pearson_scatter_reading import instructions
+            base = instructions(payload)
     if step.trace.skills[0].version in ROC_MANUSCRIPT_SKILL_VERSIONS and bundle['figure']['figure_kind'] == 'roc_curve':
         from app.domain.figure_workbench.roc_reading import INSTRUCTIONS
         base = INSTRUCTIONS

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import BoxplotFigure from './BoxplotFigure'
 import { WorkflowProvider, WorkflowNavigation } from '../analysis/AnalysisWorkflow'
 import { captureProjectAccess, watchProjectAccess } from '../../shared/api/projectAccess'
+import { setLocale } from '../../shared/i18n'
 
 const figure = { id: 'figure', analysis_run_id: 'run', setup_revision: 1, title: '图 1 测量值箱线图', caption: '完整记录；n=3', x_label: '分组', y_label: '测量值', source_sha256: 'source', sha256: 'image', created_at: '2026-09-29', engine: { id: 'boxplot-v1', provider: 'openai_code_interpreter', model: 'model' }, verification: { status: 'matched', note: '统计核对一致' } }
 const empty = { current_revision: 1, is_current: true, figure: null, job: null }
@@ -22,7 +23,7 @@ const json = (value: unknown) => Promise.resolve({ ok: true, json: async () => v
 function api(state: unknown = empty, configured = true) {
   return vi.fn((url: string, _init?: RequestInit) => url.endsWith('/disclosure') ? json(disclosure) : json((url === '/api/v1/ai/plot-config' || url === '/api/v1/ai/explanation-config') ? { configured, model: 'model', message: '请在 backend/.env 配置 API。' } : state))
 }
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); setLocale('zh-CN') })
 
 it('recovers the current original local candidate when new-generation fields are not selected or configured',async()=>{
  const original={...empty,job:{id:'original-local-job',status:'failed',message:'',message_code:'storage_quota_exceeded',response_id:'saved-response',created_at:'2026-10-26',recovery_mode:'local_candidate',recovery_requires_provider:false}}
@@ -237,6 +238,34 @@ it('server read conflict marks a retained saved image as old without regeneratin
   expect(screen.getByText(/以下图表对应旧配置/)).toBeTruthy()
   expect(screen.getByAltText(figure.title)).toBeTruthy()
   expect(fetch.mock.calls.every(([, init]) => !init?.method)).toBe(true)
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/disclosure'))).toBe(false)
+})
+
+it.each([
+  ['zh-CN', '使用 OpenAI 生成箱线图', '此箱线图绑定统计配置修订 1。请重新读取图表，回到分析方案核对已发布版本后再次预览。'],
+  ['en', 'Generate a boxplot with OpenAI', 'This boxplot is bound to statistical setup revision 1. Reload the figure, check the published plan, then preview the materials again.'],
+] as const)('a disclosure source conflict identifies the boxplot revision and blocks external submission in %s', async (locale, label, guidance) => {
+  setLocale(locale)
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') throw new Error('Unexpected external submission')
+    if (url.endsWith('/disclosure')) return Response.json({ detail: { code: 'task_source_conflict' } }, { status: 409 })
+    return Response.json(url.endsWith('/plot-config') ? { configured: true } : empty)
+  })
+  vi.stubGlobal('fetch', fetch); render(<BoxplotFigure {...props} />)
+  const generate = await screen.findByRole('button', { name: label })
+  await waitFor(() => expect((generate as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(generate)
+  await screen.findByText(guidance)
+  expect((generate as HTMLButtonElement).disabled).toBe(true)
+  expect(fetch.mock.calls.some(([,init]) => init?.method === 'POST')).toBe(false)
+})
+
+it('labels a stale historical boxplot with the saved and current statistical revisions', async () => {
+  const fetch = api({ ...empty, current_revision: 2, is_current: false, figure }); vi.stubGlobal('fetch', fetch)
+  render(<BoxplotFigure {...props} />)
+  await screen.findByAltText(figure.title)
+  expect(screen.getByText('此箱线图绑定统计配置修订 1，当前修订为 2。请载入已发布分析计划并完成对应统计，再预览外发材料。')).toBeTruthy()
+  expect((screen.getByRole('button', { name: '使用 OpenAI 生成箱线图' }) as HTMLButtonElement).disabled).toBe(true)
   expect(fetch.mock.calls.some(([url]) => url.endsWith('/disclosure'))).toBe(false)
 })
 

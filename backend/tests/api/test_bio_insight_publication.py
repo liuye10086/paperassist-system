@@ -9,7 +9,7 @@ from tests.api.test_bio_insight_plans import source_file,import_plan
 def runtime(monkeypatch):
     from app.domain.bio_insights.service import BioInsightsService
     value=dict(engine_version='bio_insights_v1.0.0',environment_digest='e'*64,code_digest='c'*64,lock_sha256='f'*64)
-    monkeypatch.setattr(BioInsightsService,'_runtime',lambda self:value)
+    monkeypatch.setattr(BioInsightsService,'_runtime_for',lambda self,config:value)
 
 
 def create_run(client,monkeypatch):

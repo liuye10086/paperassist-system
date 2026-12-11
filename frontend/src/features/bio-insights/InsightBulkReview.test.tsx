@@ -1,8 +1,9 @@
-import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import InsightPlanEditor from './InsightPlanEditor'
 import BioInsightsWorkspace from './BioInsightsWorkspace'
 import {apiFetch} from '../../shared/api/client'
+import {setLocale} from '../../shared/i18n'
 import {defaultBulkConfig} from './quantitative'
 import type {Plan,PlanBody,Design,Source} from './contracts'
 
@@ -23,7 +24,7 @@ const draft:Plan={id:'v1',plan_id:'plan',version:1,revision:1,current_revision:1
  kind:'comparison',name:'Bulk',decision:'draft',config,config_sha256:'b'.repeat(64),sources:[source],
  source_digest:'c'.repeat(64),design:review}
 const posts=()=>vi.mocked(apiFetch).mock.calls.filter(([,init])=>init?.method==='POST')
-afterEach(()=>{cleanup();sessionStorage.clear();vi.clearAllMocks()})
+afterEach(()=>{cleanup();setLocale('zh-CN');sessionStorage.clear();vi.clearAllMocks()})
 
 it('adopts raw counts when opening a new plan from a fixed Bulk result',async()=>{
  vi.mocked(apiFetch).mockImplementation(async()=>Response.json({items:[source],total:1}))
@@ -70,7 +71,6 @@ it('shows only the practical analyst Bulk inputs and submits an exact paired des
  fireEvent.click(screen.getByRole('button',{name:'分析参数'}))
  expect(screen.getByRole('combobox',{name:'分子组（比较组）'})).toHaveProperty('value','treated')
  fireEvent.click(screen.getByRole('button',{name:'检查与运行'}))
- fireEvent.click(screen.getByRole('button',{name:'预检当前设计'}))
  await screen.findByRole('region',{name:'Bulk 模型确认摘要'})
  expect(posts()).toHaveLength(1)
  expect(JSON.parse(String(posts()[0][1]?.body))).toMatchObject({
@@ -87,36 +87,179 @@ it('shows only the practical analyst Bulk inputs and submits an exact paired des
  })
 })
 
-it('requires preview and confirmation separately, then invalidates confirmation when the direction changes',async()=>{
+it('previews on entry, launches once, and rechecks only after the plan changes',async()=>{
+ let confirmedRevision=1, directionReview=review
  vi.mocked(apiFetch).mockImplementation(async(url,init)=>{
   if(init?.method!=='POST')return Response.json({items:[],total:0})
-  if(String(url).endsWith('/preview'))return Response.json(review)
-  if(String(url).endsWith('/bio-insight-runs'))return Response.json({id:'run1',task:{id:'task1',status:'queued'}})
   const body=JSON.parse(String(init.body)) as PlanBody
-  return Response.json({...draft,id:'v2',version:2,revision:2,current_revision:2,decision:body.decision,config:body.config})
+  if(String(url).endsWith('/preview')){
+   const [numerator,denominator]=(body.config.contrasts as typeof config.contrasts)[0].groups
+   directionReview={...review,reviewed_design_sha256:(numerator.label==='B'?'e':'f').repeat(64),
+    bulk_model:{...review.bulk_model!,contrasts:[{contrast_id:'contrast_1',numerator:numerator.label,denominator:denominator.label}]}}
+   return Response.json(directionReview)
+  }
+  if(String(url).endsWith('/bio-insight-runs'))return Response.json({id:`run${confirmedRevision}`,task:{id:`task${confirmedRevision}`,status:'queued'}})
+  const version=++confirmedRevision
+  return Response.json({...draft,id:`v${version}`,version,revision:version,current_revision:version,
+   decision:body.decision,config:body.config,design:directionReview})
  })
  const onRun=vi.fn()
  render(<InsightPlanEditor projectId="p" kind="comparison" active initial={draft} onSaved={vi.fn()} onRun={onRun}/>)
  fireEvent.click(screen.getByRole('button',{name:'检查与运行'}))
- expect(screen.getByRole('button',{name:'开始分析'})).toHaveProperty('disabled',true)
- fireEvent.click(screen.getByRole('button',{name:'预检当前设计'}))
+ expect(screen.getByRole('button',{name:'核对并运行'})).toHaveProperty('disabled',true)
  const model=await screen.findByRole('region',{name:'Bulk 模型确认摘要'})
  expect(model.textContent).toContain('~ condition')
  expect(model.textContent).toContain('B vs A')
  expect(model.querySelector('details, summary')).toBeNull()
  expect(within(model).getByRole('table',{name:'最终纳入样本'})).toBeTruthy()
  expect(posts()).toHaveLength(1)
- fireEvent.click(screen.getByRole('button',{name:'确认并保存 Bulk 模型'}))
- await waitFor(()=>expect(screen.getByRole('button',{name:'开始分析'})).toHaveProperty('disabled',false))
- expect(posts()).toHaveLength(2)
- expect(JSON.parse(String(posts()[1][1]?.body))).toMatchObject({decision:'confirmed',reviewed_design_sha256:'e'.repeat(64)})
- fireEvent.click(screen.getByRole('button',{name:'开始分析'}))
+ fireEvent.click(screen.getByRole('button',{name:'配置分析'}))
+ fireEvent.click(screen.getByRole('button',{name:'下一步：检查与运行'}))
+ expect(posts()).toHaveLength(1)
+ expect(screen.queryByRole('button',{name:'确认并保存 Bulk 模型'})).toBeNull()
+ const start=screen.getByRole('button',{name:'核对并运行'})
+ expect(start.closest('footer')).toBeTruthy()
+ fireEvent.click(start)
+ fireEvent.click(start)
  await waitFor(()=>expect(onRun).toHaveBeenCalledOnce())
+ expect(posts()).toHaveLength(3)
+ expect(JSON.parse(String(posts()[1][1]?.body))).toMatchObject({decision:'confirmed',reviewed_design_sha256:'e'.repeat(64)})
  expect(JSON.parse(String(posts()[2][1]?.body))).toMatchObject({plan_version_id:'v2',expected_plan_revision:2})
+
+ fireEvent.click(screen.getByRole('button',{name:'配置分析'}))
+ fireEvent.click(screen.getByRole('button',{name:'检查与运行'}))
+ expect(screen.getByRole('region',{name:'Bulk 模型确认摘要'})).toBeTruthy()
+ expect(posts()).toHaveLength(3)
+ fireEvent.click(screen.getByRole('button',{name:'核对并运行'}))
+ await waitFor(()=>expect(posts()).toHaveLength(4))
+ expect(String(posts()[3][0])).toMatch(/\/bio-insight-runs$/)
+ expect(JSON.parse(String(posts()[3][1]?.body))).toMatchObject({plan_version_id:'v2',expected_plan_revision:2})
+
+ await waitFor(()=>expect(screen.getByRole('button',{name:'配置分析'})).toHaveProperty('disabled',false))
  fireEvent.click(screen.getByRole('button',{name:'配置分析'}))
  fireEvent.click(screen.getByRole('button',{name:'交换比较方向（保存后产生新版）'}))
  fireEvent.click(screen.getByRole('button',{name:'检查与运行'}))
- expect(screen.getByRole('button',{name:'开始分析'})).toHaveProperty('disabled',true)
- expect(screen.getByRole('button',{name:'确认并保存 Bulk 模型'})).toHaveProperty('disabled',true)
+ expect(screen.getByRole('button',{name:'核对并运行'})).toHaveProperty('disabled',true)
+ expect((await screen.findByRole('region',{name:'Bulk 模型确认摘要'})).textContent).toContain('A vs B')
+ expect(posts()).toHaveLength(5)
+ fireEvent.click(screen.getByRole('button',{name:'核对并运行'}))
+ await waitFor(()=>expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({id:'run3'})))
+ expect(JSON.parse(String(posts()[5][1]?.body))).toMatchObject({reviewed_design_sha256:'f'.repeat(64)})
+ expect(JSON.parse(String(posts()[6][1]?.body))).toMatchObject({plan_version_id:'v3',expected_plan_revision:3})
+})
+
+it('retains the exact preflight after reopening the draft, and saving alone creates no run',async()=>{
+ vi.mocked(apiFetch).mockImplementation(async(url,init)=>{
+  if(init?.method!=='POST')return Response.json({items:[],total:0})
+  if(String(url).endsWith('/preview'))return Response.json(review)
+  const body=JSON.parse(String(init.body)) as PlanBody
+  return Response.json({...draft,id:'v2',decision:body.decision,name:body.name,version:2,revision:2,current_revision:2})
+ })
+ const onSaved=vi.fn(),onRun=vi.fn(),editor=<InsightPlanEditor projectId="p" kind="comparison" active initial={draft} onSaved={onSaved} onRun={onRun}/>
+ const first=render(editor)
+ fireEvent.click(screen.getByRole('button',{name:'配置分析'}))
+ fireEvent.click(screen.getByRole('button',{name:'命名与输出'}))
+ fireEvent.change(screen.getByRole('textbox',{name:'计划名称'}),{target:{value:'Bulk draft edit'}})
+ fireEvent.click(screen.getByRole('button',{name:'检查与运行'}))
+ await screen.findByRole('region',{name:'Bulk 模型确认摘要'})
+ first.unmount()
+ render(editor)
+ fireEvent.click(screen.getByRole('button',{name:'检查与运行'}))
+ expect(screen.getByRole('region',{name:'Bulk 模型确认摘要'})).toBeTruthy()
+ expect(posts()).toHaveLength(1)
+ fireEvent.click(screen.getByRole('button',{name:'保存不可变草稿版本'}))
+ await waitFor(()=>expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({decision:'draft',name:'Bulk draft edit'})))
+ expect(posts()).toHaveLength(2)
+ expect(String(posts()[1][0])).toMatch(/\/bio-insight-plans\/plan\/versions$/)
+ expect(JSON.parse(String(posts()[1][1]?.body))).toMatchObject({decision:'draft'})
+ expect(onRun).not.toHaveBeenCalled()
+})
+
+it('shows the reason for a blocked Bulk design and sends no confirmation or run',async()=>{
+ vi.mocked(apiFetch).mockImplementation(async(url)=>String(url).endsWith('/preview')
+  ?Response.json({executable:false,blocking_reasons:[
+   {code:'incomplete_or_duplicate_pairs',message:'配对键必须非空、组内唯一且两侧完全一致。',contrast_id:'contrast_1'},
+   {code:'condition_group_mismatch',message:'counts 条件必须与原元数据完全相符。',contrast_id:'contrast_1'},
+   {code:'empty_common_features',message:'不存在共同稳定特征。'},
+  ]})
+  :Response.json({items:[],total:0}))
+ render(<InsightPlanEditor projectId="p" kind="comparison" active initial={draft} onSaved={vi.fn()} onRun={vi.fn()}/>)
+ fireEvent.click(screen.getByRole('button',{name:'检查与运行'}))
+ expect(await screen.findByText(/请检查固定配对字段/)).toBeTruthy()
+ expect(screen.getByText(/请检查分子组和分母组/)).toBeTruthy()
+ expect(screen.getByText(/共同基因 ID/)).toBeTruthy()
+ const start=screen.getByRole('button',{name:'核对并运行'})
+ expect(start).toHaveProperty('disabled',true)
+ fireEvent.click(start)
+ expect(posts().map(([url])=>String(url))).toEqual(['/api/v1/projects/p/bio-insight-plans/preview'])
+})
+
+it('previews edited settings on reopening a confirmed plan link without launching',async()=>{
+ const confirmed:Plan={...draft,decision:'confirmed'}
+ const reversed={...config,contrasts:[{...config.contrasts[0],groups:[...config.contrasts[0].groups].reverse()}]}
+ const savedDesign={...review,bulk_model:{...review.bulk_model!,contrasts:[{contrast_id:'contrast_1',numerator:'A',denominator:'B'}]}}
+ const onRun=vi.fn()
+ sessionStorage.setItem('paperassist.bio-insight.draft:owner:p:plan:v1',JSON.stringify({name:confirmed.name,config:reversed,sources:[source]}))
+ vi.mocked(apiFetch).mockImplementation(async(url)=>Response.json(String(url).endsWith('/preview')?savedDesign:{items:[],total:0}))
+ render(<InsightPlanEditor projectId="p" kind="comparison" active initial={confirmed} onSaved={vi.fn()} onRun={onRun}/>)
+ expect((await screen.findByRole('region',{name:'Bulk 模型确认摘要'})).textContent).toContain('A vs B')
+ expect(posts()).toHaveLength(1)
+ expect(onRun).not.toHaveBeenCalled()
+})
+
+it('honors the fresh latest revision when reopening an older cached confirmation',async()=>{
+ const confirmed:Plan={...draft,decision:'confirmed'}
+ sessionStorage.setItem('paperassist.bio-insight.draft:owner:p:plan:v1',
+  JSON.stringify({name:confirmed.name,config,sources:[source],savedPlan:confirmed}))
+ vi.mocked(apiFetch).mockImplementation(async()=>Response.json({items:[],total:0}))
+ render(<InsightPlanEditor projectId="p" kind="comparison" active initial={{...confirmed,current_revision:2}} onSaved={vi.fn()} onRun={vi.fn()}/>)
+ expect(screen.getByText(/当前查看历史版本/)).toBeTruthy()
+ expect(screen.getByRole('region',{name:'Bulk 模型确认摘要'})).toBeTruthy()
+ expect(screen.getByRole('button',{name:'核对并运行'})).toHaveProperty('disabled',true)
+ expect(posts()).toHaveLength(0)
+})
+
+it('keeps the same model preflight when the unnamed draft switches interface language',async()=>{
+ sessionStorage.setItem('paperassist.bio-insight.draft:owner:p:plan:v1',JSON.stringify({name:'',config,sources:[source]}))
+ vi.mocked(apiFetch).mockImplementation(async(url)=>Response.json(String(url).endsWith('/preview')?review:{items:[],total:0}))
+ render(<InsightPlanEditor projectId="p" kind="comparison" active initial={draft} onSaved={vi.fn()} onRun={vi.fn()}/>)
+ fireEvent.click(screen.getByRole('button',{name:'检查与运行'}))
+ await screen.findByRole('region',{name:'Bulk 模型确认摘要'})
+ act(()=>setLocale('en'))
+ expect(screen.getByRole('region',{name:'Bulk model review summary'})).toBeTruthy()
+ expect(screen.getByRole('button',{name:'Confirm and run'})).toHaveProperty('disabled',false)
+ expect(posts()).toHaveLength(1)
+})
+
+it('looks up the original queued run after the reply is lost and the editor is reopened',async()=>{
+ const queued={id:'run1',task:{id:'task1',status:'queued'}}
+ let requestKey=''
+ vi.mocked(apiFetch).mockImplementation(async(url,init)=>{
+  if(init?.method==='POST'){
+   if(String(url).endsWith('/preview'))return Response.json(review)
+   if(String(url).endsWith('/bio-insight-runs')){
+    requestKey=new Headers(init.headers).get('Idempotency-Key')??''
+    throw new TypeError('Lost network reply')
+   }
+   return Response.json({...draft,id:'v2',revision:2,current_revision:2,decision:'confirmed'})
+  }
+  if(String(url).includes('/bio-insight-requests/')){
+   expect(String(url)).toContain(`/bio-insight-requests/${requestKey}?kind=run`)
+   return Response.json(queued)
+  }
+  return Response.json({items:[],total:0})
+ })
+ const onRun=vi.fn(),editor=<InsightPlanEditor projectId="p" kind="comparison" active initial={draft} onSaved={vi.fn()} onRun={onRun}/>
+ const first=render(editor)
+ fireEvent.click(screen.getByRole('button',{name:'检查与运行'}))
+ await screen.findByRole('region',{name:'Bulk 模型确认摘要'})
+ fireEvent.click(screen.getByRole('button',{name:'核对并运行'}))
+ await screen.findByRole('button',{name:'查询原请求'})
+ expect(requestKey).toBeTruthy()
+ expect(posts()).toHaveLength(3)
+ first.unmount()
+ render(editor)
+ fireEvent.click(await screen.findByRole('button',{name:'查询原请求'}))
+ await waitFor(()=>expect(onRun).toHaveBeenCalledExactlyOnceWith(queued))
  expect(posts()).toHaveLength(3)
 })

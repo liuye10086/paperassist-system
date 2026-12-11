@@ -2,9 +2,10 @@ import {workflowNotice} from '../../shared/i18n/workflowMessages'
 import {useI18n} from '../../shared/i18n'
 import ComparisonSelectionSummary from './ComparisonSelectionSummary'
 import type {ComparisonResult,ComparisonStatistics,ComparisonPairwise} from './comparisonResult'
+import {formatStatistic} from './formatStatistic'
 export default function ComparisonResults({result}:{result:ComparisonResult}){
  const {t,locale}=useI18n(),stats=result.statistics,paired=result.selection.design==='paired'
- const number=(v:number|null)=>v===null?'—':new Intl.NumberFormat(locale,{maximumSignificantDigits:6,useGrouping:false,notation:v!==0&&(Math.abs(v)<0.0001||Math.abs(v)>=1e9)?'scientific':'standard'}).format(v)
+ const number=(v:number|null)=>formatStatistic(v,locale)
  const reason=(r:string|null)=>t(r==='omnibus_no_single_effect'?'总体检验没有单一效应量。':r==='omnibus_no_interval'?'总体检验没有单一区间。':'本批未实现秩效应的置信区间。')
  const interval=(s:ComparisonStatistics|ComparisonPairwise)=>s.confidence_interval.low===null?reason(s.confidence_interval.reason):`[${number(s.confidence_interval.low)}, ${number(s.confidence_interval.high)}]`
  const warningLabels:Record<string,string>={small_sample:'小样本结果可能不稳定。',asymptotic_p_value:'P 值使用渐近近似。',rank_interval_unavailable:'本批未实现秩效应的置信区间。',pairwise_intervals_unadjusted:'组对区间是普通区间，未经多重比较调整，不是同时置信区间。',observational_not_causal:'结果不证明因果关系；统计前提由研究者声明。',zero_differences_excluded:'零差值只从符号秩中排除。'}

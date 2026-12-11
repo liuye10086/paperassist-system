@@ -1,4 +1,12 @@
 export const figureWorkbenchMessages:Record<string,string>={
+ '重试本地投影':'Retry local projection',
+ '本地投影超过执行时限，未保存图表计算。可重试此版本的本地投影。':'The local projection reached its time limit. No calculation was saved. You can retry the local projection for this version.',
+ '图表配置版本 {number} 的投影来源已变化。请重新读取此版本，确认本地投影后重新预览外发材料。':'The projection source for figure configuration version {number} has changed. Reload this version, confirm its local projection, then preview the materials again.',
+ '统计配置修订 {number}':'Statistical setup revision {number}',
+ '此箱线图绑定统计配置修订 {number}。请重新读取图表，回到分析方案核对已发布版本后再次预览。':'This boxplot is bound to statistical setup revision {number}. Reload the figure, check the published plan, then preview the materials again.',
+ '此箱线图绑定统计配置修订 {number}，当前修订为 {current}。请载入已发布分析计划并完成对应统计，再预览外发材料。':'This boxplot is bound to statistical setup revision {number}. The current revision is {current}. Load the published plan and run its statistics before previewing the materials.',
+ '此图表绑定统计配置修订 {number}。请重新读取图表，回到分析方案核对已发布版本后再次预览。':'This figure is bound to statistical setup revision {number}. Reload the figure, check the published plan, then preview the materials again.',
+ '此图表绑定统计配置修订 {number}，当前修订为 {current}。请载入已发布分析计划并完成对应统计，再预览外发材料。':'This figure is bound to statistical setup revision {number}. The current revision is {current}. Load the published plan and run its statistics before previewing the materials.',
  '本次统计解释规则':'Statistical interpretation rules for this figure','查看完整外发指令':'View the complete instructions to be sent',
  '图说明格式无法核验，请重新读取。':'The figure description format could not be verified. Reload to check.','完整图说明':'Complete figure description','横轴与单位':'X axis and unit','纵轴与单位':'Y axis and unit','图例说明':'Legend','色标说明':'Color scale','色标范围：{min} 至 {max}':'Scale range: {min} to {max}','色标中心：{value}':'Scale center: {value}','色标刻度：{values}':'Scale ticks: {values}','色标配色':'Scale palette','发散配色':'Diverging palette','自定义配色':'Custom palette','缩写说明':'Abbreviations','统计说明':'Statistical notes','事实依据':'Evidence','单图说明使用图1；集合图号由各集合独立冻结。':'Standalone descriptions use Figure 1; each collection freezes its own figure numbers.',
 

@@ -10,10 +10,70 @@ afterEach(cleanup)
 const sources:Source[]=[{source_kind:'bio_processed_dataset_version',source_id:'p',role:'processed',sha256:'a'.repeat(64),locator:{kind:'object'}},{source_kind:'bio_annotation_version',source_id:'ann',role:'annotation',sha256:'b'.repeat(64),locator:{kind:'object'}}]
 function setup(composition:boolean,singleCondition=false){
  vi.mocked(apiFetch).mockImplementation(async url=>Response.json(String(url).includes('/bio_annotation_version/')?{items:[{barcode:'a',status:'assigned',label_id:'T'},{barcode:'b',status:'assigned',label_id:'B'},{barcode:'c',status:'assigned',label_id:'T'},{barcode:'u',status:'unknown',label_id:null}],total:4,processed_dataset_version_id:'p'}:{items:[{barcode:'a',retained:true,condition:singleCondition?'healthy':'stim',donor:'d1'},{barcode:'b',retained:true,condition:singleCondition?'healthy':'stim',donor:'d2'},{barcode:'c',retained:true,condition:singleCondition?'healthy':'ctrl',donor:'d1'},{barcode:'u',retained:true,condition:singleCondition?'healthy':'ctrl',donor:null}],total:4,observation_level:'cell'}))
+ return renderSetup(composition)
+}
+function renderSetup(composition:boolean,fixedSources=sources){
  let latest:Config=composition?defaultSingleCellComposition():defaultSingleCellDE()
- function Harness(){const[config,setConfig]=useState(latest);return <SingleCellComparisonSetup projectId="project" sources={sources} config={config} onChange={c=>{latest=c;setConfig(c)}}/>}
+ function Harness(){const[config,setConfig]=useState(latest);return <SingleCellComparisonSetup projectId="project" sources={fixedSources} config={config} onChange={c=>{latest=c;setConfig(c)}}/>}
  render(<Harness/>);return()=>latest
 }
+
+function loadAnnotation(id='ann'){
+ fireEvent.change(screen.getByLabelText('固定单细胞处理版本'),{target:{value:'p'}})
+ fireEvent.change(screen.getByLabelText('固定人工注释版本'),{target:{value:id}})
+ fireEvent.click(screen.getByRole('button',{name:'读取细胞、标签与供者'}))
+}
+
+function mockFixedAnnotations(annotations:Record<string,{name:string;version:number;processed:string;id?:string;labels:{id:string;name:string}[];items:{barcode:string;status:string;label_id:string}[]}>){
+ vi.mocked(apiFetch).mockImplementation(async url=>{
+  const id=String(url).match(/\/bio_annotation_version\/([^/]+)/)?.[1]
+  if(id){const {name,version,processed,id:returnedId,labels,items}=annotations[id];return Response.json({items,total:items.length,processed_dataset_version_id:processed,annotation_version:{id:returnedId??id,name,version,labels}})}
+  return Response.json({items:[{barcode:'a',retained:true,condition:'stim',donor:'d1'},{barcode:'b',retained:true,condition:'ctrl',donor:'d1'},{barcode:'c',retained:true,condition:'ctrl',donor:'d2'}],total:3,observation_level:'cell'})
+ })
+}
+
+it('shows the exact archived label name and revision and still freezes using the assigned ID',async()=>{
+ const labelId='e8580de1-4c94-4e3f-b27c-80d6f7de255b'
+ mockFixedAnnotations({ann:{name:'GSE96583 作者注释',version:2,processed:'p',labels:[{id:labelId,name:'CD4 T cells'},{id:'uncertain',name:'Uncertain T'}],items:[{barcode:'a',status:'assigned',label_id:labelId},{barcode:'b',status:'assigned',label_id:labelId},{barcode:'c',status:'uncertain',label_id:'uncertain'}]}})
+ const config=renderSetup(false)
+ loadAnnotation()
+ fireEvent.click(await screen.findByRole('checkbox',{name:'CD4 T cells'}))
+ expect(screen.getByText('固定人工注释版本 · GSE96583 作者注释 · 第 2 版')).toBeTruthy()
+ expect(screen.queryByRole('checkbox',{name:labelId})).toBeNull()
+ expect(screen.queryByRole('checkbox',{name:'Uncertain T'})).toBeNull()
+ fireEvent.change(screen.getByLabelText('统计路径'),{target:{value:'donor_paired'}})
+ fireEvent.change(screen.getByLabelText('分子条件'),{target:{value:'stim'}})
+ fireEvent.change(screen.getByLabelText('分母条件'),{target:{value:'ctrl'}})
+ fireEvent.click(screen.getByRole('button',{name:'固定同类型条件交集'}))
+ expect(config()).toMatchObject({mode:'donor_paired',single_cell_selection:{annotation_source_id:'ann',label_ids:[labelId]}})
+ expect((config().contrasts as Contrast[])[0].numerator.observation_keys).toEqual([{processed_version_id:'p',barcode:'a'}])
+ expect((config().contrasts as Contrast[])[0].denominator.observation_keys).toEqual([{processed_version_id:'p',barcode:'b'}])
+})
+
+it('adds distinct short IDs only to duplicate displayed labels',async()=>{
+ const first='e8580de1-4c94-4e3f-b27c-80d6f7de255b',second='f899879a-7b97-4b4b-a84e-04195e9f2ebf'
+ mockFixedAnnotations({ann:{name:'Review',version:1,processed:'p',labels:[{id:first,name:'CD4 T cells'},{id:second,name:'CD4 T cells'},{id:'b-cell-id',name:'B cells'}],items:[{barcode:'a',status:'assigned',label_id:first},{barcode:'b',status:'assigned',label_id:second},{barcode:'c',status:'assigned',label_id:'b-cell-id'}]}})
+ const config=renderSetup(false)
+ loadAnnotation()
+ expect(await screen.findByRole('checkbox',{name:'CD4 T cells · e8580de1'})).toBeTruthy()
+ fireEvent.click(screen.getByRole('checkbox',{name:'CD4 T cells · f899879a'}))
+ expect(screen.getByRole('checkbox',{name:'B cells'})).toBeTruthy()
+ expect(config().single_cell_selection).toMatchObject({label_ids:[second]})
+})
+
+it('clears prior label choices on source change and excludes names from an annotation on a different processing version',async()=>{
+ const assigned={labels:[{id:'T',name:'CD4 T cells'}],items:[{barcode:'a',status:'assigned',label_id:'T'}]}
+ mockFixedAnnotations({ann:{...assigned,name:'Matching review',version:1,processed:'p'},foreign:{...assigned,name:'Other review',version:2,processed:'another-process'}})
+ const config=renderSetup(false,[...sources,{...sources[1],source_id:'foreign'}])
+ loadAnnotation()
+ fireEvent.click(await screen.findByRole('checkbox',{name:'CD4 T cells'}))
+ loadAnnotation('foreign')
+ expect(screen.queryByRole('checkbox',{name:'CD4 T cells'})).toBeNull()
+ expect(config().single_cell_selection).toMatchObject({annotation_source_id:'foreign',label_ids:[]})
+ await waitFor(()=>expect(screen.queryByRole('status')).toBeNull())
+ expect(screen.queryByText(/Other review/)).toBeNull()
+ expect(screen.queryByRole('checkbox',{name:'CD4 T cells'})).toBeNull()
+})
 it('can customize or restore the automatic composition PNG size',()=>{
  const latest=setup(true)
  fireEvent.click(screen.getByLabelText('自定义 PNG 尺寸'))

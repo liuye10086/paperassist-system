@@ -1,13 +1,34 @@
 from tests.api.test_projects import client,create_project
 
 
+def test_unsupported_resource_release_identifies_the_field(client):
+    base=f"/api/v1/projects/{create_project(client)['id']}"
+    fixture=b't1\tset 1\t101\t102\n'
+    uploaded=client.post(base+'/bio-resource-files',files={'file':('sets.gmt',fixture)},headers={'Idempotency-Key':'gmt'}).json()
+    body=dict(kind='gene_sets',title='Fixed sets',species_taxon_id=10090,namespace='entrez_gene_id',
+        source=dict(institution='fixture',name='fixture sets',description='version field validation'),
+        usage=dict(basis='test only',scope='project',redistribution_allowed=False),
+        files=[dict(file_id=uploaded['file_id'],sha256=uploaded['sha256'],role='gmt',format='gmt')])
+    for suffix in ('/preview','', '/unused-root/versions'):
+        for release in ('MGI GAF / QA',r'MGI GAF \ QA','MGI GAF\tQA'):
+            reply=client.post(base+'/bio-resources'+suffix,json={**body,'release':release},headers={'Idempotency-Key':'invalid-release'})
+            assert reply.status_code==422,reply.text
+            assert reply.json()['detail']['code']=='bio_insight_resource_release_characters',reply.text
+            assert 'MGI GAF' not in reply.text
+    reply=client.post(base+'/bio-resources/preview',json={**body,'release':'MGI GAF - QA'})
+    assert reply.status_code==200,reply.text
+    unrelated=client.post(base+'/bio-resources/preview',json={**body,'release':'v1','namespace':'invalid/namespace'})
+    assert unrelated.status_code==422,unrelated.text
+    assert unrelated.json()['detail']['code']=='invalid_request'
+
+
 def test_resource_request_is_queued_replayable_scoped_and_retains_real_original_file(client,monkeypatch):
     from app.domain.bio_insights.service import BioInsightsService
     from app.domain.bio_insights.resources import BioResourceService
     from app.adapters.storage import ProjectStore
     from app.core.config import get_data_dir
     from app.db.database import database_connection
-    monkeypatch.setattr(BioInsightsService,'_runtime',lambda self:dict(engine_version='bio_insights_v1.0.0',environment_digest='e'*64,code_digest='c'*64,lock_sha256='f'*64))
+    monkeypatch.setattr(BioInsightsService,'_runtime_for',lambda self,config:dict(engine_version='bio_insights_v1.0.0',environment_digest='e'*64,code_digest='c'*64,lock_sha256='f'*64))
     project=create_project(client)['id'];base=f'/api/v1/projects/{project}'
     uploaded=client.post(base+'/bio-resource-files',files={'file':('sets.gmt',b't1\tset 1\tg1\tg2\n')},headers={'Idempotency-Key':'gmt'}).json()
     body=dict(kind='gene_sets',title='custom sets',species_taxon_id=9606,namespace='Ensembl',release='v1',

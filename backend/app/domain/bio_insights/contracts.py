@@ -1,7 +1,8 @@
 """Bounded HTTP/domain contracts. No scientific runtime is imported here."""
 from typing import Annotated, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator, model_serializer, Discriminator, Tag
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator, model_serializer, Discriminator, Tag
+from pydantic_core import PydanticCustomError
 from .single_cell_composition_contracts import SingleCellCompositionConfig, SingleCellSelection
 from .quantitative_contracts import QuantitativeComparisonConfig,SampleGroup
 from .qpcr_contracts import QpcrConfig
@@ -723,6 +724,16 @@ class ResourceImportRequest(ConfigModel):
     evidence_codes: list[Identifier] = Field(default_factory=list,max_length=50)
     strip_ensembl_version: bool = False
     expected_revision: int = Field(default=0,ge=0,le=2147483646)
+
+    @field_validator('release', mode='wrap')
+    @classmethod
+    def validate_release_characters(cls, value, handler):
+        try:
+            return handler(value)
+        except ValidationError as exc:
+            if exc.errors(include_url=False, include_context=False, include_input=False)[0]['type'] == 'string_pattern_mismatch':
+                raise PydanticCustomError('bio_insight_resource_release_characters', 'Unsupported resource version characters') from exc
+            raise
 
     @model_serializer(mode='wrap')
     def preserve_existing_resource_wire(self,handler):

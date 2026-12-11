@@ -13,7 +13,7 @@ presentation_citation_unresolved presentation_consistency_conflict presentation_
 blind_review_removed
 bio_cloud_price_unverified bio_cloud_budget_exceeded
 bio_cloud_disabled bio_cloud_configuration_invalid bio_cloud_provider_unavailable bio_cloud_not_found bio_cloud_idempotency_conflict bio_cloud_profile_unverified bio_cloud_profile_mismatch bio_cloud_active_run bio_cloud_input_not_ready bio_cloud_configuration_changed bio_cloud_input_limit bio_cloud_retry_requires_review bio_cloud_upload_unknown bio_cloud_upload_not_ready bio_cloud_part_invalid bio_cloud_part_changed bio_cloud_parts_incomplete bio_cloud_upload_integrity bio_cloud_submission_unknown bio_cloud_output_invalid bio_cloud_input_changed bio_cloud_remote_failed bio_cloud_polling_failed bio_cloud_cancelled bio_cloud_reconciliation_invalid
-bio_insight_locator_invalid bio_insight_sheet_invalid bio_insight_parse_conflict bio_insight_column_mapping_invalid bio_insight_file_unsupported bio_insight_file_limit_exceeded bio_insight_table_limit_exceeded bio_insight_table_unsupported bio_insight_resource_format_mismatch bio_insight_source_incomplete bio_insight_source_unsupported bio_insight_source_conflict bio_insight_not_found bio_insight_limit_exceeded bio_insight_revision_conflict bio_insight_idempotency_conflict bio_insight_plan_unconfirmed bio_insight_design_blocked bio_insight_not_ready bio_insight_parse_required bio_insight_table_invalid bio_insight_resource_invalid bio_insight_file_invalid bio_insights_input_invalid bio_insights_figure_layout_too_small bio_insights_output_invalid bio_insights_environment_unavailable bio_insights_isolation_unavailable bio_insights_resource_exceeded bio_insights_timeout bio_insights_design_blocked
+bio_insight_locator_invalid bio_insight_sheet_invalid bio_insight_parse_conflict bio_insight_column_mapping_invalid bio_insight_file_unsupported bio_insight_file_limit_exceeded bio_insight_table_limit_exceeded bio_insight_table_unsupported bio_insight_resource_format_mismatch bio_insight_resource_release_characters bio_insight_source_incomplete bio_insight_source_unsupported bio_insight_source_conflict bio_insight_not_found bio_insight_limit_exceeded bio_insight_revision_conflict bio_insight_idempotency_conflict bio_insight_plan_unconfirmed bio_insight_design_blocked bio_insight_not_ready bio_insight_parse_required bio_insight_table_invalid bio_insight_resource_invalid bio_insight_file_invalid bio_insights_input_invalid bio_insights_figure_layout_too_small bio_insights_output_invalid bio_insights_environment_unavailable bio_insights_isolation_unavailable bio_insights_resource_exceeded bio_insights_timeout bio_insights_design_blocked
 reader_report_narrative_required reader_report_not_configured reader_report_input_limit reader_report_budget_limit research_source_conflict research_source_not_found research_source_incomplete research_source_unsupported research_locator_invalid research_source_limit_exceeded research_fact_unresolved research_delivery_unavailable research_figure_limit_exceeded research_export_limit_exceeded research_output_invalid
 research_environment_unavailable research_render_timeout research_figure_renderer_retired research_idempotency_conflict paper_figure_original_in_use paper_figure_assembly_cancelled
 delivery_source_mismatch delivery_member_source_conflict delivery_member_file_changed delivery_member_source_missing delivery_member_source_incomplete delivery_member_duplicate delivery_requirement_changed delivery_snapshot_changed
@@ -23,7 +23,7 @@ bio_parse_resource_limit bio_input_limit bio_archive_invalid bio_matrix_invalid 
 bio_isolation_unavailable bio_analysis_timeout bio_resource_exceeded bio_analysis_not_found bio_recipe_not_found bio_mapping_not_found bio_annotation_not_found bio_figure_not_found bio_processed_not_found bio_request_not_found bio_input_integrity_changed bio_recipe_invalid bio_mapping_invalid bio_annotation_invalid bio_confirmation_stale bio_result_not_ready bio_h5_unsupported bio_h5_matrix_mismatch bio_insufficient_observations
 manuscript_source_limit manuscript_exists
 manuscript_table_empty manuscript_table_limit manuscript_table_values_required manuscript_table_worksheets_required
-thesis_chapter_unavailable thesis_chapter_protected thesis_draft_materials_required manuscript_review_heading_language manuscript_finding_figure_reference
+thesis_chapter_unavailable thesis_chapter_protected thesis_draft_materials_required thesis_work_draft_no_writable_chapter manuscript_review_heading_language manuscript_finding_figure_reference
 paper_materials_unavailable paper_material_revision_conflict paper_material_target_unavailable
 paper_material_file_unsupported paper_material_file_kind_changed paper_material_file_in_use
 service_maintenance service_unavailable
@@ -49,7 +49,7 @@ layout_docx_not_found layout_docx_not_ready layout_retry_not_allowed layout_fiel
 pdf_export_not_found pdf_source_not_found pdf_source_not_ready pdf_export_not_ready pdf_retry_not_allowed
 pdf_renderer_unavailable pdf_conversion_failed pdf_conversion_timeout pdf_renderer_busy pdf_input_invalid pdf_renderer_mismatch
 literature_assistance_not_authorized literature_assistance_invalid manuscript_writing_not_authorized manuscript_writing_invalid manuscript_writing_citation_scope manuscript_writing_base_incomplete
-manuscript_article_type_changed manuscript_writing_evidence_required manuscript_source_not_visible manuscript_writing_authorization_closed manuscript_writing_sources_refresh
+manuscript_article_type_changed manuscript_writing_evidence_required manuscript_source_not_visible manuscript_writing_authorization_closed manuscript_writing_sources_refresh manuscript_writing_preview_stale
 figure_language_unsupported figure_language_invalid_image figure_language_not_found manuscript_writing_language_invalid manuscript_writing_language_required manuscript_writing_review_invalid manuscript_writing_review_required manuscript_writing_material_blocked manuscript_writing_selection_invalid manuscript_writing_input_limit
 ncbi_not_configured ncbi_unavailable ncbi_request_rejected ncbi_response_invalid
 literature_not_found literature_source_conflict literature_revision_conflict literature_supplement_limit
@@ -77,7 +77,7 @@ plot_not_configured plot_input_limit plot_container_expired
 plot_result_mismatch project_language_invalid project_not_found project_query_invalid
 project_summary_query_invalid project_type_immutable project_update_invalid report_changed
 report_missing report_not_found report_render_failed report_source_changed report_source_conflict
-result_mismatch result_not_found setup_conflict sheet_not_found source_conflict storage_unavailable
+result_mismatch result_not_found setup_conflict analysis_plan_required sheet_not_found source_conflict storage_unavailable
 storage_version unsupported_file_type workbook_too_large internal_error not_found method_not_allowed
 request_failed permission_denied ai_configured task_submitting task_running task_completed task_uncertain task_failed task_unknown
 task_not_found task_idempotency_conflict task_revision_conflict task_transition_invalid task_input_invalid task_source_conflict
@@ -112,6 +112,7 @@ LAYOUT_TARGET_PATHS = frozenset(
     + [f'landscape_anchor_ids.{i}' for i in range(16)]
     + ['pagination.body_anchor_id', 'toc.depth']
 )
+PUBLIC_FILENAME = re.compile(r'[^/\\<>:"|?*\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]{1,240}')
 
 
 def safe_params(code, params=None):
@@ -136,12 +137,27 @@ def safe_params(code, params=None):
         ):
             result['file_ids'] = file_ids
         return result
+    if code == 'manuscript_writing_material_blocked':
+        reason = params.get('reason')
+        if reason in ('unsupported_link', 'local_path', 'credential'):
+            result['reason'] = reason
+        location = params.get('location')
+        position = params.get('position')
+        if location in ('document_paragraph', 'document_item', 'figure_title', 'figure_caption', 'figure_panel'):
+            if type(position) is int and 1 <= position <= 1_000_000:
+                result.update(location=location, position=position)
+        elif location in ('file_description', 'instructions', 'keywords', 'acknowledgements', 'length_requirement'):
+            result['location'] = location
+        name = params.get('file')
+        if isinstance(name, str) and name.strip() and PUBLIC_FILENAME.fullmatch(name):
+            result['file'] = name
+        return result
     if code in ('delivery_source_mismatch', 'delivery_member_source_conflict', 'delivery_member_file_changed',
                 'delivery_member_source_missing', 'delivery_member_source_incomplete', 'delivery_member_duplicate'):
         fields = ('file', 'other_file') if code == 'delivery_source_mismatch' else ('file',)
         for field in fields:
             name = params.get(field)
-            if isinstance(name, str) and name.strip() and re.fullmatch(r'[^/\\<>:"|?*\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]{1,240}', name):
+            if isinstance(name, str) and name.strip() and PUBLIC_FILENAME.fullmatch(name):
                 result[field] = name
         return result
     if code == 'configuration_legacy_inflight':

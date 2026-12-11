@@ -13,6 +13,7 @@ from app.domain.manuscript_writing.live_contracts import scoped_draft_revision
 from app.domain.manuscript_writing.service import WritingService
 from app.domain.manuscripts.execution import images_for
 from app.domain.manuscripts.illustrations import BODY_REFERENCE
+from app.domain.manuscripts.thesis_outline import GENERAL_OUTLINE, work_draft_notice
 
 
 def citation_links(entries, references):
@@ -177,6 +178,7 @@ def draft_content(snapshot, evidence):
     return dict(title=snapshot['title'], output_language=snapshot['output_language'], sections=sections, **length_info,
                 keywords=snapshot.get('keywords', []), acknowledgements=snapshot.get('acknowledgements', ''),
                 references=reader_references(snapshot, sections, references),
+                **({'thesis_work_draft': snapshot['thesis_work_draft']} if snapshot.get('thesis_work_draft') else {}),
                 **({'sci_template_name': template_name} if template_name else {}),
                 **({'title_fields': title_fields} if title_fields else {}),
                 **({'reference_heading': reference_heading} if reference_heading else {}))
@@ -371,17 +373,27 @@ class SciDraftReader:
             draft = self.raw_content(db, project, manuscript, row, task)
             snapshot = row['candidate_json']
             school = snapshot.get('thesis_context')
+            general = school and school['confirmation_id'] == GENERAL_OUTLINE
             if school_edits is not None and not school:
                 raise StorageError('school_export_input_invalid', '学校排版修改仅适用于毕业论文。', 422)
             if school:
                 school_edits = self.school_edits(row, school_edits)
                 version = dict(project_id=project, snapshot_json=snapshot)
                 options = self.writing.manuscripts.school_options(version, None)
-                analysis = self.writing.manuscripts.school_analysis(db, version, current=False)
+                if not general:
+                    analysis = self.writing.manuscripts.school_analysis(db, version, current=False)
         images = images_for(self.writing.manuscripts, project, snapshot)
-        content = (school_draft_word(self.writing.assets, snapshot, draft, images, options, analysis, edits=school_edits)
-                   if school else draft_word(draft, images))
-        return draft['title'], content
+        if school and not general:
+            content = school_draft_word(self.writing.assets, snapshot, draft, images, options, analysis, edits=school_edits)
+        else:
+            if general:
+                from app.domain.manuscripts.school_draft_edits import apply_export_edits
+                draft, _ = apply_export_edits(snapshot, draft, options, school_edits)
+            content = draft_word(draft, images)
+        name = draft['title']
+        if draft.get('thesis_work_draft'):
+            name += ' - Working draft' if draft['output_language'] == 'en' else ' - 工作稿'
+        return name, content
 
     def figure(self, project, manuscript, request_id, revision, number):
         with self.store.connection() as db:
@@ -462,9 +474,16 @@ class SciDraftReader:
             if row['candidate_json'] is None:
                 raise source_conflict()
             result['draft'] = self.content(db, project, manuscript, row, task)
+            current = self.writing.manuscripts.root(db, project, manuscript)['current_revision'] == revision
+            result['published_revision'] = row['published_revision']
             result['can_revise'] = (
                 revisable_draft(row, task)
-                and self.writing.manuscripts.root(db, project, manuscript)['current_revision'] == revision
+                and current
+            )
+            result['can_review'] = (
+                current and bool(row['candidate_json'].get('thesis_context')) and row['published_revision'] is None
+                and task['input_snapshot']['schema_version'] in (2, 4)
+                and not row['candidate_json'].get('thesis_work_draft')
             )
             if result['can_revise']:
                 result['editable_section_ids'] = editable_draft_section_ids(row['candidate_json'])
@@ -482,19 +501,10 @@ class SciDraftReader:
 
 
 def school_export_projection(snapshot, references):
-    from app.domain.literature.service import digest
     from app.domain.school_templates import bsu_gs501
 
-    context = snapshot['thesis_context']
-    confirmation = context['confirmation']
     projected = {**snapshot, 'references': references}
-    if (not confirmation.get('format_profile') and bsu_gs501.available(context['source_files'])
-            and not snapshot.get('writing_provenance', {}).get('language_review_id')):
-        # The exact uploaded template identifies the profile in the simplified flow.
-        # Keep the stored confirmation and the model candidate immutable.
-        local = {**confirmation, 'format_profile': bsu_gs501.PROFILE}
-        projected['thesis_context'] = {**context, 'confirmation': local, 'confirmation_sha256': digest(local)}
-    return projected
+    return projected if projected.get('writing_provenance', {}).get('language_review_id') else bsu_gs501.with_verified_profile(projected)
 
 
 def school_draft_word(assets, snapshot, draft, images, options, analysis, *, edits=None):
@@ -518,7 +528,7 @@ def school_draft_word(assets, snapshot, draft, images, options, analysis, *, edi
             if not manual.get(key) and context['profile'].get(key):
                 manual[key] = context['profile'][key]
         options = {**options, 'manual_fields': manual}
-    plan = compile_school_export(projected, analysis, options, submission_forms=True)
+    plan = compile_school_export(projected, analysis, options, submission_forms=not projected.get('thesis_work_draft'))
     template = (bsu_gs501.read_submission_template(assets, projected)
                 if 'submission_forms_source_sha256' in plan else None)
     parts = {p['id']: p['parts'] for s in draft['sections'] for p in s['paragraphs']
@@ -533,34 +543,41 @@ def draft_word(draft, images):
     document = _document(compatible_default_fonts=True)
     document.core_properties.title = draft['title']
     en = draft['output_language'] == 'en'
+    if work := draft.get('thesis_work_draft'):
+        document.add_heading(draft['title'], level=0)
+        document.add_paragraph().add_run(work_draft_notice(work, draft['output_language'])).bold = True
     for section in draft['sections']:
         title = section['id'] == 'title'
         level = section['level']
         if not title:
             document.add_heading(section['heading'], level=level)
+        if work and section.get('purpose') == 'references':
+            for reference in draft['references']:
+                document.add_paragraph(f'[{reference["number"]}] {reference["text"]}')
         for paragraph in section['paragraphs']:
             if title:
                 document.add_heading(paragraph_text(paragraph), level=level)
             else:
                 document.add_paragraph(paragraph_text(paragraph), style='Normal')
             for figure in paragraph.get('figures', ()):
-                _figure(document, figure, images, en)
+                _figure(document, figure, images, en, sci_draft_layout=True)
         if title:
             for label in draft.get('title_fields', ()):
                 document.add_paragraph().add_run(label + (':' if en else '：')).bold = True
-        if section['id'] == 'abstract' and draft['keywords']:
-            document.add_paragraph(('Keywords: ' if en else '关键词：') + (', ' if en else '、').join(draft['keywords']))
+        keywords = section.get('keywords', draft['keywords'])
+        if section['id'] == 'abstract' and keywords:
+            document.add_paragraph(('Keywords: ' if en else '关键词：') + (', ' if en else '、').join(keywords))
         for group in section['groups']:
             if group['title'] != section['heading']:
                 document.add_heading(group['title'], level=2)
             for table in group['tables']:
                 _table(document, table)
             for figure in group['figures']:
-                _figure(document, figure, images, en)
+                _figure(document, figure, images, en, sci_draft_layout=True)
     if draft['acknowledgements']:
         document.add_heading('Acknowledgements' if en else '致谢', level=1)
         document.add_paragraph(draft['acknowledgements'])
-    if draft['references']:
+    if draft['references'] and not work:
         reference_heading = draft.get('reference_heading', dict(heading='References' if en else '参考文献', level=1))
         document.add_heading(reference_heading['heading'], level=reference_heading['level'])
         for reference in draft['references']:

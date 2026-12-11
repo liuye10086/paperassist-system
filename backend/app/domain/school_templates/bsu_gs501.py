@@ -8,6 +8,7 @@ TEMPLATE_SHA256 = '1e9d38b307dbef8c3bf97b85ba5def70eaf7e2dba50cf25da978e007fc907
 SOURCE_PAGE = 'https://grs.bsu.edu.cn/cyxz/11439.htm'
 GUIDE = '北京体育大学研究生学位论文撰写规范'
 SUBMISSION_FORMS_RENDERER = 'bsu_gs501_submission_v1'
+PAGINATION_RENDERER = 'bsu_gs501_pagination_v4'
 ORIGINALITY_TITLE = '北京体育大学学位论文原创性声明'
 AUTHORIZATION_TITLE = '北京体育大学学位论文使用授权书'
 TIMES = 'Times New Roman'
@@ -30,7 +31,21 @@ def available(sources):
 
 
 def selected(snapshot):
-    return (snapshot.get('thesis_context') or {}).get('confirmation', {}).get('format_profile') == PROFILE
+    context = snapshot.get('thesis_context') or {}
+    confirmed = context.get('confirmation', {}).get('format_profile')
+    return confirmed == PROFILE or (
+        not confirmed and snapshot.get('writing_provenance', {}).get('school_export_format_profile') == PROFILE
+        and available(context['source_files'])
+    )
+
+
+def with_verified_profile(snapshot):
+    """Select rendering from the exact template without changing its frozen confirmation."""
+    context = snapshot['thesis_context']
+    if context['confirmation'].get('format_profile') or not available(context['source_files']):
+        return snapshot
+    return {**snapshot, 'writing_provenance': {**snapshot.get('writing_provenance', {}),
+                                                'school_export_format_profile': PROFILE}}
 
 
 def read_submission_template(assets, snapshot):
@@ -46,7 +61,13 @@ def read_submission_template(assets, snapshot):
 
 
 def reviewed_submission_forms(proof):
-    return (proof or {}).get('docx_renderer_version', '').endswith('+' + SUBMISSION_FORMS_RENDERER)
+    return SUBMISSION_FORMS_RENDERER in (proof or {}).get('docx_renderer_version', '').split('+')
+
+
+def pagination_renderer(plan):
+    if plan.get('format_profile') == PROFILE and plan.get('pagination_version') == 2:
+        return PAGINATION_RENDERER
+    return None
 
 
 def submission_chapter(chapter, front):

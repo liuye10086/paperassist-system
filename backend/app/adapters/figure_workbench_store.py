@@ -19,6 +19,11 @@ from app.domain.figure_workbench.presentation import contract_version,renderer_f
 def semantic(config):return {k:v for k,v in config.items() if k!='style'}
 def text_identity(config):return {k:config['style'][k] for k in ('title','caption','aliases','display_order')}
 
+def projection_binding(row,result,projection):
+    return {'analysis_run_id':result['id'],'setup_revision':result['setup_revision'],
+        'figure_config_version_id':row['id'],'configuration_sha256':row['sha256'],
+        'projection_id':projection['id'],'projection_sha256':projection['sha256']}
+
 
 def _same_projection_value(left,right,metric=None):
     """Permit machine roundoff only in derived series metrics, never row/type identities."""
@@ -151,8 +156,10 @@ class FigureWorkbenchStore:
     def _check_view(self,row,task,state):
         computed=state.get('check')
         from app.domain.figure_workbench.diagnostics import projection_diagnostics
+        from app.domain.figure_workbench.tasks import retryable_projection
         return {'version_id':row['id'],'input_sha256':computed['input_sha256'] if computed else None,
             'requires_confirmation':task['status']=='waiting_confirmation','status':task['status'],
+            'retryable':retryable_projection(task),
             'check':{**computed['audit'],'method':computed['method'],'original_statistical_n':computed['original_statistical_n']} if computed else None,
             'diagnostics':projection_diagnostics(computed,row['config_json']['language']) if computed else [],'task':self.tasks.public_task(task)}
 
@@ -245,7 +252,8 @@ class FigureWorkbenchStore:
         row,result,computed,payload,expected=self.material(project_id,file_id,run_id,version_id)
         with self.tasks.connection() as db:projection=self._projection(db,row)
         if not projection or projection['result']!=computed:raise StorageError('task_input_invalid','请先核对并确认本地图表投影。',409)
-        return {'payload_sha256':digest(payload),'payload':payload,'labels':payload['labels'],'requires_confirmation':True,'disclosure':{'provider':'openai','kind':row['config_json']['figure_kind'],'record_count':computed['audit']['valid_n'],'contains_sensitive_labels':True,'local_expected_values_sent':False}}
+        return {'payload_sha256':digest(payload),'projection_binding':projection_binding(row,result,projection),
+            'payload':payload,'labels':payload['labels'],'requires_confirmation':True,'disclosure':{'provider':'openai','kind':row['config_json']['figure_kind'],'record_count':computed['audit']['valid_n'],'contains_sensitive_labels':True,'local_expected_values_sent':False}}
 
 
 def read_bundle(store,project_id,figure_id,explanation_id=None):

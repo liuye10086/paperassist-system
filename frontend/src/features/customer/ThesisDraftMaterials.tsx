@@ -1,7 +1,7 @@
 import {useI18n} from '../../shared/i18n'
 import {parsedMaterialLabel} from '../../shared/parsedMaterialLabel'
 import type {Candidates} from '../manuscripts/manuscriptTypes'
-import {purposeLabels, schoolPurposes, type SchoolPurpose} from '../manuscripts/thesisTypes'
+import {generalThesisOutline, purposeLabels, schoolPurposes, type SchoolPurpose} from '../manuscripts/thesisTypes'
 import type {thesisDraftMaterials} from './thesisGenerationInput'
 import type {ThesisRequirements} from './thesisProjectRequirements'
 
@@ -12,13 +12,15 @@ type Props = {candidates:Candidates; requirements:ThesisRequirements | null; mat
 export default function ThesisDraftMaterials({candidates,requirements,material,onChange,onTableRole,resultChapter,onResultChapter,locked}:Props) {
   const {t} = useI18n()
   const school = candidates.thesis, plan = candidates.paper_plan
-  const directory = school?.template_source_filenames?.length ? school.template_source_filenames :
+  const general = school?.confirmation_id === generalThesisOutline
+  const directory = general ? [] : school?.template_source_filenames?.length ? school.template_source_filenames :
     requirements?.template?.name ? [requirements.template.name] : []
   const files = new Map(material.sources.map(s => [s.file_id, parsedMaterialLabel(s) ?? s.label]))
   for (const item of plan?.materials ?? []) files.set(item.selection.file_id,item.filename)
   const notes = new Map(plan?.sections.map(s => [s.chapter_id,s.text]))
   const chapters = school?.ready ? material.input.thesis?.chapter_mappings : undefined
-  const outlineLabel = chapters ? t('学校目录（{count} 个章节）', {count: chapters.length}) : t('学校模板')
+  const outlineLabel = general ? t('通用提纲（未绑定学校模板）') :
+    chapters ? t('学校目录（{count} 个章节）', {count: chapters.length}) : t('学校模板')
   const filesLabel = t('本次写作材料（{count} 份）', {count: files.size})
   return <section className="thesis-generation-materials" aria-label={t('本次写作材料')}>
     <div className="thesis-generation-grid">

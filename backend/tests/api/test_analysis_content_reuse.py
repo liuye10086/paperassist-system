@@ -112,7 +112,7 @@ def test_insight_content_reuse_has_recoverable_alias_and_runtime_identity(client
     from app.domain.bio_insights.service import BioInsightsService
     from app.db.database import database_connection
     runtime=dict(engine_version='bio_insights_v1.0.0',environment_digest='e'*64,code_digest='c'*64,lock_sha256='f'*64)
-    monkeypatch.setattr(BioInsightsService,'_runtime',lambda self:runtime)
+    monkeypatch.setattr(BioInsightsService,'_runtime_for',lambda self,config:runtime)
     project=create_project(client)['id'];base=f'/api/v1/projects/{project}';source=source_file(client,project)
     plan=client.post(base+'/bio-insight-plans',json=import_plan(source,'confirmed'),headers={'Idempotency-Key':'plan'}).json()
     body=dict(plan_version_id=plan['id'],expected_plan_revision=1,source_digest=plan['source_digest'])

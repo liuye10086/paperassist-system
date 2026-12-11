@@ -4,7 +4,7 @@ export const sourceLabels={external_evidence_version:'类型化外部证据版�
 export type SourceKind=keyof typeof sourceLabels
 export type Locator={kind:'object'|'table'|'row'|'field';member_key?:string|null;table?:string|null;row_key?:Record<string,string>|null;field?:string|null;parse_version_id?:string|null}
 export type Source={title?:string;assay?:string;species_taxon_id?:number|null;source_kind:SourceKind;source_id:string;sha256:string;role:string;locator:Locator}
-export type SourceItem={source_kind:SourceKind;source_id:string;sha256:string|null;title:string;assay?:string;parse_version_id?:string|null;filename?:string;file_type?:string;kind?:string;status?:string;release?:string;version?:number;species_taxon_id?:number|null}
+export type SourceItem={source_kind:SourceKind;source_id:string;sha256:string|null;title:string;assay?:string;parse_version_id?:string|null;filename?:string;file_type?:string;kind?:string;status?:string;release?:string;version?:number;species_taxon_id?:number|null;namespace?:string}
 export type Observation={processed_version_id:string;barcode:string;retained?:boolean;cluster?:string|null;region?:string|null;condition?:string|null;group?:string|null;donor?:string|null;batch?:string|null;[key:string]:unknown}
 export type ObservationKey={processed_version_id:string;barcode:string}
 export type Group={label:string;observation_keys:ObservationKey[]}
@@ -29,7 +29,7 @@ export type EnrichmentResourceIdentity=EnrichmentIdentity&{
  resource_id:string;release:string;reference_status?:string|null;mapping_source_id?:string|null;title?:string
 }
 export type EnrichmentCompatibility={source:EnrichmentSourceIdentity|null;resources:EnrichmentResourceIdentity[];note?:string}
-export type Design={executable:boolean;blocking_reasons:({code?:string;message?:string;detail?:unknown}|string)[];warnings?:string[];source_digest?:string;reviewed_design_sha256?:string;bulk_model?:BulkModelPreview;enrichment_compatibility?:EnrichmentCompatibility|null;exclusions?:{processed_version_id:string;sample_id:string;reason:string}[];[key:string]:unknown}
+export type Design={executable:boolean;blocking_reasons:({code?:string;message?:string;contrast_id?:string|null;detail?:unknown}|string)[];warnings?:string[];source_digest?:string;reviewed_design_sha256?:string;bulk_model?:BulkModelPreview;enrichment_compatibility?:EnrichmentCompatibility|null;exclusions?:{processed_version_id:string;sample_id:string;reason:string}[];[key:string]:unknown}
 export type Plan={id:string;plan_id:string;version:number;revision:number;current_revision:number;parent_id:string|null;kind:InsightKind;name:string;decision:'draft'|'confirmed';config:Config;config_sha256:string;sources:Source[];source_digest:string;design:Design;design_checks?:Design;created_at?:string}
 export type Task={id:string;status:string;phase?:string;display_status?:string;reason_code?:string|null;error_code?:string|null;revision?:number;created_at?:string}
 export type Run={id:string;run_id:string;kind:InsightKind;plan_id?:string;plan_version_id:string;source_digest:string;result_version_id:string|null;task_id:string;task:Task}

@@ -12,19 +12,26 @@ import {
 } from './writingLiveTypes'
 
 type DraftAttempt = {projectId: string; manuscriptId: string; attemptKey: string; signal: AbortSignal}
-export type DraftSkillsReview = {bundle: Bundle; version: ManuscriptVersion; capabilities: WritingCapabilities}
+export type DraftWritingReview = {bundle: Bundle; version: ManuscriptVersion; capabilities: WritingCapabilities}
 type DraftSubmission = DraftAttempt & {
   version: ManuscriptVersion; documentKind?: 'sci' | 'thesis'; sciSettings?: Pick<SciSettings, 'article_type' | 'keywords'> | null
-  confirmSkills?: (review: DraftSkillsReview) => Promise<void>
+  confirmWriting?: (review: DraftWritingReview) => Promise<void>
+  onWritingRequest?: () => void
 }
 
 const unknownResult = '暂时无法确定这次提交是否成功。请先查看提交结果。'
+const unreadablePreview = '写作材料预览无法读取，写作任务尚未提交。请重新准备预览。'
+const staleWritingPreview = 'manuscript_writing_preview_stale'
 
 class DraftNotSubmitted extends Error {}
 class RejectedDraftRequest extends TaskRequestError {}
 
 export function isPaperDraftRejected(error: unknown) {
   return error instanceof DraftNotSubmitted || error instanceof RejectedDraftRequest
+}
+
+export function isWritingPreviewStale(error: unknown) {
+  return error instanceof RejectedDraftRequest && error.code === staleWritingPreview
 }
 
 // The article protocol accepts a review's own planned illustrations but excludes original study results.
@@ -60,7 +67,7 @@ function draftInput({version, sciSettings, documentKind}: DraftSubmission): Prev
     if (!snapshot.thesis_context.confirmation_id || !snapshot.thesis_context.chapters.some(c => writableSchoolPurpose(c.purpose))) {
       throw new DraftNotSubmitted('当前预览的基础版本不可用。')
     }
-    return {...common, schema_version: 3}
+    return {...common, schema_version: 3, work_draft: true}
   }
   const articleType = snapshot.article_type ?? snapshot.paper_plan?.kind ?? sciSettings?.article_type ?? 'research'
   if (articleType !== 'research' && articleType !== 'narrative_review') throw new DraftNotSubmitted('当前预览的基础版本不可用。')
@@ -81,22 +88,23 @@ async function writingAttempt({projectId, manuscriptId, attemptKey, signal}: Dra
   const requestUrl = base + '/writing-requests'
   const previewUrl = base + '/writing-previews'
   const live = (v: unknown): v is LiveRequest => validLiveRequest(v, projectId, manuscriptId)
-  async function request<T>(url: string, valid: (v: unknown) => v is T, init?: RequestInit) {
+  async function request<T>(url: string, valid: (v: unknown) => v is T, init?: RequestInit, fallback = unknownResult) {
     signal.throwIfAborted()
     checkSession()
     const controller = new AbortController()
     const abort = () => controller.abort()
     signal.addEventListener('abort', abort, {once: true})
     try {
-      return await taskRequest(url, controller, valid, unknownResult, init)
+      return await taskRequest(url, controller, valid, fallback, init)
     } catch (error) {
       signal.throwIfAborted()
-      if (error instanceof TaskRequestError && url !== requestUrl && error.status >= 400 && error.status < 500 &&
-          error.status !== 408 && error.code !== 'task_idempotency_conflict') {
+      if (error instanceof TaskRequestError && (url === requestUrl
+        ? init?.method === 'POST' && error.code === staleWritingPreview
+        : error.status >= 400 && error.status < 500 && error.status !== 408 && error.code !== 'task_idempotency_conflict')) {
         throw new RejectedDraftRequest(error.message, error.status, error.code)
       }
-      if (error instanceof TaskRequestError) throw error
-      throw new Error(safeError(error, unknownResult))
+      if (error instanceof TaskRequestError || error instanceof DraftNotSubmitted) throw error
+      throw new Error(safeError(error, fallback))
     } finally {
       signal.removeEventListener('abort', abort)
     }
@@ -110,7 +118,7 @@ async function writingAttempt({projectId, manuscriptId, attemptKey, signal}: Dra
   }
   async function getCapabilities() {
     const result = await request(previewUrl + '?capabilities_only=true',
-      (v): v is {capabilities: WritingCapabilities} => object(v) && validCapabilities(v.capabilities))
+      (v): v is {capabilities: WritingCapabilities} => object(v) && validCapabilities(v.capabilities), undefined, unreadablePreview)
     return result.capabilities
   }
   return {logical, requestUrl, previewUrl, live, request, find, getCapabilities}
@@ -121,17 +129,19 @@ export async function findPaperDraft(attempt: DraftAttempt): Promise<LiveRequest
   return (await writingAttempt(attempt)).find()
 }
 
-/** Called only after the user confirms external transmission and the writing charge. */
+/** Prepares a frozen draft. Callers without a preview callback must already have the customer's consent. */
 export async function submitPaperDraft(submission: DraftSubmission): Promise<LiveRequest> {
-  const {projectId, version, confirmSkills} = submission
+  const {projectId, version, confirmWriting} = submission
   const attempt = await writingAttempt(submission)
   const previous = await attempt.find()
   if (previous) return previous
   if (version.snapshot.project_id !== projectId || version.status !== 'published') {
     throw new DraftNotSubmitted('当前预览的基础版本不可用。')
   }
-  return submitPreparedInput(submission, attempt, version.id, draftInput(submission), undefined,
-    confirmSkills && ((bundle, capabilities) => confirmSkills({bundle, capabilities, version})))
+  const input = draftInput(submission)
+  const reviewMaterials = input.schema_version === 3 || input.article_type === 'research'
+  return submitPreparedInput(submission, attempt, version.id, input, undefined,
+    reviewMaterials && confirmWriting ? (bundle, capabilities) => confirmWriting({bundle, capabilities, version}) : undefined)
 }
 
 export function matchesDraftRevisionScope(input: PreviewInput, sectionIds?: string[], advice = false) {
@@ -177,23 +187,28 @@ export async function submitPaperDraftRevision(submission: DraftAttempt & {
   return submitPreparedInput(submission, attempt, version.base_version_id, input, capabilities)
 }
 
-async function submitPreparedInput({projectId, manuscriptId}: DraftAttempt, attempt: Awaited<ReturnType<typeof writingAttempt>>,
+async function submitPreparedInput({projectId, manuscriptId, onWritingRequest}: DraftAttempt & Pick<DraftSubmission, 'onWritingRequest'>,
+  attempt: Awaited<ReturnType<typeof writingAttempt>>,
   baseVersionId: string, input: PreviewInput, capabilities?: WritingCapabilities,
-  confirmSkills?: (bundle: Bundle, capabilities: WritingCapabilities) => Promise<void>) {
+  confirmWriting?: (bundle: Bundle, capabilities: WritingCapabilities) => Promise<void>) {
   const {logical, previewUrl, request} = attempt
   const available = capabilities ?? await attempt.getCapabilities()
   if (!available.real_calls_enabled) throw new DraftNotSubmitted('写作服务暂未开启，暂时不能生成正文。')
-  const bundle = await request(previewUrl, (v): v is Bundle => validBundle(v, projectId, manuscriptId),
-    jsonRequest(input, logical + '-preview'))
+  const bundle = await request(previewUrl, (v): v is Bundle => {
+    if (!validBundle(v, projectId, manuscriptId)) throw new DraftNotSubmitted(unreadablePreview)
+    return true
+  }, jsonRequest(input, logical + '-preview'), unreadablePreview)
   if (bundle.base_version_id !== baseVersionId || canonicalJson(bundle.request_json) !== canonicalJson(input) || !await intactBundle(bundle)) {
     throw new DraftNotSubmitted(materialsChanged)
   }
   const workflow = writingSkillsWorkflow(bundle)
-  if (workflow === 'sci_research_article' || workflow === 'thesis_initial_draft' || bundle.school_chapter_posts) {
-    if (!confirmSkills) throw new DraftNotSubmitted('请先核对并确认本次写作材料。')
-    await confirmSkills(bundle, available)
+  if (confirmWriting) {
+    await confirmWriting(bundle, available)
+  } else if (bundle.local_manifest.thesis_work_draft && !input.revision_of_request_id ||
+      workflow === 'sci_research_article' || workflow === 'thesis_initial_draft' || bundle.school_chapter_posts) {
+    throw new DraftNotSubmitted('请先核对并确认本次写作材料。')
   }
-  return authorizeAndWrite(projectId, attempt, bundle)
+  return authorizeAndWrite(projectId, attempt, bundle, onWritingRequest)
 }
 
 /** Continue a failed thesis using the accepted source and chapter plan displayed to the customer. */
@@ -209,7 +224,8 @@ export async function continueThesisChapters(submission: DraftAttempt & {request
   return authorizeAndWrite(projectId, attempt, bundle)
 }
 
-async function authorizeAndWrite(projectId: string, attempt: Awaited<ReturnType<typeof writingAttempt>>, bundle: Bundle) {
+async function authorizeAndWrite(projectId: string, attempt: Awaited<ReturnType<typeof writingAttempt>>, bundle: Bundle,
+  onWritingRequest?: () => void) {
   const {logical, requestUrl, live, request} = attempt
   const ref = {bundle_id: bundle.id, bundle_sha256: bundle.bundle_sha256}
   const tasks = [{logical_task_id: logical, bundles: [ref]}]
@@ -227,6 +243,7 @@ async function authorizeAndWrite(projectId: string, attempt: Awaited<ReturnType<
     }
   }
   const execution = {authorization_id: auth.id, logical_task_id: logical, ...ref}
+  onWritingRequest?.()
   const result = await request(requestUrl, live, jsonRequest({schema_version: 2, ...execution}, logical + '-write'))
   if (result.task.input_version.kind !== 'manuscript_writing' || result.task.input_version.base_version_id !== bundle.base_version_id ||
       canonicalJson(result.input) !== canonicalJson(bundle.request_json) || !requestUsesGroup(result, execution)) throw new Error(unknownResult)

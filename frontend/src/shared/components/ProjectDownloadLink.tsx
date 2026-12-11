@@ -5,13 +5,10 @@ import { apiFetch, captureApiSession, onApiSessionChanged } from '../api/client'
 import { captureProjectAccess } from '../api/projectAccess'
 type Props = {
   href: string
-  filename: string
+  filename?: string
   children: ReactNode
   ariaLabel?: string
   className?: string
-  showProgress?: boolean
-  renderError?: (message: string) => ReactNode
-  errorDurationMs?: number
   nativePrepared?: boolean
   preparedFactsDigest?: string
   timeoutMs?: number
@@ -24,25 +21,29 @@ export default function ProjectDownloadLink(props: Props) {
   return <DownloadLink key={props.href} {...props} />
 }
 
-function DownloadLink({href, filename, children, ariaLabel, className, showProgress = true, renderError, errorDurationMs, postBody,
+function attachmentFilename(response: Response) {
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const encoded = /;\s*filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1]
+  if (encoded) {
+    try { return decodeURIComponent(encoded.trim()) } catch { /* use the plain name if supplied */ }
+  }
+  return /;\s*filename=(?:"([^"]+)"|([^;]+))/i.exec(disposition)?.slice(1).find(Boolean)
+}
+
+function DownloadLink({href, filename, children, ariaLabel, className, postBody,
   nativePrepared = false, preparedFactsDigest, onHttpError, onDownloaded, timeoutMs = STANDARD_REQUEST_TIMEOUT_MS}: Props) {
   const { t } = useI18n()
   const post = nativePrepared || postBody !== undefined
   const [checkSession] = useState(captureApiSession)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<{message: string} | null>(null)
+  const [feedback, setFeedback] = useState<{kind: 'status' | 'alert'; message: string} | null>(null)
   const active = useRef(true)
   const request = useRef<AbortController | null>(null)
   useEffect(() => {
     active.current = true
-    const unsubscribe = onApiSessionChanged(() => { request.current?.abort(); setBusy(false) })
+    const unsubscribe = onApiSessionChanged(() => { request.current?.abort(); setBusy(false); setFeedback(null) })
     return () => { active.current = false; request.current?.abort(); unsubscribe() }
   }, [])
-  useEffect(() => {
-    if (!error || errorDurationMs === undefined) return
-    const timer = window.setTimeout(() => setError(null), errorDurationMs)
-    return () => window.clearTimeout(timer)
-  }, [error, errorDurationMs])
 
   function onLinkClick(event: MouseEvent<HTMLAnchorElement>) {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
@@ -55,7 +56,7 @@ function DownloadLink({href, filename, children, ariaLabel, className, showProgr
     const scope = captureProjectAccess(href)
     try { checkSession(); scope.check() } catch { return }
     const controller = new AbortController()
-    request.current = controller; setBusy(true); setError(null)
+    request.current = controller; setBusy(true); setFeedback(null)
     let timer = 0
     const check = () => {
       checkSession(); scope.check()
@@ -83,30 +84,31 @@ function DownloadLink({href, filename, children, ariaLabel, className, showProgr
                 || bulkReport&&(body.artifact_id!==body.download_url.slice(prefix.length)||body.facts_digest!==preparedFactsDigest)) {
               throw new Error('下载失败，请重试。')
             }
-            return body.download_url as string
+            return {url: body.download_url as string}
           }
-          return response.blob()
+          return {blob: await response.blob(), name: filename ?? attachmentFilename(response)}
         }),
         new Promise<never>((_, reject) => {
           timer = window.setTimeout(() => { controller.abort(); reject(new Error('下载超时，请重试。')) }, timeoutMs)
         }),
       ])
       check()
-      const url = typeof result === 'string' ? result : URL.createObjectURL(result)
+      const url = result.blob ? URL.createObjectURL(result.blob) : result.url
       try {
         const anchor = document.createElement('a')
         anchor.href = url
         if (nativePrepared) { anchor.target = '_blank'; anchor.rel = 'noopener' }
         // Keep only the final path segment and remove characters unsafe for file names.
         // eslint-disable-next-line no-control-regex
-        anchor.download = filename.split(/[\\/]/).pop()?.replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '').replace(/[. ]+$/g, '').trim() || 'download'
+        anchor.download = (result.name ?? filename ?? '').split(/[\\/]/).pop()?.replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '').replace(/[. ]+$/g, '').trim() || 'download'
         document.body.append(anchor)
         try { anchor.click() } finally { anchor.remove() }
       } finally { if (!nativePrepared) URL.revokeObjectURL(url) }
+      setFeedback({kind:'status', message:'已交给浏览器，请查看下载记录。'})
       onDownloaded?.()
     } catch (cause) {
       if (active.current && !(cause instanceof DOMException && cause.name === 'AbortError')) {
-        setError({message: safeError(cause, '下载失败，请重试。')})
+        setFeedback({kind:'alert', message:safeError(cause, '下载失败，请重试。')})
       }
     } finally {
       window.clearTimeout(timer)
@@ -120,9 +122,11 @@ function DownloadLink({href, filename, children, ariaLabel, className, showProgr
           onClick={() => void download()}>{children}</button>
       : <a href={href} className={className} aria-label={ariaLabel} aria-busy={busy} aria-disabled={busy}
           onClick={onLinkClick}>{children}</a>}
-    {busy && showProgress && <span role="status">{t('正在下载……')} {t('大文件可能需要数分钟，请保持页面打开。')}</span>}
-    {error && (renderError
-      ? renderError(t(error.message))
-      : <span role="alert" className="error-panel">{t(error.message)}</span>)}
+    {busy && <span role="status" className="project-download-feedback muted">
+      {t('正在下载……')} {t('大文件可能需要数分钟，请保持页面打开。')}
+    </span>}
+    {feedback && <span role={feedback.kind} className={`project-download-feedback ${feedback.kind === 'alert' ? 'error-panel' : 'muted'}`}>
+      {t(feedback.message)}
+    </span>}
   </>
 }

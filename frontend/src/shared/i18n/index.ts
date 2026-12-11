@@ -74,7 +74,7 @@ import { analystWorkspaceMessages } from '../../features/analyst/analystWorkspac
 import { customerRequirementMessages } from '../../features/customer/customerRequirementMessages'
 import { readableDetailsMessages } from './readableDetailsMessages'
 const workflowMessages: Record<string, string> = { ...readableDetailsMessages, ...analystWorkspaceMessages, ...customerWorkspaceMessages, ...customerRequirementMessages, ...platformBatch4Messages, ...platformJourneyMessages, ...singleCellBatch7Messages, ...analysisSequentialMessages,...resultSequentialMessages, ...requirementUiMessages, ...analysisEntryMessages, ...presentationMessages, ...quantitativeMessages, ...tabularMessages, ...bulkB05Messages, ...bulkB06Messages, ...bulkB07Messages, ...waitPolicyMessages, ...researchResultsMessages, ...clientRequirementsMessages, ...runtimeMessages, ...operationsViewsMessages, ...configurationViewsMessages, ...usageViewsMessages, ...storageMessages, ...taskViewsMessages, ...reviewViewsMessages, ...schoolTemplateViewsMessages, ...manuscriptViewsMessages, ...journalViewsMessages, ...analysisOutputsMessages, ...analysisViewsMessages, ...analysisWorkspaceMessages, ...materialViewsMessages, ...literatureViewsMessages, ...workspaceMessages, ...operationsConfigurationMessages, ...operationsMessages, ...reviewContinuationMessages, ...reviewRevisionMessages, ...reviewRoundMessages, ...journalMessages, ...schoolChangeMessages, ...schoolExportMessages, ...thesisManuscriptMessages, ...schoolTemplateMessages, ...writingLiveMessages, ...layoutExportMessages, ...manuscriptReviewMessages, ...pdfExportMessages, ...manuscriptMessages, ...manuscriptReferenceMessages, ...literatureBatch06Messages, ...literatureCheckMessages, ...literatureCitationMessages, ...literatureEvidenceMessages, ...literatureMessages, ...batch10StatisticsMessages, ...batch10SourceMessages, ...batch10ObservationMessages, ...batch09Messages, ...figureWorkbenchMessages, ...originalWorkflowMessages, ...documentMessages, ...ocrReviewMessages, ...evidenceMessages, ...fileLifecycleMessages, ...comparisonMessages, ...modelingMessages, ...qualityMessages, ...batch02Messages, ...systemCheckMessages, ...deliveryPackageMessages }
-import { errorMessages } from './errorMessages'
+import { errorMessages, writingMaterialLocations, writingMaterialReasons } from './errorMessages'
 
 export type Locale = 'zh-CN' | 'en'
 export type Params = Record<string, string | number>
@@ -124,7 +124,19 @@ function errorParams(code: string, value: unknown): Params {
     if (typeof item === 'number' && Number.isSafeInteger(item) && item >= min && item <= max) result[name] = item
   }
   if (code === 'numeric_precision' && typeof params.column === 'string' && /^[A-Z]{1,3}$/.test(params.column)) result.column = params.column
-  if (code === 'delivery_source_mismatch' || code.startsWith('delivery_member_')) {
+  if (code === 'manuscript_writing_material_blocked') {
+    if (typeof params.reason === 'string' && Object.hasOwn(writingMaterialReasons, params.reason)) result.reason = params.reason
+    const location = params.location
+    if (typeof location === 'string' && Object.hasOwn(writingMaterialLocations, location)) {
+      const position = params.position
+      if (!['document_paragraph', 'document_item', 'figure_title', 'figure_caption', 'figure_panel'].includes(location)) result.location = location
+      else if (typeof position === 'number' && Number.isSafeInteger(position) && position >= 1 && position <= 1_000_000) {
+        result.location = location
+        result.position = position
+      }
+    }
+  }
+  if (code === 'delivery_source_mismatch' || code.startsWith('delivery_member_') || code === 'manuscript_writing_material_blocked') {
     const fields = code === 'delivery_source_mismatch' ? ['file', 'other_file'] : ['file']
     for (const field of fields) {
       const name = params[field]
@@ -132,6 +144,16 @@ function errorParams(code: string, value: unknown): Params {
     }
   }
   return result
+}
+
+function writingMaterialError(params: Params): string {
+  const lang = locale === 'en' ? 'en' : 'zh'
+  const location = params.location ? interpolate(writingMaterialLocations[params.location][lang], params) : ''
+  const place = [params.file ? `「${params.file}」` : '', location].filter(Boolean).join(' ')
+  const reason = writingMaterialReasons[params.reason][lang]
+  return lang === 'en'
+    ? `${place ? `Check ${place}. ` : ''}${reason} Remove the flagged content and preview again. You can cite authors, publication or dataset, and DOI, or use official DOI, PubMed or PMC links.`
+    : `${place ? `请检查${place}。` : ''}${reason}请移除这处内容后重新预览。引用可写作者、出处和 DOI，也可保留 DOI、PubMed 或 PMC 的正式引用链接。`
 }
 
 /** Store an error identifier; translate at render time, never trust server prose. */
@@ -183,6 +205,7 @@ export function translate(source: string, params: Params = {}): string {
         const entry = errorMessages[item.code]
         const template = locale === 'en' ? entry.en : entry.zh
         const parameters = errorParams(item.code, item.params)
+        if (item.code === 'manuscript_writing_material_blocked' && parameters.reason) return writingMaterialError(parameters)
         if ([...template.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].some(match => !Object.hasOwn(parameters, match[1]))) {
           if (item.code === 'delivery_source_mismatch' || item.code.startsWith('delivery_member_')) {
             const generic = errorMessages.research_source_conflict

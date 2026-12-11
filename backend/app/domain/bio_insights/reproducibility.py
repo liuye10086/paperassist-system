@@ -9,26 +9,29 @@ from app.adapters.bio_insights_reproduction import ReproductionArchive
 from app.adapters.bio_analysis_store import scoped_object
 from app.core.exceptions import StorageError
 from app.domain.bioinformatics.contracts import digest
-from .bulk_reproduction_environment import archived_environment
+from .bulk_reproduction_environment import archived_environment, figure_runtime_identity
 from .service import BioInsightsService
 from .results import checked_members
 
 
-def environment_proof(identity, *, bulk_model=False, bulk_display=False, bulk_enrichment=False):
-    from .settings import runtime_identity, RUNTIME_MANIFEST_ENV, BULK_MODEL_MANIFEST_ENV, BULK_DISPLAY_MANIFEST_ENV
+def environment_proof(identity, *, bulk_model=False, bulk_display=False, bulk_enrichment=False, native_runtime='python'):
+    from .settings import runtime_identity, runtime_environment, RUNTIME_MANIFEST_ENV, BULK_MODEL_MANIFEST_ENV, BULK_DISPLAY_MANIFEST_ENV
     if bulk_display or bulk_enrichment:
         env_name, actual = BULK_DISPLAY_MANIFEST_ENV, runtime_identity(bulk_display=True, bulk_enrichment=bulk_enrichment)
     elif bulk_model:
         env_name, actual = BULK_MODEL_MANIFEST_ENV, runtime_identity(bulk_model=True)
     else:
-        env_name, actual = RUNTIME_MANIFEST_ENV, runtime_identity()
+        env_name = RUNTIME_MANIFEST_ENV
+        actual = runtime_identity(native_runtime=native_runtime) if native_runtime != 'python' else runtime_identity()
     if not actual.get('available') or any(actual.get(key)!=identity.get(key) for key in ('engine_version','code_digest','environment_digest','lock_sha256')):
         raise invalid('bio_insights_environment_unavailable',422)
     path=Path(os.environ[env_name]);report=json.loads(path.read_bytes())
-    environment={key:report[key] for key in ('python','packages','native_libraries','lock_sha256','limits')}
+    environment=runtime_environment(report, native_runtime=native_runtime)
     if digest(environment)!=identity['environment_digest']:raise invalid('bio_insights_environment_unavailable',422)
     proof=dict(environment=environment,runtime_identity=actual,gate_checks=report['checks'],isolation=report['isolation'],
                evidence_scope='actual_locked_runtime_gate')
+    if native_runtime != 'python':
+        proof['render_runtime_identity'] = figure_runtime_identity(actual, environment)
     if report.get('reuse_provenance'):
         proof.update({key:report[key] for key in ('reused_checks','reuse_provenance','validation_scope') if key in report})
         proof['evidence_scope']='accepted_checks_reused_with_actual_qpcr_gate'
@@ -50,7 +53,7 @@ def synthetic_status(payload):
 
 def _add_environment(archive, payload, app_root, *, allow_data_only):
     from .settings import (INTERPRETER, engine_code_digest, engine_code_files, engine_lock_digest,
-                           uses_bulk_display_runtime, uses_bulk_enrichment_runtime)
+                           task_native_runtime, uses_bulk_display_runtime, uses_bulk_enrichment_runtime)
 
     config, identity = payload['config'], payload['identity']
     if uses_bulk_enrichment_runtime(config):
@@ -61,8 +64,12 @@ def _add_environment(archive, payload, app_root, *, allow_data_only):
         profile = 'bulk_model'
     else:
         profile = 'standard'
+    native_runtime = task_native_runtime(config)
+    options = {profile: True} if profile != 'standard' else {}
+    if native_runtime != 'python':
+        options['native_runtime'] = native_runtime
     try:
-        proof = environment_proof(identity, **({profile: True} if profile != 'standard' else {}))
+        proof = environment_proof(identity, **options)
         if engine_code_digest() != identity['code_digest'] or engine_lock_digest() != identity['lock_sha256']:
             raise invalid('bio_insights_environment_unavailable', 422)
     except StorageError as error:

@@ -7,7 +7,7 @@ from pathlib import Path
 from psycopg.types.json import Jsonb
 from app.adapters.task_store import TaskStore,source_conflict
 from app.adapters.storage import ProjectStore
-from app.adapters.figure_workbench_store import FigureWorkbenchStore,read_bundle
+from app.adapters.figure_workbench_store import FigureWorkbenchStore,projection_binding,read_bundle
 from app.domain.external_processing import digest
 from app.domain.figure_workbench.contracts import RENDERER
 from app.domain.figure_workbench import skill_approval
@@ -78,6 +78,7 @@ def require_task_sources(repository,db,task):
         row,current,computed,payload,expected=workbench.material(task['project_id'],result['file_id'],result['id'],v)
         projection=workbench._projection(db,row)
         if current!=result or snapshot['source']!=current['source'] or not projection or projection['result']!=computed or snapshot['figure_workbench']['projection_id']!=projection['id'] or snapshot['figure_workbench']['configuration_sha256']!=row['sha256']:raise ValueError()
+        if 'projection_sha256' in snapshot['figure_workbench'] and snapshot['figure_workbench']['projection_sha256']!=projection['sha256']:raise ValueError()
         if task['task_type']=='figure_explanation':
             from app.domain.figure_workbench.explanations import build_payload,task_version
             bundle=read_bundle(assets,task['project_id'],snapshot['figure']['id'])
@@ -108,7 +109,12 @@ def submit(workbench,project_id,file_id,run_id,version_id,request,*,figure_id=No
     with (nullcontext(db) if db is not None else workbench.tasks.connection(write=True)) as db:
         row=workbench._version(db,project_id,file_id,run_id,version_id,lock=True);projection=workbench._projection(db,row)
         if not projection or projection['result']!=computed:raise source_conflict()
-        input_hash=digest({'version_id':version_id,'figure_id':figure_id,'external':external})
+        # Historical requests retain their existing identity. The workbench can
+        # additionally return the exact projection identity from its preview.
+        binding=request.projection_binding.model_dump() if request.projection_binding is not None else None
+        if binding is not None and (explanation or binding!=projection_binding(row,result,projection)):raise source_conflict()
+        input_hash=digest({'version_id':version_id,'figure_id':figure_id,'external':external,
+            **({'projection_binding':binding} if binding is not None else {})})
         old=workbench.tasks.find_request(db,project_id,kind,request.idempotency_key)
         if old:
             if old['input_digest']!=input_hash:raise StorageError('task_idempotency_conflict','请求标识已用于不同输入。',409)
@@ -159,7 +165,8 @@ def submit(workbench,project_id,file_id,run_id,version_id,request,*,figure_id=No
                 raise StorageError('task_transition_invalid','此任务仍可恢复，请恢复已有任务。',409)
         now=datetime.now(timezone.utc)
         snapshot={'schema_version':2,'result':result,'source':result['source'],'output_language':row['config_json']['language'],
-            'figure_workbench':{'version_id':version_id,'projection_id':projection['id'],'configuration_sha256':row['sha256']},
+            'figure_workbench':{'version_id':version_id,'projection_id':projection['id'],'configuration_sha256':row['sha256'],
+                **({'projection_sha256':binding['projection_sha256']} if binding is not None else {})},
             **skill_fields,
             'external_processing':{**external,'version':8 if preview else 7,'version_id':version_id,
                                    'confirmed_by':workbench.tasks.user_id,**delegation,'confirmed_at':now.isoformat()},
@@ -190,8 +197,13 @@ def local_reuse_blocked(db, project_id, version_id, figure_id, *, lock=False):
         AND status NOT IN ('completed','failed','released') LIMIT 1""", ([row['id'] for row in rows],)).fetchone() is not None
 
 
+def retryable_projection(task):
+    return (task['task_type']=='figure_projection' and task['status']=='failed'
+            and task.get('error_code')=='numeric_timeout' and task.get('workflow_version')=='figure_projection_v2')
+
+
 def allowed_recovery_actions(db,task):
-    if task['task_type']=='figure_projection':return []
+    if task['task_type']=='figure_projection':return ['retry'] if retryable_projection(task) else []
     if task['status'] not in ('failed','waiting_confirmation'):return []
     if task['status']=='waiting_confirmation' and task['reason_code']!='budget_exceeded':return []
     from app.domain.plot_tasks import _can_resume,_unknown_submission
@@ -215,12 +227,18 @@ def allowed_recovery_actions(db,task):
 
 def retry_in_transaction(store,db,task,expected_revision):
     if task['revision']!=expected_revision or not allowed_recovery_actions(db,task):raise StorageError('task_transition_invalid','此任务不能安全恢复。',409)
-    from app.adapters.task_execution_store import TaskExecutionStore
-    require_task_sources(TaskExecutionStore(config=store.config),db,task)
+    if task['task_type']=='figure_projection':
+        task_source(store,db,task)
+        task['execution_receipt']=None
+    else:
+        from app.adapters.task_execution_store import TaskExecutionStore
+        require_task_sources(TaskExecutionStore(config=store.config),db,task)
     if task['task_type']=='figure_workbench':
         from app.domain.storage_governance.candidates import authorize_task_recovery
         authorize_task_recovery(db,assets_for(store,task['user_id']).directory,task)
     waiting=task['status']=='waiting_confirmation';task.update(status='queued',revision=expected_revision+1,error_code=None,reason_code='confirmation_received' if waiting else 'retry_requested',retry_count=0,_retry_reason='manual_retry',updated_at=datetime.now(timezone.utc))
+    if task['task_type']=='figure_explanation' and (task.get('execution_receipt') or {}).get('explanation_verification'):
+        task['execution_receipt'] = None
     store.update_task(db,task,expected_revision);store.append_event(db,task,'requeued');store.enqueue(db,task)
     from app.domain.tasks.waits import resolve_open_wait
     resolve_open_wait(db,task)

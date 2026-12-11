@@ -10,7 +10,9 @@ def exercise(root):
     from app.adapters.bio_engine.tabular_assays import import_tabular
     from app.domain.bio_insights.microbiome_contracts import MicrobiomeConfig
     from app.domain.bio_insights.contracts import FigureConfig
-    root=Path(root);root.mkdir(parents=True,exist_ok=True);warm=root/'warm';warm.mkdir();warm_render_environment(warm);warm_microbiome_environment()
+    root=Path(root);root.mkdir(parents=True,exist_ok=True);warm=root/'warm';warm.mkdir();warm_render_environment(warm)
+    render_runtime=actual_identity()
+    warm_microbiome_environment()
     runtime=actual_identity();identity={k:runtime[k] for k in ('engine_version','code_digest','environment_digest','lock_sha256')};identity.update(project_id='synthetic',task_id='synthetic-microbiome',plan_version_id='synthetic-plan',source_digest='f'*64)
     samples=['S'+str(i+1) for i in range(6)];x=[10,20,40,60,80,100];files=[]
     for name,role,content in [('matrix','quantitative_matrix','feature_id\t'+'\t'.join(samples)+'\nF1\t'+'\t'.join(map(str,x))+'\nF2\t'+'\t'.join(str(100-v) for v in x)+'\n'),('samples','sample_metadata','sample_id\tgroup\tunit\n'+''.join(s+'\t'+('A' if i<3 else 'B')+'\t'+s+'\n' for i,s in enumerate(samples))),('taxonomy','feature_metadata','feature_id\tKingdom\tPhylum\tGenus\nF1\tBacteria\tP\tG1\nF2\tBacteria\tP\tNA\n')]:
@@ -21,7 +23,9 @@ def exercise(root):
     config=MicrobiomeConfig(processed_source_id='processed',abundance_scale='counts',measurement_pipeline='synthetic',classification_database='synthetic',classification_version='1',host_identity='synthetic host',feature_identity='microbial taxa',taxonomy_columns=['Kingdom','Phylum','Genus'],aggregate_rank='Genus',group_column='group',unit_column='unit',design='independent',independence_confirmed=True,independence_basis='synthetic independent samples',beta_inference=True,permutations=19,contrasts=[dict(contrast_id='A_B',name='A-B',numerator='A',denominator='B')],family_contrast_ids=['A_B'])
     def child(kind,config,sources,name):
         from .transport import project_transport_payload
-        dest=root/name;dest.mkdir();request=project_transport_payload(dict(schema_version=1,kind=kind,config=config,sources=sources,identity=identity,output_directory=str(dest),_runtime_identity=runtime));body=json.dumps(request,allow_nan=False).encode()
+        selected=runtime if kind=='bio_comparison' else render_runtime
+        frozen={**identity,'environment_digest':selected['environment_digest']}
+        dest=root/name;dest.mkdir();request=project_transport_payload(dict(schema_version=1,kind=kind,config=config,sources=sources,identity=frozen,output_directory=str(dest),_runtime_identity=selected));body=json.dumps(request,allow_nan=False).encode()
         process=monitored_run([sys.executable,'-I','-B',str(Path(__file__).with_name('worker.py')),str(os.getpid())],struct.pack('!I',len(body))+body,timeout=180)
         (root/(name+'-stderr.txt')).write_bytes(process.stderr)
         if process.returncode or not process.stdout.startswith(b'READY\n'):raise RuntimeError('microbiome_child_transport_failed')

@@ -105,6 +105,8 @@ function ReadableWritingBundle({bundle,snapshot,wire,verified,failed,materialsOn
     {typeof corrections==='number' && corrections>0 && <p>{t('预计费用覆盖整稿，含最多 {count} 次局部修正。',{count:corrections})}</p>}
   </details> : names.length>0&&<p><strong>{t('写作章节')}</strong> · {names.join(' · ')}</p>}
   {keywords.length>0&&<p><strong>{t('关键词')}</strong> · {keywords.join(' · ')}</p>}
+  {typeof input.research_topic==='string'&&input.research_topic&&input.research_topic!==snapshot.title&&
+    <><h5>{t('研究主题')}</h5><WireText value={input.research_topic}/></>}
   {typeof input.instructions==='string'&&input.instructions&&<p className="paper-plan-note"><strong>{t('写作要求')}</strong> · {input.instructions}</p>}
   {typeof input.acknowledgements==='string'&&input.acknowledgements&&<><h5>{t('致谢')}</h5><WireText value={input.acknowledgements}/></>}
   {paragraphs.length>0&&<section><h5>{t('将发送的原稿与方法段落')}</h5>

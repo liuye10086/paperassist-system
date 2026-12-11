@@ -21,14 +21,17 @@ def write_fixed(path, content):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
-    parser.add_argument('profile', choices=('standard', 'bulk_model', 'bulk_display', 'bulk_enrichment'))
+    parser.add_argument('profile', choices=('standard', 'r', 'microbiome', 'bulk_model', 'bulk_display', 'bulk_enrichment'))
     args = parser.parse_args()
     profile = args.profile
-    identity = settings.runtime_identity(**({profile: True} if profile != 'standard' else {}))
+    native_runtime = profile if profile in ('r', 'microbiome') else 'python'
+    report_profile = 'standard' if native_runtime != 'python' else profile
+    identity = settings.runtime_identity(native_runtime=native_runtime,
+        **({report_profile: True} if report_profile != 'standard' else {}))
     if not identity['available']:
         raise ValueError('The selected worker and runtime proof do not match')
-    manifest_env = ('RUNTIME_MANIFEST_ENV' if profile == 'standard' else 'BULK_MODEL_MANIFEST_ENV'
-                    if profile == 'bulk_model' else 'BULK_DISPLAY_MANIFEST_ENV')
+    manifest_env = ('RUNTIME_MANIFEST_ENV' if report_profile == 'standard' else 'BULK_MODEL_MANIFEST_ENV'
+                    if report_profile == 'bulk_model' else 'BULK_DISPLAY_MANIFEST_ENV')
     app_root = Path(app.__file__).resolve().parent
     target = args.directory.resolve() / identity['code_digest'] / identity['environment_digest']
     files = settings.engine_code_files()
@@ -39,9 +42,12 @@ def main():
     write_fixed(target / 'code-files.json', json.dumps(names).encode('utf-8'))
     for name in ('reproduce.py', 'render_worker.py'):
         write_fixed(target / name, (app_root / 'reproduction_assets/bio_insights' / name).read_bytes())
-    proof = Path(os.environ[getattr(settings, manifest_env)]).read_bytes()
-    proof_profile = 'bulk_display' if profile == 'bulk_enrichment' else profile
-    write_fixed(target / f'runtime-{proof_profile}.json', proof)
+    proof = json.loads(Path(os.environ[getattr(settings, manifest_env)]).read_bytes())
+    proof.update(settings.runtime_environment(proof, native_runtime=native_runtime))
+    if native_runtime != 'python':
+        proof['native_runtime'] = native_runtime
+    proof_profile = 'bulk_display' if report_profile == 'bulk_enrichment' else report_profile
+    write_fixed(target / f'runtime-{proof_profile}.json', json.dumps(proof, sort_keys=True).encode())
     print(f'Retained {profile} {identity["code_digest"]} {identity["environment_digest"]}')
 
 

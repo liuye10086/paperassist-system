@@ -7,6 +7,11 @@ import CorrelationResults from './CorrelationResults'
 import {setLocale} from '../../shared/i18n'
 import type {CorrelationResult} from './correlationResult'
 afterEach(()=>{cleanup();vi.unstubAllGlobals();setLocale('zh-CN')})
+test('shows a tiny Pearson p value in scientific notation while retaining the full value',()=>{
+ const p=7.70982483275954e-65
+ render(<CorrelationResults result={{...correlationResult,statistics:{...correlationResult.statistics,p_value:{...correlationResult.statistics.p_value,value:p}}} as CorrelationResult}/> )
+ expect(screen.getByTitle(String(p)).textContent).toContain('7.70982E-65')
+})
 test('validates frozen correlation statistics and rejects a downgraded method or crossed plan',()=>{
  expect(validStatisticsContext(correlationResult,'/api/v1/projects/p1/files/f1',correlationResult.analysis_plan)).toBe(true)
  expect(validStatisticsContext({...correlationResult,schema_version:2},'/api/v1/projects/p1/files/f1')).toBe(false)

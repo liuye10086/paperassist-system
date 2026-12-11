@@ -340,6 +340,11 @@ def wire_parts(value,payload,*,inline_bindings=True):
             raise ValueError('School response streaming requires a scoped draft revision')
         presentation_version = value.get('school_presentation_version')
         instruction = school_instruction + ' ' + INSTRUCTION
+        if payload.get('working_draft'):
+            instruction += (' Use research_topic only as the subject of the draft. Without a supplied method, '
+                            'describe a proposed approach. Do not claim that an unsupplied procedure happened '
+                            'or that an unsupported outcome was observed. Do not invent literature or data. '
+                            'The application marks chapters that are waiting for materials.')
         if value.get('school_draft_evidence_version'):
             instruction = instruction.replace('Preserve missing facts explicitly.',
                 'Use the supplied records and selected sources to answer each research question. '

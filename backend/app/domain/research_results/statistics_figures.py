@@ -61,10 +61,9 @@ def render_statistics_figure(source,*,language=None):
     else:ax.set_title(f"{method} | {label('n')}={n}")
     ax.grid(axis='y',alpha=.15)
     from matplotlib.text import Text
-    texts = fig.findobj(Text)
-    if en:
-        # Group names, terms and units remain in their source language.
-        texts = [text for text in texts if re.search(r'[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]', text.get_text())]
+    # Keep Matplotlib's math font for numeric ticks, including the logarithmic minus glyph.
+    texts = [text for text in fig.findobj(Text)
+             if re.search(r'[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]', text.get_text())]
     if texts:
         from pathlib import Path
         from matplotlib.font_manager import FontProperties

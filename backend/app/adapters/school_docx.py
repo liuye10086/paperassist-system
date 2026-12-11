@@ -3,20 +3,25 @@ from copy import deepcopy
 from hashlib import sha256
 from io import BytesIO
 import json
+from math import ceil
 import re
+from unicodedata import east_asian_width
 
 from docx.enum.section import WD_SECTION_START
 from docx.enum.style import WD_STYLE_TYPE
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm, Inches, Pt
+from docx.shape import InlineShape
+from docx.shared import Cm, Emu, Pt, Twips
 from lxml import etree as E
 
 from app.core.exceptions import StorageError
 from app.domain.document_layout import LayoutOptions
 from app.domain.manuscripts.school import chapter_groups, project_school_figures, school_prose
 from app.domain.manuscripts.school_export import MANUAL_LABELS, validate_school_export
+from app.domain.manuscripts.thesis_outline import work_draft_notice
 from app.domain.school_templates import bsu_gs501
 from .document_layout.package import NS, encode, parse, read_package, write_package
 from .school_template_parser import rendered_story_segments
@@ -24,6 +29,8 @@ from .school_template_parser import rendered_story_segments
 SCHOOL_RENDERER_VERSION='school-docx-v1'
 STYLE_NAMES={'body':'Normal','heading1':'Heading 1','heading2':'Heading 2','heading3':'Heading 3','title_zh':'Title','title_en':'School English Title','abstract_heading_zh':'School Chinese Abstract','abstract_heading_en':'School English Abstract','keywords_zh':'School Chinese Keywords','keywords_en':'School English Keywords','toc_heading':'School Contents','references_heading':'School References','acknowledgements_heading':'School Acknowledgements','figure_caption':'School Figure Caption','table_caption':'School Table Caption'}
 GS501_TEXT_STYLES={'abstract_body_en':'School English Abstract Body','reference_entry':'School Reference Entry'}
+GS501_CHINESE_BODY_STYLE='School Chinese Body'
+GS501_BODY_LINE_TWIPS=468
 GS501_TOC_STYLE='School Running Contents'
 TOC_STYLE_IDS={STYLE_NAMES['toc_heading'].replace(' ',''),GS501_TOC_STYLE.replace(' ','')}
 FIGURE_REFERENCE = re.compile(r'(?<![A-Za-z])(?:Figure|Fig\.?|图)\s*([0-9]+(?:[.．][0-9]+)*)', re.I)
@@ -65,6 +72,27 @@ def _style(document,category,plan):
         # These front-matter headings must not enter the body TOC through an
         # inherited built-in Heading outline level.
         _prop(ppr,'outlineLvl').set(qn('w:val'),'9')
+    return style
+
+
+def _gs501_chinese_body_style(document, plan):
+    style = document.styles.add_style(GS501_CHINESE_BODY_STYLE, WD_STYLE_TYPE.PARAGRAPH)
+    style.base_style = document.styles['Normal']
+    spec = plan['styles'].get('body', {})
+    size = spec.get('font_size_pt', 12)
+    indent_chars = int(spec.get('first_line_chars', '0'))
+    props = style.element.get_or_add_pPr()
+    indent = props.get_or_add_ind()
+    # Writer needs the physical offset as well as the school character units.
+    indent.set(qn('w:firstLineChars'), str(indent_chars))
+    indent.set(qn('w:firstLine'), str(round(size * 20 * indent_chars / 100)))
+    if (size == 12 and spec.get('font_east_asia', bsu_gs501.SONG) in (bsu_gs501.SONG, 'SimSun')
+            and spec.get('line_rule') == 'auto' and str(spec.get('line_spacing')) == '360'):
+        # Match the native 1.5-line height measured for the 12 pt GS501 prose.
+        # A minimum still lets a line grow for taller glyphs or inline references.
+        spacing = props.get_or_add_spacing()
+        spacing.set(qn('w:line'), str(GS501_BODY_LINE_TWIPS))
+        spacing.set(qn('w:lineRule'), 'atLeast')
     return style
 
 
@@ -279,7 +307,51 @@ class _SchoolPagination2:
 CUSTOMER_SCHOOL_LAYOUT_VERSION = 'school_customer_layout_v1'
 
 
-def _school_figure(document, figure, images, plan, en, edits, clean_copy):
+def _section_content_width(section):
+    return Emu(section.page_width - section.left_margin - section.right_margin - (section.gutter or 0))
+
+
+def _fit_gs501_result_table(table, section):
+    # Keep the editable grid and each cell in the current section's margins.
+    width = _section_content_width(section).twips
+    count = len(table.columns)
+    column, remainder = divmod(width, count)
+    widths = [Twips(column + (index < remainder)) for index in range(count)]
+    size = table._tbl.tblPr.find(qn('w:tblW'))
+    size.set(qn('w:type'), 'dxa')
+    size.set(qn('w:w'), str(width))
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    for item, length in zip(table.columns, widths, strict=True):
+        item.width = length
+    for row in table.rows:
+        for cell, length in zip(row.cells, widths, strict=True):
+            cell.width = length
+
+
+def _fit_gs501_figure_block(picture, captions, section):
+    shape = InlineShape(picture._p.xpath('.//wp:inline')[0])
+    if shape.width < shape.height * 1.5:
+        return
+    line = Twips(GS501_BODY_LINE_TWIPS)
+    body_height = section.page_height - section.top_margin - section.bottom_margin
+    # Keep room for prose using the whole lines that fit on this page.
+    budget = (body_height // line) * line * .40
+    width = _section_content_width(section)
+    for caption in captions:
+        size = caption.style.font.size or Pt(10.5)
+        pitch = caption.style.paragraph_format.line_spacing
+        if not isinstance(pitch, int):
+            pitch = size * 1.3 * (pitch or 1.0)
+        for row in caption.text.split('\n'):
+            ems = sum(1 if east_asian_width(char) in ('W', 'F') else .6 for char in row)
+            budget -= max(1, ceil(ems * size / width)) * pitch
+    # A tall image or a very long caption can occupy a page of its own.
+    if shape.height * .75 <= budget < shape.height:
+        shape.width = round(shape.width * budget / shape.height)
+        shape.height = round(budget)
+
+
+def _school_figure(document, figure, images, plan, en, edits, keep_layout, *, gs501_pagination):
     from .manuscript_docx import _figure
 
     number = str(figure['number'])
@@ -287,9 +359,12 @@ def _school_figure(document, figure, images, plan, en, edits, clean_copy):
     if edits:
         item['title'] = edits.figure_titles.get(figure['id'], figure['title'])
     width = None
-    if clean_copy:
-        section = document.sections[-1]
-        width = (section.page_width - section.left_margin - section.right_margin - (section.gutter or 0)) / Inches(1)
+    if keep_layout:
+        width = _section_content_width(document.sections[-1]).inches
+        if gs501_pagination:
+            # A full-width figure can push the final two prose lines onto a
+            # new page in WPS alone. Leave a small inset on each side.
+            width *= .96
     before = len(document.paragraphs)
     _figure(document, item, images, en, content_width_inches=width)
     picture, *captions = document.paragraphs[before:]
@@ -297,7 +372,9 @@ def _school_figure(document, figure, images, plan, en, edits, clean_copy):
     picture.paragraph_format.line_spacing = 1
     for paragraph in captions:
         paragraph.style = STYLE_NAMES['figure_caption']
-    if clean_copy:
+    if gs501_pagination:
+        _fit_gs501_figure_block(picture, captions, document.sections[-1])
+    if keep_layout:
         for index, paragraph in enumerate([picture, *captions]):
             paragraph.paragraph_format.keep_together = True
             paragraph.paragraph_format.keep_with_next = index < len(captions)
@@ -308,7 +385,7 @@ def _school_figure(document, figure, images, plan, en, edits, clean_copy):
 
 
 def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_ids=frozenset(),customer_revision=False,
-                      school_template=None,draft_paragraphs=None,draft_edits=None,clean_copy=False):
+                      school_template=None,draft_paragraphs=None,draft_edits=None,clean_copy=False,gs501_pagination=False):
     from .manuscript_docx import _document,_table,_save_document
     validate_school_export(plan,snapshot)
     if not plan['report']['can_export']:raise StorageError('manuscript_review_blocked','学校导出存在一致性硬错误。',409)
@@ -316,6 +393,7 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
         snapshot = project_school_figures(snapshot)
     planned = bool(snapshot.get('paper_plan'))
     gs501=plan.get('format_profile')==bsu_gs501.PROFILE
+    gs501_pagination=gs501 and (clean_copy or gs501_pagination)
     submission_forms='submission_forms_source_sha256' in plan
     if gs501 and excluded_chapter_ids:
         raise StorageError('school_export_input_invalid','GS501 论文须保留已确认的全部章节。',422)
@@ -342,6 +420,7 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
     for category in STYLE_NAMES:_style(document,category,plan)
     if gs501:
         for category in GS501_TEXT_STYLES:_style(document,category,plan)
+    chinese_body = _gs501_chinese_body_style(document, plan) if gs501_pagination else None
     toc_style_id=document.styles[STYLE_NAMES['toc_heading']].style_id
     sections={s['chapter_id']:s for s in plan['sections']}
     pagination=_SchoolPagination2(document,gs501=gs501) if plan.get('pagination_version')==2 else None
@@ -350,7 +429,7 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
         from .bsu_gs501_docx import insert_submission_forms
 
         forms,protected,english=insert_submission_forms(
-            document, school_template, snapshot, plan, compact_authorization=clean_copy,
+            document, school_template, snapshot, plan, fit_pages=gs501_pagination,
         )
         skipped={c['id'] for c in snapshot['sections'] if bsu_gs501.submission_chapter(c,front)}
         for element in forms:
@@ -380,6 +459,8 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
     elif not submission_forms:
         document.add_paragraph(snapshot['title'],style='Title')
         _front_fields(document,plan,None,sections['__cover__']['id'],mark=mark,section_settings=pagination.apply if pagination else None,clean_copy=clean_copy)
+    if work := snapshot.get('thesis_work_draft'):
+        document.add_paragraph().add_run(work_draft_notice(work, snapshot['output_language'])).bold = True
     capture()
     manual={i['chapter_id']:i['text'] for i in plan['options'].get('manual_chapters',[])}
     keywords={i['chapter_id']:i['values'] for i in plan['options'].get('keywords',[])}
@@ -409,7 +490,7 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
                 section=document.add_section(WD_SECTION_START.NEW_PAGE);_section_settings(document,section,sections['__toc__'])
             paragraph=document.add_paragraph();start=OxmlElement('w:bookmarkStart');start.set(qn('w:id'),'500000');start.set(qn('w:name'),'PA_SCHOOL_TOC')
             end=OxmlElement('w:bookmarkEnd');end.set(qn('w:id'),'500000');paragraph._p.append(start);paragraph._p.append(end);toc_inserted=True
-            if gs501 and clean_copy:
+            if gs501_pagination:
                 _prop(paragraph._p.get_or_add_pPr(),'pStyle').set(qn('w:val'),toc_style_id)
                 paragraph.add_run('目录' if snapshot['output_language'].startswith('zh') else 'Contents')
                 _prop(paragraph._p.get_or_add_pPr(),'outlineLvl').set(qn('w:val'),'0')
@@ -441,7 +522,7 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
         if chapter_page_break:heading.paragraph_format.page_break_before=True
         # The GS501 template lists both abstracts, the TOC and all subsequent
         # confirmed chapters, including its manually filled appendix and CV.
-        school_toc_heading=gs501 and clean_copy and (role=='abstract' or toc_inserted)
+        school_toc_heading=gs501_pagination and (role=='abstract' or toc_inserted)
         if school_toc_heading or role in ('references','acknowledgements') or starts_running_section and category.startswith('heading'):
             _prop(heading._p.get_or_add_pPr(),'outlineLvl').set(qn('w:val'),str(min(3,chapter['level'])-1))
         if role=='references':
@@ -481,12 +562,14 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
                 item = {**item, 'text': 'To be supplied by the author.' if en else '待作者填写。'}
             bookmark+=1;paragraph=notes.paragraph(item,bookmark,plan,(draft_paragraphs or {}).get(item['id']))
             if gs501 and role=='abstract' and en:paragraph.style=GS501_TEXT_STYLES['abstract_body_en']
+            elif chinese_body is not None and not en:paragraph.style=chinese_body
             if figures_by_label:
                 for label in FIGURE_REFERENCE.findall(paragraph.text):
                     figure = figures_by_label.pop(label.replace('．', '.'), None)
                     if figure is not None:
                         paragraph.paragraph_format.keep_with_next = True
-                        _school_figure(document, figure, images, plan, en, draft_edits, clean_copy)
+                        _school_figure(document, figure, images, plan, en, draft_edits, clean_copy,
+                                       gs501_pagination=gs501_pagination)
                         placed_figures.add(figure['id'])
         if front is not None:
             last=_front_fields(document,plan,chapter['id'],current_spec['id'],mark=lambda p,identity=False:mark(p,chapter,identity),
@@ -511,15 +594,24 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
                 item['title']=('Table ' if en else '表 ')+label+'  '+title
                 before=len(document.paragraphs);_table(document,item)
                 document.paragraphs[before].style=STYLE_NAMES['table_caption']
-                for row in document.tables[-1].rows:
+                table = document.tables[-1]
+                if gs501_pagination:
+                    _fit_gs501_result_table(table, document.sections[-1])
+                for row in table.rows:
                     for cell in row.cells:
                         for paragraph in cell.paragraphs:
-                            paragraph.paragraph_format.line_spacing=1;paragraph.paragraph_format.space_after=Pt(0)
+                            fmt=paragraph.paragraph_format
+                            fmt.line_spacing=1;fmt.space_after=Pt(0)
+                            if gs501_pagination and not en:
+                                # The 10.5 pt Chinese cell text uses a 13.65 pt single line in Word/WPS.
+                                fmt.line_spacing=Twips(273)
+                                fmt.line_spacing_rule=WD_LINE_SPACING.AT_LEAST
                             _prop(paragraph._p.get_or_add_pPr(),'ind').set(qn('w:firstLineChars'),'0')
                             for run in paragraph.runs:run.font.size=Pt(10.5)
             for figure in group['figures']:
                 if figure['id'] not in placed_figures:
-                    _school_figure(document, figure, images, plan, en, draft_edits, clean_copy)
+                    _school_figure(document, figure, images, plan, en, draft_edits, clean_copy or gs501_pagination,
+                                   gs501_pagination=gs501_pagination)
         capture(chapter)
     if plan['toc']['enabled'] and not toc_inserted:
         # All remaining eligible headings are references/acknowledgements.
@@ -528,7 +620,7 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
         for index,(node,metadata) in enumerate(language_nodes.items()):
             # A bookmark makes an otherwise empty section break occupy a line in Writer.
             # The language map emits entries only for paragraphs that contain text.
-            if clean_copy and not any(token.text for token in node.iter(qn('w:t'))):
+            if (clean_copy or gs501_pagination) and not any(token.text for token in node.iter(qn('w:t'))):
                 continue
             start=OxmlElement('w:bookmarkStart');start.set(qn('w:id'),str(700000+index));start.set(qn('w:name'),'PA_LANGUAGE_'+str(index))
             end=OxmlElement('w:bookmarkEnd');end.set(qn('w:id'),str(700000+index));node.append(start);node.append(end)
@@ -540,8 +632,8 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
     if plan['toc']['enabled']:
         # The school's signed forms own their table headers and page flow.
         content=_add_toc(content,plan,snapshot['output_language'],toc_style_id,
-                         first_editable_block=len(forms) if clean_copy and submission_forms else 0,
-                         live_page_refs=clean_copy)
+                         first_editable_block=len(forms) if gs501_pagination and submission_forms else 0,
+                         live_page_refs=clean_copy or gs501_pagination)
     if source_map is not None:
         from io import BytesIO
         from zipfile import ZipFile
@@ -568,6 +660,22 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
                         metadata=dict(chapter_id=None,target_language=snapshot['output_language'],protected_identity=False,generated_field=True,scope='label')
                     source_map.append(dict(location=name+':paragraph:'+str(index),text=text,**metadata,**({'source_bookmark':bookmark} if bookmark else {})))
     return content
+
+
+def _toc_language_text(paragraph, link):
+    """Leave field-generated page numbers out of language review."""
+    target = link.get(qn('w:anchor'))
+    runs = list(link)
+    page_text = set()
+    for i in range(len(runs)-4):
+        begin, command, separator, result, end = runs[i:i+5]
+        code = command.find(qn('w:instrText'))
+        if code is None or (code.text or '').split()[:2] != ['PAGEREF', target]:
+            continue
+        if all(run.find(f'w:fldChar[@w:fldCharType="{kind}"]', NS) is not None
+               for run, kind in ((begin, 'begin'), (separator, 'separate'), (end, 'end'))):
+            page_text.update(result.iter(qn('w:t')))
+    return ''.join(token.text or '' for token in paragraph.iter(qn('w:t')) if token not in page_text)
 
 
 def final_school_source_map(pending,content,source_map,language):
@@ -604,11 +712,13 @@ def final_school_source_map(pending,content,source_map,language):
                 if not text:continue
                 location=name+':paragraph:'+str(index)
                 marks=[b.get(qn('w:name')) for b in node.iter(qn('w:bookmarkStart')) if b.get(qn('w:name')) in by_mark]
-                links=[h.get(qn('w:anchor')) for h in node.iter(qn('w:hyperlink')) if h.get(qn('w:anchor')) in targets]
+                links=[h for h in node.iter(qn('w:hyperlink')) if h.get(qn('w:anchor')) in targets]
                 if len(marks)==1:metadata=by_mark[marks[0]]
                 elif not marks and len(links)==1:
-                    metadata=dict(targets[links[0]],protected_identity=False,generated_field=True,scope='label',toc_target=links[0])
+                    link=links[0];target=link.get(qn('w:anchor'))
+                    metadata=dict(targets[target],protected_identity=False,generated_field=True,scope='label',toc_target=target)
                     metadata.pop('source_bookmark',None)
+                    text=_toc_language_text(node, link)
                 elif name!='word/document.xml' and name in before.namelist() and raw==before.read(name) and location in by_location:metadata=by_location[location]
                 else:
                     style=node.find(qn('w:pPr')+'/'+qn('w:pStyle'))

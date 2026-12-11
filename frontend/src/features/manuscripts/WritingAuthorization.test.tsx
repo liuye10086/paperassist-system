@@ -45,6 +45,7 @@ it('shows the customer the frozen outgoing passages, report, sources and illustr
  const original=bundleFixture()
  const wire=JSON.stringify({input:JSON.stringify({
   context:[{id:'materials_and_methods',paragraphs:[{text:'Fixed study method passage'}]}],
+  research_topic:'A research topic distinct from the draft title',
   acknowledgements:'Fixed acknowledgment',
   sources:[{alias:'s1',report_text:'Fixed report passage',methods:[{title:'Recorded method',description:'Fixed method details'}],
     result_tables:[{columns:['Pair','Difference (mm)'],rows:[['R12','+0.190']]}]}],
@@ -56,7 +57,7 @@ it('shows the customer the frozen outgoing passages, report, sources and illustr
  const onVerified=vi.fn()
  render(<WritingBundlePreview bundle={bundle} readableSnapshot={snapshotFixture as Snapshot} onVerified={onVerified}/>)
  await screen.findByText('已核对发送材料。此次预览未调用模型。')
- for(const text of ['Fixed study method passage','Fixed acknowledgment','Fixed report passage','Fixed method details','Fixed reported results','Fixed figure caption','Fixed panel description'])expect(screen.getByText(text)).toBeTruthy()
+ for(const text of ['A research topic distinct from the draft title','Fixed study method passage','Fixed acknowledgment','Fixed report passage','Fixed method details','Fixed reported results','Fixed figure caption','Fixed panel description'])expect(screen.getByText(text)).toBeTruthy()
  expect(screen.getByRole('cell',{name:'50.00%'})).toBeTruthy()
  expect(screen.getByRole('columnheader',{name:'Difference (mm)'})).toBeTruthy()
  expect(screen.getByRole('cell',{name:'+0.190'})).toBeTruthy()

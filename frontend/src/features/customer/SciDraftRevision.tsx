@@ -6,13 +6,13 @@ import {findPaperDraft, isPaperDraftRejected, matchesDraftRevisionScope, submitP
 import {WorkspaceIcon} from '../projects/WorkspaceShell'
 import useResearchDraft from '../research-results/useResearchDraft'
 import {taskRequest} from '../tasks/taskApi'
-import {SciDraftChanges, SciDraftProgress, SciDraftView, SciDraftWordDownload} from './SciDraftReader'
+import {SciDraftChanges, SciDraftFormalButton, SciDraftProgress, SciDraftView, SciDraftWordDownload} from './SciDraftReader'
 import {resolveDraftChat, type DraftChatKind} from './sciDraftChatIntent'
 import {useSciDraftRead, type DraftChange, type DraftRead, type DraftRequest} from './useSciDraftRead'
 import ThesisChapterContinuation from './ThesisChapterContinuation'
 import './sciDraftRevision.css'
 
-type Props = DraftRequest & {thesis?: boolean; onAdjustSources?: () => void; onContinued?:(id:string)=>void}
+type Props = DraftRequest & {thesis?: boolean; onAdjustSources?: () => void; onContinued?:(id:string)=>void; onFormal?:(fixed:DraftRequest)=>void}
 type Turn = {requestId: string; feedback: string; sectionIds?: string[]; kind?: DraftChatKind; advice?: string}
 type Scope = {kind: 'sections'; ids: string[]} | {kind: 'file'}
 type Draft = {feedback: string; attemptKey?: string; createdId?: string; history?: Turn[]; scope?: Scope; submittedSections?: string[];
@@ -40,7 +40,7 @@ function ArchivedRevisionReply({request, initial}: {request: DraftRequest; initi
     : <SciDraftProgress {...request} read={read} reply/>
 }
 
-function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onAdjustSources, onContinued}: Props) {
+function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onAdjustSources, onContinued, onFormal}: Props) {
   const {locale, t} = useI18n()
   const [draft, setDraft] = useResearchDraft<Draft>(projectId, 'sci-revision:' + manuscriptId + ':' + requestId, () => ({feedback: ''}))
   const [status, setStatus] = useState(''), [error, setError] = useState('')
@@ -199,6 +199,7 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
           {onAdjustSources && <button type="button" className="sci-revision-adjust-sources" disabled={!!status}
             onClick={onAdjustSources}>{t('调整所选文献')}</button>}
           <SciDraftWordDownload key={visibleRequest.requestId} read={visible} thesis={thesis}/>
+          {!status && onFormal && <SciDraftFormalButton read={visible} onClick={()=>onFormal(visibleRequest)}/>}
         </div>
       </header>
       <div className="sci-revision-scroll" data-sci-revision-single={choosing ? undefined : ''} onScroll={followPreview}>

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import numpy as np
 from scipy import sparse
+from app.domain.bio_insights.design import Observation
 from app.domain.bioinformatics.settings import BioLimits
 
 LIMITS = BioLimits()
@@ -51,7 +52,6 @@ def read_csr(members, prefix):
 
 
 def load_processed(source, mode):
-    from app.domain.bio_insights.design import Observation
     members = source['members']; metadata = source['metadata']; sid = source['source_id']
     for member in members.values(): verify_member(member)
     counts, features, barcodes = load_raw(source['raw'])

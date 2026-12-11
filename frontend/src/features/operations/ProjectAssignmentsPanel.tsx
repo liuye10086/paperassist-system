@@ -3,7 +3,7 @@ import { safeError, useI18n } from '../../shared/i18n'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import type { Project } from '../projects/projectTypes'
 import { analysisTypeChoices } from '../customer/customerRequirementChoices'
-import { Filters, Pagination, ReadState, Table } from './OperationsCommon'
+import { DateValue, Filters, Pagination, ReadState, Table } from './OperationsCommon'
 import { OperationsError, operationsRequest, queryUrl, useOperationsRead, type Account, type Page } from './operationsApi'
 
 const assignmentsPath = '/api/v1/admin/project-assignments'
@@ -29,7 +29,17 @@ type Assignment = {
   progress_status: string
   required_analyses?: string[]
 }
-type AssignmentTarget = { mode: 'assign' | 'revoke'; project: Assignment }
+type AssignmentChange = { mode: 'assign' | 'revoke'; project: Assignment }
+type AssignmentTarget = AssignmentChange | { mode: 'history'; project: Assignment }
+type AssignmentEvent = {
+  id: string
+  revision: number
+  actor_email: string
+  previous_analyst_email: string | null
+  analyst_email: string | null
+  reason: string
+  created_at: string
+}
 type Overrides = { source: Page<Assignment> | null; rows: Record<string, Assignment> }
 type Shared = { active: boolean; onForbidden: () => void }
 
@@ -145,6 +155,9 @@ export default function ProjectAssignmentsPanel({ active, onForbidden, registerL
           {project.analyst_id && <button type="button" aria-haspopup="dialog" onClick={event => open(project, 'revoke', event.currentTarget)}>
             {t('撤回授权')}
           </button>}
+          {project.revision > 0 && <button type="button" aria-haspopup="dialog" onClick={event => open(project, 'history', event.currentTarget)}>
+            {t('分配记录')}
+          </button>}
         </div></td>
       </tr>)}
       {!read.data?.items.length && <tr><td colSpan={headers.length}><ReadState {...read} empty={read.data?.items.length === 0} /></td></tr>}
@@ -152,12 +165,59 @@ export default function ProjectAssignmentsPanel({ active, onForbidden, registerL
     <div className="admin-account-pager">
       {read.data && <Pagination page={page} total={read.data.total} size={read.data.page_size} onChange={setPage} />}
     </div>
-    {target && <AssignmentDialog {...target} active={active} onForbidden={onForbidden}
+    {target?.mode === 'history' && <AssignmentHistory project={target.project} active={active} onForbidden={onForbidden}
+      onClose={() => close(null)} />}
+    {target && target.mode !== 'history' && <AssignmentDialog {...target} active={active} onForbidden={onForbidden}
       registerLeaveGuard={registerLeaveGuard} onClose={close} />}
   </section>
 }
 
-function AssignmentDialog({ project, mode, active, onForbidden, onClose, registerLeaveGuard }: Shared & AssignmentTarget & {
+function AssignmentHistory({ project, active, onForbidden, onClose }: Shared & { project: Assignment; onClose: () => void }) {
+  const { t } = useI18n()
+  const id = useId()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [page, setPage] = useState(1)
+  const path = `${assignmentsPath}/${encodeURIComponent(project.id)}/events`
+  const read = useOperationsRead<Page<AssignmentEvent>>(queryUrl(path, {}, page), onForbidden, active)
+
+  useLayoutEffect(() => {
+    const element = dialog.current
+    if (!active || !element) return
+    element.showModal()
+    return () => { if (element.open) element.close() }
+  }, [active])
+
+  function dismiss() {
+    dialog.current?.close()
+    onClose()
+  }
+
+  return <dialog ref={dialog} className="assignment-dialog assignment-history-dialog" aria-labelledby={`${id}-title`}
+    aria-describedby={`${id}-project`} onCancel={event => { event.preventDefault(); dismiss() }}>
+    <h2 id={`${id}-title`}>{t('分配记录')}</h2>
+    <p id={`${id}-project`}><strong>{project.name}</strong> · {project.customer_email}</p>
+    <ReadState {...read} empty={read.data?.items.length === 0} />
+    {read.data && read.data.items.length > 0 && <Table headers={['分配版本', '时间', '操作人', '原分析员', '分配后分析员', '变更理由']}>
+      {read.data.items.map(event => <tr key={event.id}>
+        <td>{event.revision}</td>
+        <td><DateValue value={event.created_at} /></td>
+        <td>{event.actor_email}</td>
+        <td>{event.previous_analyst_email ?? t('未分配')}</td>
+        <td>{event.analyst_email ?? t('未分配')}</td>
+        <td>{event.reason}</td>
+      </tr>)}
+    </Table>}
+    {read.data && (page > 1 || read.data.total > read.data.page_size) &&
+      <div className="admin-account-pager">
+        <Pagination page={page} total={read.data.total} size={read.data.page_size} onChange={setPage} />
+      </div>}
+    <div className="assignment-dialog-actions">
+      <button type="button" onClick={dismiss}>{t('关闭详情')}</button>
+    </div>
+  </dialog>
+}
+
+function AssignmentDialog({ project, mode, active, onForbidden, onClose, registerLeaveGuard }: Shared & AssignmentChange & {
   onClose: (saved: Assignment | null) => void
   registerLeaveGuard: RegisterLeaveGuard
 }) {

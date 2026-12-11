@@ -129,6 +129,22 @@ def test_existing_retry_keeps_revision_source_checks_events_and_queue(monkeypatc
     assert calls == [('source_guard', True), ('update', 4, 'queued'), ('event', 'requeued'), ('enqueue', 'retained-v5-task'), ('resolve_existing_wait', 'retained-v5-task')]
 
 
+def test_retry_clears_the_previous_explanation_diagnostic(monkeypatch):
+    from app.adapters import task_execution_store
+    from app.domain.tasks import waits
+    from app.domain.figure_workbench.explanation_v5 import ExplanationVerificationError
+
+    monkeypatch.setattr(task_execution_store, 'TaskExecutionStore', lambda **kwargs: None)
+    monkeypatch.setattr(t, '_call', lambda *args: completed_call())
+    monkeypatch.setattr(t, 'require_task_sources', lambda *args: None)
+    monkeypatch.setattr(waits, 'resolve_open_wait', lambda *args: None)
+    store = SimpleNamespace(config='offline', update_task=lambda *args: None, append_event=lambda *args: None,
+                            enqueue=lambda *args: None, public_task=deepcopy)
+    task = failed_task()
+    task['execution_receipt'] = ExplanationVerificationError('missing_reference').with_section('results', ()).receipt()
+    assert t.retry_in_transaction(store, None, task, task['revision'])['execution_receipt'] is None
+
+
 def test_source_conflict_stops_retry_before_mutation_or_events(monkeypatch):
     task = failed_task()
     original = deepcopy(task)

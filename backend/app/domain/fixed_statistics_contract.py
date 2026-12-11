@@ -8,6 +8,7 @@ TIMEOUT_SECONDS = 30
 KINDS = frozenset(('descriptive', 'correlation', 'group_comparison', 'regression', 'roc', 'survival'))
 # Figure projections are descriptive tools, not additional statistical methods.
 EXECUTION_KINDS = KINDS | {'figure_projection', 'boxplot_series', 'profile_numeric'}
+PURE_PYTHON_KINDS = frozenset(('descriptive', 'boxplot_series'))
 PROJECTION_REASONS = frozenset(('missing_fields', 'missing_group', 'invalid_group', 'duplicate_x',
     'invalid_numeric', 'invalid_category', 'invalid_datetime', 'invalid_x_type', 'invalid_row',
     'invalid_rule', 'ordered_x_required', 'projection_empty', 'projection_limit',

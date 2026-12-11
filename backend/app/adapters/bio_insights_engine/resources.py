@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 import re
 from app.domain.bioinformatics.settings import BioLimits
+from .inputs import iter_table
 
 ROOT_TERMS = {'GO:0008150', 'GO:0003674', 'GO:0005575'}
 MAX_ROWS = 10_000_000
@@ -241,7 +242,6 @@ def normalize_annotations(rows):
 
 
 def run_resource_import(payload,writer):
-    from app.adapters.bio_insights_engine.inputs import iter_table
     if payload['config']['kind'] in ('sample_correspondence','object_correspondence'):
         from .integration import run_correspondence_import
         return run_correspondence_import(payload,writer)

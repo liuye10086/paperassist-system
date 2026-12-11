@@ -25,6 +25,29 @@ it('validates optional frozen numeric context without accepting malformed catalo
  }
 })
 
+it('accepts school source table cells and their original precision from the frozen source',()=>{
+ const resultTable = {kind:'provided_context', origin:'source_table', location:'s1.result_tables[0]',
+  source_ids:['source1'], text:'Observed values in the supplied source table.', values:[
+   {fact_path:'/columns/1', value:'2024'},
+   {fact_path:'/rows/0/1', value:'0.12'},
+   {fact_path:'/raw_cells/0/value', value:'0.120462'},
+  ]}
+ const manifest = {sources:{s1:'source1',s2:'other'}, evidence:{}, numeric_context:{
+  ...numericContext, c3:resultTable, c4:{...resultTable,location:'s1.result_tables[1]'},
+ }}
+ expect(validManifest(manifest)).toBe(true)
+ for (const invalid of [
+  {...resultTable,location:'s3.result_tables[0]'},
+  {...resultTable,location:'s2.result_tables[0]'},
+  {...resultTable,location:'s1.result_tables[01]'},
+  {...resultTable,origin:'frozen_illustration'},
+  {...resultTable,location:'illustrations[0].table_cells'},
+  {...resultTable,values:[{fact_path:'/numbers/0',value:'1'}]},
+  {...resultTable,values:[{fact_path:'/raw_cells/0/value/extra',value:'1'}]},
+  {...resultTable,values:[resultTable.values[0],resultTable.values[0]]},
+ ]) expect(validManifest({...manifest,numeric_context:{c1:invalid}})).toBe(false)
+})
+
 it('reads reviewed context occurrences while retaining legacy numeric binding boundaries',()=>{
  const snapshot={...rawSnapshot,methods:[{id:'method:1',text:'Use n−1.',origin:'model_generated',source_ids:[],citations:[],numeric_bindings:[{occurrence:0,value:'-1',kind:'context',source_alias:'c1',fact_path:'/numbers/0',evidence_id:null}]}]}
  expect(validSnapshot(snapshot,'p1')).toBe(true)

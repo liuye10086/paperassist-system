@@ -129,12 +129,15 @@ def test_author_report_distinguishes_missing_material_from_negative_results(repo
             check(base, ['records'])
 
 
-def test_two_result_chapters_are_checked_against_their_own_groups():
+@pytest.mark.parametrize('replication_groups', [['replication'], []])
+def test_two_result_chapters_are_checked_against_their_own_groups(replication_groups):
+    from app.domain.manuscript_writing.school_materials import work_draft_status
+
     base = snapshot()
     result = base['thesis_context']['chapters'][3]
     result['result_group_ids'] = ['measurement']
     base['thesis_context']['chapters'].insert(4, result | dict(
-        id='replication', title='重复测量', result_group_ids=['replication']))
+        id='replication', title='重复测量', result_group_ids=replication_groups))
     base['sources'].append(dict(id='run', kind='analysis_run', role='computed_results', content={}))
     base['results_groups'].extend([
         dict(id='measurement', paragraphs=[
@@ -143,9 +146,58 @@ def test_two_result_chapters_are_checked_against_their_own_groups():
         dict(id='unused', paragraphs=[
             dict(id='results:reported', origin='user_provided', text='观察到组间差异。', source_ids=['run'])], tables=[], figures=[]),
     ])
+    if replication_groups:
+        with pytest.raises(StorageError) as raised:
+            check(base, ['run'])
+        assert raised.value.params['chapters'] == ['摘要', 'Abstract', '重复测量', '讨论', '结论']
+    base['thesis_context']['confirmation_id'] = 'school'
+    work = work_draft_status(base, dict(work_draft=True, selected_source_ids=['run'], selected_evidence_ids=[]))
+    assert 'replication' in work['deferred_chapter_ids']
+    assert result['id'] not in work['deferred_chapter_ids']
+
+
+def test_thesis_work_draft_keeps_general_background_but_defers_the_literature_review():
+    from app.domain.manuscript_writing.school_materials import work_draft_status
+
+    base = snapshot()
+    base['thesis_context'].update(confirmation_id='school', thesis_type='review')
+    base['thesis_context']['chapters'].extend([
+        dict(id='intro', title='绪论', purpose='introduction'),
+        dict(id='review-zh', title='2 文献综述', purpose='introduction'),
+        dict(id='review-en', title='3 Literature Review', purpose='introduction'),
+    ])
+    work = work_draft_status(base, dict(work_draft=True, selected_evidence_ids=[]))
+    assert {'review-zh', 'review-en'} <= set(work['deferred_chapter_ids'])
+    assert 'intro' not in work['deferred_chapter_ids']
+
+
+@pytest.mark.parametrize('evidence, missing', [([], ['references']), (['verified'], [])])
+def test_general_work_draft_discloses_unselected_references_without_blocking(evidence, missing):
+    from app.domain.manuscript_writing.school_materials import work_draft_status
+    from app.domain.manuscripts.thesis_outline import GENERAL_OUTLINE
+
+    base = snapshot()
+    base['thesis_context'].update(confirmation_id=GENERAL_OUTLINE, thesis_type='design')
+    request = dict(work_draft=True, selected_source_ids=[], selected_evidence_ids=evidence)
+    assert work_draft_status(base, request) == dict(outline='general', missing=missing, deferred_chapter_ids=[])
+    base['thesis_context']['confirmation_id'] = 'school'
+    assert work_draft_status(base, request) is None
+
+
+def test_thesis_work_draft_with_only_deferred_chapters_reports_what_is_needed():
+    from app.domain.manuscript_writing.school_live import layout
+    from tests.domain.test_school_writing_live import material
+
+    base, request, _ = material()
+    chapter = next(c for c in base['sections'] if c['purpose'] == 'results')
+    base['sections'] = [chapter]
+    base['thesis_context']['chapters'] = [{key: chapter[key] for key in
+        ('id', 'title', 'level', 'purpose', 'output_language', 'result_group_ids')}]
+    base['thesis_context']['confirmation']['chapters'] = [{key: chapter[key] for key in ('id', 'title', 'level')}]
+    work = dict(deferred_chapter_ids=[chapter['id']])
     with pytest.raises(StorageError) as raised:
-        check(base, ['run'])
-    assert raised.value.params['chapters'] == ['摘要', 'Abstract', '重复测量', '讨论', '结论']
+        layout(base, request, work)
+    assert raised.value.code == 'thesis_work_draft_no_writable_chapter'
 
 
 def test_study_results_are_required_only_for_empirical_initial_drafts():

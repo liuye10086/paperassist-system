@@ -114,8 +114,8 @@ export default function TabularImportFields({draft,onChange,files,bulkOnly=false
   <label>{t('输入来源/尺度声明')}<select value={draft.scale.input_origin??'unknown'} onChange={e=>scale({input_origin:e.target.value as TabularScale['input_origin']})}>{['bulk_rna','single_cell_expression','tpm','fpkm','log','vst','rlog','z_score','unknown'].map(key=><option key={key} value={key}>{key}</option>)}</select></label>
   <label>{t('数值单位')}<input value={draft.scale.unit} maxLength={200} onChange={e=>scale({unit:e.target.value})}/></label>
  </>
+ const transforms=<label>{t('已有变换（每行一个）')}<textarea value={draft.scale.upstream_transforms.join('\n')} onChange={e=>scale({upstream_transforms:lines(e.target.value)})}/></label>
  const featureReference=<>
-  <label>{t('已有变换（每行一个）')}<textarea value={draft.scale.upstream_transforms.join('\n')} onChange={e=>scale({upstream_transforms:lines(e.target.value)})}/></label>
   <label>{t('特征标识命名空间')}<input value={draft.scale.namespace} maxLength={200} onChange={e=>scale({namespace:e.target.value})}/></label>
   <label>{t('参考版本')}<input value={draft.scale.reference_version} maxLength={200} onChange={e=>scale({reference_version:e.target.value})}/></label>
  </>
@@ -146,14 +146,15 @@ export default function TabularImportFields({draft,onChange,files,bulkOnly=false
      </fieldset>
      <fieldset><legend>{t('计数来源')}</legend>
       <p>{t('按资料如实填写来源和处理方法，未知细节可以注明。')}</p>
-      {method}{species}
+      <p>{t('ORA 和 GSEA 会核对物种及 ID 命名空间。原始资料使用 NCBI Gene ID 时填写 entrez_gene_id，无法确认时保留 unknown。')}</p>
+      {method}{species}{featureReference}
      </fieldset>
     </div>
    </ModuleView>
    <ModuleView id="extra" title={t('补充设置')}>
     <div className="intake-form">
      {fileField('feature_metadata')}{reports}{mappingField('batch')}
-     {scaleType}{featureReference}{parsingOptions}
+     {scaleType}{transforms}{parsingOptions}
     </div>
    </ModuleView>
   </ModuleViews>
@@ -165,6 +166,6 @@ export default function TabularImportFields({draft,onChange,files,bulkOnly=false
   {draft.assay==='bulk_rna_counts'&&<fieldset><legend>{t('Bulk 样本元数据列映射')}</legend><p>{t('映射只改 canonical 字段，不改写原始样本表；sample_id、condition、biological_unit_id 为必需列。')}</p>
    {(Object.keys(sampleMappingLabels) as (keyof typeof sampleMappingLabels)[]).map(mappingField)}
   </fieldset>}
-  {scaleType}{method}{featureReference}{species}{parsingOptions}
+  {scaleType}{method}{transforms}{featureReference}{species}{parsingOptions}
  </div>
 }

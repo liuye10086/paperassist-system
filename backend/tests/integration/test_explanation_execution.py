@@ -150,7 +150,7 @@ def test_explicit_task_recheck_uses_only_the_completed_explanation_response(clie
     task, *_ = execution_setup(client)
     provider = SyntheticProvider()
 
-    def reject_before_fix(draft, payload):
+    def reject_before_fix(draft, payload, **_):
         raise PlotError('explanation_invalid', '原核验规则拒绝了已完成的解释。')
 
     with monkeypatch.context() as old:

@@ -297,7 +297,8 @@ def editable_draft_section_ids(candidate):
     if candidate.get('thesis_context'):
         from .school_live import WRITABLE
 
-        return [section['id'] for section in candidate['sections'] if section['purpose'] in WRITABLE and section['paragraphs']]
+        deferred = set((candidate.get('thesis_work_draft') or {}).get('deferred_chapter_ids', ()))
+        return [s['id'] for s in candidate['sections'] if s['purpose'] in WRITABLE and s['paragraphs'] and s['id'] not in deferred]
     protected = protected_section_ids(candidate)
     return [section['id'] for section in candidate['sections'] if section['id'] not in protected and section['paragraphs']]
 
@@ -368,7 +369,7 @@ def _advice_bundle(base, request, frozen, sections, editing, revision_figures):
     english = request['output_language'] == 'en'
     headings = {sid: en if english else zh for sid, en, zh in labels(request['article_type'], base)}
     selected = set(editing['target_section_ids'])
-    payload = dict(output_language=request['output_language'], instructions=safe_text(request['instructions']),
+    payload = dict(output_language=request['output_language'], instructions=safe_text(request['instructions'], location='instructions'),
                    draft_sections=[dict(heading=safe_text(headings[section['id']]),
                                         paragraphs=[safe_text(paragraph['text']) for paragraph in section['paragraphs']],
                                         **({'id': section['id']} if revision_figures else {}))
@@ -494,7 +495,7 @@ def build_bundle(base,request,frozen,*,include_reported_results=True,revision_se
     payload['writing_scope']=wire_scope
     if initial_prose and (length_target := (base.get('paper_plan') or {}).get('length_requirement')):
         if 'text' in length_target:
-            safe_text(length_target['text'])
+            safe_text(length_target['text'], location='length_requirement')
         payload['length_requirement'] = length_target
     headings={sid:en if request['output_language']=='en' else zh for sid,en,zh in labels(request['article_type'],base)}
     payload['article_structure']=[dict(id=mapping[s['id']],heading=safe_text(s['title'] if school else headings[s['id']]),

@@ -272,6 +272,25 @@ it('validates SCI inputs, creates a review project, and reads its saved SCI sett
   expect(JSON.parse(String(create?.body))).not.toHaveProperty('delivery_kinds')
 })
 
+it.each([
+  ['项目名称', '已知论文题目'],
+  ['研究目标', '待研究的校园阅读活动'],
+])('creates a thesis working project with only %s', async (field, value) => {
+  const thesis = {...project, name:value, research_topic:value, project_type:'thesis'}
+  const fetch = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(thesis, {status:201}))
+  const created = vi.fn()
+  vi.stubGlobal('fetch',fetch)
+  render(<CustomerProjectCreate onCreated={created} onClose={vi.fn()}/>)
+  fireEvent.change(screen.getByLabelText('项目类型'), {target:{value:'thesis'}})
+  fireEvent.change(screen.getByLabelText(field), {target:{value}})
+  expect(screen.queryByLabelText('学校名称')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'创建项目'}))
+  await waitFor(() => expect(created).toHaveBeenCalledWith(thesis))
+  expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({
+    name:value,research_topic:value,project_type:'thesis',default_output_language:'zh-CN',
+  })
+})
+
 it('creates a thesis with its own requirements after switching away from an SCI draft', async () => {
   const thesis = { ...project, project_type: 'thesis' }
   const requirements = { education_level: '硕士', school: '合成大学', title: '单细胞表达特征', keywords: ['单细胞', '表达', '分群', '验证'] }
@@ -287,6 +306,7 @@ it('creates a thesis with its own requirements after switching away from an SCI 
   fireEvent.change(screen.getByLabelText('拟定论文题目'), { target: { value: 'Saved SCI draft' } })
   fireEvent.change(type, { target: { value: 'thesis' } })
   expect(screen.queryByLabelText('拟定论文题目')).toBeNull()
+  fireEvent.click(screen.getByRole('checkbox',{name:'同时填写正式写作要求'}))
   const degree = screen.getByRole('combobox', { name: '学位层次' })
   const language = screen.getByRole('combobox', { name: '论文语种' })
   expect(within(degree).getAllByRole('option').map(option => option.textContent)).toEqual(['本科', '硕士', '博士'])

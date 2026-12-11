@@ -10,7 +10,7 @@ import threading
 import time
 
 from app.domain.regression.common import NumericError, payload
-from app.domain.fixed_statistics_contract import (CONTRACT_VERSION, EXECUTION_KINDS, ERROR_MESSAGES, PROJECTION_REASONS,
+from app.domain.fixed_statistics_contract import (CONTRACT_VERSION, EXECUTION_KINDS, ERROR_MESSAGES, PROJECTION_REASONS, PURE_PYTHON_KINDS,
     validate_request, MAX_INPUT_BYTES as _MAX_INPUT_BYTES, MAX_OUTPUT_BYTES as _MAX_OUTPUT_BYTES)
 from app.domain.fixed_statistics_runtime import remaining_seconds, record_execution
 from app.domain.regression.runner import validate_method
@@ -46,7 +46,8 @@ def _compute_uncached(task_type, rows, selection, timeout_seconds=30):
         raise NumericError('numeric_invalid_input', 'Noncanonical statistics input.') from exc
     if len(encoded) > _MAX_INPUT_BYTES:
         raise NumericError('numeric_input_bytes_limit', '固定统计输入超过8 MiB。')
-    message = run_statistics_isolated(encoded, timeout_seconds=timeout_seconds)
+    message = run_statistics_isolated(encoded, timeout_seconds=timeout_seconds,
+        bootstrap_kind=task_type if task_type in PURE_PYTHON_KINDS else None)
     try:
         output_size = len(json.dumps(message, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8'))
     except (TypeError, ValueError, RecursionError):

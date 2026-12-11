@@ -27,7 +27,7 @@ const comparison:Result = {
 const frozen = (source_id:string,role:string) => ({source_id,role,sha256:sha,locator:{kind:'object'},
   source_kind:role==='result'?'bio_insight_result_version':'bio_resource_version'})
 const resources = [
-  {source_id:'go-local',kind:'gene_sets',title:'Local GO',release:'go-r1',version:2,sha256:sha,species_taxon_id:9606},
+  {source_id:'go-local',kind:'gene_sets',title:'Local GO',release:'go-r1',namespace:'UniProtKB',version:2,sha256:sha,species_taxon_id:9606},
   {source_id:'mapping-local',kind:'id_mapping',title:'Local ID map',release:'id-r1',version:1,sha256:sha},
   {source_id:'not-a-gene-set',kind:'sequence',title:'Unrelated sequence',release:'seq-r1',version:1,sha256:sha},
   {source_id:'less-common',kind:'gene_sets',title:'Project-specific set',release:'local-r1',version:1,sha256:sha,species_taxon_id:12345},
@@ -53,7 +53,7 @@ const gsea:Result = {
 const postCalls = () => vi.mocked(apiFetch).mock.calls.filter(([,init])=>init?.method==='POST')
 const requestBody = (index:number) => JSON.parse(String(postCalls()[index][1]?.body))
 
-function mockRequests({knownTaxon=false,result=gsea}={}) {
+function mockRequests({knownTaxon=false,result=gsea,namespace=sourceIdentity.namespace}={}) {
   vi.mocked(apiFetch).mockImplementation(async (url,init) => {
     const path = String(url)
     if (init?.method==='POST') {
@@ -66,7 +66,7 @@ function mockRequests({knownTaxon=false,result=gsea}={}) {
     if (path.includes('/bulk-comparisons')) return Response.json({
       ...table([],['feature_id']),contrast_id:'reverse',contrasts:[selectedContrast],feature_matches:[],total:3,
     })
-    if (path.endsWith('/fixed-b04')) return Response.json(knownTaxon?{...comparison,methods:{...comparison.methods,species_taxon_id:9606}}:comparison)
+    if (path.endsWith('/fixed-b04')) return Response.json({...comparison,methods:{...comparison.methods,namespace,...(knownTaxon?{species_taxon_id:9606}:{})}})
     if (path.endsWith('/fixed-gsea')) return Response.json(result)
     if (path.includes('/tables/enrichment_results')) return Response.json(table([term],Object.keys(term)))
     return Response.json(table([],[]))
@@ -82,6 +82,16 @@ async function addResource(id:string,name:RegExp) {
   fireEvent.change(screen.getByRole('combobox',{name:'选择固定来源版本'}),{target:{value:id}})
   fireEvent.click(screen.getByRole('button',{name:'加入固定来源'}))
 }
+
+it('shows the actual unknown namespace before either enrichment configuration is opened',async () => {
+  mockRequests({namespace:'unknown'})
+  openResult()
+  const actions=within(await screen.findByRole('region',{name:'使用当前固定比较'}))
+  expect(actions.getByText('unknown')).toBeTruthy()
+  expect(actions.getByText(/返回矩阵导入.*真实的 ID 命名空间/)).toBeTruthy()
+  expect(actions.getByRole('button',{name:'用完整 Wald 排名配置 GSEA'})).toBeTruthy()
+  expect(postCalls()).toHaveLength(0)
+})
 
 it('previews ORA from the fixed comparison with the applied native q rule and explicit taxon evidence',async () => {
   mockRequests()
@@ -99,7 +109,7 @@ it('previews ORA from the fixed comparison with the applied native q rule and ex
   expect(within(taxon).getByRole('option',{name:'人类（NCBI Taxonomy 9606）'})).toBeTruthy()
   expect(within(taxon).getByRole('option',{name:'小鼠（NCBI Taxonomy 10090）'})).toBeTruthy()
   expect(within(taxon.closest('fieldset, section')!).getByText('airway package release data')).toBeTruthy()
-  await addResource('go-local',/^Local GO · go-r1$/)
+  await addResource('go-local',/^Local GO · go-r1 · UniProtKB$/)
   expect(screen.queryByRole('option',{name:/Unrelated sequence/})).toBeNull()
   expect(screen.getByRole('button',{name:'下一步：检查与运行'})).toHaveProperty('disabled',true)
   fireEvent.change(taxon,{target:{value:'9606'}})

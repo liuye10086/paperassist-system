@@ -4,7 +4,10 @@ import hashlib
 import json
 import math
 from app.domain.bio_insights.bulk_results import bulk_candidate_data, bulk_contrast_labels, is_reviewed_bulk
+from app.domain.bio_insights.contracts import CandidateConfig
 from .evidence import source_numeric
+from .inputs import document,iter_table
+from .mapping import ExplicitMapper
 
 
 _CANDIDATE_FIELDS = ('rank','row_key','feature_id','same_direction_support_count','support_count','support_source_count','support_sources','conflict_count','direction_comparable','positive_sources','negative_sources','missing_sources',
@@ -205,12 +208,9 @@ def _run_bulk_candidates(config, source, source_digest, writer):
 
 
 def run_candidates(payload,writer):
-    from app.domain.bio_insights.contracts import CandidateConfig
-    from .inputs import document,iter_table
     config=CandidateConfig.model_validate(payload['config']);sources={s['source_id']:s for s in payload['sources']}
     if config.bulk_selection is not None:
         return _run_bulk_candidates(config, sources[config.primary_result_source_id], payload['identity']['source_digest'], writer)
-    from .mapping import ExplicitMapper
     primary=sources[config.primary_result_source_id];target=primary['metadata'];mapping_sources=[sources[i] for i in config.mapping_source_ids]
     evidence={};exclusions=[];canonical={};q_columns={};annotations={};input_rows=0
     for sid in config.result_source_ids:

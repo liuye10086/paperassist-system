@@ -3,12 +3,13 @@ import LanguageItemLocation from './LanguageItemLocation'
 import {unlocatedEmptyImage,type ReviewFigure} from './languageImageLocation'
 import ReadableDetails from '../../shared/components/ReadableDetails'
 import SchoolExportPanel,{ReviewedSchoolOptions} from './SchoolExportPanel'
-import type {SchoolExportOptions} from './schoolExportTypes'
+import type {SchoolDraftOptions,SchoolExportOptions} from './schoolExportTypes'
 import {protocolLabel,inventoryKinds,inventoryScopes,exceptionKinds} from '../../shared/i18n/protocolLabels'
 import {useManuscriptDraft} from './useManuscriptDraft'
 import {useEffect,useRef,useState} from 'react'
 import VersionLabel from '../../shared/VersionLabel'
 import {useI18n} from '../../shared/i18n'
+import {savedContent} from '../../shared/savedContent'
 import {useResearchRead} from '../research-results/api'
 import {manuscriptBase,validManuscript,type Manuscript} from './manuscriptTypes'
 import {codepointRange,listOf,validLanguageContext,validLanguageArtifact,validFigureVersion,type ScienceReview,type LanguageContext,type LanguageArtifact,type LanguagePreparation,type LanguageException,type FigureVersion,type InventoryItem} from './writingLiveTypes'
@@ -16,7 +17,28 @@ import {useWritingOperation} from './useWritingOperation'
 import ManuscriptPreview from './ManuscriptPreview'
 import FigureLanguagePanel from './FigureLanguagePanel'
 export type ItemDecision={decision:''|'target_language'|'no_text'|'provided_literal';reason:string;exceptions:LanguageException[]}
+export type CheckedLanguageItems={inventory:InventoryItem[];decisions:Record<string,ItemDecision>}
 type SavedLanguageReview={id:string;created_at:string}
+type PreviousLanguageReview={id:string;review:ScienceReview}
+
+function checkedItems(artifact:LanguageArtifact):CheckedLanguageItems|null{
+ const input=artifact.request
+ if(!Array.isArray(input?.decisions))return null
+ const inventory=artifact.inventory
+ const byLocation=new Map(inventory.map(item=>[item.location,item.content_sha256]))
+ const decisions=Object.fromEntries(input.decisions.filter(d=>byLocation.get(d.location)===d.content_sha256)
+  .map(({location,decision,reason,exceptions})=>[location,{decision,reason,exceptions}]))
+ return {inventory,decisions}
+}
+
+function retainChecks(previous:CheckedLanguageItems|null|undefined,inventory:InventoryItem[]){
+ if(!previous)return {}
+ const old=new Map(previous.inventory.map(item=>[item.location,savedContent(item)]))
+ return Object.fromEntries(inventory.flatMap(item=>{
+  const decision=previous.decisions[item.location]
+  return decision&&old.get(item.location)===savedContent(item)?[[item.location,decision]]:[]
+ }))
+}
 
 function preservesReference(item:InventoryItem,school:boolean){
  return item.preserve_reference===true||school&&item.kind==='export_text'&&item.scope==='reference_metadata'
@@ -69,11 +91,11 @@ export function LanguageItem({item,value,onChange,index,figures,inventory,custom
   </>}
  </fieldset>
 }
-export default function WritingLanguageReview({projectId,manuscriptId,baseRevision,review,onPublished,customerSci=false,customerThesis=false,baseSavedAt,scienceParagraphs,focusToken=0}:{customerSci?:boolean;customerThesis?:boolean;baseSavedAt?:string;scienceParagraphs?:number;focusToken?:number;projectId:string;manuscriptId:string;baseRevision:number;review:ScienceReview;onPublished:(v:Manuscript)=>void}){
+export default function WritingLanguageReview({projectId,manuscriptId,baseRevision,review,onPublished,customerSci=false,customerThesis=false,schoolDraft,baseSavedAt,scienceParagraphs,focusToken=0,previousChecks,previousReview,onChecks}:{customerSci?:boolean;customerThesis?:boolean;schoolDraft?:SchoolDraftOptions;baseSavedAt?:string;scienceParagraphs?:number;focusToken?:number;projectId:string;manuscriptId:string;baseRevision:number;review:ScienceReview;onPublished:(v:Manuscript)=>void;previousChecks?:CheckedLanguageItems|null;previousReview?:PreviousLanguageReview;onChecks?:(value:CheckedLanguageItems)=>void}){
  // Every customer review, including an old one without writing requirements, uses the readable view (B03).
  const customer=customerSci||customerThesis,readable=customer
  const school=!!review.candidate.thesis_context
- const initialSchool:SchoolExportOptions={manual_fields:{author:'',student_id:'',department:'',major:'',class_name:'',supervisor:'',submission_date:''},manual_chapters:[],english_title:'',keywords:[],include_toc:true,toc_depth:3,field_values:{}}
+ const initialSchool:SchoolExportOptions={manual_fields:{author:'',student_id:'',department:'',major:'',class_name:'',supervisor:'',submission_date:''},manual_chapters:[],english_title:'',keywords:[],include_toc:true,toc_depth:3,field_values:{},...schoolDraft}
  const {t,locale}=useI18n(),op=useWritingOperation(),base=`${manuscriptBase(projectId)}/${encodeURIComponent(manuscriptId)}/writing-requests/${encodeURIComponent(review.request_id)}`,[context,setContext]=useState<LanguageContext|null>(null),[preparation,setPreparation]=useState<LanguagePreparation>({schema_version:school?3:2,...(school?{school:initialSchool}:{}),review_id:review.id,review_sha256:review.review_sha256,edits:[],figure_versions:[]}),[dirty,setDirty]=useState(true),[decisions,setDecisions]=useState<Record<string,ItemDecision>>({}),[versions,setVersions]=useState<FigureVersion[]>([]),[artifacts,setArtifacts]=useState<LanguageArtifact[]>([]),[selected,setSelected]=useState<LanguageArtifact|null>(null),[artifactId,setArtifactId]=useState(''),[confirmed,setConfirmed]=useState(false)
  const history=useResearchRead<{items:SavedLanguageReview[]}>(`${base}/reviews/${encodeURIComponent(review.id)}/language-reviews`,op.valid)
  const heading=useRef<HTMLHeadingElement|null>(null)
@@ -82,8 +104,10 @@ export default function WritingLanguageReview({projectId,manuscriptId,baseRevisi
  const savedReviews=new Map((history.data?.items??[]).map(item=>[item.id,item]))
  for(const artifact of artifacts)if(!savedReviews.has(artifact.id))savedReviews.set(artifact.id,{id:artifact.id,created_at:''})
  const [savedPreparation,setSavedPreparation]=useState(()=>JSON.stringify(preparation))
- useManuscriptDraft(JSON.stringify(preparation)!==savedPreparation||Object.keys(decisions).length>0||confirmed)
- function invalidate(){setDirty(true);setDecisions({});setSelected(null);setConfirmed(false)}
+ const [restoredChecks,setRestoredChecks]=useState<CheckedLanguageItems|null>(null)
+ const preparationChanged=JSON.stringify(preparation)!==savedPreparation
+ useManuscriptDraft(preparationChanged||!selected&&Object.keys(decisions).length>0||confirmed)
+ function invalidate(){setDirty(true);if(!customer)setDecisions({});setSelected(null);setConfirmed(false)}
  function figureLanguage(identity:string){
   const candidate=review.candidate
   if(!school)return candidate.output_language
@@ -100,7 +124,22 @@ export default function WritingLanguageReview({projectId,manuscriptId,baseRevisi
   const loadedIds=new Set(result.items.map(item=>item.id))
   setVersions(old=>[...result.items,...old.filter(item=>!existingIds.has(item.id)&&!loadedIds.has(item.id))])
  }
- async function load(preview=false){setSelected(null);setConfirmed(false);const result=await op.run(`${base}/reviews/${encodeURIComponent(review.id)}/language-context`,(v):v is LanguageContext=>validLanguageContext(v,projectId,review),preview||school?preparation:undefined,school?{timeoutMs:110000}:undefined);if(!result)return;if(result){setContext(result);setDirty(false);setDecisions({});if(!preview&&!school)setPreparation({schema_version:2,review_id:review.id,review_sha256:review.review_sha256,edits:[],figure_versions:[]})}if(!customerSci||result.candidate.results_groups.some(g=>g.figures.length))await loadFigures()}
+ async function load(preview=false){
+  if(!preview&&context&&!dirty)return
+  setSelected(null);setConfirmed(false)
+  const result=await op.run(`${base}/reviews/${encodeURIComponent(review.id)}/language-context`,(v):v is LanguageContext=>validLanguageContext(v,projectId,review),preview||school?preparation:undefined,school?{timeoutMs:110000}:undefined)
+  if(!result)return
+  let carried=context?{inventory:context.inventory,decisions}:restoredChecks??previousChecks
+  if(customer&&!carried&&previousReview){
+   const prior=await op.run(base+'/language-reviews/'+encodeURIComponent(previousReview.id),
+    (v):v is LanguageArtifact=>validLanguageArtifact(v,projectId,previousReview.review)&&v.id===previousReview.id)
+   if(prior)carried=checkedItems(prior)
+  }
+  setContext(result);setDirty(false)
+  setDecisions(customer?retainChecks(carried,result.inventory):{})
+  if(!preview&&!school)setPreparation({schema_version:2,review_id:review.id,review_sha256:review.review_sha256,edits:[],figure_versions:[]})
+  if(!customerSci||result.candidate.results_groups.some(g=>g.figures.length))await loadFigures()
+ }
  const inventoryFigures=context?.candidate.results_groups.flatMap(group=>group.figures)??[]
  const ready=context&&!dirty&&context.inventory.length>0&&context.inventory.every(item=>{
   const decision=decisions[item.location]
@@ -108,20 +147,33 @@ export default function WritingLanguageReview({projectId,manuscriptId,baseRevisi
   if(readable)return decision.decision===plannedDecision(item,school)
   return plannedDecision(item,school)==='provided_literal'?decision.decision==='provided_literal':['target_language','no_text'].includes(decision.decision)
  })
- async function save(){if(!context||!ready)return;const result=await op.run(`${base}/language-reviews`,(v):v is LanguageArtifact=>validLanguageArtifact(v,projectId,review),{...preparation,inventory_sha256:context.inventory_sha256,decisions:context.inventory.map(i=>({location:i.location,content_sha256:i.content_sha256,...decisions[i.location]}))});if(result){setArtifacts(old=>[...old.filter(a=>a.id!==result.id),result]);setSelected(customer?result:null);setConfirmed(false);setDecisions({});setSavedPreparation(JSON.stringify(preparation));history.refresh()}}
+ async function save(){if(!context||!ready)return;const result=await op.run(`${base}/language-reviews`,(v):v is LanguageArtifact=>validLanguageArtifact(v,projectId,review),{...preparation,inventory_sha256:context.inventory_sha256,decisions:context.inventory.map(i=>({location:i.location,content_sha256:i.content_sha256,...decisions[i.location]}))});if(result){setArtifacts(old=>[...old.filter(a=>a.id!==result.id),result]);setSelected(customer?result:null);setConfirmed(false);if(customer)onChecks?.({inventory:context.inventory,decisions});else setDecisions({});setSavedPreparation(JSON.stringify(preparation));history.refresh()}}
  async function chooseArtifact(id:string){
   setSelected(null);setConfirmed(false)
   if(!id)return
   const found=artifacts.find(a=>a.id===id)
   const result=found??await op.run(`${base}/language-reviews/${encodeURIComponent(id)}`,(v):v is LanguageArtifact=>validLanguageArtifact(v,projectId,review)&&v.id===id)
-  if(result){if(!found)setArtifacts(old=>[...old.filter(a=>a.id!==result.id),result]);setSelected(result)}
+  if(!result)return
+  if(!found)setArtifacts(old=>[...old.filter(a=>a.id!==result.id),result])
+  setSelected(result)
+  if(customer){setContext(null);setDirty(true);setDecisions({})}
+  const input=result.request
+  if(customer&&input){
+   const checks=checkedItems(result)
+   setRestoredChecks(checks);if(checks)onChecks?.(checks)
+   const options={schema_version:input.schema_version,review_id:review.id,review_sha256:review.review_sha256,
+    edits:input.edits,figure_versions:input.figure_versions,...(input.school?{school:input.school}:{})}
+   setPreparation(options);setSavedPreparation(JSON.stringify(options))
+  }
  }
  // A returning customer continues from the latest sealed language review instead of choosing it from a list.
- const resumed=useRef(false),latestSaved=[...(history.data?.items??[])].sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at)).at(-1)?.id
+ const resumed=useRef<string|undefined>(undefined),latestSaved=history.data?.items.at(-1)?.id
  // oxlint-disable-next-line react-hooks/exhaustive-deps
- useEffect(()=>{if(!customer||resumed.current||!latestSaved||selected||context)return;resumed.current=true;void chooseArtifact(latestSaved)},[customer,latestSaved])
+ useEffect(()=>{if(!customer||!latestSaved||resumed.current===latestSaved||selected||context||op.busy||preparationChanged)return;resumed.current=latestSaved;void chooseArtifact(latestSaved)},[customer,latestSaved,selected,context,op.busy,preparationChanged])
  async function publish(){if(!selected||!confirmed&&!customer)return;const result=await op.run(`${base}/publish`,(v):v is Manuscript=>validManuscript(v,projectId)&&v.id===manuscriptId&&v.current_revision>baseRevision,{schema_version:2,expected_revision:baseRevision,review_id:review.id,review_sha256:review.review_sha256,language_review_id:selected.id,language_review_sha256:selected.artifact_sha256});if(result)onPublished(result)}
- return <section aria-label={t(customer?'语言核对':'独立语言审核与发布')}><h4 ref={heading} tabIndex={-1}>{t(customer?'语言核对':'独立语言审核与发布')}</h4>{customer?<p>{t('复核所在版本：')}{baseSavedAt?<VersionLabel revision={baseRevision} savedAt={baseSavedAt}/>:t('第 {revision} 版',{revision:baseRevision})}</p>:<p>{t('已绑定所选科学审核产物')} · {t('稿件版本')} {baseRevision}</p>}<ManuscriptPreview customerSci={customerSci} customerView={readable} snapshot={review.candidate} label="科学审后版本"/><fieldset disabled={op.busy||!op.valid}><button type="button" onClick={()=>void load()}>{t(customer?'开始语言核对':'读取真实 DOCX 全语言清单')}</button></fieldset>{school&&op.valid&&<SchoolExportPanel version={{revision:baseRevision,snapshot:review.candidate}} customerView={customerThesis} value={preparation.school??initialSchool} onChange={value=>{invalidate();setPreparation(old=>({...old,school:value}))}} onPreview={()=>void load(true)} busy={op.busy} disabled={!op.valid} plan={null}/>}
+ return <section aria-label={t(customer?'语言核对':'独立语言审核与发布')}><h4 ref={heading} tabIndex={-1}>{t(customer?'语言核对':'独立语言审核与发布')}</h4>{customer?<p>{t('复核所在版本：')}{baseSavedAt?<VersionLabel revision={baseRevision} savedAt={baseSavedAt}/>:t('第 {revision} 版',{revision:baseRevision})}</p>:<p>{t('已绑定所选科学审核产物')} · {t('稿件版本')} {baseRevision}</p>}<ManuscriptPreview customerSci={customerSci} customerView={readable} snapshot={review.candidate} label="科学审后版本"/><fieldset disabled={op.busy||!op.valid}><button type="button" onClick={()=>void load()}>{t(customer?'开始语言核对':'读取真实 DOCX 全语言清单')}</button></fieldset>{customer&&!selected&&latestSaved&&
+ <button type="button" disabled={op.busy} onClick={()=>void chooseArtifact(latestSaved)}>{t('恢复已完成的语言核对')}</button>}
+ {school&&op.valid&&<SchoolExportPanel version={{revision:baseRevision,snapshot:review.candidate}} customerView={customerThesis} value={preparation.school??initialSchool} onChange={value=>{invalidate();setPreparation(old=>({...old,school:value}))}} onPreview={()=>void load(true)} busy={op.busy} disabled={!op.valid} plan={null}/>}
  {op.valid&&<FigureLanguagePanel projectId={projectId} snapshot={review.candidate}
   confirmOnly={customerSci&&!readable} reviewLanguageForFigure={readable?figureLanguage:undefined}
   onCreated={readable?figureCreated:customerSci?()=>void loadFigures():undefined}/>}

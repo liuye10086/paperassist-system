@@ -316,6 +316,7 @@ class InsightSourceReader(BioInsightsStore):
                 sha=row.get('manifest_sha256') or row.get('mapping_sha256') or row.get('content_sha256') or row.get('sha256')
                 if kind=='bio_annotation_version':sha=digest({'geometry_sha256':row['geometry_sha256'],'assignments_sha256':row['assignments_sha256']})
                 item=dict(source_kind=kind,source_id=row['id'],sha256=sha,title=row.get('title') or row.get('name') or row.get('filename') or row['id'])
+                if kind=='bio_annotation_version':item['version']=row['version']
                 if kind=='bio_processed_dataset_version':
                     raw=db.execute('SELECT v.version,d.name,d.assay FROM bio_dataset_versions v JOIN bio_datasets d ON d.id=v.dataset_id AND d.project_id=v.project_id WHERE v.id=%s AND v.project_id=%s',
                         (row['raw_dataset_version_id'],project)).fetchone()
@@ -339,12 +340,17 @@ class InsightSourceReader(BioInsightsStore):
         if not item:raise invalid('bio_insight_not_found',404)
         with self.store.connection() as db:
             source=self.resolve(db,project,dict(source_kind=kind,source_id=identifier,sha256=item['sha256']))
-            rows=source['metadata'].get('observations') or source['metadata'].get('rows') or []
-            if kind=='bio_processed_dataset_version' and source['metadata'].get('observation_level')!='sample':
+            metadata=source['metadata']
+            rows=metadata.get('observations') or metadata.get('rows') or []
+            version_fields={}
+            if kind=='bio_processed_dataset_version' and metadata.get('observation_level')!='sample':
                 original={r['barcode']:r for r in self.read_rows(source['members']['observations'])}
                 rows=[{**row,'cluster':original[row['barcode']].get('cluster') or None} for row in rows]
-            if kind=='bio_annotation_version':rows=source['metadata']['assignments'].get('rows',[])
+            if kind=='bio_annotation_version':
+                rows=metadata['assignments'].get('rows',[])
+                version_fields['annotation_version']=dict(id=identifier,name=metadata['geometry']['name'],version=item['version'],
+                    labels=[dict(id=label['id'],name=label['name']) for label in metadata['labels']])
         groups={field:sorted({str(r[field]) for r in rows if r.get(field) is not None}) for field in ('cluster','condition','donor','batch','section','label_id')}
-        return dict(assay=source['metadata'].get('assay'),observation_level=source['metadata'].get('observation_level','spot'),layers=source['metadata'].get('layers'),scale=source['metadata'].get('scale'),items=rows[(page-1)*page_size:page*page_size],total=len(rows),page=page,page_size=page_size,sha256=item['sha256'],groups=groups,
-            raw_dataset_version_id=source['metadata'].get('raw_dataset_version_id'),
-            processed_dataset_version_id=identifier if kind=='bio_processed_dataset_version' else source['metadata'].get('processed_dataset_version_id'))
+        return dict(assay=metadata.get('assay'),observation_level=metadata.get('observation_level','spot'),layers=metadata.get('layers'),scale=metadata.get('scale'),items=rows[(page-1)*page_size:page*page_size],total=len(rows),page=page,page_size=page_size,sha256=item['sha256'],groups=groups,
+            raw_dataset_version_id=metadata.get('raw_dataset_version_id'),
+            processed_dataset_version_id=identifier if kind=='bio_processed_dataset_version' else metadata.get('processed_dataset_version_id'),**version_fields)

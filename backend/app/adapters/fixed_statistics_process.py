@@ -5,17 +5,21 @@ import sys
 from app.adapters.excel_process import ChildOutputError, _run_child
 from app.core.exceptions import StorageError
 from app.domain.regression.common import NumericError
-from app.domain.fixed_statistics_contract import ERROR_MESSAGES, MAX_OUTPUT_BYTES
+from app.domain.fixed_statistics_contract import ERROR_MESSAGES, MAX_OUTPUT_BYTES, PURE_PYTHON_KINDS
 
 MEMORY_BYTES = 1024 ** 3
 CPU_SECONDS = 30
 SANDBOX_VERSION = 'fixed_statistics_linux_v1_as1073741824_cpu30_wall30'
 
 
-def run_statistics_isolated(encoded, *, timeout_seconds):
+def run_statistics_isolated(encoded, *, timeout_seconds, bootstrap_kind=None):
     if sys.platform != 'linux':
         raise NumericError('numeric_environment_unavailable', '当前 Worker 不支持安全固定统计，请检查 Linux 隔离能力。')
     command = [sys.executable, '-I', '-B', str(Path(__file__).with_name('fixed_statistics_runner.py')), str(os.getpid())]
+    if bootstrap_kind is not None:
+        if bootstrap_kind not in PURE_PYTHON_KINDS:
+            raise NumericError('numeric_invalid_input', ERROR_MESSAGES['numeric_invalid_input'])
+        command.append(bootstrap_kind)
     try:
         message = _run_child(command, encoded, timeout_seconds=min(30., timeout_seconds), max_output_bytes=MAX_OUTPUT_BYTES)
     except ChildOutputError as exc:

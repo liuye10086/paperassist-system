@@ -75,16 +75,19 @@ def materialize(root,owner,project,candidate,images,plan,*,db=None,frozen=None,s
         return content,record,deepcopy(frozen)
     from app.adapters.pdf_renderer import renderer_identity
     from app.adapters.manuscript_docx import COMPATIBLE_DEFAULT_FONTS_VERSION, RENDERER_VERSION
-    from app.domain.school_templates.bsu_gs501 import SUBMISSION_FORMS_RENDERER
+    from app.domain.school_templates import bsu_gs501
 
     docx_renderer=RENDERER_VERSION
     if candidate.get('paper_plan'):
         docx_renderer+='+'+CUSTOMER_SCHOOL_LAYOUT_VERSION
     if 'submission_forms_source_sha256' in plan:
-        docx_renderer+='+'+SUBMISSION_FORMS_RENDERER
+        docx_renderer+='+'+bsu_gs501.SUBMISSION_FORMS_RENDERER
     mapper_version='school-final-map-v2' if plan.get('pagination_version')==2 else 'school-final-map-v1'
     if mapper_version=='school-final-map-v2':
         docx_renderer+='+'+COMPATIBLE_DEFAULT_FONTS_VERSION
+    pagination_renderer=bsu_gs501.pagination_renderer(plan)
+    if pagination_renderer:
+        docx_renderer+='+'+pagination_renderer
     renderer=renderer_identity();key=basis(candidate,images,plan,renderer,mapper_version=mapper_version,docx_renderer=docx_renderer)
     docx,path=_paths(root,owner,project,key)
     if path.exists():
@@ -94,7 +97,8 @@ def materialize(root,owner,project,candidate,images,plan,*,db=None,frozen=None,s
         proof=dict(key=key,mapper_version=mapper_version,docx_renderer_version=docx_renderer,renderer_identity=renderer,docx_sha256=record['docx_sha256'],docx_size_bytes=record['docx_size_bytes'],receipt_sha256=sha256(raw).hexdigest(),receipt_size_bytes=len(raw))
         content,record=read(root,owner,project,proof,candidate=candidate,images=images,plan=plan)
         return content,record,proof
-    mapped=[];pending=build_school_docx(candidate,images,plan,source_map=mapped,school_template=school_template)
+    mapped=[];pending=build_school_docx(candidate,images,plan,source_map=mapped,school_template=school_template,
+                                       gs501_pagination=bool(pagination_renderer))
     content,update=complete_school_fields(pending,plan)
     if update.get('status')!=('updated' if plan['toc']['enabled'] else 'not_requested'):raise ValueError('School final fields were not completed')
     mapped=final_school_source_map(pending,content,mapped,candidate['output_language'])

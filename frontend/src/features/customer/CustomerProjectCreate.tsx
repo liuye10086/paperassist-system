@@ -17,6 +17,7 @@ type Draft = {
   projectType?: Project['project_type']
   sci?: StoredSciSettingsDraft
   thesis?: ThesisBasicsDraft
+  includeThesisRequirements?: boolean
 }
 const emptyDraft = (): Draft => ({ name: '', goal: '', submission: null })
 
@@ -31,8 +32,10 @@ export default function CustomerProjectCreate({ onCreated, onClose }: {
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
   const projectType = draft.projectType ?? 'research'
+  const isThesis = projectType === 'thesis'
   const sci = restoreSciSettingsDraft(draft.sci)
   const thesis = draft.thesis ?? thesisBasicsDraft()
+  const includeThesisRequirements = draft.includeThesisRequirements ?? !!draft.thesis
   const locked = busy || !!draft.submission
 
   function change(update: Partial<Draft>) {
@@ -43,17 +46,18 @@ export default function CustomerProjectCreate({ onCreated, onClose }: {
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (request.current) return
-    const name = draft.name.trim()
-    const goal = draft.goal.trim()
+    const topic = draft.goal.trim()
+    const name = draft.name.trim() || (isThesis ? Array.from(topic).slice(0,120).join('') : '')
+    const goal = topic || (isThesis ? name : '')
     if (!name || !goal) {
-      setError('请填写项目名称和研究目标。')
+      setError(isThesis ? '请填写项目名称或研究目标。' : '请填写项目名称和研究目标。')
       return
     }
     let submission = draft.submission
     if (!submission) {
       const validated = projectType === 'sci' ? prepareSciSettings(sci) : null
       if (validated && 'error' in validated) { setError(validated.error); return }
-      const thesisRequirements = projectType === 'thesis' ? prepareThesisBasics(thesis) : null
+      const thesisRequirements = isThesis && includeThesisRequirements ? prepareThesisBasics(thesis) : null
       if (thesisRequirements && 'error' in thesisRequirements) { setError(thesisRequirements.error); return }
       submission = createArtifactSubmission({
         name, research_topic: goal, project_type: projectType, default_output_language: thesisRequirements?.language ?? locale,
@@ -110,14 +114,23 @@ export default function CustomerProjectCreate({ onCreated, onClose }: {
           {Object.entries(customerProjectTypeNames).map(([value, label]) =>
             <option value={value} key={value}>{t(label)}</option>)}
         </select></label>
-        <label>{t('项目名称')}<input required value={draft.name} maxLength={120} readOnly={!!draft.submission} disabled={busy}
+        <label>{t('项目名称')}<input required={!isThesis} value={draft.name} maxLength={120} readOnly={!!draft.submission} disabled={busy}
           onChange={event => change({ name: event.target.value })} /></label>
-        <label>{t('研究目标')}<textarea required value={draft.goal} maxLength={500} rows={3} readOnly={!!draft.submission} disabled={busy}
+        <label>{t('研究目标')}<textarea required={!isThesis} value={draft.goal} maxLength={500} rows={3} readOnly={!!draft.submission} disabled={busy}
           onChange={event => change({ goal: event.target.value })} /></label>
       </div>
       {projectType === 'sci' && <SciSettingsFields draft={sci} disabled={locked} mode="create"
         onChange={value => change({ sci: value })} onError={setError} />}
-      {projectType === 'thesis' && <ThesisBasicsFields draft={thesis} disabled={locked} onChange={value => change({ thesis: value })} onError={setError} />}
+      {isThesis && <>
+        <p className="muted">{t('项目名称或研究目标填写一项即可创建，正式写作要求可以稍后补充。')}</p>
+        <label className="customer-project-optional">
+          <input type="checkbox" checked={includeThesisRequirements} disabled={locked}
+            onChange={event => change({includeThesisRequirements:event.target.checked})}/>
+          {t('同时填写正式写作要求')}
+        </label>
+        {includeThesisRequirements && <ThesisBasicsFields draft={thesis} disabled={locked}
+          onChange={value => change({thesis:value})} onError={setError}/>}
+      </>}
       {error && <p className="error-panel" role="alert">{t(error)}</p>}
       <div className="project-form-actions">
         <button type="submit" className="button-primary" disabled={busy}>

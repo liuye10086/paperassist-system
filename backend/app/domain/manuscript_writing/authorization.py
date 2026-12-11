@@ -112,7 +112,7 @@ class LiveWritingService:
                 or not school and candidate.get('article_type', 'research') != request.get('article_type')
                 or any(original.get(key) != request.get(key) for key in
                        ('selected_source_ids', 'selected_evidence_ids', 'output_language', 'base_revision',
-                        'document_context_version', 'keywords', 'acknowledgements', 'brief_limits'))
+                        'document_context_version', 'keywords', 'acknowledgements', 'brief_limits', 'work_draft'))
                 or original.get('validation_source_ids', []) != request.get('validation_source_ids', [])):
             raise source_conflict()
         def paragraph(p):
@@ -140,7 +140,7 @@ class LiveWritingService:
             return
         if snapshot.get('thesis_context'):
             if request['schema_version'] != 3:
-                raise StorageError('customer_operation_forbidden', '毕业论文须使用已确认学校章节的受控写作流程。', 403)
+                raise StorageError('customer_operation_forbidden', '毕业论文须使用毕业论文写作流程。', 403)
             from .school_materials import require_initial_materials
             require_initial_materials(snapshot, request)
             return
@@ -215,10 +215,12 @@ class LiveWritingService:
             configuration=resolve(db)
             schema_version=4 if body['schema_version']==4 else (3 if school else 2)
             prose_revision=SCI_ARTICLE_PROSE_REVISION if schema_version==4 and not school else None
+            from .school_materials import work_draft_status
             from .school_presentation import PRESENTATION_ALIASES_VERSION
+            work = work_draft_status(version['snapshot_json'], body) if school else None
             response_stream = True if scoped_draft_revision(body) else None
             presentation = (PRESENTATION_ALIASES_VERSION if schema_version == 3 and body['mode'] == 'full_draft' and not response_stream
-                            and body.get('document_context_version') == 'selected-text-v1' else None)
+                            and not work and body.get('document_context_version') == 'selected-text-v1' else None)
             sections = None
             revision_school_presentation = None
             figures = []
@@ -258,11 +260,11 @@ class LiveWritingService:
                 prose_revision = (SCI_REVIEW_SYNTHESIS_CITATION_REVISION if body['article_type'] == 'narrative_review'
                                   else SCI_RESEARCH_INFERENCE_REVISION)
             skills = None
-            if workflow and is_enabled(workflow):
+            if workflow and not work and is_enabled(workflow):
                 skills = load_step(workflow, INITIAL_DRAFT_STEP).freeze_writing()
             initial_school = school and body['mode'] == 'full_draft' and not body.get('revision_of_request_id')
             draft_length = None
-            if initial_school:
+            if initial_school and not work:
                 from app.domain.school_templates.thesis_length import initial_preview_length
                 draft_length = initial_preview_length(version['snapshot_json']['thesis_context'], body['output_language'])
             planned_school = initial_school and presentation and self.manuscripts.assets.customer
@@ -283,7 +285,7 @@ class LiveWritingService:
                     configuration, schema_version=schema_version, document_kind='thesis' if school else 'sci',
                     article_instruction_revision=prose_revision, source_selection_version=2,
                     school_presentation_version=presentation, response_stream=response_stream,
-                    school_draft_evidence_version=2 if initial_school and schema_version == 3 and self.manuscripts.assets.customer else None,
+                    school_draft_evidence_version=2 if initial_school and not work and schema_version == 3 and self.manuscripts.assets.customer else None,
                     school_draft_length=draft_length,
                     school_chapter_plan_version=chapter_plan_version,
                     scope_figure_input=True if figures else None, skills_snapshot=skills,
@@ -425,7 +427,14 @@ class LiveWritingService:
                 if bundle['manuscript_id']!=identity: raise denied()
                 frozen=bundle_contract(bundle);expected_thesis=frozen['schema_version']==3 or (frozen['schema_version']==4 and frozen.get('document_kind')=='thesis')
                 if (resolve_document_context(db,project,self.store.user_id,manuscript_id=identity)['document_kind']=='thesis')!=expected_thesis:raise denied()
-                auth, _ = self.require_authorized(db,project,execution,bundle)
+                try:
+                    auth, _ = self.require_authorized(db,project,execution,bundle)
+                except StorageError as exc:
+                    # The idempotency lookup found no task and this branch has yet to insert one.
+                    if exc.code != 'task_source_conflict':
+                        raise
+                    raise StorageError('manuscript_writing_preview_stale',
+                                       '本次写作预览已失效，未创建写作任务。请核对当前材料。',409) from exc
                 prefix = []
                 if bundle.get('school_chapter_posts'):
                     material = next(m for m in auth['manifest_json']['materials'] if m['bundle_id'] == bundle['id']

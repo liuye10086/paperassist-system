@@ -176,9 +176,8 @@ function serveThesis(server:ThesisServer){
  })
  vi.stubGlobal('fetch',fetcher);return fetcher
 }
-const thesisGenerate=()=>screen.getByRole('button',{name:/^(生成正文初稿|再次生成正文)$/})
-const thesisConfirm=()=>screen.getByLabelText('我确认用以上材料生成正文，接受本次写作费用和外部保存范围。')
-async function thesisReady(){await waitFor(()=>expect(screen.getByText('本次将使用以下材料生成正文')).toBeTruthy());await waitFor(()=>expect(thesisConfirm().matches(':disabled')).toBe(false))}
+const thesisGenerate=()=>screen.getByRole('button',{name:'确认并生成'})
+async function thesisReady(){await waitFor(()=>expect(screen.getByText('本次将使用以下材料生成正文')).toBeTruthy());await waitFor(()=>expect(thesisGenerate().matches(':disabled')).toBe(false))}
 
 it('prepares the thesis preview on entry and generates with one confirmation in two more clicks',async()=>{
  vi.stubGlobal('crypto',webcrypto)
@@ -187,8 +186,7 @@ it('prepares the thesis preview on entry and generates with one confirmation in 
  render(<WritingLive {...props} customerThesis/>);await thesisReady()
  expect(thesisPosts(fetcher,'/writing-previews')).toHaveLength(1)
  expect(JSON.parse(String(thesisPosts(fetcher,'/writing-previews')[0][1]?.body))).toMatchObject({schema_version:3,base_revision:1,mode:'full_draft'})
- expect(thesisGenerate().matches(':disabled')).toBe(true)
- fireEvent.click(thesisConfirm());fireEvent.click(thesisGenerate())
+ fireEvent.click(thesisGenerate())
  await waitFor(()=>expect(thesisPosts(fetcher,'/writing-requests')).toHaveLength(1))
  const bundle=server.previews[0]
  expect(JSON.parse(String(thesisPosts(fetcher,'/writing-authorizations')[0][1]?.body))).toEqual({schema_version:2,confirmed:true,tasks:[{logical_task_id:'task-1',bundles:[{bundle_id:bundle.id,bundle_sha256:bundle.bundle_sha256}]}]})
@@ -212,7 +210,7 @@ it('says generating again costs another fee on a thesis version that already has
  render(<WritingLive {...props} customerThesis/>);await thesisReady()
  expect(screen.getByText('这一版已经生成过正文。再次生成会产生新的写作费用，之前的生成结果仍可查看。')).toBeTruthy()
  expect(screen.queryByRole('button',{name:'生成正文初稿'})).toBeNull()
- fireEvent.click(thesisConfirm());fireEvent.click(screen.getByRole('button',{name:'再次生成正文'}))
+ fireEvent.click(thesisGenerate())
  await waitFor(()=>expect(thesisPosts(fetcher,'/writing-requests')).toHaveLength(1))
  expect(JSON.parse(String(thesisPosts(fetcher,'/writing-requests')[0][1]?.body))).toMatchObject({authorization_id:thesisAuthIds[1]})
 })
@@ -222,7 +220,7 @@ it('offers original task review for a historical thesis writing wait',async()=>{
  const server:ThesisServer={previews:[],auths:[],requests:[],requestStatus:{status:'waiting_confirmation',reason_code:'model_budget_missing',error_code:null}}
  serveThesis(server)
  render(<WritingLive {...props} customerThesis/>);await thesisReady()
- fireEvent.click(thesisConfirm());fireEvent.click(thesisGenerate())
+ fireEvent.click(thesisGenerate())
  expect(await screen.findByRole('button',{name:'核对原写作任务'})).toBeTruthy()
  expect(document.body.textContent).not.toContain('联系客服开通')
 })

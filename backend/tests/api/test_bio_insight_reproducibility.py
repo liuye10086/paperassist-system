@@ -18,7 +18,7 @@ def fixed_fixture_runtime(monkeypatch):
     environment=dict(python='explicit synthetic export fixture, not numerical runtime validation',packages={'pydeseq2':'0.5.4','gseapy':'1.3.1'},
         native_libraries=[],lock_sha256=engine_lock_digest(),limits=BioInsightsLimits().model_dump())
     runtime=dict(engine_version='bio_insights_v1.0.0',code_digest=engine_code_digest(),environment_digest=digest(environment),lock_sha256=engine_lock_digest())
-    monkeypatch.setattr(BioInsightsService,'_runtime',lambda self:runtime)
+    monkeypatch.setattr(BioInsightsService,'_runtime_for',lambda self,config:runtime)
     monkeypatch.setattr(reproducibility,'environment_proof',lambda identity:dict(environment=environment,runtime_identity={'available':True,**runtime},
         evidence_scope='synthetic_lifecycle_export_fixture_only'))
     return runtime

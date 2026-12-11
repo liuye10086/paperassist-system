@@ -148,6 +148,7 @@
 }
 .project-dialog .customer-project-form { --customer-create-label-width: max(72px, 25%); }
 .project-dialog .project-form.customer-project-form label { grid-template-columns: var(--customer-create-label-width) minmax(0, 1fr); }
+.project-dialog .project-form.customer-project-form .customer-project-optional { grid-template-columns: auto 1fr; }
 .customer-workspace label:has(> textarea),
 .project-dialog .project-form.customer-project-form label:has(> textarea) { align-items: start; }
 .customer-workspace label > :is(input:not([type='checkbox'], [type='radio']), select, textarea) { width: 100%; min-width: 0; }

@@ -5,7 +5,7 @@ import {isProfile,validFrontMatter} from '../school-templates/contracts'
 import {ManuscriptDraftContext} from './manuscriptDraftContext'
 import type {RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import {useManuscriptDraft} from './useManuscriptDraft'
-import SchoolExportPanel,{SchoolExportDetails} from './SchoolExportPanel'
+import SchoolExportPanel,{ReviewedSchoolOptions,SchoolExportDetails} from './SchoolExportPanel'
 import ManuscriptPresentation from './ManuscriptPresentation'
 import PresentationExportDetails,{PresentationOutput} from './PresentationExportDetails'
 import {type SavedPresentation,type PresentationBinding,type PresentationOutputPreview,historicalBlind,validPresentationExport} from './presentationTypes'
@@ -45,6 +45,8 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
  const hasFront=validFrontMatter(version.snapshot.thesis_context?.confirmation?.front_matter)
  const reviewedSchoolOptions=customerThesis&&school&&version.snapshot.writing_provenance?.language_review_id
   ?version.snapshot.writing_provenance.school_export_options as SchoolExportOptions|undefined:undefined
+ const reviewedSchoolWord=!!reviewedSchoolOptions&&!!version.snapshot.writing_provenance?.school_final_render&&
+  typeof version.snapshot.writing_provenance.school_docx_sha256==='string'
  const initialOptions=():SchoolExportOptions=>version.snapshot.review_school_layout?.options??({
   manual_fields:{author:'',student_id:'',department:'',major:'',class_name:'',supervisor:'',submission_date:''},
   manual_chapters:[],english_title:'',keywords:[],include_toc:true,toc_depth:3,...(hasFront?{field_values:{}}:{}),
@@ -152,7 +154,7 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
   if(plan)setShowOptions(true)
  }
  // oxlint-disable-next-line react-hooks/exhaustive-deps
- useEffect(()=>{if(!autoReady||autoStarted.current)return;autoStarted.current=true;if(customerThesis&&school)void preflightAuto();else void submit(undefined,false,true)},[autoReady])
+ useEffect(()=>{if(!autoReady||autoStarted.current)return;autoStarted.current=true;if(customerThesis&&school&&!reviewedSchoolWord)void preflightAuto();else void submit(undefined,false,true)},[autoReady])
  // A historical blind export (blind review removed 2026-11-19) stays read-only: label and download only, keeping
  // its stored file name; no retry, layout derivation or language-confirmation reuse.
  // Customer rows: the version label carries the time the version was saved; the Word's own generation time follows.
@@ -188,9 +190,9 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
  {versions&&<fieldset disabled={busy||!!intent.pending||!sessionValid}><ManuscriptPresentation projectId={projectId} manuscriptId={manuscriptId} version={version} versions={versions} exports={items} active={active&&sessionValid} schoolOptions={school?schoolOptions:undefined} onSchoolOptions={value=>{setSchoolOptions(value);setCleanOptions(JSON.stringify(value));setSchoolPlan(null)}} onSelect={selectPresentation}/></fieldset>}
  {!customerThesis&&presentation&&<fieldset disabled={busy||pending||!!intent.pending||!sessionValid}><legend>{t('固定配置导出选项')}</legend><p>{t('配置版本 {number}',{number:presentation.revision})} · {t('已保存')}</p><label>{t('输出语言视图')}<select disabled={!!presentation.config.language_review} value={languageView} onChange={e=>{setOutputPreview(null);if(e.target.value!==languageView)key.current=crypto.randomUUID();setLanguageView(e.target.value as PresentationBinding['language_view'])}}><option value="zh-CN">{t('中文')}</option><option value="en">{t('英文')}</option><option value="zh-CN-en">{t('中英逐段对照')}</option></select></label><p>{t('导出固定所选保存配置；编辑草稿需另存新版本。')}</p>{presentation.config.language_review&&<p>{t('本配置语言确认绑定当前语言；其他语言视图须移除确认后另存配置。')}</p>}<button type="button" onClick={()=>void previewOutput()}>{t('预览固定输出')}</button></fieldset>}
  {outputPreview&&<PresentationOutput value={outputPreview}/>}
- {school&&sessionValid&&<SchoolExportPanel headingRef={customerThesis?optionsHeading:undefined} version={version} value={schoolOptions} readOnly={!!reviewedSchoolOptions} customerView={customerThesis} revisedResult={revisedResult}
+ {school&&sessionValid&&(reviewedSchoolWord?<ReviewedSchoolOptions snapshot={version.snapshot}/>:<SchoolExportPanel headingRef={customerThesis?optionsHeading:undefined} version={version} value={schoolOptions} readOnly={!!reviewedSchoolOptions} customerView={customerThesis} revisedResult={revisedResult}
   onChange={value=>{if(!activePresentation&&JSON.stringify(value)!==JSON.stringify(schoolOptions))key.current=crypto.randomUUID();setSchoolOptions(value);setSchoolPlan(null)}}
-  onPreview={()=>void preview()} busy={busy} disabled={pending||!!intent.pending||version.status!=='published'} plan={schoolPlan}/>}
+  onPreview={()=>void preview()} busy={busy} disabled={pending||!!intent.pending||version.status!=='published'} plan={schoolPlan}/>)}
  <div className="manuscript-actions"><button type="button" disabled={busy||pending||!!intent.pending||version.status!=='published'||!sessionValid||
   ((customerThesis||!activePresentation)&&schoolPlan?.report.can_export===false)||activePresentation?.can_export===false}
   onClick={()=>void submit()}>{t(busy?'正在提交……':customer?identifiedItems.length?'重新生成 Word':'生成 Word':'生成 DOCX')}</button><button type="button" disabled={busy||!sessionValid} onClick={()=>setAttempt(a=>a+1)}>{t(customer?'刷新 Word 状态':'刷新 DOCX 状态')}</button></div>

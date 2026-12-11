@@ -5,7 +5,7 @@ import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError} from '../../shared/i18n'
 import {taskRequest,TaskRequestError} from '../tasks/taskApi'
 const rejectedConflicts = new Set([
- 'manuscript_writing_authorization_closed', 'manuscript_writing_not_authorized', 'manuscript_writing_base_incomplete', 'manuscript_writing_sources_refresh',
+ 'manuscript_writing_authorization_closed', 'manuscript_writing_not_authorized', 'manuscript_writing_base_incomplete', 'manuscript_writing_sources_refresh', 'manuscript_writing_preview_stale',
  'manuscript_writing_citation_scope', 'manuscript_writing_review_required', 'manuscript_writing_language_required',
  'task_idempotency_conflict', 'task_source_conflict', 'task_revision_conflict', 'manuscript_revision_conflict',
 ])
