@@ -19,6 +19,8 @@ BATCH1_BASE_LF = '2574c86440ea6b092a09c2dd46778939a4b1b29d337ed068535a02fe3beb49
 BATCH1_BASE_CRLF = 'c060a667f5cffb3d610c83b3a567f2f87c93e8b5a1853a44d41a5d196b283d09'
 PRE_WORD_LAYOUT_LF = '46b6973bfb6749531f6ef370a32264c06d4509d58fb82ac0538715690501d6b2'
 PRE_WORD_LAYOUT_CRLF = 'e17c87ed30f689340a9b1e1468833407ee265e5944071f9a9781140396b6a63c'
+LAYOUT3_LF = '9d1eb19ff65d7ccf67a3c2d884f3853eee05016b109b1ba37068e7200f8da804'
+LAYOUT3_CRLF = 'ad08bed647e9c60768f6ef4c4c5d441e204558cff97abf26cc4764bafbe675f3'
 
 
 @pytest.mark.skipif(sys.platform != 'linux', reason='The frozen renderer runs as a Linux subprocess')
@@ -108,6 +110,11 @@ def test_unknown_hash_and_changed_historical_dependencies_are_rejected():
     (BATCH1_BASE_CRLF, '5e56529c3c1d843ad08336374d18eeae0aac4b8a274f163b9630dac3df86dba9'),
     (PRE_WORD_LAYOUT_LF, 'b5f6adfba1b3119c0d67e7d0801aad22b7ddb25a5cfdb825e1cda291e42dfd63'),
     (PRE_WORD_LAYOUT_CRLF, '5e56529c3c1d843ad08336374d18eeae0aac4b8a274f163b9630dac3df86dba9'),
+    ('cdcac4a2909ccb63ccf1c054c2d0ca300c57bcc231c5a9a21d0d54a22cec499d', LAYOUT3_LF),
+    ('c99fb4f7341811536082a522c0e689e2ec7dc9b54b100a594faa85d23170609a', LAYOUT3_CRLF),
+    ('f5ae7992eab51b7fd294e6edf7bf0cafa39ca7feb7cc8c3a2da7287b7de1500a', LAYOUT3_LF),
+    ('4dbcbfbe6a73494bfb18cb419285c418a6602923f0f39a1495cf3abc96c4d6b2', LAYOUT3_CRLF),
+    ('efdd139fbd305de6b458a93783881f080759d8ec22d34b76f21ccaf929a29bed', LAYOUT3_CRLF),
 ])
 def test_frozen_statistics_wrapper_uses_its_original_base_and_labels(tmp_path, digest, adapter):
     from app.adapters.research_report_render import renderer_identity, stage_report_payload
@@ -124,3 +131,8 @@ def test_frozen_statistics_wrapper_uses_its_original_base_and_labels(tmp_path, d
     package = next(Path(member['path']) for member in result['outputs'] if member['role'] == 'zip')
     with ZipFile(package) as contents:
         assert json.loads(contents.read('rebuild_support/statistics_labels.json'))['excluded_count'] == ['排除计数', 'Excluded count']
+        if adapter in (LAYOUT3_LF, LAYOUT3_CRLF):
+            terms = json.loads(contents.read('rebuild_support/statistics_labels.json'))
+            assert terms['paired_t'] == ['配对 t 检验', 'Paired t test']
+            frozen = contents.read('rebuild_support/statistics_labels.py').replace(b'\r\n', b'\n')
+            assert sha256(frozen.replace(b'\n', b'\r\n')).hexdigest() == '3f1c4706f16cdb960c62c0b3c5072e3e1bcb2e51dabbb322aedcbfc8e1cebe22'

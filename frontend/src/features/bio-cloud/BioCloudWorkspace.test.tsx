@@ -75,6 +75,7 @@ it('blocks unconfigured uploads and submissions while stating evidence limits',a
  const mock=network({...capabilities,enabled:false,profiles:[],blockers:['account_not_configured']})
  render(<BioCloudWorkspace projectId="p" active onSelectMatrix={()=>{}}/>)
  await screen.findByText(/未开通\/未核验/)
+ expect(document.body.textContent).not.toContain('account_not_configured')
  expect((screen.getByRole('button',{name:'创建上传并续传'}) as HTMLButtonElement).disabled).toBe(true)
  expect((screen.getByRole('button',{name:'提交云分析'}) as HTMLButtonElement).disabled).toBe(true)
  expect(screen.getByText(/真实云验证未执行/)).toBeTruthy()
@@ -91,10 +92,12 @@ it('submits selected parameters and authorization with one explicit click',async
  expect(JSON.parse(String(mock.mock.calls.find(c=>c[1]?.method==='POST')?.[1]?.body))).toMatchObject({sample_id:'S',library_id:'L',species:'human',chemistry:'v3',external_processing_confirmed:true})
 })
 it('returns matrix output identities without automatically starting import',async()=>{
- const mock=network(capabilities,[{id:'run',status:'completed',sample_id:'S',library_id:'L',engine:'STARsolo',outputs}]);const select=vi.fn()
+ const mock=network(capabilities,[{id:'run',status:'completed',sample_id:'S',library_id:'L',engine:'STARsolo',outputs:outputs.map(item=>({...item,sha256:'a'.repeat(64)}))}]);const select=vi.fn()
  render(<BioCloudWorkspace projectId="p" active onSelectMatrix={select}/>)
  fireEvent.click(await screen.findByRole('button',{name:'选择产物进入矩阵导入审核'}))
  expect(select).toHaveBeenCalledWith({matrix:'m',features:'f',barcodes:'b'})
+ expect(screen.getByRole('button',{name:'下载 matrix.mtx.gz'})).toBeTruthy()
+ expect(document.body.textContent).not.toMatch(/SHA256|a{64}/)
  expect(mock.mock.calls.every(c=>c[1]?.method!=='POST')).toBe(true)
 })
 it('restores unknown identity and disables new submission, session change stops requests',async()=>{

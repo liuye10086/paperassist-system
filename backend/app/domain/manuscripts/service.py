@@ -123,13 +123,13 @@ class ManuscriptService:
 
     def writing_materials(self,project,identity,revision):
         """Read-only material projection; it grants no execution permission."""
-        from .sources import writing_changes
+        from .sources import require_unchanged_writing_sources
         from .writing_materials import project_materials
         with self.store.connection() as db:
             version=self.version(db,project,identity,revision)
             if self.store.require_task(db,version['task_id'])['status']!='succeeded':raise source_conflict()
             snapshot=version['snapshot_json']
-            if writing_changes(self,project,snapshot):raise source_conflict()
+            require_unchanged_writing_sources(self, project, snapshot)
         materials=project_materials(snapshot)
         return dict(scope='writing_material_preview',can_execute=False,version_id=version['id'],revision=revision,
             materials=materials,materials_sha256=digest(materials),source_changes=self.source_changes(project,snapshot))

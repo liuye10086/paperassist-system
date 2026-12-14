@@ -11,9 +11,9 @@ from app.domain.research_results.sources import ResearchSourceReader
 from app.domain.bioinformatics.contracts import digest
 from .contracts import MAX_DELIVERY_BYTES
 from .native_artifacts import artifact_provenance
-from .reader_files import analysis_member_filenames, research_member_filename, safe_filename
+from .reader_files import analysis_member_filenames, research_member_filename, safe_filename, summary_title
 from .report_figures import read_report_figures, report_figure_candidates
-from .report_sources import reader_report_analysis_digest
+from .report_sources import conflicting_report, reader_report_analysis, statistics_report_datasets
 
 
 _NOTICE_KEYS=frozenset(('limitations','warnings','gaps','conflicts','quality','license','restrictions','distribution','redistribution','scope','caption','panel_order','panel_labels','text_verification','font_verification','semantic_verification','language_review','blind','checks','verification_status','strength','review_decision','observation_level'))
@@ -157,10 +157,18 @@ def _require_same_analysis(service, db, project, delivery, mode, findings, membe
     compare_reader_reports = all(m['selection']['kind'] not in ('manuscript_export', 'pdf_export') for m in members)
     (reference, position), *other_findings = findings.items()
     owner = service.store.user_id
-    fixed = reader_report_analysis_digest(db, project, owner, reference) if compare_reader_reports else None
-    for finding, other in other_findings:
-        if fixed is not None and reader_report_analysis_digest(db, project, owner, finding) == fixed:
-            continue
+    fixed = reader_report_analysis(db, project, owner, reference) if compare_reader_reports else None
+    if fixed is not None:
+        analyses = {reference: fixed}
+        analyses.update((finding, reader_report_analysis(db, project, owner, finding)) for finding, _ in other_findings)
+        reports_only = all(m['selection']['kind'] in ('research_report_member', 'research_report_figure') for m in members)
+        conflict = conflicting_report(analyses, allow_complementary=reports_only)
+    else:
+        datasets = statistics_report_datasets(db, project, owner, members)
+        conflict = next(((reference, finding) for finding, _ in other_findings
+                         if not datasets.get(reference) or datasets.get(finding) != datasets[reference]), None)
+    if conflict is not None:
+        position, other = (findings[finding] for finding in conflict)
         names = analysis_member_filenames(db, project, members)
         filename = names[members[position]['id']]
         if position == other:
@@ -220,6 +228,14 @@ def resolve_members(service, db, project, delivery, selections, mode, progress=N
                     format=row['format'];proof=dict(source_version_sha256=bound.sha256,properties=row['properties_json'],source_notices=inherited_notices(bound.content),source_identity=dict(kind='research_'+family+'_version',id=selection.version_id,sha256=bound.sha256))
                     if family=='report':
                         proof['finding_version_id']=bound.content.get('finding',{}).get('id')
+                        reader = bound.content.get('reader_report') or {}
+                        if analysis_delivery and reader.get('origin') == 'statistics_summary':
+                            if frozen_proof is None:
+                                method = bound.content['finding']['content']['methods'][0]['title']
+                                proof['statistics_summary_title'] = summary_title(
+                                    bound.content['title'], method, reader['sources'][0]['setup_revision'])
+                            elif 'statistics_summary_title' in frozen_proof:
+                                proof['statistics_summary_title'] = frozen_proof['statistics_summary_title']
                         report_ids.add(selection.version_id);findings.setdefault(proof['finding_version_id'], position)
                     language=bound.content.get('language',bound.content.get('config',{}).get('language'));filename=row['key']+'.'+format
                     if kind == 'research_report_figure':

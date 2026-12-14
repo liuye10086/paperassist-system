@@ -130,6 +130,8 @@ test('keeps redacted labels on the same dataset and only submits the edited summ
  await user.click(screen.getByLabelText('候选字段 C · weight'))
  await user.click(screen.getByRole('button',{name:'预览受限模型建议资料'}))
  const label=await screen.findByLabelText('确认外发字段 C')
+ expect(screen.getByText(/C · weight · 数值/)).toBeTruthy()
+ expect(screen.queryByText(/C · weight · number/)).toBeNull()
  await user.clear(label)
  await user.type(label,'Measure')
  await user.type(screen.getByLabelText('确认外发摘要'),'Public')

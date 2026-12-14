@@ -11,6 +11,48 @@ from app.domain.statistics_reader_reports.paired_evidence import paired_readings
 from app.domain.statistics_reader_reports.tables import result_tables
 
 
+@pytest.mark.parametrize('method', ['paired_t', 'wilcoxon'])
+def test_wide_after_minus_before_is_preserved_in_disclosure_plot_and_report(method):
+    from app.domain.comparison.kernel import compute_comparison
+    from app.domain.external_processing import disclosure, freeze_confirmation
+    from app.domain.statistics_reader_reports.narrative import observations, paired_presentation
+    from tests.domain.test_comparison_artifacts import comparison_result, worker_material
+
+    result, groups = comparison_result(design='paired', method=method)
+    result['selection']['paired_direction'] = 'after_minus_before'
+    if method == 'wilcoxon':
+        result['selection']['assumptions']['distribution'] = 'symmetric_differences'
+    result['variables'].reverse()
+    result['groups'].reverse()
+    groups.reverse()
+    result['statistics'] = compute_comparison(groups, method=method)
+    for variable, group, label in zip(result['variables'], result['groups'], ['Followup', 'Baseline']):
+        variable['name'] = group['label'] = label
+    snapshot = {'result': result, 'file': {'filename': 'source.xlsx'}}
+    preview = disclosure(snapshot, 'boxplot', 'owner')
+    assert preview['summary']['paired_direction'] == 'after_minus_before'
+    labels = {item['key']: item['value'] for item in preview['labels']}
+    external = freeze_confirmation(snapshot, 'boxplot', 'owner', dict(
+        version=preview['version'], confirmed=True, source_digest=preview['source_digest'], labels=labels))
+    payload, expected = worker_material(result, groups, external=external)
+    assert payload['plot_config']['paired_direction'] == 'after_minus_before'
+    assert payload['paired_values'] == [[2.,1.], [5.,3.], [8.,5.]]
+    assert expected['paired_summary']['difference']['mean'] == 2.
+    assert 'Followup - Baseline' in expected['caption']
+    frozen = dict(group_rows=result['row_audit']['group_rows'], groups=groups)
+    source = SimpleNamespace(source_id=result['id'], content=dict(result=result, frozen_plot=frozen))
+    reading, = paired_readings([source], 'en')
+    assert reading['original_columns'] == {'before_column':'B', 'after_column':'C'}
+    assert reading['after_minus_before']['positive'] == 3 and 'before_minus_after' not in reading
+    assert 'after minus before' in observations(result, 'en')
+    assert '后测减前测' in observations(result, 'zh-CN')
+    assert paired_presentation(result)
+    assert any('配对差值方向\t后测减前测' in data.decode() for _, data in result_tables(source, 1, 'zh-CN'))
+    item = dict(result=result, figure=dict(figure_kind='paired_connected', title='Change'), explanation={})
+    text = figure_output(item, 1, 'en', context_schema_version=CURRENT_CONTEXT_SCHEMA, paired=reading)
+    assert 'Followup − Baseline' in text['reading'] and '3 positive' in text['observations']
+
+
 def test_paired_observations_use_matched_source_rows_and_report_missing_cells():
     selection = dict(design='paired', sheet_name='Readings', before_column='B', after_column='C', unit='g')
     result = dict(result_type='group_comparison', selection=selection,

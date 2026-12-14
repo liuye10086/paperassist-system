@@ -1,3 +1,4 @@
+ARG NUMERICAL_IMAGE=bio-insights-runtime
 FROM python:3.11.17-slim-bookworm@sha256:0a310eeecf4e1f5a0743f9a6520c90c88d089c903ca5fd283f501e3a805f5f89 AS bio-runtime
 COPY backend/requirements-bio.lock.txt /tmp/requirements-bio.lock.txt
 RUN python -m venv /opt/paperassist-bio \
@@ -20,6 +21,10 @@ COPY backend/requirements-bio-insights.lock.txt /tmp/requirements-bio-insights.l
 RUN python -m venv /opt/paperassist-bio-insights \
     && /opt/paperassist-bio-insights/bin/pip install --require-hashes --only-binary=:all: --no-cache-dir -r /tmp/requirements-bio-insights.lock.txt \
     && /opt/paperassist-bio-insights/bin/pip check
+COPY --from=bio-runtime /opt/paperassist-bio /opt/paperassist-bio
+
+# A local verified numerical image can supply the R runtime and both rpy2-enabled environments.
+FROM ${NUMERICAL_IMAGE} AS numerical-runtime
 
 FROM python:3.11.17-slim-bookworm@sha256:0a310eeecf4e1f5a0743f9a6520c90c88d089c903ca5fd283f501e3a805f5f89
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
@@ -28,8 +33,7 @@ COPY backend/requirements.txt /app/requirements.txt
 RUN pip install --timeout 60 --no-cache-dir -r requirements.txt && pip check \
     && useradd --uid 10001 --create-home paperassist \
     && install -d -o paperassist -g paperassist /run/paperassist-execution
-COPY --from=bio-runtime /opt/paperassist-bio /opt/paperassist-bio
-COPY --from=bio-insights-runtime /opt/paperassist-bio-insights /opt/paperassist-bio-insights
+COPY --from=numerical-runtime /opt/ /opt/
 COPY --from=bio-runtime /usr/share/fonts/truetype/wqy /usr/share/fonts/truetype/wqy
 COPY --from=bio-runtime /usr/share/doc/fonts-wqy-zenhei/copyright /usr/share/doc/fonts-wqy-zenhei/copyright
 COPY --from=bio-runtime /usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0 /usr/lib/x86_64-linux-gnu/libgomp.so.1.0.0

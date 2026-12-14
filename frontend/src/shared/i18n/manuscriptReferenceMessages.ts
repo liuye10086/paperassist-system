@@ -81,7 +81,6 @@ export const manuscriptReferenceMessages: Record<string, string> = {
   '指定初稿暂时无法读取。': 'This draft could not be loaded.',
   '正在读取初稿……': 'Loading the draft…',
   '初稿已排队，完成后将自动显示。': 'The draft is queued and will appear when it is ready.',
-  '写作任务编号 {id}': 'Writing task ID {id}',
   '正在生成正文，完成后将自动显示。': 'Writing is in progress. The draft will appear when it is ready.',
   '修改初稿': 'Revise draft',
   '我同意将可修改章节的原文、所选来源和修改要求发给外部写作服务，接受服务商保存生成记录及本次写作费用。': 'I agree to send the editable chapters, selected sources, and revision instructions to the external writing service. I accept the provider’s storage of the generation record and the charge for this revision.',

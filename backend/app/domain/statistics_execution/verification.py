@@ -39,14 +39,26 @@ def require_worker():
 def require_receipt(assets, project_id, file_id, result, *, allow_legacy=True):
     """Validate the persisted result binding without spawning a child."""
     with _storage_connection(config=assets.db_config) as db:
-        row = db.execute('''SELECT t.* FROM tasks t
-            JOIN projects p ON p.id=t.project_id JOIN users u ON u.id=t.user_id
-            WHERE t.task_type='statistics_compute' AND t.status='succeeded'
-            AND t.result_analysis_run_id=%s AND t.project_id=%s AND p.owner_id=t.user_id AND u.active
-            ORDER BY t.updated_at DESC,t.id DESC LIMIT 1''', (result['id'], project_id)).fetchone()
+        return verified_setup(db, project_id, file_id, result, allow_legacy=allow_legacy) is not None
+
+
+def archived_output(result, current_revision):
+    """Only plan-bound, versioned results can outlive a later field selection."""
+    return bool(current_revision and current_revision > result['setup_revision']
+                and result['engine'].get('execution_contract') == 'fixed_statistics_v2'
+                and result.get('source') and result.get('analysis_plan'))
+
+
+def verified_setup(db, project_id, file_id, result, *, allow_legacy=False):
+    """Recover the producer's exact setup inside the caller's transaction."""
+    row = db.execute('''SELECT t.* FROM tasks t
+        JOIN projects p ON p.id=t.project_id JOIN users u ON u.id=t.user_id
+        WHERE t.task_type='statistics_compute' AND t.status='succeeded'
+        AND t.result_analysis_run_id=%s AND t.project_id=%s AND p.owner_id=t.user_id AND u.active
+        ORDER BY t.updated_at DESC,t.id DESC LIMIT 1''', (result['id'], project_id)).fetchone()
     if row is None:
         if allow_legacy and result.get('engine',{}).get('execution_contract')!='fixed_statistics_v2':
-            return False
+            return None
         raise source_conflict()
     from app.domain.statistics_execution.service import require_snapshot
     snapshot = require_snapshot(row)
@@ -59,7 +71,7 @@ def require_receipt(assets, project_id, file_id, result, *, allow_legacy=True):
             or row['input_snapshot']['file']['id'] != file_id
             or row['input_snapshot']['setup'].get('source') != result.get('source')):
         raise source_conflict()
-    return True
+    return snapshot['setup']
 
 
 def observation_inputs(assets, project_id, file_id, result):

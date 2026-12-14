@@ -2,8 +2,9 @@ import type {TabularAssay, TabularScale, TabularTable, TableRole, TabularImportR
 
 export type ImportFile = {id:string;filename:string;file_type:string}
 export const BULK_TABULAR_LIMITS={maxFileBytes:128*1024**2,maxExpandedBytes:256*1024**2,maxSamples:512,maxCells:5_000_000,maxImportBytes:2*1024**2}
-export type TabularDraft = {assay:TabularAssay;files:Record<TableRole,string>;qualityReports:string[];sheets:Record<TableRole,string>;featureColumn:string;samples:string;clearedMatrix?:string;metadataMapping:TabularSampleMetadataMapping;scale:TabularScale;naTokens:string}
-export function newTabularDraft():TabularDraft {return {assay:'bulk_rna_counts',files:{quantitative_matrix:'',sample_metadata:'',feature_metadata:''},qualityReports:[],sheets:{quantitative_matrix:'',sample_metadata:'',feature_metadata:''},featureColumn:'feature_id',samples:'',metadataMapping:{sample_id:'sample_id',condition:'condition',biological_unit_id:'biological_unit_id',pair_id:'',batch:'',donor:'',sample_role:''},scale:{kind:'raw_counts',unit:'counts',upstream_method:'',upstream_transforms:[],namespace:'unknown',reference_version:'unknown',species_taxon_id:null,zero_meaning:'measured_zero',input_origin:'bulk_rna'},naTokens:'NA\nN/A'}}
+// Store only explicit column choices, including an intentional blank. Suggestions belong to the current file.
+export type TabularDraft = {assay:TabularAssay;files:Record<TableRole,string>;qualityReports:string[];sheets:Record<TableRole,string>;featureColumn?:string;previousFeature?:string;samples:string;clearedMatrix?:string;metadataMapping:Partial<TabularSampleMetadataMapping>;scale:TabularScale;naTokens:string}
+export function newTabularDraft():TabularDraft {return {assay:'bulk_rna_counts',files:{quantitative_matrix:'',sample_metadata:'',feature_metadata:''},qualityReports:[],sheets:{quantitative_matrix:'',sample_metadata:'',feature_metadata:''},samples:'',metadataMapping:{},scale:{kind:'raw_counts',unit:'counts',upstream_method:'',upstream_transforms:[],namespace:'unknown',reference_version:'unknown',species_taxon_id:null,zero_meaning:'measured_zero',input_origin:'bulk_rna'},naTokens:'NA\nN/A'}}
 
 export function restoreTabularDraft(saved: (Partial<TabularDraft> & {qualityReport?:string}) | null): TabularDraft {
  const defaults=newTabularDraft()
@@ -28,14 +29,32 @@ type ImportPreparation =
 const invalidImport=(message:string,field?:string):ImportPreparation=>({body:null,issue:{message,field}})
 
 export function matrixColumns(draft:TabularDraft, columns:string[]) {
- const feature=draft.featureColumn.trim()
+ let feature=draft.featureColumn?.trim()
+ if(feature===undefined&&draft.assay==='bulk_rna_counts'&&columns.length){
+  const candidates=columns.filter(name=>['feature_id','ensgene','gene_id','ensembl_gene_id'].includes(name))
+  if(!candidates.length&&draft.previousFeature&&columns.includes(draft.previousFeature))candidates.push(draft.previousFeature)
+  feature=candidates.length===1?candidates[0]:''
+ }
+ feature??='feature_id'
  const recognized=columns.includes(feature)
  const suggested=recognized?columns.filter(column=>column!==feature).join('\n'):''
  const samples=draft.samples||(draft.clearedMatrix===draft.files.quantitative_matrix?'':suggested)
- return {suggested,samples,feature:columns.length&&!recognized?'':draft.featureColumn}
+ return {suggested,samples,feature:columns.length&&!recognized?'':feature}
 }
 
-export function prepareTabularImport(draft:TabularDraft, files:ImportFile[], name:string, target:{id:string;revision:number}|null, columns:string[]=[]):ImportPreparation {
+export function sampleMapping(draft:TabularDraft, columns:string[]):TabularSampleMetadataMapping {
+ const assigned=new Set(Object.values(draft.metadataMapping).map(value=>value?.trim()))
+ function match(key:keyof TabularSampleMetadataMapping,required=false) {
+  const available=!assigned.has(key)&&(columns.includes(key)||(!columns.length&&required))
+  return draft.metadataMapping[key]??(available?key:'')
+ }
+ return {
+  sample_id:match('sample_id',true),condition:match('condition',true),biological_unit_id:match('biological_unit_id',true),
+  pair_id:match('pair_id'),donor:match('donor'),batch:match('batch'),sample_role:match('sample_role'),
+ }
+}
+
+export function prepareTabularImport(draft:TabularDraft, files:ImportFile[], name:string, target:{id:string;revision:number}|null, columns:string[]=[], metadataColumns:string[]=[]):ImportPreparation {
  if(!name.trim())return invalidImport('请填写数据集名称。')
  const tables:TabularTable[]=[]
  for(const role of roles) {
@@ -48,7 +67,7 @@ export function prepareTabularImport(draft:TabularDraft, files:ImportFile[], nam
  }
  const matrix=matrixColumns(draft,columns)
  const samples=lines(matrix.samples),qualityIds=draft.qualityReports.map(id=>id.trim()).filter(Boolean)
- const fileIds=[...tables.map(t=>t.file_id),...qualityIds],mapping=draft.metadataMapping
+ const fileIds=[...tables.map(t=>t.file_id),...qualityIds],mapping=sampleMapping(draft,metadataColumns)
  const sampleLimit=draft.assay==='bulk_rna_counts'?BULK_TABULAR_LIMITS.maxSamples:draft.assay==='microbiome'?500:255
  const featureColumn=matrix.feature.trim()
  if(!featureColumn)return invalidImport('请填写特征标识列名。')
@@ -59,6 +78,7 @@ export function prepareTabularImport(draft:TabularDraft, files:ImportFile[], nam
   const selected=new Set([featureColumn,...samples])
   if(selected.size!==columns.length||columns.some(column=>!selected.has(column)))return invalidImport('样本列名与所选矩阵表头不一致，请核对。')
  }
+ if(draft.assay==='bulk_rna_counts'&&(!mapping.sample_id.trim()||!mapping.condition?.trim()||!mapping.biological_unit_id?.trim()))return invalidImport('填写样本表中的对应列名。做配对分析时，映射表中已有的配对编号或供者列。')
  if(!draft.scale.upstream_method.trim())return invalidImport('请填写上游定量与处理方法。')
  if(!draft.scale.unit.trim())return invalidImport('请在补充设置中填写数值单位。')
  if(new Set(fileIds).size!==fileIds.length)return invalidImport('请选择不同的矩阵、样本表和补充原件。')

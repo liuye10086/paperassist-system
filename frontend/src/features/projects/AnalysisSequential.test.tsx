@@ -18,6 +18,12 @@ it('shows one starting point for the four-file single-cell workflow and resumes 
  const act={...props,files,version:submitted,assigned:true,guidedRna:true,alternateQuality:<p>独立质控工具</p>}
  const view=render(<AnalysisGuide {...act}/>)
  expect(screen.getByRole('button',{name:'导入并核对单细胞矩阵'})).toBeTruthy()
+ expect(screen.queryByText(/matrix\.mtx\.gz/)).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'查看步骤说明'}))
+ const steps=within(screen.getByRole('dialog',{name:'单细胞分析流程'}))
+ expect(steps.getByText('matrix.mtx.gz + features.tsv.gz + barcodes.tsv.gz')).toBeTruthy()
+ fireEvent.click(steps.getByRole('button',{name:'关闭详情'}))
+ expect(screen.queryByText(/matrix\.mtx\.gz/)).toBeNull()
  expect(screen.queryByRole('button',{name:'查看 UMAP 来源'})).toBeNull()
  expect(screen.queryByRole('button',{name:/组学与生信数据/})).toBeNull()
  view.rerender(<AnalysisGuide {...act} imports={[{parser:'single_cell_import_v1',id:'import1',status:'succeeded',datasetId:'d1',versionId:'v1',fileIds:matrixIds,createdAt:''}]}/>)
@@ -37,6 +43,24 @@ it('focuses one saved task and separates existing analyses without new computati
  fireEvent.click(screen.getByRole('button',{name:'本次任务'}))
  expect(screen.getByRole('article',{name:'candidates'})).toBeTruthy()
  expect(props.onNavigate).not.toHaveBeenCalled()
+})
+it('restores the selected method after switching task, tool view and reopening the project',()=>{
+ const next={...version,content:{...version.content,scope_items:['enrichment','candidates'].map(kind=>({
+   id:'questionnaire.analysis.'+kind,title:kind,delivery_kind:'analysis',status:'planned',
+ }))}}
+ const guide=<AnalysisGuide {...props} version={next}/>
+ const view=render(guide)
+ fireEvent.change(screen.getByRole('combobox',{name:'分析方式'}),{target:{value:'gsea_prerank'}})
+ fireEvent.click(screen.getByRole('button',{name:'candidates'}))
+ expect(screen.queryByRole('combobox',{name:'分析方式',hidden:true})).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'enrichment'}))
+ expect(screen.getByRole('combobox',{name:'分析方式'})).toHaveProperty('value','gsea_prerank')
+ fireEvent.click(screen.getByRole('button',{name:'已有分析'}))
+ view.unmount()
+ render(guide)
+ expect(screen.getByRole('button',{name:'已有分析',pressed:true})).toBeTruthy()
+ fireEvent.click(screen.getByRole('button',{name:'本次任务'}))
+ expect(screen.getByRole('combobox',{name:'分析方式'})).toHaveProperty('value','gsea_prerank')
 })
 it('starts new table comparisons and validation with configuration rather than skipping to results',()=>{
  for(const kind of ['differential','validation'])expect(entryMethods(kind).find(m=>m.id==='table')?.navigation.view).toBe('setup')

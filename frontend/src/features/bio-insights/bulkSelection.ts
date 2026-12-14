@@ -18,10 +18,21 @@ export function toBulkSelection(draft:BulkSelectionDraft,contrasts:BulkWorkflowC
   return validBulkSelection(value)?value:null
 }
 
-export function bulkComparisonOption(item:BulkWorkflowComparison, locale:string) {
-  const recorded=item.created_at&&new Date(item.created_at).toLocaleString(locale)
-  return [item.label,...item.contrasts.map(bulkComparisonLabel),recorded,item.refs.result_version_id?.slice(0,8)]
-    .filter(Boolean).join(' · ')
+export function bulkComparisonOptions(items:BulkWorkflowComparison[], locale:string) {
+  const names=new Map<BulkWorkflowComparison,string>()
+  const groups=new Map<string,BulkWorkflowComparison[]>()
+  for(const item of items){
+    const recorded=item.created_at&&new Date(item.created_at).toLocaleString(locale)
+    const directions=item.contrasts.map(contrast=>bulkComparisonLabel(contrast))
+    const label=[item.label,...directions,recorded].filter(Boolean).join(' · ')
+    const matches=groups.get(label)
+    if(matches) matches.push(item)
+    else groups.set(label,[item])
+  }
+  for(const [label,variants] of groups){
+    variants.forEach((item,index)=>names.set(item,variants.length===1?label:`${label} (${index+1}/${variants.length})`))
+  }
+  return names
 }
 
 export function sensitivityCompatible(left:BulkWorkflowComparison,right:BulkWorkflowComparison,

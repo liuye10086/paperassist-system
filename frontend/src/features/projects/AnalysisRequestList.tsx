@@ -1,4 +1,6 @@
 import SingleCellExecutionGuide from './SingleCellExecutionGuide'
+import AssayGuide from './AssayGuide'
+import PagedList from '../../shared/components/PagedList'
 import {bulkRoute} from '../bio-insights/bulkWorkflow'
 import {getApiUserId} from '../../shared/api/client'
 import useResearchDraft from '../research-results/useResearchDraft'
@@ -45,11 +47,10 @@ function RequestList(props:Props){
   {!!groups.length&&<div className="analysis-assay-grid">{groups.map(group=>{const {assay,title,primary,choices}=group
     if(props.guidedRna&&assay==='single_cell'&&!props.scopeId)return <SingleCellExecutionGuide key={assay} group={group} files={props.files} imports={props.imports??[]}
       checking={Boolean(props.filesLoading||props.filesError||props.importsUnknown)} open={openScope}/>
-    if(props.guidedRna&&assay==='bulk'&&!props.scopeId)return <article key={assay} className="rna-execution-guide" aria-label={t(title)}>
-      <h3>{t('Bulk RNA-seq 分析流程')}</h3>
-      <ol>{bulkSteps.map(([label,help])=><li key={label}><div><h4>{t(label)}</h4><p>{t(help)}</p></div></li>)}</ol>
-      <button type="button" className="button-primary" onClick={()=>openScope(group.parent,bulkRoute('data'))}>{t('进入 Bulk RNA-seq 工作流')}</button>
-    </article>
+    if(props.guidedRna&&assay==='bulk'&&!props.scopeId)return <AssayGuide key={assay} name={t(title)} title={t('Bulk RNA-seq 分析流程')}
+      steps={bulkSteps.map(([label,help])=>[label,t(help)])} actions={
+        <button type="button" className="button-primary" onClick={()=>openScope(group.parent,bulkRoute('data'))}>{t('进入 Bulk RNA-seq 工作流')}</button>
+      }/>
     return <article key={assay} className="analysis-request-row analysis-assay-card" aria-label={t(title)}>
     <header><h4>{t(title)}</h4></header>
     {!!primary.length&&<div className="intake-actions">{primary.map(({scope,label,navigation},index)=><button key={label} type="button" className={index===0?'button-primary':undefined} onClick={()=>openScope(scope,navigation)}>{t(label)}</button>)}</div>}
@@ -59,7 +60,7 @@ function RequestList(props:Props){
   </article>})}</div>}
   {delivery&&<div className="intake-actions"><button type="button" onClick={props.onDeliveries}>{t('打开分析交付')}</button></div>}
   {props.focused&&scopes.length>1&&<nav className="analysis-task-picker" aria-label={t('选择本次任务')}>{scopes.map(scope=><button type="button" key={scope.id} aria-pressed={scope.id===current} onClick={()=>setSelected(scope.id)}>{t(scope.title)}</button>)}</nav>}
-  {scopes.map(scope=><div key={`${props.version.id}:${scope.id}`} hidden={props.focused&&scope.id!==current}><RequestRow {...props} scope={scope}/></div>)}
+  {scopes.filter(scope=>!props.focused||scope.id===current).map(scope=><RequestRow key={scope.id} {...props} scope={scope}/>)}
  </section>
 }
 function RequestRow({projectId,version,scope,files,filesLoading,filesError,imports,importsUnknown,onNavigate,onFile,onRequirements,onUpload,assigned}:Props&{scope:AnalysisScope}){
@@ -83,7 +84,7 @@ function RequestRow({projectId,version,scope,files,filesLoading,filesError,impor
  function open(){if(!method||!canConfigure)return;const entry={requirementVersionId:version.id,scopeItemId:scope.id};let next={...method.navigation,entry};if(method.source==='table')next={...next,fileId:source!.fileId!};if(method.source==='bio')next={...next,...sourceNavigation(source!)};onNavigate(next)}
  return <article className="analysis-request-row" aria-label={scope.title}>
   <header><h4>{t(scope.title)||t('未命名分析需求')}</h4><span className="analysis-preparation-status">{t(status)}</span></header>
-  <ul className="analysis-entry-sources">{sources.map(item=><li key={item.key}><span>{item.label}</span><small>{t(unread?'材料状态尚未核实':item.status)}</small>{item.fileId&&onFile&&<button type="button" className="button-quiet" onClick={()=>onFile(item.fileId!)}>{t('查看关联文件')}</button>}</li>)}</ul>
+  <PagedList items={sources} pageSize={5}>{rows=><ul className="analysis-entry-sources">{rows.map(item=><li key={item.key}><span>{item.label}</span><small>{t(unread?'材料状态尚未核实':item.status)}</small>{item.fileId&&onFile&&<button type="button" className="button-quiet" onClick={()=>onFile(item.fileId!)}>{t('查看关联文件')}</button>}</li>)}</ul>}</PagedList>
   {!sources.length&&<p>{t(assigned?'尚未关联本项材料，可在分析配置中选择项目已有来源。':'尚未关联本项用途的材料；可返回需求补充，或在配置中选择已有来源。')}</p>}
   {methods.length>1&&<label>{t('分析方式')}<select aria-label={t('分析方式')} value={method?.id??''} onChange={e=>setChoice({method:e.target.value,source:''})}><option value="">{t('请选择')}</option>{methods.map(m=><option key={m.id} value={m.id}>{t(m.label)}</option>)}</select></label>}
   {(candidates.length>1||chosenSource&&!source&&candidates.length>0)&&<label>{t('本项使用的来源')}<select aria-label={t('本项使用的来源')} value={source?.key??''} onChange={e=>setChoice(old=>({...old,source:e.target.value}))}><option value="">{t('请选择')}</option>{candidates.map(s=><option key={s.key} value={s.key}>{s.label} · {t(s.status)}</option>)}</select></label>}

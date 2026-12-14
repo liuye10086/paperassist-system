@@ -1,11 +1,21 @@
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import DeliveryPackagePanel from './DeliveryPackagePanel'
+import {singleDeliveryTitle} from './deliveryPackageContracts'
 import {clearApiSession,setApiSession} from '../../shared/api/client'
 import {parseNavigation,serializeNavigation} from '../projects/projectNavigation'
 import {isTask,isWorkspace,sameInputVersion} from '../tasks/taskTypes'
 import {taskFixture} from '../tasks/taskFixtures'
 import userEvent from '@testing-library/user-event'
+
+it('uses a single report title only for files from that same version',()=>{
+ const word={selection:{kind:'research_report_member' as const,version_id:'v2'},display_name:'Welch v2.docx'}
+ const sheet={...word,display_name:'Welch v2.xlsx'}
+ const other={selection:{...word.selection,version_id:'v3'},display_name:'Pearson v3.docx'}
+ expect(singleDeliveryTitle([word,sheet])).toBe('Welch v2')
+ expect(singleDeliveryTitle([word,sheet,other])).toBeUndefined()
+ expect(singleDeliveryTitle([other,word])).toBeUndefined()
+})
 
 const selection={kind:'file',file_id:'f1'}
 const member={id:'member1',selection,name:'plot.png',format:'png',size_bytes:25,sha256:'b'.repeat(64),image:{mapping_status:'pending_verification',dpi:null},source_metadata:{source_notices:['region-enriched only','license unknown']},download_url:'/api/v1/projects/p1/deliveries/d1/snapshots/s1/members/member1/download'}
@@ -42,6 +52,84 @@ function mockApi({lost=false,conflict=false,history=true}={}){
  });vi.stubGlobal('fetch',fetcher);return fetcher
 }
 const props={projectId:'p1',deliveryId:'d1',active:true,onSelect:vi.fn()}
+const fromReport={report:'report2',word:'word2',sheet:'sheet2',forRequirement:'r2'}
+const revisionEntry={...props,analysisOnly:true,publishedSnapshotId:'s1',requiredVersionId:'r2',reportDelivery:fromReport}
+const reportFiles=['docx','xlsx'].map((format,index)=>({
+ selection:{kind:'research_report_member',version_id:'report2',member_id:index?'sheet2':'word2'},
+ format,label:'Bulk.'+format,status:'succeeded',
+}))
+const delivered={...snapshot,completeness:'complete',gaps:[],quality_items:['Old request only'],required_formats:['png']}
+function mockRevision(history=[delivered],items=reportFiles){
+ const fallback=mockApi()
+ const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.endsWith('/snapshots')&&init?.method!=='POST')return Response.json({items:history})
+  if(url.endsWith('/candidates'))return Response.json({items:[...candidates.items,...items],requirements:[
+   ...candidates.requirements,{id:'r2',version:2,sha256:'d'.repeat(64)}]})
+  return fallback(url,init)
+ })
+ vi.stubGlobal('fetch',fetcher)
+ return ()=>fetcher.mock.calls.filter(([,init])=>init?.method==='POST')
+}
+it('suggests only the linked report pair under a new requirement and keeps the published parent immutable',async()=>{
+ const posts=mockRevision()
+ render(<DeliveryPackagePanel {...revisionEntry}/>)
+ const word=await screen.findByRole('checkbox',{name:/Bulk\.docx/})
+ expect(word.matches(':disabled')).toBe(false)
+ expect(word).toHaveProperty('checked',true)
+ expect(screen.getByRole('checkbox',{name:/Bulk\.xlsx/})).toHaveProperty('checked',true)
+ expect(screen.getByRole('checkbox',{name:/plot\.png/})).toHaveProperty('checked',false)
+ fireEvent.click(screen.getByRole('button',{name:'下一步：核对交付内容'}))
+ expect(screen.getByLabelText('关联客户需求')).toHaveProperty('value','r2')
+ expect(screen.getByLabelText('交付阶段')).toHaveProperty('value','revision')
+ expect(screen.getByLabelText('本次修改说明')).toHaveProperty('value','')
+ expect(posts()).toHaveLength(0)
+ fireEvent.change(screen.getByLabelText('本次修改说明'),{target:{value:'Revised report'}})
+ fireEvent.click(screen.getByRole('button',{name:'核对所选成员与缺口'}))
+ await waitFor(()=>expect(posts()).toHaveLength(1))
+ const [url,init]=posts()[0]
+ expect(url).toMatch(/\/snapshots\/preview$/)
+ expect(JSON.parse(String(init?.body))).toMatchObject({
+  stage:'revision',parent_snapshot_id:'s1',expected_revision:1,requirement_version_id:'r2',
+  required_formats:[],quality_items:[],change_note:'Revised report',members:reportFiles.map(f=>f.selection),
+ })
+})
+it('reuses the single published selection for the same requirement without overwriting subsequent local choices',async()=>{
+ const posts=mockRevision()
+ const view=render(<DeliveryPackagePanel {...revisionEntry} requiredVersionId="r1" reportDelivery={undefined}/>)
+ const existing=await screen.findByRole('checkbox',{name:/plot\.png/})
+ expect(existing.matches(':disabled')).toBe(false)
+ expect(existing).toHaveProperty('checked',true)
+ fireEvent.click(screen.getByRole('checkbox',{name:/Bulk\.docx/}))
+ view.unmount()
+ render(<DeliveryPackagePanel {...revisionEntry}/>)
+ expect(await screen.findByRole('checkbox',{name:/plot\.png/})).toHaveProperty('checked',true)
+ expect(screen.getByRole('checkbox',{name:/Bulk\.docx/})).toHaveProperty('checked',true)
+ expect(screen.getByRole('checkbox',{name:/Bulk\.xlsx/})).toHaveProperty('checked',false)
+ expect(posts()).toHaveLength(0)
+})
+it.each([
+ ['unpublished',undefined,[delivered]],
+ ['other publication','different',[delivered]],
+ ['pending revision','s1',[{...delivered,id:'s2',revision:2},delivered]],
+ ['multiple records','s2',[{...delivered,id:'s2',revision:2},delivered]],
+ ['historical blind package','s1',[{...delivered,mode:'blind'}]],
+] as const)('does not silently choose a parent with %s',async(_,publishedSnapshotId,history)=>{
+ const posts=mockRevision([...history])
+ render(<DeliveryPackagePanel {...revisionEntry} publishedSnapshotId={publishedSnapshotId}/>)
+ const word=await screen.findByRole('checkbox',{name:/Bulk\.docx/})
+ expect(word.matches(':disabled')).toBe(true)
+ expect(word).toHaveProperty('checked',false)
+ expect(posts()).toHaveLength(0)
+})
+it('does not mix members across report versions or fall back to selecting old files',async()=>{
+ const [word,sheet]=reportFiles
+ const posts=mockRevision([delivered],[word,{...sheet,selection:{...sheet.selection,version_id:'other'}}])
+ render(<DeliveryPackagePanel {...revisionEntry}/>)
+ expect(await screen.findByRole('checkbox',{name:/Bulk\.docx/})).toHaveProperty('checked',false)
+ expect(screen.getByRole('checkbox',{name:/Bulk\.xlsx/})).toHaveProperty('checked',false)
+ expect(screen.getByRole('checkbox',{name:/plot\.png/})).toHaveProperty('checked',false)
+ expect(posts()).toHaveLength(0)
+})
 it('keeps an acceptance write mounted when refreshing the surrounding delivery and awaits its receipt',async()=>{
  const fallback=mockApi()
  const alert=vi.spyOn(window,'alert').mockImplementation(()=>{})
@@ -139,6 +227,9 @@ it('groups identical source notices by file and fact range without dropping diff
  render(<DeliveryPackagePanel {...props} analysisOnly snapshotId="s1" requiredVersionId="r1"/>)
  await screen.findByText('来源限制与材料声明')
  expect(screen.getAllByText('只作描述，不能推断因果。')).toHaveLength(1)
+ expect(screen.queryByText('事实 1–3')).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:/查看来源依据/}))
+ expect(within(screen.getByRole('dialog')).getAllByText('只作描述，不能推断因果。')).toHaveLength(1)
  expect(screen.getByText('报告.docx、结果表.xlsx')).toBeTruthy()
  expect(screen.getByText('事实 1–3')).toBeTruthy()
  expect(screen.getByText('未知，待核对')).toBeTruthy()
@@ -146,6 +237,7 @@ it('groups identical source notices by file and fact range without dropping diff
  expect(screen.getByText('未核对')).toBeTruthy()
  expect(screen.queryByText('数值')).toBeNull()
  expect(screen.queryByText('notices')).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
  fireEvent.click(screen.getByRole('button',{name:'质量与限制'}))
  expect(screen.getAllByText('只作描述，不能推断因果。')).toHaveLength(1)
  expect(screen.getByText('license unknown')).toBeTruthy()
@@ -399,6 +491,10 @@ it('combines the same finding and source fact ranges and names the distinct sour
  await screen.findByText('来源限制与材料声明')
  expect(screen.getAllByText('Shared evidence')).toHaveLength(1)
  expect(screen.getAllByText('Separate evidence')).toHaveLength(1)
+ fireEvent.click(screen.getByRole('button',{name:/查看来源依据/}))
+ const detail=within(screen.getByRole('dialog'))
+ expect(detail.getAllByText('Shared evidence')).toHaveLength(1)
+ expect(detail.getAllByText('Separate evidence')).toHaveLength(1)
  expect(screen.getAllByText('事实 1–2')).toHaveLength(2)
  expect(screen.getByText('研究成果、来源 1')).toBeTruthy()
  expect(screen.getByText('来源 2')).toBeTruthy()

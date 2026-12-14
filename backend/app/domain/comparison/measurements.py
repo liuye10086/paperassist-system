@@ -33,7 +33,7 @@ def comparison_count(result):
 
 def paired_direction(selection):
     if selection['design'] == 'paired':
-        return 'first_minus_second' if long_pair(selection) else 'before_minus_after'
+        return 'first_minus_second' if long_pair(selection) else selection.get('paired_direction', 'before_minus_after')
     return None
 
 

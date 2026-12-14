@@ -1,3 +1,5 @@
+import PagedList from '../../shared/components/PagedList'
+import DetailDialog from '../../shared/components/DetailDialog'
 import {useI18n} from '../../shared/i18n'
 import type {AnalysisNavigation} from '../projects/analysisViews'
 import {BioJson} from './BioSpatialShared'
@@ -29,15 +31,22 @@ export default function BulkQcDetails({summary, setupId, onNavigate, layers:mani
     ['检测特征数',metrics?.detected_features],
     ['零比例',metrics?.zero_fraction],
   ] as const
-  const hasMetrics=metricRows.some(([,value])=>numericEntries(value).length>0)
+  const rows=metricRows.flatMap(([label,value])=>numericEntries(value).map(([sample,number])=>({label,sample,number})))
   return <>
-    {hasMetrics&&<section className="analysis-detail" aria-label={t('Bulk 样本 QC 指标')}>
+    {rows.length>0&&<section className="analysis-detail" aria-label={t('Bulk 样本 QC 指标')}>
       <h3>{t('Bulk 样本 QC 指标')}</h3>
-      <div className="bio-table-scroll"><table><caption>{t('样本 QC 指标')}</caption><thead><tr><th>{t('指标')}</th><th>{t('样本')}</th><th>{t('数值')}</th></tr></thead><tbody>{metricRows.flatMap(([label,value])=>numericEntries(value).map(([sample,number])=><tr key={label+sample}><th>{t(label)}</th><td>{sample}</td><td>{number.toLocaleString()}</td></tr>))}</tbody></table></div>
-      {metrics?.expression_distribution&&<section className="bio-result-records"><h4>{t('表达分布')}</h4><BioJson value={metrics.expression_distribution}/></section>}
+      <PagedList items={rows} searchText={row=>row.sample+' '+t(row.label)}>{page=>
+       <div className="bio-table-scroll bio-result-data"><table aria-label={t('样本 QC 指标')}>
+        <thead><tr><th>{t('指标')}</th><th>{t('样本')}</th><th>{t('数值')}</th></tr></thead>
+        <tbody>{page.map(({label,sample,number})=><tr key={label+sample}>
+         <th>{t(label)}</th><td>{sample}</td><td>{number}</td>
+        </tr>)}</tbody>
+       </table></div>}
+      </PagedList>
+      {metrics?.expression_distribution&&<DetailDialog title={t('表达分布')} trigger={t('表达分布')}><BioJson value={metrics.expression_distribution}/></DetailDialog>}
     </section>}
     {Object.keys(layers).length>0&&<section className="analysis-detail" aria-label={t('矩阵层语义')}><h3>{t('矩阵层语义')}</h3><ul>{Object.keys(layers).map(key=><li key={key}><strong>{t(layerNames[key]??'处理后的数据')}</strong></li>)}</ul><p>{t(isBulk?'原始、过滤和标准化计数以及 VST 分别保存，显示用的变换不会覆盖原始计数。':'各处理层保持输入尺度和处理语义；展示变换不覆盖原始层。')}</p></section>}
-    {object&&<section className="analysis-detail" aria-label={t('矩阵保存检查')}><h3>{t('矩阵保存检查')}</h3><p>{t(object.round_trip==='verified'?'已核对保存后的数据。':'保存检查结果待核对。')}</p></section>}
-    {advisories.length>0&&<section className="warning-panel" aria-label={t('疑似异常样本')}><h3>{t('疑似异常样本')}</h3><p>{t('以下仅为检查提示，不会自动排除样本。')}</p><ul>{advisories.map(item=>{const reasons=item.reasons?.length?item.reasons:[item.advisory??item.basis??'review_required'];return <li key={item.sample_id}><strong>{item.sample_id}</strong>：{reasons.map(reason=>t(advisoryLabels[reason]??'该样本需要人工核对')).join('、')}</li>})}</ul><button type="button" disabled={!setupId} onClick={()=>setupId&&onNavigate({view:'bio-analysis-setup',fileId:'',setupId})}>{t('进入人工排除')}</button><p>{t('请在分析配置页勾选或填写样本后保存新配方；原始结果和原始 counts 不会被修改。')}</p>{!setupId&&<p>{t('当前结果没有可回到的分析配置，请在分析配置页手动建立排除样本的新配方。')}</p>}</section>}
+    {object&&<section className="analysis-detail" aria-label={t('矩阵保存检查')}><h3>{t('矩阵保存检查')}</h3><p>{t(object.round_trip==='verified'||object.round_trip==='verified_by_loader'?'已核对保存后的数据。':'保存检查结果待核对。')}</p></section>}
+    {advisories.length>0&&<section className="warning-panel" aria-label={t('疑似异常样本')}><h3>{t('疑似异常样本')}</h3><p>{t('以下仅为检查提示，不会自动排除样本。')}</p><PagedList items={advisories} searchText={item=>item.sample_id}>{page=><ul>{page.map(item=>{const reasons=item.reasons?.length?item.reasons:[item.advisory??item.basis??'review_required'];return <li key={item.sample_id}><strong>{item.sample_id}</strong>：{reasons.map(reason=>t(advisoryLabels[reason]??'该样本需要人工核对')).join('、')}</li>})}</ul>}</PagedList><button type="button" disabled={!setupId} onClick={()=>setupId&&onNavigate({view:'bio-analysis-setup',fileId:'',setupId})}>{t('进入人工排除')}</button><p>{t('请在分析配置页勾选或填写样本后保存新配方；原始结果和原始 counts 不会被修改。')}</p>{!setupId&&<p>{t('当前结果没有可回到的分析配置，请在分析配置页手动建立排除样本的新配方。')}</p>}</section>}
   </>
 }

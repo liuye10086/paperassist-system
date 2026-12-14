@@ -54,9 +54,13 @@ it('keeps ordered native figures in the context and discloses the cost before th
  const fetch=mockServer()
  render(<BioReaderReport {...props}/>)
  fireEvent.change(screen.getByLabelText('报告语言'),{target:{value:'en'}})
+ expect(screen.queryByLabelText('First plot')).toBeNull()
+ click('选择报告图件')
  fireEvent.click(screen.getByLabelText('First plot'))
  fireEvent.click(screen.getByLabelText('Second plot'))
  fireEvent.click(screen.getAllByRole('button',{name:'上移'})[1])
+ click('关闭详情')
+ expect(screen.getByRole('button',{name:'已选 2 张图'})).toBeTruthy()
  click('查看报告材料与费用')
  const confirm=await screen.findByRole('button',{name:'生成详细解读'})
  expect(confirm).toHaveProperty('disabled',false)
@@ -223,6 +227,64 @@ it('exports again with the saved interpretation and a new key after each failed 
  await waitFor(()=>expect(screen.getAllByText(/执行失败/)).toHaveLength(3))
 })
 
+it('rebuilds a legacy export once from the bound narrative without a model request',async()=>{
+ const reportUrl=base+'/research-reports'
+ const saved=fixedExports()
+ const previous={...saved,items:[{...saved.items[0],reexport_narrative_id:'original'}]}
+ let updated=false
+ const fetch=vi.fn(async(url:string,_init?:RequestInit)=>{
+  if(url===contexts+'/context1/reports?page=1')return Response.json(updated?saved:previous)
+  if(url===reportUrl){updated=true;return Response.json({id:'new-format'})}
+  return Response.json({},{status:404})
+ })
+ vi.stubGlobal('fetch',fetch)
+ render(<FixedBioReaderReport projectId="p1" context={context}/>)
+ const action=await screen.findByRole('button',{name:'复用原解读更新排版'})
+ expect(screen.getByRole('link',{name:/下载 .*docx/})).toBeTruthy()
+ fireEvent.click(action)
+ fireEvent.click(action)
+ await waitFor(()=>expect(screen.queryByText('复用原解读更新排版')).toBeNull())
+ const posts=fetch.mock.calls.filter(([,init])=>init?.method==='POST')
+ expect(posts.map(([url])=>url)).toEqual([reportUrl])
+ expect(JSON.parse(String(posts[0][1]?.body))).toEqual({...context.report,reader_narrative_id:'original'})
+ expect(fetch.mock.calls.some(([url])=>url.startsWith(narratives))).toBe(false)
+})
+
+it.each([false,true])('updates old expression reports only on request and preserves downloads (cached: %s)',async(cached)=>{
+ const original=fixedContext({title:'Differential expression',language:'en',selection:{kind:'insight',result_version_id:'de',figure_version_ids:[]}})
+ const saved=fixedExports(),reportUrl=base+'/research-reports',historyUrl=contexts+'/context1/reports?page=1'
+ let updated=false
+ const fetch=vi.fn(async(url:string,_init?:RequestInit)=>{
+  if(url===historyUrl)return Response.json(updated?{...saved,total:2,items:[...fixedExports('p1','context1','new').items,...saved.items]}
+   :{...saved,can_update_expression:true})
+  if(url===narratives+'/preview')return Response.json({bundle_sha256:sha,binding_sha256:binding,model:'fixture-model',
+   cached,reusable:cached?{id:'narr1',task_id:'task1',bundle_sha256:sha}:null,fact_count:1,figures:[],real_calls_enabled:true})
+  if(url===narratives)return Response.json(success)
+  if(url===narratives+'/narr1'){
+   if(cached)return Response.json(success)
+   updated=true
+   return Response.json({...success,export:{report_id:'new',root_id:null,expected_revision:0}})
+  }
+  if(url===reportUrl){updated=true;return Response.json({id:'new'})}
+  return Response.json({},{status:404})
+ })
+ vi.stubGlobal('fetch',fetch)
+ render(<FixedBioReaderReport projectId="p1" start context={original} recovered={{id:'legacy',report:original.report,
+  fingerprint:JSON.stringify(original.report),binding,bundle:sha}}/>)
+ const action=await screen.findByRole('button',{name:'用差异结果表更新解读'})
+ expect(screen.getByText(/旧版解读.*外部模型.*按实际用量计费/)).toBeTruthy()
+ expect(screen.getByRole('link',{name:/下载 .*docx/}).getAttribute('href')).toBe(memberUrl)
+ expect(fetch.mock.calls.map(([url])=>url)).toEqual([historyUrl])
+ fireEvent.click(action)
+ fireEvent.click(action)
+ await waitFor(()=>expect(screen.getAllByRole('link',{name:/下载 .*docx/})).toHaveLength(2))
+ expect(screen.queryByText('用差异结果表更新解读')).toBeNull()
+ const posts=fetch.mock.calls.filter(([,init])=>init?.method==='POST')
+ expect(posts.map(([url])=>url)).toEqual([narratives+'/preview',cached?reportUrl:narratives])
+ expect(JSON.parse(String(posts[1][1]?.body))).toEqual(cached?{...original.report,reader_narrative_id:'narr1'}
+  :{report:original.report,bundle_sha256:sha,confirmed_external_processing:true,export_when_ready:true})
+})
+
 it.each(['active','completed'])('blocks duplicate export when the %s report is on an older page',async(export_state)=>{
  const reportUrl=contexts+'/context1/reports?page='
  const oldItem=export_state==='active'?{...failedExport,id:'formal1',task:{...failedExport.task,status:'running'}}:fixedExports().items[0]
@@ -296,12 +358,17 @@ it('reopens original report language, figure order and file while keeping edited
  await screen.findByRole('link',{name:/下载.*docx/})
  click('编辑报告选材草稿')
  fireEvent.change(screen.getByLabelText('报告语言'),{target:{value:'zh-CN'}})
+ click('已选 2 张图')
  fireEvent.click(screen.getAllByRole('button',{name:'下移'})[0])
+ click('关闭详情')
  first.unmount()
  render(view)
  await screen.findByRole('link',{name:/下载.*docx/})
  expect(screen.getByLabelText('报告语言')).toHaveProperty('value','en')
+ click('已选 2 张图')
+ expect(screen.queryByRole('button',{name:'下移'})).toBeNull()
  expect(screen.getAllByRole('listitem').filter(item=>item.textContent?.includes('plot')).map(item=>item.textContent?.slice(0,10))).toEqual(['Second plo','First plot'])
+ click('关闭详情')
  click('编辑报告选材草稿')
  expect(screen.getByLabelText('报告语言')).toHaveProperty('value','zh-CN')
 })
@@ -407,8 +474,10 @@ it.each(['context1','unrelated'])('restores a task only when the server binds it
 it('binds only the ordered selection to a single complete report action',async()=>{
  const fetch=mockServer()
  render(<BioReaderReport {...props}/>)
+ click('选择报告图件')
  fireEvent.click(screen.getByLabelText('Second plot'))
  fireEvent.click(screen.getByLabelText('First plot'))
+ click('关闭详情')
  const start=screen.getByRole('button',{name:'生成完整报告'})
  fireEvent.click(start);fireEvent.click(start)
  await waitFor(()=>expect(document.querySelector('a[href="'+memberUrl+'"]')).toBeTruthy())

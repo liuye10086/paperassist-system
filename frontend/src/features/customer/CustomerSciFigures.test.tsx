@@ -47,6 +47,34 @@ function serve(projectType: 'sci' | 'thesis') {
 
 afterEach(() => {cleanup(); vi.unstubAllGlobals()})
 
+it.each(['sci', 'thesis'] as const)('keeps %s panel originals distinct from the assembled PNG and preview', async type => {
+  const endpoint = base + '/' + type + '-figures'
+  const saved = figure('succeeded', type)
+  saved.members = ['original_1', 'figure_png', 'original_2'].map(key => ({
+    id:key,key,role:key==='figure_png'?'figure':'original_panel',format:'png',download_url:endpoint+'/version1/members/'+key+'/download'
+  }))
+  const files = vi.fn(async (url:string) => {
+    if (url.startsWith(endpoint+'/assembly?')) return Response.json({available:page([]),groups:page([]),has_pending:false})
+    if (url.startsWith(endpoint+'?')) return Response.json(page([saved]))
+    if (url===endpoint+'/version1') return Response.json(saved)
+    if (url.includes('/members/')) return new Response('png', {headers:{'Content-Type':'image/png'}})
+    throw new Error('Unexpected read '+url)
+  })
+  vi.stubGlobal('fetch',files)
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = vi.fn(() => 'blob:figure')
+    static revokeObjectURL = vi.fn()
+  })
+  render(<CustomerSciFigures projectType={type} projectId="p1" registerLeaveGuard={() => () => {}} onContinue={vi.fn()}/>)
+  fireEvent.click(screen.getByRole('button',{name:'已保存正图'}))
+  fireEvent.click(await screen.findByRole('button',{name:/实验组图.*已完成/}))
+  await screen.findByRole('img',{name:'预览 实验组图'})
+  expect(files.mock.calls.filter(([url])=>url.includes('/members/')).map(([url])=>url)).toEqual([saved.members[1].download_url])
+  for (const [i,label] of ['实验组图 原图 A','实验组图','实验组图 原图 B'].entries()) {
+    expect(screen.getByRole('link',{name:`下载 ${label}（PNG）`}).getAttribute('href')).toBe(saved.members[i].download_url)
+  }
+})
+
 it.each(['sci','thesis'] as const)('groups used %s originals and releases removed ones after successful revision', async projectType => {
   const endpoint = base + `/${projectType}-figures`
   let phase: 'original' | 'generating' | 'updated' = 'original'

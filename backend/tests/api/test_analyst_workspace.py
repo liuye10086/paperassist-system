@@ -31,6 +31,49 @@ def upload_material(customer, project):
     return response.json()['file']['id'], content
 
 
+def test_design_file_reference_checks_the_analyst_at_the_time_of_authorship():
+    with TestClient(app) as customer, TestClient(app) as analyst, TestClient(app) as other, TestClient(app) as admin:
+        sign_in(customer, 'design-customer@workspace.test', 'customer')
+        author = sign_in(analyst, 'design-author@workspace.test', 'analyst')
+        successor = sign_in(other, 'design-next@workspace.test', 'analyst')
+        sign_in(admin, 'design-admin@workspace.test', 'admin')
+        project = create_customer_project(customer)
+        file_id, _ = upload_material(customer, project)
+        refs = [{'availability': 'provided', 'purpose': 'sample_sheet', 'file_id': file_id}]
+        submitted = customer.post(project + '/requirements', headers={'Idempotency-Key': 'requirements'}, json={
+            'expected_revision': 1, 'operation': 'confirm', 'material_refs': refs,
+            'content': {'schema_version': 1, 'services': ['analysis']},
+        })
+        assert submitted.status_code == 201, submitted.text
+        revision = assign(admin, project, author)
+        design = analyst.post(project + '/research-designs', headers={'Idempotency-Key': 'design'}, json={
+            'expected_revision': 2, 'operation': 'save', 'material_refs': refs,
+            'content': {'schema_version': 1, 'experiments': [{'id': 'e', 'data_type': 'Excel'}]},
+        })
+        assert design.status_code == 201, design.text
+        source = f'{project}/files/{file_id}'
+        path = source + '/lifecycle/assessment?action=reparse'
+        assessment = analyst.get(path).json()
+        assert assessment['counts']['research_material_refs'] == 2
+        assert assessment['can_reparse'] and assessment['deletion_status'] == 'blocked'
+        assign(admin, project, successor, revision)
+        assert analyst.get(path).status_code == 404
+        assert other.get(path).json()['can_reparse']
+        structure = other.post(source + '/structure-versions', headers={'Idempotency-Key': 'first-structure'}, json={
+            'expected_latest_version': 0, 'expected_assessment_revision': other.get(path).json()['assessment_revision'],
+        })
+        assert structure.status_code == 202, structure.text
+        # Seed a separate invalid reference. The successor had no authority at this timestamp.
+        with database_connection(write=True) as db:
+            db.execute('''INSERT INTO research_design_versions
+                (id,project_id,version,parent_id,operation,content_json,sha256,request_key,request_digest,created_by,created_at)
+                SELECT 'wrong-author',project_id,version+1,id,operation,content_json,sha256,'bad',request_digest,%s,created_at
+                FROM research_design_versions WHERE id=%s''', (successor, design.json()['version']['id']))
+            db.execute('''INSERT INTO research_material_refs(id,project_id,design_version_id,file_id,availability,purpose)
+                VALUES ('bad-ref',%s,'wrong-author',%s,'provided','sample_sheet')''', (project.rsplit('/', 1)[1], file_id))
+        assert other.get(path).json()['reparse_reason'] == 'integrity_unknown'
+
+
 def freeze_body(requirement, file_id):
     return {
         'stage': 'first', 'expected_revision': 0, 'requirement_version_id': requirement['id'],

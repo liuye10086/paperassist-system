@@ -33,7 +33,7 @@ export function ThesisHistory({ projectId, update }: Props) {
     <h2>{t('历史版本')}</h2>
     {requests.data?.items?.map(draft => <article key={draft.request_id}>
       <div><strong>{draft.title}</strong><p>{t(draft.previous_request_id ? '修改稿' : '初稿')} · {new Date(draft.created_at).toLocaleString(locale)}</p></div>
-      <button type="button" className="button-accent" onClick={() => update({manuscript:draft.manuscript_id, revision:draft.revision, writingRequest:draft.request_id, view:'writing'}, true)}>{t('查看这版正文')}</button>
+      <button type="button" className="button-accent" onClick={() => update({manuscript:draft.manuscript_id, revision:draft.revision, writingRequest:draft.request_id, view:'body'}, true)}>{t('查看这版正文')}</button>
     </article>)}
     {saved.map(({m,v}) => <article key={v.id}><div><strong>{v.snapshot.title}</strong>
       <p>{t('已保存稿件')} · {t('第 {number} 版',{number:v.revision})}</p></div>

@@ -22,7 +22,7 @@ it('shows saved single-cell model coverage and offers only an emitted correction
  expect(screen.getByText('预测双细胞：5；实际排除：0')).toBeTruthy()
  expect(screen.getByText('已保存环境 RNA 校正计数；原始计数及后续分析使用的数据保持不变。')).toBeTruthy()
  fireEvent.click(screen.getByRole('button',{name:'矩阵预览'}))
- const layers=screen.getByLabelText('有界矩阵数据层') as HTMLSelectElement
+ const layers=screen.getByLabelText('矩阵数据层') as HTMLSelectElement
  expect(Array.from(layers.options).map(v=>v.value)).toContain('decontx_counts')
 })
 it('shows partial model failure without offering a missing correction layer',async()=>{
@@ -38,7 +38,7 @@ it('shows partial model failure without offering a missing correction layer',asy
  expect(screen.getByText('部分文库不可计算或失败，详见逐文库结果表')).toBeTruthy()
  expect(screen.getByText('未生成可供后续使用的校正数据；原始计数及后续分析使用的数据保持不变。')).toBeTruthy()
  fireEvent.click(screen.getByRole('button',{name:'矩阵预览'}))
- const layers=screen.getByLabelText('有界矩阵数据层') as HTMLSelectElement
+ const layers=screen.getByLabelText('矩阵数据层') as HTMLSelectElement
  expect(Array.from(layers.options).map(v=>v.value)).not.toContain('decontx_counts')
 })
 it('opens QC results from upload without showing downstream analysis actions',async()=>{
@@ -98,7 +98,7 @@ it('shows the QC summary first and leaves advanced data and result files in sepa
  expect(screen.queryByRole('heading',{name:'实际步骤状态和缺口'})).toBeNull()
  expect(screen.queryByRole('heading',{name:'查看高级数据结构'})).toBeNull()
  expect(screen.queryByText('visium_explore_v1.0.0')).toBeNull()
- expect(screen.getByText('spot 或组织片段不代表独立供体；marker 仅为探索性区域或 cluster 关联。')).toBeTruthy()
+ expect(screen.getByText('空间位点和组织片段不能作为独立供者。标记基因仅提示与区域或聚类的探索性关联。')).toBeTruthy()
  fireEvent.click(screen.getByRole('button',{name:'方法与复现'}))
  expect(navigate).toHaveBeenCalledWith({view:'bio-result',fileId:'',processedId:'processed1',tab:'methods'})
  view.rerender(<BioAnalysisResult {...props} tab="methods"/>)

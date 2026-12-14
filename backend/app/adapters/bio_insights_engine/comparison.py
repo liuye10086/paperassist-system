@@ -46,7 +46,7 @@ def _selected(config, contrast, by_key):
     return result
 
 
-def _base_row(feature, symbol, contrast, scope, family_id, n, spots, provenance):
+def _base_row(feature, symbol, contrast, scope, family_id, n, spots, provenance, data_driven_grouping):
     return {'row_key':_identity({'feature_id':feature,'contrast_id':contrast.contrast_id}),
             'feature_id':feature,'symbol':symbol,'contrast_id':contrast.contrast_id,
             'numerator':contrast.numerator.label,'denominator':contrast.denominator.label,
@@ -62,7 +62,7 @@ def _base_row(feature, symbol, contrast, scope, family_id, n, spots, provenance)
             'detection_numerator':None,'detection_denominator':None,
             'lfc_se':None,'wald_statistic':None,'base_mean':None,
             'test_status':'not_computable','reason':None,'tested':True,'p_value_underflow':False,
-            'data_driven_grouping':False,'provenance':provenance}
+            'data_driven_grouping':data_driven_grouping,'provenance':provenance}
 
 
 def run_comparison(payload, writer):
@@ -135,11 +135,11 @@ def run_comparison(payload, writer):
             detection=[np.asarray((matrices['counts'][side]>0).mean(0)).ravel() for side in groups]
             both=matrices['log1p'][groups[0]+groups[1]].tocsc(); ng,nr=map(len,groups); size=ng+nr
             for j,feature in enumerate(common):
-                row=_base_row(feature,symbols[feature],contrast,scope,family_id,[ng,nr],[ng,nr],provenance)
+                row=_base_row(feature,symbols[feature],contrast,scope,family_id,[ng,nr],[ng,nr],provenance,
+                              config.data_driven_grouping)
                 row.update(mean_normalized_numerator=float(group_means[0][j]),mean_normalized_denominator=float(group_means[1][j]),
                            detection_numerator=float(detection[0][j]),detection_denominator=float(detection[1][j]),
-                           effect_value=float(np.log2((group_means[0][j]+1e-9)/(group_means[1][j]+1e-9))),
-                           data_driven_grouping=config.data_driven_grouping)
+                           effect_value=float(np.log2((group_means[0][j]+1e-9)/(group_means[1][j]+1e-9))))
                 values=both[:,j].toarray().ravel().astype('float64')
                 _,ties=np.unique(values,return_counts=True)
                 variance=ng*nr/12*((size+1)-np.sum(ties.astype(float)**3-ties)/(size*(size-1)))
@@ -232,7 +232,8 @@ def _donor(contrast,groups,keys,by_key,counts,features,config,symbols,scope,fami
                 'fit_type_effective':'mean' if any('mean-based' in str(w.message) for w in captured) else 'parametric'}
     result=[]; n=[len({by_key[k]['donor'] for k in group}) for group in keys]
     for j,feature in enumerate(features):
-        row=_base_row(feature,symbols[feature],contrast,scope,family_id,n,list(map(len,groups)),provenance)
+        row=_base_row(feature,symbols[feature],contrast,scope,family_id,n,list(map(len,groups)),provenance,
+                      config.data_driven_grouping)
         if not tested[j]:row.update(tested=False,test_status='excluded',reason='minimum_total_counts')
         else:
             observed=statistics.results_df.loc[feature]

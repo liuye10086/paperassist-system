@@ -8,6 +8,25 @@ const task = (status: string, extra = {}) => ({ id: 'task', status, revision: 3,
 const json = (value: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => value })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.clearAllMocks() })
 
+it.each([[3,'figure',true],[1,'figure',false],[3,'other',false]] as const)(
+  'only rechecks the same frozen figure on a previous revision (%i, %s)',async(current_revision,figure_id,eligible)=>{
+    const failed={...empty,current_revision,is_current:false,figure_id,task:task('failed',{error_code:'explanation_invalid'})}
+    const fetch=vi.fn((url:string,init?:RequestInit)=>json(url.includes('explanation-config')?{configured:true}:
+      init?.method==='POST'?task('queued',{revision:4}):failed))
+    vi.stubGlobal('fetch',fetch)
+    render(<AnalysisExplanation {...props} canGenerate={false} canExportSavedReport/>)
+    const recheck=await screen.findByRole('button',{name:'重新核验原解释（不重新生成）'})
+    expect(recheck).toHaveProperty('disabled',!eligible)
+    fireEvent.click(recheck)
+    const posts=fetch.mock.calls.filter(([,init])=>init?.method==='POST')
+    expect(posts).toHaveLength(eligible?1:0)
+    if(eligible){
+      expect(posts[0][0]).toBe('/api/v1/tasks/task/retry')
+      expect(JSON.parse(String(posts[0][1]?.body))).toEqual({expected_revision:3})
+      expect(screen.queryByRole('button',{name:'重试生成解释（再次调用 API）'})).toBeNull()
+    }
+  })
+
 it('opens the original project task after a rejected explanation without starting a new model call', async () => {
   const fetch = vi.fn((url: string, _init?: RequestInit) => json(url.includes('explanation-config')
     ? { configured: true }

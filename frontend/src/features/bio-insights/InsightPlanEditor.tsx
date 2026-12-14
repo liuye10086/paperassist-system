@@ -10,8 +10,8 @@ import {kindLabels,type Config,type Design,type InsightKind,type Plan,type Sourc
 import {buildPlan,defaultConfig,planIssues,strings,defaultQpcrConfig,defaultSingleCellTopic,defaultEvidenceMatrix,defaultMicrobiomeConfig} from './state'
 import InsightSources from './InsightSources'
 import ComparisonSetup from './ComparisonSetup'
-import {defaultSingleCellComposition,defaultSingleCellDE,selectSavedCellFigure} from './singleCellComparison'
-import {defaultBulkConfig,defaultQuantitativeConfig} from './quantitative'
+import {bindSingleCellSources,defaultSingleCellComposition,defaultSingleCellDE,selectSavedCellFigure} from './singleCellComparison'
+import {defaultBulkConfig,defaultQuantitativeConfig,quantitativeWarning} from './quantitative'
 import BulkModelReview from './BulkModelReview'
 import QpcrSetup from './QpcrSetup'
 import FeatureExtractionSetup from './FeatureExtractionSetup'
@@ -26,7 +26,7 @@ import CandidateRecipe from './CandidateRecipe'
 import FigureSetup from './FigureSetup'
 import BulkPlanSettings from './BulkPlanSettings'
 import {BULK_ORA_ELIGIBLE_BACKGROUND,bulkFigureLabels,bulkPanels,bulkPlanScope,fixedBulkEnrichmentIdentity,isBulkFigureType,isBulkPanel,type BulkPlanSeed} from './bulk'
-import {Field,ConfigField,DataDetails,IntentState,ReadState,TaskStatus,DesignUnits} from './InsightShared'
+import {Field,ConfigField,DataDetails,IntentProgress,IntentState,ReadState,TaskStatus,DesignUnits} from './InsightShared'
 type Preview={signature:string;design:Design}
 type Draft={name:string;config:Config;sources:Source[];savedPlan?:Plan}
 const bulkReviewHints:Record<string,string>={
@@ -112,7 +112,7 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
    const initialConfig={...defaultConfig(kind),output_language:d.config.output_language}
    const defaultToBulk=kind==='comparison'&&!initial&&!d.savedPlan&&!d.sources.length&&sources.some(s=>s.assay==='bulk_rna_counts')
     &&savedContent(d.config)===savedContent(initialConfig)
-   return {...d,sources,config:defaultToBulk?{...defaultBulkConfig(),output_language:d.config.output_language}:d.config}
+   return {...d,sources,config:defaultToBulk?{...defaultBulkConfig(),output_language:d.config.output_language}:bindSingleCellSources(d.config,sources,d.sources)}
   })
   setPreview(null)
  }
@@ -174,9 +174,9 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
  const canStart=bulk?!historical&&(runnable||validPreview&&(!reviewedBulk||!!reviewedDesignHash))
   :currentPreview?validPreview:(!bulkEnrichment&&!singleCellEnrichment)||runnable
  const preflightOnReview=useEffectEvent(()=>{
-  if(!currentPreview&&!savedBulkReview&&!pending(scope))void check()
+  if(!currentPreview&&!savedBulkReview&&!runnable&&!pending(scope))void check()
  })
- const reviewOpen=active&&bulk&&step==='review'&&canSave&&!historical
+ const reviewOpen=active&&(bulk||bulkEnrichment)&&step==='review'&&canSave&&!historical
  useEffect(()=>{
   if(!reviewOpen)return
   let left=false
@@ -247,7 +247,7 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
     </nav>
     <div hidden={configPanel!=='settings'}><p>{t('名称留空时按分析类型自动生成。')}</p><div className="insight-grid"><Field label="计划名称" value={draft.name} onChange={name=>{setDraft(d=>({...d,name}));setPreview(null)}}/><ConfigField config={draft.config} onChange={change} name="output_language" label="成果语言" options={{'zh-CN':'中文',en:'English'}}/></div></div>
     <div hidden={!analysisParameters}> {kind==='candidate'&&!bulkCandidate&&<Field label="候选任务类型" value={draft.config.schema_version===2?'evidence':'recipe'} onChange={v=>change(v==='evidence'?defaultEvidenceMatrix():defaultConfig('candidate'))}><option value="recipe">比较结果筛选配方</option><option value="evidence">固定候选与类型化外部证据</option></Field>}
- {(kind==='comparison'&&(!simpleBulk||advancedBulk))&&<><Field label="比较数据类型" value={draft.config.schema_version===5?'single_cell_composition':draft.config.single_cell_selection?'single_cell_de':draft.config.schema_version===4?'microbiome':draft.config.schema_version===3?'qpcr':draft.config.schema_version===2?'sample':'spatial'} onChange={v=>change({...(v==='single_cell_composition'?defaultSingleCellComposition():v==='single_cell_de'?defaultSingleCellDE():v==='microbiome'?defaultMicrobiomeConfig():v==='qpcr'?defaultQpcrConfig():v==='sample'?defaultQuantitativeConfig():defaultConfig('comparison')),output_language:draft.config.output_language})}><option value="single_cell_composition">单细胞供者组成（描述／propeller）</option><option value="single_cell_de">同细胞类型供者差异表达</option><option value="spatial">{t('空间区域／供体比较')}</option><option value="sample">{t('bulk／蛋白／代谢样本比较')}</option><option value="qpcr">qPCR 逐孔长表</option><option value="microbiome">微生物组组成与多样性</option></Field><p>{t('切换数据类型会重置当前比较设计；固定来源保留，已保存版本不变。')}</p></>}
+ {(kind==='comparison'&&(!simpleBulk||advancedBulk))&&<><Field label="比较数据类型" value={draft.config.schema_version===5?'single_cell_composition':draft.config.single_cell_selection?'single_cell_de':draft.config.schema_version===4?'microbiome':draft.config.schema_version===3?'qpcr':draft.config.schema_version===2?'sample':'spatial'} onChange={v=>change({...bindSingleCellSources(v==='single_cell_composition'?defaultSingleCellComposition():v==='single_cell_de'?defaultSingleCellDE():v==='microbiome'?defaultMicrobiomeConfig():v==='qpcr'?defaultQpcrConfig():v==='sample'?defaultQuantitativeConfig():defaultConfig('comparison'),draft.sources),output_language:draft.config.output_language})}><option value="single_cell_composition">单细胞供者组成（描述／propeller）</option><option value="single_cell_de">同细胞类型供者差异表达</option><option value="spatial">{t('空间区域／供体比较')}</option><option value="sample">{t('bulk／蛋白／代谢样本比较')}</option><option value="qpcr">qPCR 逐孔长表</option><option value="microbiome">微生物组组成与多样性</option></Field><p>{t('切换数据类型会重置当前比较设计；固定来源保留，已保存版本不变。')}</p></>}
  {kind==='integration'&&<Field label="分析类型" value={draft.config.schema_version===2?'single_cell_topic':'integration'} onChange={v=>change({...v==='single_cell_topic'?defaultSingleCellTopic(initialProcessedId):defaultConfig('integration'),output_language:draft.config.output_language})}><option value="single_cell_topic">单细胞轨迹／调控／通讯</option><option value="integration">多组学与跨数据整合</option></Field>}
  {enrichmentFigure?<BulkEnrichmentFigureSetup {...p}/>:bulkEnrichment?<><ReadState {...enrichmentInput}/>
   <BulkEnrichmentSetup projectId={projectId} active={active&&step==='config'&&configPanel==='parameters'}
@@ -260,10 +260,10 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
     <div hidden={reviewPanel!=='summary'}><h3>{body.name}</h3><p>{t('已选 {count} 个来源',{count:draft.sources.length})} · {t(draft.config.output_language==='en'?'英文':'中文')}{savedPlan&&<> · {t(sameSaved&&savedPlan.decision==='confirmed'?'已确认':'草稿')}</>}</p>
     {reviewedBulk&&sameSaved&&savedPlan?.decision==='confirmed'&&!draft.config.continuous_transform&&Array.isArray(draft.config.covariates)&&draft.config.covariates.some((c: {kind?:string})=>c.kind==='continuous')&&<div className="warning-panel"><p>{t('此版本的连续协变量采用旧版缩放。重新预检并确认可生成使用新版缩放的方案。')}</p><button type="button" onClick={()=>change({...draft.config,continuous_transform:'centered_range_v2'})}>{t('重新审核新版缩放')}</button></div>}
     {historical&&<p role="status">{t('当前查看历史版本；保存需要先核对最新版本，不能隐式覆盖。')}</p>}
-    <p>{t(runnable?'来源和参数未变，将使用已保存的分析设置。':bulk?'请核对纳入样本、分组方向与模型。确认后会保存本版设置并提交后台运行。':bulkEnrichment?'先预检固定来源与资源兼容性，再运行富集。':bulkFixed?'按当前设置生成新版本，只读取已保存的来源。':'开始分析时会先检查并保存本次设置，已有结果保留。')}</p>
+    <p>{t(runnable?'来源和参数未变，将使用已保存的分析设置。':bulk?'请核对纳入样本、分组方向与模型。确认后会保存本版设置并提交后台运行。':fixedEntry?'按当前设置生成新版本，只读取已保存的来源。':'开始分析时会先检查并保存本次设置，已有结果保留。')}</p>
     {bulkEnrichment&&<><BulkEnrichmentBinding config={draft.config} source={bulkEnrichmentSource} result={enrichmentInput.data} eligibleBackground={eligibleBackground}/><ReadState {...enrichmentInput}/></>}
     {!bulk&&<div className="intake-actions">
-     <button type="button" disabled={!canSave} onClick={()=>void check()}>{t('预检当前设计')}</button>
+     {(!bulkEnrichment||!runnable&&!validPreview)&&<button type="button" disabled={!canSave} onClick={()=>void check()}>{t('预检当前设计')}</button>}
      <button type="button" className="button-primary" disabled={!allowNewAnalysis||!canSave||!canStart} onClick={()=>void start()}>{t(bulkFigure||enrichmentFigure?'生成固定图件':bulkCandidate?'生成固定候选':bulkEnrichment?'运行固定富集':'开始分析')}</button>
     </div>}
     {reviewDesign&&<section aria-label={t('设计预检')}><h3>{t(reviewDesign.executable?'设计预检可执行':'设计预检阻断')}</h3>
@@ -275,13 +275,21 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
      <DesignUnits value={reviewDesign.actual_units} cell={draft.config.schema_version===5||!!draft.config.single_cell_selection} singleCondition={draft.config.schema_version===5&&draft.config.mode==='descriptive'&&!!draft.config.numerator&&draft.config.numerator===draft.config.denominator}/>
      {bulkEnrichment&&<BulkEnrichmentCompatibility value={reviewDesign.enrichment_compatibility}/>}
      <BulkModelReview design={reviewDesign} sources={draft.sources}/>
-     {reviewDesign.warnings?.map((warning,i)=><p className="warning-panel" key={i}>{t(warning==='sample_exploratory：P/q 为探索性证据，不构成确认性或因果结论。'
-      ?'样本探索结果。P/q 为探索性证据，不能据此作出确认性或因果结论。':warning)}</p>)}
+     {reviewDesign.warnings?.map((warning,i)=><p className="warning-panel" key={i}>{t(quantitativeWarning(warning))}</p>)}
     </section>}
     </div><div hidden={reviewPanel!=='technical'}>{currentPreview&&<DataDetails title="当前设计预检详情" value={currentPreview}/>} {initial&&<DataDetails title="该版本保存时的设计检查" value={initial.design}/>}<DataDetails title="当前计划固定来源与原配置" value={{sources:draft.sources,config:draft.config}}/></div>
    </div>
   </fieldset>
-  {busy&&<p role="status">{t('正在核验固定来源，大文件可能需要数分钟。')} <button type="button" onClick={()=>{context.current={...context.current,generation:context.current.generation+1};request.current?.abort();operation.cancel();run.cancel();setBusy(false)}}>{t('取消等待')}</button></p>}{error&&<p role="alert">{t(error)}</p>}<IntentState operation={operation}/><IntentState operation={run}/>
+  {busy&&<IntentProgress cancel={()=>{
+   context.current={...context.current,generation:context.current.generation+1}
+   request.current?.abort()
+   operation.cancel()
+   run.cancel()
+   setBusy(false)
+  }}/>}
+  {error&&<p role="alert">{t(error)}</p>}
+  <IntentState operation={operation} showProgress={!busy}/>
+  <IntentState operation={run} showProgress={!busy}/>
   </div>
   <footer className="insight-editor-actions">
    <button type="button" disabled={locked||!canSave} onClick={()=>void saveOnly()}>{t('保存不可变草稿版本')}</button><span className="muted">{t('保存不会启动计算。')}</span>

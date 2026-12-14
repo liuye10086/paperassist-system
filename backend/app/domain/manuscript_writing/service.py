@@ -7,7 +7,7 @@ from app.core.exceptions import StorageError
 from app.domain.dataset_preparation.service import require_key,append_checkpoint
 from app.domain.literature.service import digest
 from app.domain.manuscripts.service import ManuscriptService,now
-from app.domain.manuscripts.sources import writing_changes
+from app.domain.manuscripts.sources import require_unchanged_writing_sources
 from .contracts import WritingRequest,WORKFLOW,SECTION_IDS
 
 
@@ -105,7 +105,8 @@ class WritingService:
         snap=require_snapshot(task);row,_=self.row(db,task['project_id'],snap['manuscript_id'],task['id'])
         version=self.manuscripts.version(db,task['project_id'],snap['manuscript_id'],snap['input']['base_revision'])
         root=self.manuscripts.root(db,task['project_id'],snap['manuscript_id'])
-        if version['id']!=snap['base_version_id'] or version['snapshot_json']!=snap['base_snapshot'] or root['current_revision']!=snap['input']['base_revision'] or writing_changes(self.manuscripts,task['project_id'],snap['base_snapshot']): raise source_conflict()
+        if version['id']!=snap['base_version_id'] or version['snapshot_json']!=snap['base_snapshot'] or root['current_revision']!=snap['input']['base_revision']: raise source_conflict()
+        require_unchanged_writing_sources(self.manuscripts, task['project_id'], snap['base_snapshot'])
         return row
 
     def create(self,project,identity,request,key):
@@ -131,7 +132,7 @@ class WritingService:
                 valid_ids=[c['id'] for c in version['snapshot_json'].get('thesis_context',{}).get('chapters',[])] or list(SECTION_IDS)
                 if request.mode=='rewrite_section' and request.target_section not in valid_ids: raise StorageError('task_input_invalid','重写目标不是当前冻结章节。',422)
                 if request.mode=='rewrite_section' and not version['snapshot_json'].get('sections'): raise StorageError('manuscript_writing_base_incomplete','请先完成并发布完整七部分写作，再指定章节重写。',409)
-                if writing_changes(self.manuscripts,project,version['snapshot_json']): raise source_conflict()
+                require_unchanged_writing_sources(self.manuscripts, project, version['snapshot_json'])
                 request_id=str(uuid4());timestamp=now()
                 snap=dict(schema_version=1,project_id=project,workflow_version=WORKFLOW,input=body,base_snapshot=version['snapshot_json'],base_version_id=version['id'],manuscript_id=identity,prompt_version='sci-writing-v1',policy_version='offline-only-v1',request_id=request_id)
                 task=dict(id=request_id,project_id=project,user_id=self.store.user_id,task_type='manuscript_writing',idempotency_key=key,input_digest=digest(snap),input_snapshot=snap,workflow_version=WORKFLOW,status='queued',phase='write',revision=1,current_attempt=0,reason_code=None,created_at=timestamp,updated_at=timestamp)

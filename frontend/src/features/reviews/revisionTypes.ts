@@ -27,5 +27,8 @@ export function validRevision(v:unknown,projectId:string,roundId:string):v is Re
 export const reviewBase=(projectId:string)=>`/api/v1/projects/${encodeURIComponent(projectId)}/reviews`
 export function revisionHash(projectId:string,roundId:string,revisionId:string,documentId?:string){return `#project=${encodeURIComponent(projectId)}&section=reviews&round=${encodeURIComponent(roundId)}&reviewRun=${encodeURIComponent(revisionId)}${documentId?'&reviewDocument='+encodeURIComponent(documentId):''}`}
 
-export function contentText(value:unknown):string{if(value==null)return '—';if(typeof value==='string')return value;if(Array.isArray(value))return value.map(contentText).join('\n');if(object(value))return Object.entries(value).map(([k,v])=>k+'：'+contentText(v)).join('\n');return String(value)}
-export function locationText(l:RevisionLocation,t:(key:string,params?:Record<string,string|number>)=>string){const n=l.paragraph_number??l.figure_number??l.table_number;return (l.removed_from_output?t('父稿位置（本稿已移出）')+' · ':'')+(l.section_title??l.section_id??'')+' · '+(n?t(l.kind==='figure'?'图 {number}':l.kind==='table'?'表 {number}':'段落 {number}',{number:n}):l.id)}
+export function locationText(l:RevisionLocation,t:(key:string,params?:Record<string,string|number>)=>string){
+ const n=l.paragraph_number??l.figure_number??l.table_number
+ const position=n?t(l.kind==='figure'?'图 {number}':l.kind==='table'?'表 {number}':'段落 {number}',{number:n}):''
+ return [l.removed_from_output&&t('父稿位置（本稿已移出）'),l.section_title,position].filter(Boolean).join(' · ')||t('稿件位置')
+}

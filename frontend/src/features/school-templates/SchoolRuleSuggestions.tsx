@@ -1,3 +1,7 @@
+import {callStates,protocolLabel} from '../../shared/i18n/protocolLabels'
+import DetailDialog from '../../shared/components/DetailDialog'
+import PagedList from '../../shared/components/PagedList'
+import ReadableDetails from '../../shared/components/ReadableDetails'
 import WritingNotice from '../manuscripts/WritingNotice'
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {apiFetch} from '../../shared/api/client'
@@ -122,9 +126,9 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,custom
   setRefresh(n=>n+1)
  }
  if(customerView&&frozen&&!saved)return null
- const suggestionName=(view:SuggestionView,index:number)=>customerView?t('第 {index} 次建议',{index:views.length-index}):view.id
+ const suggestionName=(index:number)=>t('第 {index} 次建议',{index:views.length-index})
  function displayValue(id:string|null,value:unknown){
-  if(!customerView||!id||value==null)return readable(value)
+  if(!id||value==null)return readable(value)
   if(id.endsWith('.font_size_pt')&&Number.isFinite(Number(value)))return t('{size} 磅',{size:Number(value)})
   const lineRule=(item.confirmation?.rules??item.analysis?.rules)?.find(rule=>rule.id===lineRuleId(id))?.value
   return readableRuleValue(id,value,lineRule)
@@ -143,9 +147,18 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,custom
     onClick={()=>{setQuoteError('');setQuoteAttempt(n=>n+1)}}>{t('重试')}</button></p>:<p role="status">{t('正在估算费用……')}</p>)}
   {!frozen&&preview&&<WritingNotice action="rules" estimate={preview.reserved_micro_usd}>
    <p>{t('模型')} {preview.policy.model} · {t('输入 token 上限')} {preview.input_token_allowance}</p>
-   {!customerView&&<><details><summary>{t('查看模型政策与价格')}</summary><pre className="template-text">{JSON.stringify(preview.policy,null,2)}</pre></details><p>{t('发送内容 SHA-256')} {preview.bundle_sha256}</p></>}
-   {preview.notes.map(note=><article key={note.id}><strong>{customerView?sourceLabel(note.source):note.alias}</strong><p className="template-text">{note.text}</p>{!customerView&&<><p>{note.source.path}</p><small>{note.source.part} · {note.sha256}</small></>}</article>)}
-   {!customerView&&<details><summary>{t('查看可建议的能力与原属性')}</summary><ul>{preview.material.capabilities.map(capability=><li key={capability.id}>{capability.id} · {capability.kind} · {readable(capability.current_value)}</li>)}</ul></details>}
+<DetailDialog title={t('学校规范建议')} trigger={t('查看外发材料明细')}>
+   {!customerView&&<section><h5>{t('查看模型政策与价格')}</h5><ReadableDetails readerView value={preview.policy}/></section>}
+   <PagedList items={preview.notes} pageSize={6}>{notes=>notes.map(note=><article key={note.id}>
+    <strong>{sourceLabel(note.source)}</strong><p className="template-text">{note.text}</p>
+    {!customerView&&<><p>{note.source.path}</p><small>{note.source.part}</small></>}
+   </article>)}</PagedList>
+   {!customerView&&<section><h5>{t('查看可建议的能力与原属性')}</h5>
+    <PagedList items={preview.material.capabilities}>{rows=><ul>{rows.map(capability=><li key={capability.id}>
+     {ruleDetailLabel(capability.id)} · {displayValue(capability.id,capability.current_value)}
+    </li>)}</ul>}</PagedList>
+   </section>}
+  </DetailDialog>
   </WritingNotice>}
   {!frozen&&preview&&!preview.real_calls_enabled&&<p role="status">{t('真实模型调用已关闭')}</p>}
   {!frozen&&<button type="button" disabled={busy||pending||!eligibleSelection||!preview?.real_calls_enabled||unknown||submitted}
@@ -153,12 +166,12 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,custom
   {!frozen&&submitted&&<p role="status">{t('已提交规范建议，请在下方查看进度。')}</p>}
   {!frozen&&unknown&&<><p role="status">{t('建议请求结果尚未确认；请刷新建议列表核对，勿重复创建。')}</p><button type="button" disabled={busy||pending} onClick={()=>void run(create)}>{t('重试同一建议请求')}</button></>}
   {needsList&&<><button type="button" disabled={busy||pending} onClick={()=>void run(refreshList)}>{t('刷新建议列表')}</button>
-  <ul>{views.map((view,index)=><li key={view.id}>{suggestionName(view,index)} · {t(statuses[view.task.status]??'状态未知')}{!customerView&&view.model_calls.map(call=><p key={call.id}>{call.model} · {call.status} · {t(call.provider_provenance?provenance[call.provider_provenance]:'调用来源未记录')} · {call.estimated_cost_micro_usd??'—'} micro USD</p>)}</li>)}</ul>
-  <label>{t('纳入确认的建议产物')}<select value={selectedId} disabled={frozen||busy||pending} onChange={event=>selectArtifact(event.target.value)}><option value="">{t('不使用建议产物')}</option>{views.map((view,index)=><option key={view.id} value={view.id} disabled={view.task.status!=='succeeded'||!view.artifact_sha256||!view.result}>{suggestionName(view,index)} · {t(statuses[view.task.status]??'状态未知')}</option>)}</select></label></>}
-  {shownView&&<>{!customerView&&<p>{t('建议产物 SHA-256')}：{shownView.artifact_sha256}</p>}{shownView.result?.candidates.map((candidate,index)=>{
+  <ul>{views.map((view,index)=><li key={view.id}>{suggestionName(index)} · {t(statuses[view.task.status]??'状态未知')}{!customerView&&view.model_calls.map(call=><p key={call.id}>{call.model} · {protocolLabel(callStates,call.status,statuses[call.status]??'状态未知')} · {t(call.provider_provenance?provenance[call.provider_provenance]:'调用来源未记录')} · {call.estimated_cost_micro_usd??'—'} micro USD</p>)}</li>)}</ul>
+  <label>{t('纳入确认的建议产物')}<select value={selectedId} disabled={frozen||busy||pending} onChange={event=>selectArtifact(event.target.value)}><option value="">{t('不使用建议产物')}</option>{views.map((view,index)=><option key={view.id} value={view.id} disabled={view.task.status!=='succeeded'||!view.artifact_sha256||!view.result}>{suggestionName(index)} · {t(statuses[view.task.status]??'状态未知')}</option>)}</select></label></>}
+  {shownView&&<>{shownView.result?.candidates.map((candidate,index)=>{
    const decision=saved?.decisions.find(d=>d.candidate_id===candidate.id)
    const confirmedRule=decision&&item.confirmation?.rules?.find(rule=>rule.id===candidate.target_id)
-   return <fieldset key={candidate.id} disabled={frozen||busy||pending}><legend>{t('建议 {index}',{index:index+1})} · {t(candidateStatuses[candidate.status])}</legend><p>{candidate.target_id?(customerView?ruleDetailLabel(candidate.target_id):candidate.target_id):t('目标未确定')} · {t('建议值')}：{displayValue(candidate.target_id,candidate.value)} · {t('原属性')}：{displayValue(candidate.target_id,candidate.current_value)}</p><p>{candidate.reason}</p><p>{t('来源引用')} {customerView?sourceLabel(candidate.source):candidate.note_alias+' ['+candidate.start+', '+candidate.end+')'}：{candidate.quote}</p><details><summary>{t('查看说明完整原文和位置')}</summary><p className="template-text">{candidate.source.text}</p><small>{customerView?sourceLabel(candidate.source):[candidate.source.part,candidate.source.path].join(' · ')}</small></details>
+   return <fieldset key={candidate.id} disabled={frozen||busy||pending}><legend>{t('建议 {index}',{index:index+1})} · {t(candidateStatuses[candidate.status])}</legend><p>{candidate.target_id?ruleDetailLabel(candidate.target_id):t('目标未确定')} · {t('建议值')}：{displayValue(candidate.target_id,candidate.value)} · {t('原属性')}：{displayValue(candidate.target_id,candidate.current_value)}</p><p>{candidate.reason}</p><p>{t('来源引用')} {sourceLabel(candidate.source)}：{candidate.quote}</p><details><summary>{t('查看说明完整原文和位置')}</summary><p className="template-text">{candidate.source.text}</p><small>{customerView?sourceLabel(candidate.source):[candidate.source.part,candidate.source.path].join(' · ')+' ['+candidate.start+', '+candidate.end+')'}</small></details>
    {decision?<dl><dt>{t('处置结果')}</dt><dd>{t(savedActionLabels[decision.action])}</dd><dt>{t('处置理由')}</dt><dd>{decision.reason}</dd>{confirmedRule&&<><dt>{t('已确认规则值')}</dt><dd>{displayValue(candidate.target_id,confirmedRule.value)}</dd></>}</dl>:<>{candidate.status==='conflict'&&<p>{t('接受表示采用建议值；拒绝表示保持原属性。')}</p>}
    <label>{t('建议处置 {index}',{index:index+1})}<select value={decisions[candidate.id]?.action??''} onChange={event=>editDecision(candidate.id,{action:event.target.value})}><option value="">{t('请选择处置')}</option>{['proposed','conflict'].includes(candidate.status)&&candidate.source_verified&&<option value="accept">{t('接受建议值')}</option>}<option value="reject">{t('拒绝并保留原属性')}</option><option value="defer">{t('暂缓')}</option></select></label>
    <label>{t('处置理由 {index}',{index:index+1})}<textarea maxLength={2000} value={decisions[candidate.id]?.reason??''} onChange={event=>editDecision(candidate.id,{reason:event.target.value})}/></label></>}

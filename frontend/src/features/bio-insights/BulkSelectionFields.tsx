@@ -10,9 +10,9 @@ export default function BulkSelectionFields({title,value,contrasts,onChange,fixe
   const {t}=useI18n()
   const fixed=contrasts.find(item=>item.contrast_id===value.contrast_id)
   return <fieldset className="bulk-workflow-fields"><legend>{t(title)}</legend>
-    {fixedContrast&&fixed?<p>{t('固定比较方向')} · {bulkComparisonLabel(fixed)}</p>:<Field label="固定比较方向" value={value.contrast_id} onChange={contrast_id=>onChange({...value,contrast_id})}>
+    {fixedContrast&&fixed?<p>{t('固定比较方向')} · {bulkComparisonLabel(fixed,contrasts)}</p>:<Field label="固定比较方向" value={value.contrast_id} onChange={contrast_id=>onChange({...value,contrast_id})}>
       <option value="">{t('请选择')}</option>
-      {contrasts.map(contrast=><option key={contrast.contrast_id} value={contrast.contrast_id}>{bulkComparisonLabel(contrast)}</option>)}
+      {contrasts.map(contrast=><option key={contrast.contrast_id} value={contrast.contrast_id}>{bulkComparisonLabel(contrast,contrasts)}</option>)}
     </Field>}
     <Field label="q 值口径" value={value.q_column} onChange={q_column=>onChange({...value,q_column:q_column as BulkSelectionDraft['q_column']})}>
       {Object.entries(bulkQColumns).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}
@@ -29,5 +29,5 @@ export default function BulkSelectionFields({title,value,contrasts,onChange,fixe
 
 export function BulkSelectionSummary({value}:{value:BulkSelection}) {
   const {t}=useI18n()
-  return <>{t(bulkQColumns[value.q_column])} ({value.q_column}) · q ≤ {value.q_threshold} · |log2FC| ≥ {value.minimum_absolute_effect} · {t(bulkDirections[value.direction])}</>
+  return <>{t(bulkQColumns[value.q_column])} · q ≤ {value.q_threshold} · |log2FC| ≥ {value.minimum_absolute_effect} · {t(bulkDirections[value.direction])}</>
 }

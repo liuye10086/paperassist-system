@@ -1,6 +1,7 @@
 // English for research-intake/DeliveryPackagePanel.tsx (B05 task 16). American spelling.
 // Blind review left the product on 2026-11-19; its labels only describe earlier snapshots.
 export const deliveryPackageMessages:Record<string,string>={
+ '查看来源依据':'Review source evidence',
  '事实 {numbers}':'Facts {numbers}',
  '研究成果':'Research findings',
  '来源 {number}':'Source {number}',

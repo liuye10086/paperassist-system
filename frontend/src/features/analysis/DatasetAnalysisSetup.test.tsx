@@ -574,14 +574,19 @@ test('assigned analyst can use a QC-derived filter and switching sources restore
 
 test.each([false,true])('parent setup stays mounted after published plan (initially published=%s)',async(initiallyPublished)=>{
  let published=initiallyPublished
+ let resumeSetup!: () => void
+ const setupReady = new Promise<void>(resolve => { resumeSetup = resolve })
  const input={...reviewFixture.input_version,source:preparedSource}
  const candidate={...reviewFixture,source:preparedSource,input_version:input,selection,check:{...reviewFixture.check,selection_check:check,issues:[]},task:{...reviewFixture.task,input_version:input}}
  const plan={schema_version:1,workflow_version:'analysis_plan_v1',rules_version:'analysis_plan_rules_v1',id:'plan1',task_id:'t1',decision_id:'decision1',project_id:'p1',file_id:'f1',source:preparedSource,selection,check:candidate.check,resolutions:{},plan_revision:1,setup_revision:2,created_at:dataset.created_at,sha256:'c'.repeat(64)}
  const current=()=>published?{...candidate,wait_id:null,result:plan,task:{...candidate.task,status:'succeeded',display_status:'succeeded'}}:candidate
  const fetch=mockApi();const original=fetch.getMockImplementation()!
  fetch.mockImplementation((url,init)=>{
-  if(url.endsWith('/analysis-setup'))return Promise.resolve(Response.json({...saved,source:preparedSource,revision:published?2:1,...(published?{analysis_plan:{plan_id:'plan1',sha256:plan.sha256,resolutions:{}}}:{})}))
-  if(url.endsWith('/analysis-result'))return Promise.resolve(Response.json({current_revision:published?2:1,is_current:false,result:null}))
+  if(url.endsWith('/analysis-setup')){
+   const response=Response.json({...saved,source:preparedSource,revision:published?2:1,...(published?{analysis_plan:{plan_id:'plan1',sha256:plan.sha256,resolutions:{}}}:{})})
+   return published && !initiallyPublished ? setupReady.then(() => response) : Promise.resolve(response)
+  }
+  if(url.endsWith('/analysis-result'))return Promise.resolve(Response.json({current_revision:published?2:1,is_current:!published,result:published?null:{...result,source:preparedSource}}))
   if(url.endsWith('/prepared-dataset-versions/pd1'))return Promise.resolve(Response.json(preparedVersion))
   if(url.includes('/prepared-dataset-versions?'))return Promise.resolve(Response.json({items:[preparedVersion],total:1,page:1,page_size:5}))
   if(url.includes('/analysis-plans?'))return Promise.resolve(Response.json({items:[current()],total:1,page:1,page_size:5}))
@@ -590,12 +595,24 @@ test.each([false,true])('parent setup stays mounted after published plan (initia
   return original(url,init)
  })
  const user=userEvent.setup();render(<AnalysisSetup projectId="p1" files={files}/>);await user.selectOptions(screen.getByLabelText('用于分析的文件'),'f1')
+ if (!initiallyPublished) {
+  await screen.findByLabelText('数值列')
+  await user.click(screen.getByRole('button',{name:'统计结果'}))
+  await screen.findByRole('table',{name:'描述统计结果'})
+  expect(screen.getByRole('button',{name:'整理常规统计研究发现与报告'})).toBeTruthy()
+ }
  await user.click(screen.getByRole('button',{name:'分析方案'}))
  if(!initiallyPublished){await user.click(screen.getByRole('button',{name:'方案历史'}));await user.click(await screen.findByRole('button',{name:/分析计划第 1 版/}));await user.click(await screen.findByRole('button',{name:'按上述处理开始分析'}))
    const request=fetch.mock.calls.find(([url])=>url.endsWith('/analysis-plan/decisions'))
    expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({operation:'approve',run_after_publish:true})
    await waitFor(()=>expect(screen.getByRole('button',{name:'统计结果'}).getAttribute('aria-current')).toBe('step'))
    expect(screen.queryByRole('button',{name:'载入已发布分析计划'})).toBeNull()
+   expect(screen.getByRole('status').textContent).toContain('正在载入工作表和已保存配置')
+   expect(screen.queryByRole('table',{name:'描述统计结果'})).toBeNull()
+   expect(screen.queryByRole('button',{name:'整理常规统计研究发现与报告'})).toBeNull()
+   expect(screen.queryByRole('button',{name:'执行描述统计'})).toBeNull()
+   await act(async () => { resumeSetup() })
+   await screen.findByText('尚未执行当前配置的描述统计。')
  }
  await screen.findByText('当前配置已关联已确认分析计划。')
  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,100))})

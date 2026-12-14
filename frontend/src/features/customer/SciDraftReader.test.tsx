@@ -216,10 +216,12 @@ it('polls the pinned queued request and stops after its body arrives', async () 
   expect(fetcher.mock.calls.map(call => call[0])).toEqual([url + '?revision=2', url + '?revision=2'])
 })
 
-it('shows the accepted task identifier on the thesis progress page', async () => {
+it('keeps thesis task tracking internal while showing queue status', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({...detail, status:'queued', draft:null})))
   render(<SciDraftReader {...props} thesis/>)
-  expect(await screen.findByText(`写作任务编号 ${detail.request_id}`)).toBeTruthy()
+  expect(await screen.findByText('初稿已排队，完成后将自动显示。')).toBeTruthy()
+  expect(document.body.textContent).not.toContain(detail.request_id)
+  expect(document.body.textContent).not.toContain('写作任务编号')
   expect(screen.getByRole('status').textContent).toContain('初稿已排队')
 })
 
@@ -234,7 +236,8 @@ it('shows the download progress and hands off a distinctly named historical revi
     static revokeObjectURL = vi.fn()
   })
   const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
-    expect(this.download).toBe('Draft title - 修订稿 first.docx')
+    expect(this.download).toBe('Draft title - 修订稿.docx')
+    expect(this.download).not.toContain(props.requestId)
   })
   render(<SciDraftReader {...props}/>)
   const word = await screen.findByRole('link', {name:'下载 Word'})

@@ -1,4 +1,3 @@
-import WritingNotice from '../manuscripts/WritingNotice'
 import {Fragment, useCallback, useEffect, useRef, useState, type UIEvent} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError, useI18n} from '../../shared/i18n'
@@ -13,7 +12,7 @@ import {useSciDraftRead, type DraftChange, type DraftRead, type DraftRequest} fr
 import ThesisChapterContinuation from './ThesisChapterContinuation'
 import './sciDraftRevision.css'
 
-type Props = DraftRequest & {thesis?: boolean; onAdjustSources?: () => void; onContinued?:(id:string)=>void; onFormal?:(fixed:DraftRequest)=>void}
+type Props = DraftRequest & {thesis?: boolean; onAdjustSources?: (fixed:DraftRequest) => void; onContinued?:(id:string)=>void; onFormal?:(fixed:DraftRequest)=>void}
 type Turn = {requestId: string; feedback: string; sectionIds?: string[]; kind?: DraftChatKind; advice?: string}
 type Scope = {kind: 'sections'; ids: string[]} | {kind: 'file'}
 type Draft = {feedback: string; attemptKey?: string; createdId?: string; history?: Turn[]; scope?: Scope; submittedSections?: string[];
@@ -26,7 +25,9 @@ export function SciDraftRevision(props: Props) {
 
 function RevisionReply({changes, advice}: Reply) {
   const {t} = useI18n()
-  if (advice !== undefined) return <p className="sci-revision-reply sci-revision-advice">{advice}</p>
+  if (advice !== undefined) return <p className="sci-revision-reply sci-revision-advice">{
+    advice.split(/\*\*([^*\n]+)\*\*/g).map((part, i) => i % 2 ? <strong key={i}>{part}</strong> : part)
+  }</p>
   return <div className="sci-revision-reply sci-revision-comparison">
     <p>{t('修改稿已生成。')}</p>
     <SciDraftChanges changes={changes}/>
@@ -68,13 +69,14 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
   const retainedSource = source.valid && !source.data && !source.error && retained?.data?.request_id === sourceId ? retained : null
   const visible = revised ? result : retainedSource ?? source
   const visibleRequest = revised ? revisionRequest : sourceRequest
+  const revisionRound = (draft.history?.filter(turn=>turn.kind!=='advice').length ?? 0) + (revised ? 1 : 0)
   const writable = visible.data?.status === 'succeeded' && visible.data.can_revise && (!draft.createdId || !!completed)
   const awaitingReceipt = !!draft.attemptKey && !draft.createdId
   const feedback = completed ? '' : draft.feedback
   const editableIds = new Set(visible.data?.editable_section_ids)
   const editable = visible.data?.draft?.sections.filter(section => editableIds.has(section.id)) ?? []
   const active = editableIds.has(readingSection ?? '') ? readingSection : editable[0]?.id
-  const scope = completed && draft.scope?.kind === 'file' ? undefined : draft.scope
+  const scope = draft.scope?.kind === 'file' && !feedback.trim() ? undefined : draft.scope
   const choosing = scope?.kind === 'sections'
   const locked = !!draft.attemptKey && !completed
   const scopeDisabled = !writable || locked || !!status
@@ -90,7 +92,6 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
   const reviewed = completed?.advice && draft.submittedSections?.length &&
     draft.submittedSections.every(id => editableIds.has(id)) ? draft.submittedSections : undefined
   const offerReview = quickAction && !reviewed
-  const reviewAction = asking || offerReview
   const targets = new Set(locked ? draft.submittedSections : quickAction && reviewed ? reviewed : selection)
   function sectionLabel(sectionIds: ReadonlySet<string>) {
     return editable.filter(section => sectionIds.has(section.id)).map(section => section.heading).join(locale === 'en' ? ', ' : '、')
@@ -218,7 +219,8 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
     }
   }
   const adopted = thesis && visible.data?.published_revision === revision + 1
-  const showConversation = !adopted || !!(source.data?.previous_request_id || draft.history?.length ||
+  const templateChanged = visible.data?.revision_blocker === 'thesis_template_changed'
+  const showConversation = (!adopted && !templateChanged) || !!(source.data?.previous_request_id || draft.history?.length ||
     draft.attemptKey || draft.createdId || feedback || status || error)
   return <div className="sci-revision-workspace">
     <section className="sci-revision-pane sci-revision-preview" aria-label={t('稿件预览')}>
@@ -226,12 +228,13 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
         <h2>{t(visible.data?.previous_request_id ? '修改稿' : '初稿')}</h2>
         <div className="sci-revision-heading-actions">
           {onAdjustSources && <button type="button" className="sci-revision-adjust-sources" disabled={!!status}
-            onClick={onAdjustSources}>{t('调整所选文献')}</button>}
-          <SciDraftWordDownload key={visibleRequest.requestId} read={visible} thesis={thesis}/>
+            onClick={()=>onAdjustSources(visibleRequest)}>{t(templateChanged ? '按当前模板准备新稿' : '调整所选文献')}</button>}
+          <SciDraftWordDownload key={visibleRequest.requestId} read={visible} thesis={thesis} revisionRound={revisionRound}/>
           {!status && onFormal && <SciDraftFormalButton read={visible} onClick={()=>onFormal(visibleRequest)}/>}
         </div>
       </header>
       <div className="sci-revision-scroll" data-sci-revision-single={choosing ? undefined : ''} onScroll={followPreview}>
+        {templateChanged && <p className="sci-draft-status" role="status">{t('学校模板已更换。此稿仍可阅读和下载。要继续评审或修改，请按当前模板生成新稿。')}</p>}
         {thesis && onContinued && visible.data?.chapter_progress?.bundle_id &&
           <ThesisChapterContinuation {...visibleRequest} bundleId={visible.data.chapter_progress.bundle_id} onContinued={onContinued}/>}
         <SciDraftView {...visibleRequest} read={visible} thesis={thesis} bodyOnly revisionScope={{editable:editableIds,
@@ -277,11 +280,6 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
             <textarea rows={3} maxLength={10000} aria-label={t('修改意见')} placeholder={t('输入修改意见……')}
               disabled={!writable} readOnly={awaitingReceipt} value={draft.attemptKey ? '' : feedback}
               onChange={event => edit(event.target.value)}/>
-            {writable && <WritingNotice action={reviewAction ? 'advice' : 'revision'} estimate={visible.data?.writing_call_estimate_micro_usd}>
-              <p>{t(reviewAction ? '评审范围为{scope}。所选章节带图时会一并发送。'
-                : '修改范围为{scope}。所选章节带图时会一并发送，意见文件只使用提取的文字。',{scope:scopeLabel})}</p>
-            </WritingNotice>}
-            {writable && reviewAction && <p className="sci-review-info">{t('评审只给建议，不改动原稿。')}</p>}
             <div className="sci-revision-tools">
               <input type="file" ref={fileInput} hidden aria-label={t('上传意见文件')} accept=".docx,.pdf,.txt"
                 onChange={event => {const file = event.target.files?.[0]; event.target.value = ''; if (file) void upload(file)}}/>

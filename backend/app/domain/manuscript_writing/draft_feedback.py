@@ -1,10 +1,13 @@
 """Read an opinion letter without registering it as a manuscript source."""
 from io import BytesIO
 from pathlib import Path
+import sys
 from zipfile import ZipFile
 
 from app.adapters.docx_parser import parse_docx
+from app.adapters.pdf_parser import validate_inputs
 from app.adapters.pdf_process import parse_pdf_isolated
+from app.core.config import local_config
 from app.core.exceptions import StorageError
 from app.domain.documents.contracts import DOCX_SETTINGS
 from app.domain.documents.pdf_contracts import PDF_SETTINGS
@@ -13,6 +16,19 @@ from app.domain.parsed_evidence.documents import docx_items
 
 def incomplete():
     return StorageError('draft_feedback_incomplete', '未能完整读取意见，请粘贴原文或上传干净的意见文件。', 422)
+
+
+def _pdf_feedback(filename, content):
+    if sys.platform == 'win32' and local_config().get('PAPERASSIST_ENV', 'development') == 'development':
+        from app.adapters.development_pdf_feedback import read_development_pdf_feedback
+
+        validate_inputs(content, filename, PDF_SETTINGS)
+        return read_development_pdf_feedback(content)
+    document = parse_pdf_isolated(content, filename, PDF_SETTINGS).document
+    if any(not page.text_blocks or any(w.code == 'undecoded_characters' for w in page.warnings)
+           for page in document.pages):
+        raise incomplete()
+    return '\n'.join(block.text for page in document.pages for block in page.text_blocks)
 
 
 def read_feedback(filename, content):
@@ -32,11 +48,7 @@ def read_feedback(filename, content):
             raise incomplete()
         text = '\n'.join(item.text for item in docx_items(document, '') if item.kind == 'text' and item.text)
     elif extension == '.pdf':
-        document = parse_pdf_isolated(content, filename, PDF_SETTINGS).document
-        if any(not page.text_blocks or any(w.code == 'undecoded_characters' for w in page.warnings)
-               for page in document.pages):
-            raise incomplete()
-        text = '\n'.join(block.text for page in document.pages for block in page.text_blocks)
+        text = _pdf_feedback(filename, content)
     else:
         raise incomplete()
     text = text.strip()

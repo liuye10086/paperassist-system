@@ -28,6 +28,7 @@ def selected_result(tmp_path):
         metadata=dict(processed_dataset_version_id='p',labels=[dict(id='T',name='T cell'),dict(id='B',name='B cell')],assignments=assignments),
         members={m['key']:m for m in w.artifacts})
     cfg=config(24,mode='donor_paired',source_id='p')
+    cfg['data_driven_grouping']=True
     cfg['single_cell_selection']=dict(processed_source_id='p',annotation_source_id='a',label_ids=['T'],labels_confirmed=True,label_basis='Synthetic assigned labels, not biological evidence')
     for group in (cfg['contrasts'][0]['numerator'],cfg['contrasts'][0]['denominator']):
         group['observation_keys']=[k for k in group['observation_keys'] if int(k['barcode'][1:])%2==0]
@@ -45,6 +46,8 @@ def test_selected_raw_integer_pseudobulk_keeps_real_donors_and_tested_background
     assert len(aggregates)==6 and len(members)==12
     assert result['summary']['actual_units'][0]['complete_pairs']==3
     assert len(rows(w))==80
+    assert {r['data_driven_grouping'] for r in rows(w)} == {'True'}
+    assert any('同一表达数据' in message for message in result['methods']['warnings'])
     for unit in aggregates:
         indices=[int(r['barcode'][1:]) for r in members if r['unit_id']==unit['unit_id']]
         assert len(indices)==2 and all(i%2==0 for i in indices)

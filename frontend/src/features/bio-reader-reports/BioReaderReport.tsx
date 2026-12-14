@@ -1,7 +1,11 @@
+import DetailDialog from '../../shared/components/DetailDialog'
+import './reportControls.css'
+import PagedList from '../../shared/components/PagedList'
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {translateForLocale,useI18n} from '../../shared/i18n'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
 import type {NativeDeliveryTarget} from '../analyst/NativeDeliveryArtifact'
+import ReportDeliveryLink from '../analyst/ReportDeliveryLink'
 import {projectBase,RESEARCH_LOADING_MESSAGE,RESEARCH_TIMEOUT_MS,useResearchRead} from '../research-results/api'
 import type {Report,ReportRequest} from '../research-results/contracts'
 import {CompleteReportButton,NarrativePreparation} from '../research-results/ResearchReportNarrative'
@@ -110,39 +114,58 @@ function SelectionPanel({projectId,active=true,title,selection,figures=[],initia
   ;[ids[index],ids[index+direction]]=[ids[index+direction],ids[index]]
   setFigures(ids)
  }
- return <section className="research-detail-block" aria-label={t('详细分析报告')}>
-  <h3>{t('详细分析报告')}</h3>
-  {restored&&fixedEditing===undefined&&<ReportSelectionToggle editing={editSelection} onToggle={()=>setEditing(value=>!value)}/>}
-  <fieldset disabled={!active||locked||showFixed}>
+ const disabled=!active||locked||showFixed
+ return <section className="bio-report" aria-label={t('详细分析报告')}>
+  <div className="bio-report-bar">
+   <h3>
+    <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
+     <path d="M5 3h9l5 5v13H5zM14 3v6h5M8 13h8M8 17h6"/>
+    </svg>
+    {t('详细分析报告')}
+   </h3>
+   {restored&&fixedEditing===undefined&&<ReportSelectionToggle editing={editSelection} onToggle={()=>setEditing(value=>!value)}/>}
    {!bulk&&<>
-    <label>{t('报告语言')} <select value={draft.language} onChange={event=>{
+    <select aria-label={t('报告语言')} disabled={disabled} value={draft.language} onChange={event=>{
      setStart('')
      prepare.clear()
      saveDraft(old=>({...old,language:event.target.value as ReportLanguage}))
-    }}><option value="zh-CN">{t('简体中文')}</option><option value="en">English</option></select></label>
-    <fieldset><legend>{t('报告图件')}</legend>
-     {draft.figureIds.length?<p>{t('使用所选重绘图')}{' '}
-      <button type="button" onClick={()=>setFigures([])}>{t('使用原结果图件')}</button>
-     </p>:<p>{t('使用原结果图件')}</p>}
-     {figures.map(figure=><label key={figure.id} className="intake-check">
-      <input type="checkbox" checked={draft.figureIds.includes(figure.id)}
-       disabled={!draft.figureIds.includes(figure.id)&&draft.figureIds.length>=figureLimit}
-       onChange={event=>setFigures(event.target.checked?[...draft.figureIds,figure.id]:draft.figureIds.filter(id=>id!==figure.id))}/>
-      {figure.title}
-     </label>)}
-     {!!draft.figureIds.length&&<ol>{draft.figureIds.map((id,index)=><li key={id}>
-      {byId.get(id)??t('选定图件当前不可用')}{' '}
-      <button type="button" disabled={!index} onClick={()=>move(index,-1)}>{t('上移')}</button>{' '}
-      <button type="button" disabled={index===draft.figureIds.length-1} onClick={()=>move(index,1)}>{t('下移')}</button>{' '}
-      <button type="button" onClick={()=>setFigures(draft.figureIds.filter(value=>value!==id))}>{t('移除')}</button>
-     </li>)}</ol>}
-    </fieldset>
+    }}><option value="zh-CN">{t('简体中文')}</option><option value="en">English</option></select>
+    {(figures.length>0||draft.figureIds.length>0)&&<DetailDialog title={t('报告图件')}
+      trigger={draft.figureIds.length?t('已选 {count} 张图',{count:draft.figureIds.length}):t(showFixed?'使用原结果图件':'选择报告图件')}
+      description={t(showFixed?'此版本的图件及顺序已固定。':'默认使用原结果图件。勾选后仅使用所选图件，调整顺序会自动保存。')}>
+     <fieldset disabled={disabled} className="bio-report-figures">
+      {!showFixed&&<PagedList items={figures} pageSize={12} searchText={figure=>figure.title}>{rows=><div className="report-figure-grid">
+       {rows.map(figure=><label key={figure.id}>
+        <input type="checkbox" checked={draft.figureIds.includes(figure.id)}
+         disabled={!draft.figureIds.includes(figure.id)&&draft.figureIds.length>=figureLimit}
+         onChange={event=>setFigures(event.target.checked?[...draft.figureIds,figure.id]:draft.figureIds.filter(id=>id!==figure.id))}/>
+        {figure.title}
+       </label>)}
+      </div>}</PagedList>}
+      {draft.figureIds.length?<div className="report-figure-order">
+       <div><strong>{t('使用所选重绘图')}</strong>
+        {!showFixed&&<button type="button" onClick={()=>setFigures([])}>{t('使用原结果图件')}</button>}
+       </div>
+       <PagedList items={draft.figureIds} pageSize={10}>{(ids,start)=><ol start={start+1}>{ids.map((id,i)=>{
+        const index=start+i
+        return <li key={id}>
+         <div><span>{byId.get(id)??t('选定图件当前不可用')}</span>
+          {!showFixed&&<>
+           <button type="button" disabled={!index} onClick={()=>move(index,-1)}>{t('上移')}</button>
+           <button type="button" disabled={index===draft.figureIds.length-1} onClick={()=>move(index,1)}>{t('下移')}</button>
+           <button type="button" onClick={()=>setFigures(draft.figureIds.filter(value=>value!==id))}>{t('移除')}</button>
+          </>}
+         </div>
+        </li>
+       })}</ol>}</PagedList>
+      </div>:<p>{t('使用原结果图件')}</p>}
+     </fieldset>
+    </DetailDialog>}
    </>}
-   <div className="intake-actions">
-   {!showFixed&&!context&&<CompleteReportButton disabled={missing||read.loading} onClick={()=>void submit(true)}/>}
-   {!showFixed&&<button type="button" disabled={missing||read.loading} onClick={()=>void submit()}>{t(context||refreshing?'按当前需求重新准备':'查看报告材料与费用')}</button>}
-   </div>
-  </fieldset>
+   {!showFixed&&!context&&<CompleteReportButton disabled={disabled||missing||read.loading} onClick={()=>void submit(true)}/>}
+   {!showFixed&&<button type="button" className="bio-report-source" disabled={disabled||missing||read.loading} onClick={()=>void submit()}>{t(context||refreshing?'按当前需求重新准备':'查看报告材料与费用')}</button>}
+  </div>
+  {missing&&!showFixed&&<p role="alert">{t('选定图件当前不可用')}</p>}
   {!showFixed&&<>
    <OperationStatus operation={prepare}/>
    {prepare.busy&&<button type="button" onClick={prepare.cancelWaiting}>{t('取消等待')}</button>}
@@ -173,29 +196,21 @@ export function FixedBioReaderReport({projectId,context,start=false,consume,acti
  const report=recovered?.report??context.report
  const separateProjection=recovered&&(report.title!==context.report.title||report.root_id!==null)
  const scope='bio-reader:'+context.id+(separateProjection?':narrative:'+recovered.id:'')
- const [binding,saveBinding]=useResearchDraft<NarrativeBinding|undefined>(projectId,scope+':narrative',()=>undefined)
- const [changedRecovered,setChangedRecovered]=useState(false)
  const operation=useResearchOperation<Report>(projectId,'report',scope,{onResolved:()=>{
   // Reconcile a newly accepted request against fresh history before allowing another export.
   setHistoryBeforeExport(latestHistory.current)
   history.refresh()
  }})
- const preparation=useReportNarrative(projectId,scope,active,report,(!changedRecovered&&recovered)||binding,update=>{
-  saveBinding(update)
-  setChangedRecovered(true)
- })
  const valid=(item:BioReportExport)=>item.task?.project_id===projectId&&item.task.id===item.task_id&&item.task.task_type==='research_report'
  const items=history.data?.items.filter(valid)??[]
- const canCreate=history.data?.export_state==='available'&&history.data.items.length===items.length
+ const validHistory=history.data?.items.length===items.length
+ const canCreate=history.data?.export_state==='available'&&validHistory
   &&items.every(item=>['failed','cancelled'].includes(item.task.status))
- const canGenerate=active&&canCreate&&history.valid&&!history.error&&!history.loading&&history.data!==historyBeforeExport
+ const canSubmit=active&&validHistory&&history.valid&&!history.error&&!history.loading&&history.data!==historyBeforeExport
   &&!operation.busy&&!operation.unknown&&operation.valid
- const readyNarrative=preparation.ready
+ const updateExpression=history.data?.export_state==='completed'&&history.data.can_update_expression===true
+  &&validHistory&&!separateProjection&&context.selection.kind==='insight'
  const reportUrl=report.root_id?`${base}/research-reports/${encodeURIComponent(report.root_id)}/versions`:base+'/research-reports'
- function exportLocal(){
-  if(canGenerate&&readyNarrative&&!preparation.blocking)
-   void operation.submit(reportUrl,{...report,reader_narrative_id:readyNarrative.id})
- }
  const reportReturn=bioReportLink(projectId,context.id,location)
  const taskLink=(id:string)=>bioReportTaskLink(projectId,id,reportReturn)
  const navigateReport=(id:string)=>'#'+new URLSearchParams({project:projectId,section:'artifacts',view:'research-reports',artifact:id,
@@ -222,28 +237,55 @@ export function FixedBioReaderReport({projectId,context,start=false,consume,acti
     {item.task.updated_at&&<time dateTime={item.task.updated_at}>{new Date(item.task.updated_at).toLocaleString(locale)}</time>}
     <TaskStatus {...{projectId}} task={item.task} href={taskLink(item.task_id)}/>
     <a href={navigateReport(item.id)}>{t('打开正式报告')}</a>
-    {!!members.length&&<Members items={members} report={members.length===item.members.length?{project:projectId,id:item.id}:undefined} title={context.title} showDetails={false} zipLabel="报告复现成果包"/>}
+    {history.data?.export_state==='completed'&&item.task.status==='succeeded'&&item.reexport_narrative_id&&
+     <button type="button" disabled={!canSubmit} onClick={()=>void operation.submit(base+'/research-reports',
+      {...context.report,reader_narrative_id:item.reexport_narrative_id})}>{t('复用原解读更新排版')}</button>}
+    {!!members.length&&<Members items={members} title={context.title} showDetails={false} zipLabel="报告复现成果包"/>}
     {members.length!==item.members.length&&<p role="alert">{t(reportIdentityError)}</p>}
     {context.selection.kind==='bulk'&&members.some(member=>member.role==='docx')&&members.some(member=>member.role==='xlsx')&&
      <ProjectDownloadLink nativePrepared href={prefix+'/bulk-reproduction/prepare'}
       preparedFactsDigest={context.selection.delivery.facts_digest} filename={t('Bulk 完整分析复现资料')+'.zip'} timeoutMs={RESEARCH_TIMEOUT_MS}>
       {t('下载 Bulk 完整分析复现包')}
      </ProjectDownloadLink>}
-    {deliveryTarget?.onDeliveries&&members.some(member=>member.role==='docx'||member.role==='xlsx')&&<p>
-     {t('固定 Word 和 Excel 可在分析交付中选用。')}{' '}
-     <button type="button" onClick={deliveryTarget.onDeliveries}>{t('打开分析交付')}</button>
-    </p>}
+    {members.some(member=>member.role==='docx'||member.role==='xlsx')&&
+     <ReportDeliveryLink project={projectId} report={item.id} items={members.length===item.members.length?members:[]}
+      onOpen={deliveryTarget?.onDeliveries}/>}
    </article>
   })}
   {history.data&&<Paging page={page} total={history.data.total} size={history.data.page_size} onPage={setPage}/>}
-  {canCreate&&<>
-   <NarrativePreparation projectId={projectId} enabled={canGenerate} preparation={preparation} taskLink={taskLink}
-    complete={{start,exportLocal,onSaved:()=>history.refresh()}}/>
-   <button type="button" className="button-primary" disabled={!canGenerate||preparation.blocking||!readyNarrative} onClick={exportLocal}>
-    {t('生成固定报告与成果包')}
-   </button>
-  </>}
+  {(canCreate||updateExpression)&&<GenerateReport key={updateExpression?'expression':scope}
+   {...{projectId,active,taskLink,updateExpression}} enabled={canSubmit} start={start&&!updateExpression}
+   scope={updateExpression?scope+':expression':scope} recovered={updateExpression?undefined:recovered}
+   report={updateExpression?context.report:report} onSaved={()=>history.refresh()}
+   onExport={request=>void operation.submit(reportUrl,request)}/>}
   <OperationStatus operation={operation}/>
   {operation.busy&&<button type="button" onClick={operation.cancelWaiting}>{t('取消等待')}</button>}
  </section>
+}
+
+function GenerateReport({projectId,active,scope,report,recovered,start,enabled,taskLink,updateExpression,onSaved,onExport}:{
+ projectId:string;active:boolean;scope:string;report:ReportRequest;recovered?:NarrativeBinding;start:boolean;enabled:boolean
+ taskLink:(id:string)=>string;updateExpression:boolean;onSaved:()=>void;onExport:(request:ReportRequest&{reader_narrative_id:string})=>void
+}){
+ const {t}=useI18n()
+ const [requested,setRequested]=useState(false)
+ const [binding,saveBinding]=useResearchDraft<NarrativeBinding|undefined>(projectId,scope+':narrative',()=>undefined)
+ const [changedRecovered,setChangedRecovered]=useState(false)
+ const preparation=useReportNarrative(projectId,scope,active,report,(!changedRecovered&&recovered)||binding,update=>{
+  saveBinding(update)
+  setChangedRecovered(true)
+ })
+ if(updateExpression&&!requested&&!preparation.matching&&!preparation.operation.unknown)return <>
+  <p className="muted">{t('旧版解读未使用差异结果表。更新将优先复用已有解读，否则向外部模型发送差异结果摘要、研究问题和图件，按实际用量计费。旧报告仍可下载。')}</p>
+  <button type="button" disabled={!enabled||preparation.blocking} onClick={()=>setRequested(true)}>{t('用差异结果表更新解读')}</button>
+ </>
+ function exportLocal(){
+  if(enabled&&preparation.ready&&!preparation.blocking)onExport({...report,reader_narrative_id:preparation.ready.id})
+ }
+ return <>
+  <NarrativePreparation {...{projectId,enabled,preparation,taskLink}} complete={{start:start||requested,exportLocal,onSaved}}/>
+  <button type="button" className="button-primary" disabled={!enabled||preparation.blocking||!preparation.ready} onClick={exportLocal}>
+   {t('生成固定报告与成果包')}
+  </button>
+ </>
 }

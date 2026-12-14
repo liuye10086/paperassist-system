@@ -432,10 +432,12 @@ def test_thesis_customer_supplies_missing_records_before_generating_word(monkeyp
             assert request(client, 'GET', detail_url)['chapter_progress']['bundle_id'] == bundle['id']
             assert request(client, 'GET', project + '/draft-history')['items'][0]['request_id'] == old_task['id']
             assert request(client, 'GET', root + '/writing-requests/' + old_task['id'] + '/draft-reader?revision=2')['draft']
-            with monkeypatch.context() as stale:
-                stale.setattr('app.domain.manuscript_writing.authorization.changes', lambda *args: ['newer_source_version'])
-                assert request(client, 'GET', current_url)['draft']['request_id'] == old_task['id']
-                assert 'bundle_id' not in request(client, 'GET', detail_url)['chapter_progress']
+            for change in (dict(kind='external_evidence_version', id='obsolete', reasons=['newer_source_version']),
+                           dict(kind='school_configuration', id='old', reasons=['school_confirmation_changed'])):
+                with monkeypatch.context() as stale:
+                    stale.setattr('app.domain.manuscripts.sources.writing_changes', lambda *args: [change])
+                    assert request(client, 'GET', current_url)['draft']['request_id'] == old_task['id']
+                    assert 'bundle_id' not in request(client, 'GET', detail_url)['chapter_progress']
             preview_url = root + '/writing-previews/' + bundle['id']
             pending = request(client, 'GET', preview_url)
             resume = pending['school_chapter_resume']
@@ -948,6 +950,24 @@ def test_customer_confirms_writes_reviews_and_downloads_frozen_thesis(monkeypatc
         assert feedback == dict(text='扩展结论。')
         original_input = request(client, 'GET', path)['input']
         revise = original_input | dict(revision_of_request_id=view['request_id'], instructions=feedback['text'])
+        assert view['can_review'] and 'revision_blocker' not in view
+        if not use_skills:
+            from tests.api.test_customer_thesis_permissions import bind
+            replacement = parse_template(client, project, start_template(client, project, 'new-outline', incompatible=True))
+            changed = request(client, 'POST', project + '/school-templates/' + replacement['id'] + '/confirm',
+                              status=201, key='new-outline-confirm', json=template_confirmation(replacement))
+            rebound = bind(client, project, changed, profile['revision'])
+            stale = request(client, 'GET', reader + '?revision=1')
+            assert stale['revision_blocker'] == 'thesis_template_changed'
+            assert not stale['can_revise'] and not stale['can_review']
+            assert stale['draft'] == view['draft']
+            assert client.get(reader + '/word?revision=1').content == school_word.content
+            advice = revise | dict(target_sections=[english['id']], draft_advice=True)
+            rejected = request(client, 'POST', root + '/writing-previews', status=409, key='stale-advice', json=advice)
+            assert rejected['detail']['code'] == 'thesis_template_changed'
+            profile = bind(client, project, checked, rebound['revision'])
+            restored = request(client, 'GET', reader + '?revision=1')
+            assert restored['can_revise'] and restored['can_review'] and 'revision_blocker' not in restored
         if use_skills:
             monkeypatch.setenv('PAPERASSIST_SKILL_WORKFLOWS', 'thesis_initial_draft')
         revision_bundle = request(client, 'POST', root + '/writing-previews', status=201, key='advisor-edits', json=revise)

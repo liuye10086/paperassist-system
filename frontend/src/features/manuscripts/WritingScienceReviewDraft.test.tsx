@@ -1,3 +1,4 @@
+import {expectCopiedRecord} from './writingRecordTestSupport'
 import {webcrypto} from 'node:crypto'
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
@@ -8,7 +9,11 @@ beforeEach(()=>{sessionStorage.clear();vi.stubGlobal('crypto',webcrypto);vi.stub
 afterEach(()=>{cleanup();vi.unstubAllGlobals();sessionStorage.clear()})
 const props={projectId:'p1',manuscriptId:'m1',request:liveRequest,onPublished:vi.fn()}
 const first=reviewContext.required_paragraph_ids[0]
-async function load(){fireEvent.click(screen.getByRole('button',{name:'读取精确科学审核上下文'}));await screen.findByText('原始 SHA: '+reviewContext.candidate_sha256)}
+async function load(){fireEvent.click(screen.getByRole('button',{name:'读取精确科学审核上下文'}));await screen.findByRole('button',{name:'核对候选与审核版本'})
+ expect(screen.queryByText(reviewContext.candidate_sha256)).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'核对候选与审核版本'}))
+ await expectCopiedRecord(reviewContext.candidate_sha256)
+ fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))}
 function decide(){
  fireEvent.change(screen.getByLabelText(`段落主张分类 ${first}`),{target:{value:'non_claim'}})
  fireEvent.change(screen.getByLabelText(`科学核对理由 ${first}`),{target:{value:'Checked in this tab'}})

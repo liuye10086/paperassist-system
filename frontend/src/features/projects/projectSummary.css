@@ -62,8 +62,5 @@
 .artifact-detail-grid > div { padding:16px 0; border-bottom:1px solid var(--border); min-width:0; }
 .artifact-detail-grid dt { font-size:12px; color:var(--text); margin-bottom:6px; }
 .artifact-detail-grid dd { color:var(--text-h); font-size:14px; margin:0; overflow-wrap:anywhere; }
-.artifact-source-identifiers { padding:16px; border:1px solid var(--border); border-radius:8px; font-size:13px; }
-.artifact-source-identifiers summary { cursor:pointer; color:var(--accent); }
-.artifact-source-identifiers dd { overflow-wrap:anywhere; margin:6px 0 16px; }
 .artifact-library .summary-artifact-symbol { font-size:10px; font-weight:650; }
 @media(max-width:600px) { .artifact-detail-grid { grid-template-columns:1fr; } .artifact-list-heading,.artifact-detail-heading { flex-direction:column; gap:12px; } }

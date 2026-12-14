@@ -40,7 +40,7 @@ type AssignmentEvent = {
   reason: string
   created_at: string
 }
-type Overrides = { source: Page<Assignment> | null; rows: Record<string, Assignment> }
+type UpdatedPage = { source: Page<Assignment>; items: Assignment[]; saved: Assignment }
 type Shared = { active: boolean; onForbidden: () => void }
 
 const progressNames: Record<string, string> = {
@@ -74,17 +74,16 @@ export default function ProjectAssignmentsPanel({ active, onForbidden, registerL
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('pending')
   const [page, setPage] = useState(1)
   const [target, setTarget] = useState<AssignmentTarget | null>(null)
-  const [overrides, setOverrides] = useState<Overrides>({ source: null, rows: {} })
+  const [updatedPage, setUpdatedPage] = useState<UpdatedPage | null>(null)
   const panel = useRef<HTMLElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const assignButtons = useRef(new Map<string, HTMLButtonElement>())
   const focusAfterRead = useRef<string | null>(null)
   const statusQuery = new URLSearchParams(statusFilters.find(item => item.key === statusFilter)!.statuses.map(status => ['status', status])).toString()
   const read = useOperationsRead<Page<Assignment>>(queryUrl(assignmentsPath, filters, page) + (statusQuery ? `&${statusQuery}` : ''), onForbidden, active)
-  // Single-page assignments stay on their row until the next read replaces the page.
-  const items = read.data?.items.map(project => (overrides.source === read.data ? overrides.rows[project.id] : undefined) ?? project)
-  const finished = statusFilter === 'pending' && overrides.source === read.data && !!read.data &&
-    read.data.total === items?.length && items.every(project => project.progress_status !== 'pending_assignment')
+  const updated = updatedPage?.source === read.data ? updatedPage : null
+  const items = updated?.items ?? read.data?.items
+  const pendingUpdate = statusFilter === 'pending' ? updated : null
 
   useLayoutEffect(() => {
     if (!read.data || focusAfterRead.current === null) return
@@ -126,7 +125,10 @@ export default function ProjectAssignmentsPanel({ active, onForbidden, registerL
         else read.reload()
         return
       }
-      setOverrides(current => ({ source, rows: { ...current.source === source ? current.rows : {}, [saved.id]: saved } }))
+      const remaining = statusFilter === 'pending' && saved.progress_status !== 'pending_assignment'
+        ? items.filter(project => project.id !== saved.id)
+        : items.map(project => project.id === saved.id ? saved : project)
+      setUpdatedPage({ source, items: remaining, saved })
       const nextButton = (next && assignButtons.current.get(next.id)) ?? panel.current
       nextButton?.focus({ preventScroll: true })
       return
@@ -146,7 +148,11 @@ export default function ProjectAssignmentsPanel({ active, onForbidden, registerL
       {statusFilters.map(item => <button key={item.key} type="button" aria-pressed={statusFilter === item.key}
         className={statusFilter === item.key ? 'button-primary' : undefined} onClick={() => chooseFilter(item.key)}>{t(item.label)}</button>)}
     </div>
-    {finished && <p role="status" className="assignment-finished">{t('待分配项目已处理完。')}</p>}
+    {pendingUpdate && <p role="status" className="assignment-finished">
+      {t('已将「{project}」分配给 {analyst}。', {
+        project: pendingUpdate.saved.name, analyst: pendingUpdate.saved.analyst_email ?? t('未知'),
+      })}
+    </p>}
     <Table headers={headers}>
       {items?.map(project => <tr key={project.id}>
         <td><strong>{project.name}</strong><small>{project.research_topic}</small></td>
@@ -173,10 +179,14 @@ export default function ProjectAssignmentsPanel({ active, onForbidden, registerL
           </button>}
         </div></td>
       </tr>)}
-      {!read.data?.items.length && <tr><td colSpan={headers.length}><ReadState {...read} empty={read.data?.items.length === 0} /></td></tr>}
+      {!items?.length && <tr><td colSpan={headers.length}>
+        {pendingUpdate
+          ? t(filters.q ? '符合搜索条件的待分配项目已处理完。' : '待分配项目已处理完。')
+          : <ReadState {...read} empty={items?.length === 0} />}
+      </td></tr>}
     </Table>
     <div className="admin-account-pager">
-      {read.data && <Pagination page={page} total={read.data.total} size={read.data.page_size} onChange={setPage} />}
+      {read.data && <Pagination page={page} total={pendingUpdate?.items.length ?? read.data.total} size={read.data.page_size} onChange={setPage} />}
     </div>
     {target?.mode === 'history' && <AssignmentHistory project={target.project} active={active} onForbidden={onForbidden}
       onClose={() => close(null)} />}
@@ -251,6 +261,7 @@ function AssignmentDialog({ project, mode, active, onForbidden, onClose, registe
     role: 'analyst', review_status: 'approved',
   }), onForbidden, active && assigning)
   const analysts = candidates.data?.items ?? []
+  const selectable = (analyst: Account) => analyst.active && analyst.id !== project.analyst_id
   useEffect(() => () => request.current?.abort(), [])
   useLayoutEffect(() => {
     const element = dialog.current
@@ -312,13 +323,15 @@ function AssignmentDialog({ project, mode, active, onForbidden, onClose, registe
         <legend>{t('选择分析员')}</legend>
         {analysts.map(analyst => <label key={analyst.id}>
           <input type="radio" name="assignment-analyst" checked={selected?.id === analyst.id}
-            disabled={!analyst.active || analyst.id === project.analyst_id} onChange={() => setSelected(analyst)} />
+            disabled={!selectable(analyst)} onChange={() => setSelected(analyst)} />
           {analyst.email}
           {!analyst.active && <span className="status-badge">{t('停用')}</span>}
         </label>)}
       </fieldset>}
-      {analysts.length > 0 && analysts.every(analyst => !analyst.active) &&
-        <p className="assignment-availability">{t('在账号管理启用分析员后即可分配。')}</p>}
+      {analysts.length > 0 && analysts.length === candidates.data?.total && !analysts.some(selectable) &&
+        <p className="assignment-availability">{t(project.analyst_id
+          ? '暂无其他可用分析员。可在账号管理中启用其他分析员。'
+          : '在账号管理启用分析员后即可分配。')}</p>}
       {candidates.data && (page > 1 || candidates.data.total > candidates.data.page_size) &&
         <div className="admin-account-pager">
           <Pagination page={page} total={candidates.data.total} size={candidates.data.page_size} onChange={setPage} disabled={busy} />

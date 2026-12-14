@@ -1,6 +1,7 @@
-import {cleanup, fireEvent, render, screen, within} from '@testing-library/react'
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {afterEach, expect, it, vi} from 'vitest'
 import {useState} from 'react'
+import {getApiUserId} from '../../shared/api/client'
 import CustomerSciWorkflow from './CustomerSciWorkflow'
 import type {Project} from '../projects/projectTypes'
 import {exportFixture, manuscriptFixture} from '../manuscripts/manuscriptFixtures'
@@ -29,6 +30,44 @@ function Paper({view='writing', thesis=true, landing=false}:{view?:string;thesis
 }
 
 afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals()})
+
+it('reads and downloads the exact historical thesis draft even when its chat has a later revision',async()=>{
+  const cacheKey = `paperassist.research-draft.v1:${getApiUserId() ?? 'anonymous'}:p1:sci-revision:m1:w1`
+  sessionStorage.setItem(cacheKey,JSON.stringify({feedback:'Revise the title', attemptKey:'attempt', createdId:'w2'}))
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+    if(url.endsWith('/sci-current-draft'))return Response.json({draft:{manuscript_id:'m1',revision:1,request_id:'w1'}})
+    if(url.endsWith('/draft-history'))return Response.json({items:[
+      {manuscript_id:'m1',revision:1,request_id:'w2',title:'Revised',previous_request_id:'w1',created_at:'2026-12-02T00:00:00Z'},
+      {manuscript_id:'m1',revision:1,request_id:'w1',title:'Original',created_at:'2026-12-01T00:00:00Z'},
+    ]})
+    if(url.startsWith(requestPath+'/draft-reader'))return Response.json(detail)
+    if(url.startsWith(base+'/writing-requests/w2/draft-reader'))return Response.json({...detail,
+      request_id:'w2',previous_request_id:'w1',draft:{...detail.draft,title:'Revised paper'}})
+    return Response.json({items:[]})
+  }))
+  render(<Paper/>)
+  const download = '按学校模板下载 Word'
+  await screen.findByRole('heading',{name:'Revised paper'})
+  expect(screen.getByRole('link',{name:download}).getAttribute('href')).toContain('/w2/draft-reader/word')
+  fireEvent.click(screen.getByRole('button',{name:'历史版本'}))
+  const original = (await screen.findByText('Original')).closest('article')!
+  fireEvent.click(within(original).getByRole('button',{name:'查看这版正文'}))
+  expect((await screen.findByRole('link',{name:download})).getAttribute('href')).toBe(requestPath+'/draft-reader/word?revision=1')
+  expect(screen.getByRole('heading',{name:'Test paper'})).toBeTruthy()
+  expect(screen.getByText('正在查看历史版本，下载对应此版。要继续修改，请返回当前初稿。')).toBeTruthy()
+  expect(screen.queryByText(/学校模板已更换/)).toBeNull()
+  expect(JSON.parse(sessionStorage.getItem(cacheKey)!).createdId).toBe('w2')
+  fireEvent.click(screen.getByRole('button',{name:'查看当前初稿'}))
+  await screen.findByRole('heading',{name:'Revised paper'})
+  expect(screen.queryByText(/正在查看历史版本/)).toBeNull()
+  expect(screen.getByRole('link',{name:download}).getAttribute('href')).toContain('/w2/draft-reader/word')
+  fireEvent.click(screen.getByRole('button',{name:'历史版本'}))
+  const revised = (await screen.findByText('Revised')).closest('article')!
+  fireEvent.click(within(revised).getByRole('button',{name:'查看这版正文'}))
+  fireEvent.click(await screen.findByText('查看修改处'))
+  const before = new URLSearchParams(screen.getByRole('link',{name:'阅读修改前的全文'}).getAttribute('href')!.slice(1))
+  expect([before.get('view'),before.get('writingRequest'),before.get('revision')]).toEqual(['body','w1','1'])
+})
 
 it('keeps an exact draft download next to the formal review entry',async()=>{
   const fetcher=vi.fn(async(url:string)=>{
@@ -183,8 +222,8 @@ it.each([
 ] as const)('keeps draft and version navigation without mislabeling an adopted file for %s',async(_,version)=>{
   const fetcher=adoptedPage(version)
   expect(await screen.findByRole('link',{name:'下载初稿 Word'})).toBeTruthy()
+  await waitFor(() => expect(fetcher.mock.calls.map(([url])=>url)).toContain(base+'/versions/2'))
   expect(screen.getByRole('button',{name:'查看正式稿与 Word'})).toBeTruthy()
   expect(screen.queryByRole('link',{name:adoptedHref})).toBeNull()
-  expect(fetcher.mock.calls.map(([url])=>url)).toContain(base+'/versions/2')
   expect(fetcher.mock.calls.every(([,init])=>!init?.method||init.method==='GET')).toBe(true)
 })

@@ -201,3 +201,11 @@ def writing_changes(service,project,snapshot):
     return [c for c in service.source_changes(project,snapshot)
         if not (c['kind'].startswith('research_') and c['reasons']==['newer_source_version'])
         if not (c['kind']=='analysis_run' and c['id'] in allowed and c['reasons']==['analysis_configuration_changed'])]
+
+
+def require_unchanged_writing_sources(service, project, snapshot):
+    changed = writing_changes(service, project, snapshot)
+    if any(c['kind'] == 'school_configuration' and 'school_confirmation_changed' in c['reasons'] for c in changed):
+        raise StorageError('thesis_template_changed', '学校模板绑定已变化，请核对当前模板和章节。', 409)
+    if changed:
+        raise source_conflict()

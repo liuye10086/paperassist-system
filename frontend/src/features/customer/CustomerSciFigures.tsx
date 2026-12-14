@@ -311,6 +311,7 @@ export default function CustomerSciFigures({projectId, projectType = 'sci', head
 
   const activeFigures = figure?.members.filter(member => ['png','jpeg','tiff'].includes(member.format) && member.download_url.startsWith(base + '/')) ?? []
   const preview = activeFigures.find(member => member.format === 'png' && member.role === 'preview') ??
+    activeFigures.find(member => member.format === 'png' && member.role === 'figure') ??
     activeFigures.find(member => ['png','jpeg'].includes(member.format))
   return <section className="customer-section sci-figures">
     <h1 ref={headingRef} tabIndex={-1} className="visually-hidden">{t('图件拼版')}</h1>
@@ -447,9 +448,14 @@ export default function CustomerSciFigures({projectId, projectType = 'sci', head
         {figure && <div className="sci-inline-controls">
           {activeFigures.map(member => {
             const format = member.format.toUpperCase()
-            const name = figure.config.title.replace(/[\\/]/g, '-') + '.' + member.format
+            const index = Number(member.key.slice('original_'.length)) - 1
+            const original = member.role === 'original_panel'
+              ? figure.config.panels.length > 1 ? t('原图 {label}', {label:figure.config.panels[index]?.label || letter(index)}) : t('原图')
+              : ''
+            const title = [figure.config.title, original].filter(Boolean).join(' ')
+            const name = title.replace(/[\\/]/g, '-') + '.' + member.format
             return <ProjectDownloadLink key={member.id} href={member.download_url} filename={name} timeoutMs={RESEARCH_TIMEOUT_MS}
-              ariaLabel={t('下载 {name}（{format}）', {name:figure.config.title, format})}>{t('下载 {format}', {format})}</ProjectDownloadLink>
+              ariaLabel={t('下载 {name}（{format}）', {name:title, format})}>{t('下载 {format}', {format:original ? original + ' ' + format : format})}</ProjectDownloadLink>
           })}
           {(editingSaved || !pending(figure) && !dirty) && <button type="button" className="button-quiet"
             aria-label={t(editingSaved ? '取消编辑 {name}' : '编辑 {name}', {name:figure.config.title})}

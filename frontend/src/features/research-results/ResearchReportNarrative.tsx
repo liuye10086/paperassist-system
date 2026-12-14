@@ -1,10 +1,12 @@
 import {useEffect, useEffectEvent, useRef} from 'react'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
+import DetailDialog from '../../shared/components/DetailDialog'
+import PagedList from '../../shared/components/PagedList'
 import ReadableDetails from '../../shared/components/ReadableDetails'
 import {apiError, useI18n} from '../../shared/i18n'
 import type {ReportNarrative} from './contracts'
 import {OperationStatus, TaskStatus} from './ResearchShared'
-import {ReportDisclosureFacts, ReportDisclosureSummary} from './ReportFacts'
+import {ReportCaptionFacts, ReportDisclosureSummary} from './ReportFacts'
 import type {useReportNarrative} from './useReportNarrative'
 
 type Completion = {start?:boolean; onSaved:(id:string)=>void; exportLocal:()=>void}
@@ -92,14 +94,17 @@ export function NarrativePreparation({projectId, enabled, preparation, taskLink,
       <button type="button" className={complete && !preparation.canRegenerate ? undefined : 'button-primary'} disabled={!enabled || preparation.blocking || preview.real_calls_enabled !== true}
         onClick={() => void preparation.submit()}>{t(preparation.canRegenerate?'重新生成详细解读（会再次调用模型）':'生成详细解读')}</button>
       </div>
-      {(!!preview.figures.length || preview.facts != null) && <ModuleViews label={t('外发材料视图')}>
-        {!!preview.figures.length && <ModuleView id="figures" title={t('将发送的图片与图注')}><ol>{preview.figures.map((figure, index) => <li key={figure.number ?? index}>
+      {(!!preview.figures.length || preview.facts != null) && <DetailDialog title={t('外发材料视图')} trigger={t('查看外发材料明细')}>
+       <ModuleViews label={t('外发材料视图')} lazy>
+        {!!preview.figures.length && <ModuleView id="figures" title={t('将发送的图片与图注')}>
+         <PagedList items={preview.figures} pageSize={3}>{(rows,start)=><ol start={start+1}>{rows.map((figure, index) => <li key={figure.number ?? start+index}>
           <strong>{figure.title}</strong>
           {figure.source_caption && <section><h5>{t('图注说明')}</h5><ReadableDetails value={figure.source_caption} readerView/></section>}
-          {!!figure.caption_facts?.length && <section><h5>{t('图注绑定事实')}</h5><ReportDisclosureFacts facts={figure.caption_facts}/></section>}
-        </li>)}</ol></ModuleView>}
+          {!!figure.caption_facts?.length && <section><h5>{t('图注绑定事实')}</h5><ReportCaptionFacts facts={figure.caption_facts}/></section>}
+        </li>)}</ol>}</PagedList></ModuleView>}
         {preview.facts != null && <ModuleView id="facts" title={t('将发送的结果摘要')}><ReportDisclosureSummary material={preview.facts}/></ModuleView>}
-      </ModuleViews>}
+       </ModuleViews>
+      </DetailDialog>}
       {!preview.real_calls_enabled && <p role="status">{t('当前未启用真实模型调用。')}</p>}
     </section>}
     {(checking || preparation.busy) && <p role="status">{t('正在核对解读材料与任务。')}</p>}
@@ -139,13 +144,13 @@ export function ReportNarrativeView({result, draft = true}: {result: ReportNarra
     {Object.entries(sectionTitles).map(([key, title]) => <section key={key}>
       <h5>{t(title)}</h5><p className="research-narrative-paragraph">{result.narrative[key as keyof ReportNarrative['narrative']]}</p>
     </section>)}
-    {!!result.figures.length && <h5>{t('逐图解读')}</h5>}
-    {result.figures.map(figure => <section key={figure.number}>
+    {!!result.figures.length && <DetailDialog trigger={t('查看逐图解读（{count} 张）',{count:result.figures.length})} title={t('逐图解读')}>
+     <PagedList items={result.figures} pageSize={3}>{rows=>rows.map(figure => <section key={figure.number}>
       <h6>{t('图 {number}', {number: figure.number})} {figure.title}</h6>
       <dl>{([
         ['读图方式', figure.reading], ['实际观察', figure.observations], ['解释', figure.interpretation],
         ['局限性', figure.limitations],
       ] as const).map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd className="research-narrative-paragraph">{value}</dd></div>)}</dl>
-    </section>)}
+    </section>)}</PagedList></DetailDialog>}
   </section>
 }

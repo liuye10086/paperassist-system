@@ -40,10 +40,12 @@ export default function PairedColumns({projectId, source, value, fields, disable
   const assigned=[value.pair_id_column,value.numeric_column,roles?.time].filter(Boolean)
   const columnName=(column:string|null)=>fields.find(f=>f.column===column)?.name ?? column ?? t('未填写')
   function change(patch:Partial<ComparisonSelection>, resetIndependence=false) {
-    onChange({...value, ...patch, assumptions:{
+    const next: ComparisonSelection = {...value, ...patch, assumptions:{
       independent_units:!resetIndependence && value.assumptions.independent_units,
       distribution:'unknown', inference_confirmed:false,
-    }})
+    }}
+    if (next.data_roles?.structure === 'paired_long') delete next.paired_direction
+    onChange(next)
   }
   function switchFormat(useLong:boolean) {
     const metadata={...(roles ?? emptyStatisticsRoles()),individual_id:value.pair_id_column,
@@ -76,7 +78,19 @@ export default function PairedColumns({projectId, source, value, fields, disable
         onChange={(before_column,unit)=>change({before_column,unit})}/>
       <AnalysisColumnField label="后测量列" fields={fields} value={value.after_column} numeric disabled={disabled}
         onChange={after_column=>change({after_column})}/>
-      <p>{t('差值方向：{before} − {after}。',{before:columnName(value.before_column),after:columnName(value.after_column)})}</p>
+      {value.before_column && value.after_column && value.before_column !== value.after_column &&
+        <label>{t('配对差值方向')}
+          <select disabled={disabled} value={value.paired_direction ?? 'before_minus_after'}
+            onChange={event=>{
+              const next = {...value}
+              if (event.target.value === 'after_minus_before') next.paired_direction = 'after_minus_before'
+              else delete next.paired_direction
+              onChange(next)
+            }}>
+            <option value="before_minus_after">{columnName(value.before_column)} − {columnName(value.after_column)}</option>
+            <option value="after_minus_before">{columnName(value.after_column)} − {columnName(value.before_column)}</option>
+          </select>
+        </label>}
       <p className="muted">{t('每个来源行的 ID 必须存在且唯一；任一测量缺失时排除整对。')}</p>
     </>}
     <p className="muted">{t('配对 ID 保留在本地，不进入模型资料。')}</p>

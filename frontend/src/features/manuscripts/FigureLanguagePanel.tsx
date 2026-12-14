@@ -1,3 +1,4 @@
+import WritingRecordDetails from './WritingRecordDetails'
 import {useState} from 'react'
 import {useI18n} from '../../shared/i18n'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
@@ -65,7 +66,7 @@ function FigureForm({projectId,source,figure,onCreated,confirmOnly,initialLangua
  }
 
  return <section>
-  {!reviewLanguage&&<><h5>{figure.title}</h5><p>{t('原图 SHA')} {figure.sha256}</p></>}
+  {!reviewLanguage&&<><h5>{figure.title}</h5><WritingRecordDetails title={t('核对原图版本')} items={[{label:figure.title,digest:figure.sha256}]}/></>}
   {!reviewLanguage&&figure.preview_url&&<ManuscriptImage url={figure.preview_url} title={figure.title}/>}
   <fieldset disabled={op.busy||!op.valid||!editable}>
    {reviewLanguage?<><legend>{t('图')} {figure.number}. {figure.title}</legend><p>{t('新图输出语言')} · {t(reviewLanguage==='en'?'英文':'中文')}</p></>:
@@ -117,7 +118,7 @@ function FigureForm({projectId,source,figure,onCreated,confirmOnly,initialLangua
   {!editable&&<p role="alert">{t('此图不支持受限本地重绘；请在项目文件补充独立替代图并明确选择，不得只改语言标签。')}</p>}
   {op.error&&<p role="alert">{t(op.error)}</p>}
   {result&&(reviewLanguage?<p role="status">{t('图语言版本已创建，请在语言清单中明确选择。')} {result.title}</p>:<>
-   <p>SHA {result.sha256}</p>
+   <WritingRecordDetails title={t('核对新图版本')} items={[{label:t('图'),id:result.id,digest:result.sha256}]}/>
    <p>{t('数据指纹')} {result.data_fingerprint??t('人工替代图，不声明数值等价')} · {t('几何指纹')} {result.geometry_fingerprint??'—'}</p>
    <ManuscriptImage url={result.download_url} title={result.title}/>
   </>)}
@@ -160,7 +161,7 @@ export default function FigureLanguagePanel({projectId,snapshot,onCreated,confir
    <p>{t('创建后刷新稿件资料，在初始来源选择中勾选图语言版本并关联分组。')}</p>
    {forms}
    <button type="button" disabled={op.busy} onClick={()=>void refresh()}>{t('刷新图语言版本')}</button>
-   {versions.map(v=><p key={v.id}>{v.title} · {v.output_language} · {v.id} · <ProjectDownloadLink href={v.download_url} filename={`${v.id}.png`}>{t('查看图语言版本')}</ProjectDownloadLink></p>)}
+   {versions.map(v=><p key={v.id}>{v.title} · {t(v.output_language==='zh-CN'?'中文':'英文')} · <ProjectDownloadLink href={v.download_url} filename={`${v.id}.png`}>{t('查看图语言版本')}</ProjectDownloadLink></p>)}
   </div>}
   {op.error&&<p role="alert">{t(op.error)}</p>}
  </section>

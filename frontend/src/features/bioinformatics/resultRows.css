@@ -1,0 +1,19 @@
+.bio-row-fields {
+  margin-block: .75rem;
+}
+.bio-row-fields > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 28%) minmax(0, 1fr);
+  gap: 1rem;
+  padding-block: .55rem;
+  border-bottom: 1px solid var(--border, #dde4db);
+  overflow-wrap: anywhere;
+}
+.bio-row-fields dt {
+  font-weight: 600;
+}
+.bio-row-fields dd {
+  margin: 0;
+  white-space: pre-wrap;
+  font-variant-numeric: tabular-nums;
+}

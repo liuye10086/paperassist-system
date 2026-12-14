@@ -1,4 +1,5 @@
 import {useAnalysisLeaveGuard} from '../analysis/analysisActivityContext'
+import {typeLabels} from '../datasetProfile/profileLabels'
 import {initialModelSelection,modelMethods,type ModelMethod} from '../analysis/modelSelection'
 import { type ChangeEvent, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { safeError, useI18n } from '../../shared/i18n'
@@ -444,7 +445,7 @@ export default function AnalysisRecommendation({
    <p>{t('摘要请用 F1/S1/D1 明确指向当前文件、工作表及整理版本；真实名称仅在本地对照。')}</p>
   </div>}
   {preview.value.fields.map(f=><p key={f.column}>
-   {f.column} · {f.name} · {f.type} · {f.unit.status==='confirmed'?f.unit.value||t('无单位'):t('未知')} · {' '}
+   {f.column} · {f.name} · {t(f.type==='mixed'?'混合类型':typeLabels[f.type]??'其他类型')} · {f.unit.status==='confirmed'?f.unit.value||t('无单位'):t('未知')} · {' '}
    {t('缺失 {missing}；非缺失 {present}',{missing:f.missing_count,present:f.non_missing_count})}
   </p>)}
   {preview.value.labels.map(({key})=>{

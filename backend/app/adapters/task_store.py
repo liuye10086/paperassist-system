@@ -160,7 +160,7 @@ class TaskStore:
                 (str(uuid4()), self.user_id, task['project_id'], task['task_type'], key, task['input_digest'], task['id']))
         return self.public_task(dict(task))
 
-    def source_snapshot(self, db, project, request, *, directory=None, report_policy=None):
+    def source_snapshot(self, db, project, request, *, directory=None, report_policy=None, recheck_task_id=None):
         # Only persisted records are accepted, inside the creation transaction.
         # Legacy file bytes are checked by the executor; dataset objects are
         # verified here and again at execution/publication boundaries.
@@ -185,6 +185,25 @@ class TaskStore:
             RENDERER=figure_renderer(result); EXPLANATION_VERSION=explanation_version(result); REPORT_VERSION=report_version(result)
             saved_setup = _source_json(setup['setup_json'])
             engine = statistics_engine(result)
+            if saved_setup['revision'] != setup['revision']:
+                raise source_conflict()
+            if setup['revision'] != request.expected_revision:
+                from app.domain.statistics_execution.verification import archived_output, verified_setup
+                if not archived_output(result, setup['revision']):
+                    raise source_conflict()
+                # A historical run permits local export or rechecking a completed
+                # response, never a new model call, budget resume or plot request.
+                if request.task_type == 'explanation':
+                    if not recheck_task_id or not db.execute("""SELECT 1 FROM model_calls c
+                        JOIN task_events e ON e.task_id=c.task_id
+                        WHERE c.task_id=%s AND c.call_key='explanation:v1'
+                        AND c.status='completed' AND c.provider_status='completed'
+                        AND c.provider_response_id IS NOT NULL AND e.event_type='failed'
+                        AND e.error_code='explanation_invalid'""", (recheck_task_id,)).fetchone():
+                        raise source_conflict()
+                elif request.task_type != 'word_report':
+                    raise source_conflict()
+                saved_setup = verified_setup(db, project['id'], file['id'], result)
             if saved_setup.get('source') != result.get('source'):
                 raise source_conflict()
             if 'source' in result:
@@ -207,7 +226,6 @@ class TaskStore:
                 load_comparison_input(assets,project['id'],file['id'],result)
             if (run['engine_version'] != engine or result['engine']['id'] != engine
                     or run['setup_revision'] != request.expected_revision
-                    or setup['revision'] != request.expected_revision
                     or saved_setup['revision'] != request.expected_revision
                     or result['id'] != run['id'] or result['file_id'] != file['id']
                     or result['setup_revision'] != request.expected_revision

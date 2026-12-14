@@ -123,7 +123,7 @@ class RowAudit(StrictModel):
         if any(len(v)>6 or any(n<0 or n>10000 for n in v.values()) for v in self.encoding_counts.values()):raise ValueError('Encoding count bound.')
         return self
 class StatisticalEngine(StrictModel):
-    id:Literal['regression_statistics_dataset_v1','roc_statistics_dataset_v1','survival_statistics_dataset_v1']
+    id:Literal['regression_statistics_dataset_v1','roc_statistics_dataset_v1','survival_statistics_dataset_v1','survival_statistics_dataset_v2']
     python_version:str=Field(pattern=r'^3\.11\.\d+$')
     scipy_version:Literal['1.17.1']
     numpy_version:Literal['2.4.6']

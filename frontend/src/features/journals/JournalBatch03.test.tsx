@@ -1,8 +1,10 @@
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
+import {customerSection} from './customerJournalText'
 import JournalGuideForm from './JournalGuideForm'
 import JournalWorkspace from './JournalWorkspace'
 import JournalAdaptationPanel from './JournalAdaptationPanel'
+import JournalSubmissionPanel from './JournalSubmissionPanel'
 import {isRequirement,type GuideRequest} from './formatContracts'
 import {isTask,isWorkspace,sameInputVersion,taskDisplayName,taskPhaseName,type InputVersion} from '../tasks/taskTypes'
 import {taskFixture} from '../tasks/taskFixtures'
@@ -43,7 +45,7 @@ it('supports finite decimal unit rules and seven explicit display mappings in or
  render(<JournalGuideForm projectId="p1" profiles={[]} guides={[]} materials={[]} busy={false} onSave={vi.fn()} onUnavailable={vi.fn()}/>)
  fireEvent.click(screen.getByText('登记作者指南新版本'));fireEvent.click(screen.getByRole('button',{name:'添加规则'}))
  fireEvent.change(screen.getByLabelText('规则 1 类型'),{target:{value:'section_display_names'}})
- for(const id of ids)expect(screen.getByLabelText(`规则 1 ${id} 显示名称`)).toBeTruthy()
+ for(const id of ids)expect(screen.getByLabelText(`规则 1 ${customerSection(id)} 显示名称`)).toBeTruthy()
  expect(screen.getByText(/section_id=display_name/)).toBeTruthy()
 })
 it('saves seven names, the matching order and all eight scalar format values with original evidence',async()=>{
@@ -52,7 +54,7 @@ it('saves seven names, the matching order and all eight scalar format values wit
  const keys=['section_display_names','section_order','heading_font_size_pt','body_font_size_pt','heading_line_spacing','body_line_spacing','heading_space_before_pt','heading_space_after_pt','body_space_before_pt','body_space_after_pt']
  for(const [index,key] of keys.entries()){
   const prefix=`规则 ${index+1}`;fireEvent.click(screen.getByRole('button',{name:'添加规则'}));fireEvent.change(screen.getByLabelText(`${prefix} 类型`),{target:{value:key}});fireEvent.change(screen.getByLabelText(`${prefix} 状态`),{target:{value:'known'}})
-  if(key==='section_display_names')for(const id of ids)fireEvent.change(screen.getByLabelText(`${prefix} ${id} 显示名称`),{target:{value:names[id]}})
+  if(key==='section_display_names')for(const id of ids)fireEvent.change(screen.getByLabelText(`${prefix} ${customerSection(id)} 显示名称`),{target:{value:names[id]}})
   else if(key==='section_order')fireEvent.change(screen.getByLabelText(`${prefix} 标题列表（| 或换行分隔）`),{target:{value:ids.map(id=>names[id]).join(' | ')}})
   else fireEvent.change(screen.getByLabelText(`${prefix} 数值（${key.endsWith('line_spacing')?'倍':'pt'}）`),{target:{value:key.endsWith('line_spacing')?'1.5':key.endsWith('font_size_pt')?'12.5':'6'}})
   fireEvent.change(screen.getByLabelText(`${prefix} 原文引文`),{target:{value:key==='section_display_names'?`Display sections: ${ids.map(id=>`${id}=${names[id]}`).join(' | ')}`:key==='section_order'?`Section order: ${ids.map(id=>names[id]).join(' | ')}`:`${key}: ${key.endsWith('line_spacing')?'1.5 multiple':key.endsWith('font_size_pt')?'12.5 pt':'6 pt'}`}});fireEvent.change(screen.getByLabelText(`${prefix} 原文位置`),{target:{value:`line:${index+1}`}})
@@ -142,10 +144,10 @@ it('previews the selected old input and adopts only selected supported actions w
  fireEvent.change(screen.getByLabelText('适配成功检查'),{target:{value:'c1'}})
  fireEvent.click(screen.getByRole('button',{name:'预览固定稿件适配'}));await screen.findByText('许可未知')
  expect(posts[0].body).toEqual({target_id:'target1',check_id:'c1',manuscript:fixed})
- expect(screen.getByText(/固定父稿 m1.*revision 1.*v1/)).toBeTruthy()
+ expect(screen.getByText(/所用稿件第 1 版.*已有第 2 版/)).toBeTruthy()
  const view=screen.getByRole('region',{name:'七部分差异预览'});expect(within(view).getAllByRole('article')).toHaveLength(7)
- fireEvent.click(screen.getByLabelText(/采用动作 r1/));expect((screen.getByRole('button',{name:'采用所选差异并创建公共任务'}) as HTMLButtonElement).disabled).toBe(true)
- fireEvent.click(screen.getByLabelText(/采用动作 r1/));fireEvent.click(screen.getByRole('button',{name:'采用所选差异并创建公共任务'}));await waitFor(()=>expect(posts).toHaveLength(2))
+ fireEvent.click(screen.getByLabelText(/采用 章节一级标题字号 pt/));expect((screen.getByRole('button',{name:'采用所选差异并创建公共任务'}) as HTMLButtonElement).disabled).toBe(true)
+ fireEvent.click(screen.getByLabelText(/采用 章节一级标题字号 pt/));fireEvent.click(screen.getByRole('button',{name:'采用所选差异并创建公共任务'}));await waitFor(()=>expect(posts).toHaveLength(2))
  expect(posts[1].body).toEqual({target_id:'target1',check_id:'c1',manuscript:fixed,preview_sha256:sha,expected_current_revision:2,selected_action_ids:['r1']})
  expect(posts.every(p=>!p.url.includes('submission-events'))).toBe(true)
  clearApiSession();await waitFor(()=>expect(screen.queryByRole('heading',{name:'指南适配与新版本'})).toBeNull())
@@ -177,6 +179,41 @@ it('blocks empty adaptations and records corrections as independent appended use
  fireEvent.change(screen.getByLabelText('投稿记录目标'),{target:{value:'target1'}});fireEvent.change(screen.getByLabelText('实际投稿状态'),{target:{value:'submitted'}});fireEvent.change(screen.getByLabelText('投稿记录备注'),{target:{value:'本人实际投稿'}});fireEvent.click(screen.getByRole('button',{name:'保存实际投稿事件'}));await waitFor(()=>expect(posts).toHaveLength(2))
  expect(posts[1].body).toMatchObject({target_id:'target1',status:'submitted',note:'本人实际投稿'})
  fireEvent.change(screen.getByLabelText('纠正已有事件'),{target:{value:'e1'}});fireEvent.change(screen.getByLabelText('实际投稿状态'),{target:{value:'not_recorded'}});fireEvent.click(screen.getByRole('button',{name:'保存实际投稿事件'}));await waitFor(()=>expect(posts).toHaveLength(3));expect(posts[2].body).toMatchObject({corrects_event_id:'e1',status:'not_recorded'})
+})
+it('links only finished exports of the chosen version and preserves archived correction references',async()=>{
+ const save=vi.fn(async()=>null)
+ const exportFile={id:'export-original',task_id:'task',version_id:'v1',filename:'review.docx',sha256:sha,status:'succeeded',error_code:null,created_at:profile.created_at,size_bytes:14,download_url:null} as const
+ const versions=[
+  {id:'v1',revision:1,status:'published',exports:[exportFile,
+   {...exportFile,id:'failed',filename:'failed.docx',status:'failed' as const},
+   {...exportFile,id:'mismatched',filename:'wrong.docx',version_id:'v2'}]},
+  {id:'v2',revision:2,status:'published',exports:[{...exportFile,id:'export-next',filename:'review2.docx',version_id:'v2'}]},
+ ]
+ const old={id:'private-event-id',project_id:'p1',target_id:target.id,event_date:'2026-11-24',created_at:profile.created_at,status:'submitted' as const,note:'作者提交',recorded_by:'private-actor-id',
+  manuscript:{id:'archived',revision:4,version_id:'private-version-id'},export_id:'private-export-id'}
+ const {container}=render(<JournalSubmissionPanel targets={[{...target,guide:{...guide,source_version:'web-sha256:'+sha}} as never]}
+   manuscripts={[{id:'m1',title:'研究原稿',versions}]} busy={false}
+   history={{items:[old],current_by_target:{[target.id]:old}}} onSave={save}/>)
+ const choose=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}})
+ choose('投稿记录目标',target.id)
+ expect(container.textContent).toContain('来源存档（2026-10-23）')
+ expect(container.textContent).not.toMatch(/private-|web-sha256|export-original|failed\.docx|wrong\.docx/)
+ choose('投稿关联稿件版本（可选）','m1:1')
+ const files=screen.getByLabelText('投稿关联导出文件（可选）') as HTMLSelectElement
+ expect(Array.from(files.options,o=>o.value)).toEqual(['','export-original'])
+ expect(files.options[1].textContent).toMatch(/研究原稿.*稿件第 1 版.*review\.docx/)
+ choose('投稿关联导出文件（可选）','export-original')
+ fireEvent.click(screen.getByRole('button',{name:'保存实际投稿事件'}))
+ expect(save).toHaveBeenCalledWith(expect.objectContaining({target_id:target.id,manuscript:fixed,export_id:'export-original'}))
+ choose('投稿关联稿件版本（可选）','m1:2')
+ expect(files.value).toBe('')
+ expect(Array.from(files.options,o=>o.value)).toEqual(['','export-next'])
+ choose('纠正已有事件',old.id)
+ expect(files.value).toBe(old.export_id)
+ expect(container.textContent).not.toMatch(/private-/)
+ choose('投稿记录备注','纠正说明')
+ fireEvent.click(screen.getByRole('button',{name:'保存实际投稿事件'}))
+ expect(save).toHaveBeenLastCalledWith(expect.objectContaining({corrects_event_id:old.id,manuscript:old.manuscript,export_id:old.export_id,note:'纠正说明'}))
 })
 it('requires a check for the selected manuscript and clears private journal state after 403',async()=>{
  setup();await waitFor(()=>expect((screen.getByLabelText('适配成功检查') as HTMLSelectElement).disabled).toBe(false));fireEvent.change(screen.getByLabelText('适配成功检查'),{target:{value:'c1'}});fireEvent.change(screen.getByLabelText('适配稿件版本'),{target:{value:'m1:2'}})
@@ -213,12 +250,12 @@ it('polls a pending adaptation only while the page is active and visible, withou
 it('reports stable adaptation history selection and restores an external fixed adaptation without losing the panel',()=>{
  const select=vi.fn();const common={projectId:'p1',active:true,checks:[],targets:[],manuscripts:[],items:[adaptation,{...adaptation,id:'a2'}] as never[],busy:false,onPreview:vi.fn(),onAdopt:vi.fn(),onRetry:vi.fn(),onUnavailable:vi.fn(),onSelectAdaptation:select}
  const view=render(<JournalAdaptationPanel {...common} initialAdaptation="a1"/>)
- fireEvent.click(screen.getByRole('button',{name:/a2.*父稿/}))
+ fireEvent.click(screen.getByRole('button',{name:/适配记录 1.*基于稿件第 1 版/}))
  expect(select).toHaveBeenCalledWith('a2')
- expect(screen.getByRole('heading',{name:'实际适配结果 a2'})).toBeTruthy()
+ expect(screen.getByRole('heading',{name:'实际适配结果 · 适配记录 1'})).toBeTruthy()
  view.rerender(<JournalAdaptationPanel {...common} initialAdaptation="a2"/>)
  view.rerender(<JournalAdaptationPanel {...common} initialAdaptation="a1"/>)
- expect(screen.getByRole('heading',{name:'实际适配结果 a1'})).toBeTruthy()
+ expect(screen.getByRole('heading',{name:'实际适配结果 · 适配记录 2'})).toBeTruthy()
 })
 
 it('retains each visited fixed output while selecting another adaptation history record',()=>{
@@ -227,9 +264,9 @@ it('retains each visited fixed output while selecting another adaptation history
  const saved={...adaptation,task:{...task,status:'succeeded',display_status:'succeeded'},result}
  render(<JournalAdaptationPanel projectId="p1" active checks={[]} targets={[]} manuscripts={[]} items={[saved,{...saved,id:'a2'}] as never[]} busy={false} initialAdaptation="a1" onPreview={vi.fn()} onAdopt={vi.fn()} onRetry={vi.fn()} onUnavailable={vi.fn()}/>)
  const first=screen.getByRole('region',{name:'固定公共新稿与导出'})
- fireEvent.click(screen.getByRole('button',{name:/a2.*父稿/}))
+ fireEvent.click(screen.getByRole('button',{name:/适配记录 1.*基于稿件第 1 版/}))
  expect(document.body.contains(first)).toBe(true)
  expect(screen.getByRole('region',{name:'固定公共新稿与导出'})).not.toBe(first)
- fireEvent.click(screen.getByRole('button',{name:/a1.*父稿/}))
+ fireEvent.click(screen.getByRole('button',{name:/适配记录 2.*基于稿件第 1 版/}))
  expect(screen.getByRole('region',{name:'固定公共新稿与导出'})).toBe(first)
 })

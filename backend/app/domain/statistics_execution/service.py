@@ -23,7 +23,13 @@ def input_version(task):
 def require_snapshot(task):
     try:
         snapshot = task['input_snapshot']
-        if (task['workflow_version'] != WORKFLOW or set(snapshot) != {'schema_version','file','setup','plan','resources','output_language'}
+        fields = {'schema_version','file','setup','plan','resources','output_language'}
+        if 'engine_id' in snapshot:
+            from app.domain.survival.contracts import ENGINE
+            if snapshot['setup']['selection']['task_type'] != 'survival' or snapshot['engine_id'] != ENGINE:
+                raise source_conflict()
+            fields.add('engine_id')
+        if (task['workflow_version'] != WORKFLOW or set(snapshot) != fields
                 or type(snapshot['schema_version']) is not int or snapshot['schema_version'] != 1
                 or snapshot['resources'] != RESOURCE_CONTRACT or digest(snapshot) != task['input_digest']
                 or snapshot['file']['id'] != snapshot['setup']['file_id']
@@ -78,6 +84,10 @@ def enqueue_validated(db, scoped, project_id, record, setup, plan, key):
                     setup=setup, plan=plan, resources=RESOURCE_CONTRACT,
                     output_language=plan.get('research_request', {}).get('output_language', 'zh-CN')
                     if plan else artifact_language(setup))
+    if setup['selection']['task_type'] == 'survival':
+        # Keep v1 receipts readable without reusing them for an exact-product request.
+        from app.domain.survival.contracts import ENGINE
+        snapshot['engine_id'] = ENGINE
     fingerprint = digest(snapshot)
     # An explicit request key replays its original outcome. An unkeyed Start
     # may replace a failed attempt, while an active or valid result is shared.

@@ -1,9 +1,35 @@
-.bulk-workflow-nav { min-height: 48px; }
-.bulk-workflow-nav .bulk-workflow-return { margin-inline-start: auto; }
+.analysis-workspace .bulk-workflow-nav {
+  align-self:stretch; flex-wrap:nowrap; flex-shrink:0; overflow-x:auto; padding:5px;
+  border:1px solid #dce7d9; background:#f2f6ef; scrollbar-width:thin;
+}
+.bulk-workflow-nav > button { display:flex; flex:1 0 auto; align-items:center; justify-content:center; gap:8px; white-space:nowrap }
+.bulk-workflow-nav > button > span { display:grid; place-items:center; width:22px; height:22px; border-radius:50%; background:#e4ebdf; color:#445343; font-size:12px }
+.bulk-workflow-nav > button[aria-current='page'] > span { background:var(--primary); color:white }
+.analysis-context-row { display:contents; }
+.bulk-step-context, .bulk-step-switch { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.bulk-step-context { flex:none; gap:4px 16px; padding:6px 12px; margin-top:10px; border-radius:11px; background:var(--secondary); }
+.bulk-step-switch :is(button,select) { min-height:34px; font-size:13px; width:auto; margin:0; padding-block:4px; }
+.analysis-workspace .bulk-step-context .analysis-entry-context { flex:1 1 26rem; min-width:0; padding:0; background:transparent; border:0; gap:4px; }
+.bulk-step-context .analysis-entry-context > button { min-height:34px; font-size:13px; }
+.bulk-step-context .analysis-entry-context strong { font-weight:400; color:var(--muted-foreground); }
 .bulk-workflow-body { min-width: 0; padding: 20px 24px; overflow-wrap: anywhere; }
 .bulk-workflow-body .analysis-section-heading h2 { margin: 0; }
 .bulk-workflow-design.analysis-workspace { height: auto; margin-bottom: 16px; }
 .bulk-workflow-body .bulk-stage-summary > :last-child { margin-bottom: 0; }
+.bulk-workflow-body .analysis-detail.bulk-stage-summary {
+  border-radius:14px; border-color:#d9e2d4; background:var(--card); padding:16px 20px;
+  box-shadow:0 3px 12px #1a3c220a;
+}
+.bulk-stage-summary h3 { display:flex; gap:10px; align-items:center }
+.bulk-stage-summary h3 span { padding:3px 10px; font-size:13px; border-radius:8px; background:var(--accent-surface); color:var(--primary) }
+.bulk-stage-summary h3 span:is([data-state='waiting_confirmation'],[data-state='dependency_blocked']) { background:var(--warning-soft); color:var(--warning) }
+.bulk-stage-summary h3 span[data-state='failed'] { background:var(--destructive-soft); color:var(--destructive) }
+.bulk-stage-summary h3 span:is([data-state='queued'],[data-state='running']) { background:var(--info-soft); color:var(--info) }
+.bulk-stage-summary .module-views > nav:has(>button:only-child) { display:none }
+.bulk-stage-summary .module-view-content { padding-bottom:0 }
+.bulk-stage-summary .module-views > nav:has(>button:only-child) + .module-view-content { padding-top:0 }
+.bulk-stage-summary .bulk-history-list { padding:0; list-style:none }
+.bulk-stage-summary .bulk-history-list li { border-radius:10px; padding:12px; background:var(--secondary) }
 .bulk-workflow-body .bulk-data-actions { justify-content: flex-end; }
 .bulk-stage-history { margin-top: 16px; }
 .bulk-stage-history summary, .bulk-facts summary { cursor: pointer; font-weight: 600; }
@@ -22,4 +48,18 @@
   .bulk-workflow-nav .bulk-workflow-return { margin-inline-start: 0; }
 }
 
-.bulk-exclusions { max-height: 10rem; overflow-y: auto; }
+.bulk-workflow-body .analysis-detail.bulk-sensitivity { border-radius:14px; padding:0; overflow-wrap:anywhere; }
+.bulk-workflow-body .bulk-sensitivity h3 { margin:0; }
+.bulk-workflow-body .bulk-sensitivity-toggle {
+  display:flex; width:100%; align-items:center; justify-content:space-between; gap:12px; text-align:start;
+  border:0; border-radius:14px; padding:13px 18px; background:var(--secondary); font-size:15px;
+}
+.bulk-sensitivity-toggle small { display:block; margin-top:4px; font-size:13px; font-weight:400; color:var(--muted-foreground); }
+.bulk-sensitivity-toggle svg { flex:none; }
+.bulk-sensitivity-toggle[aria-expanded="true"] svg { transform:rotate(180deg); }
+.bulk-sensitivity > div { padding:0 18px 15px; }
+.bulk-workflow-fields, .bulk-workflow-fields fieldset { margin-inline:0; padding:12px 16px; border:1px solid var(--border); border-radius:12px; }
+.bulk-workflow-fields legend { padding-inline:5px; font-weight:600; }
+.bulk-workflow-fields :is(input,select,textarea) { max-width:100%; min-width:0; }
+.bulk-workflow-fields .bulk-workflow-fields:not(fieldset) { border:0; padding:0; }
+.bulk-sample-changes { display:flex; align-items:center; flex-wrap:wrap; gap:12px; font-variant-numeric:tabular-nums; }

@@ -4,6 +4,8 @@ import {apiFetch} from '../../shared/api/client'
 import {setLocale} from '../../shared/i18n'
 import {parseNavigation, serializeNavigation} from '../projects/projectNavigation'
 import BioInsightsWorkspace from './BioInsightsWorkspace'
+import BulkComparisons from './BulkComparisons'
+import type {Result} from './contracts'
 import InsightResults from './InsightResults'
 import type {Config} from './contracts'
 import {defaultConfig} from './state'
@@ -56,6 +58,33 @@ function mockBulkResult(result = comparison, available = [primary, reverse]) {
 }
 const openResult = () => render(<BioInsightsWorkspace projectId="p1" active navigation={{view:'bio-insight-result',fileId:'',resultVersionId:'fixed'}} onNavigate={vi.fn()}/>)
 
+it('goes directly to a distant result page and keeps the raw number available without changing analysis inputs', async()=>{
+  const calls:URLSearchParams[]=[]
+  vi.mocked(apiFetch).mockImplementation(async url=>{
+    const query=new URL(String(url),'http://localhost').searchParams
+    calls.push(query)
+    const page=Number(query.get('page'))
+    return Response.json({
+      contrast_id:'forward',contrasts:[primary],columns,items:[{...row,feature_id:'Gene-'+page,effect_value:'-0.381181483357038'}],
+      total:64102,matched_total:64102,page,page_size:50,feature_matches:[],
+    })
+  })
+  render(<BulkComparisons projectId="p1" result={comparison as unknown as Result} active compact={{details:null}}/>)
+  const effect=await screen.findByText('-0.38118')
+  expect(effect.getAttribute('title')).toBe('-0.381181483357038')
+  fireEvent.click(screen.getByRole('checkbox',{name:'显示原始精度'}))
+  expect(screen.getByText('-0.381181483357038')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'最后一页'}))
+  await screen.findByText('Gene-1283')
+  expect(screen.getByText('64101–64102，共 64102 条')).toBeTruthy()
+  const jump=screen.getByRole('spinbutton',{name:'跳转到页码'})
+  fireEvent.change(jump,{target:{value:'49'}})
+  fireEvent.blur(jump)
+  await screen.findByText('Gene-49')
+  expect(calls.map(query=>query.get('page'))).toEqual(['1','1283','49'])
+  expect(calls.every(query=>query.get('q_threshold')==='0.05'&&query.get('page_size')==='50')).toBe(true)
+})
+
 it('opens a focused analyst result with search, separate plot tools, and the complete downloads',async()=>{
   mockBulkResult(comparison,[primary])
   const navigate=vi.fn()
@@ -96,7 +125,8 @@ it('reads the default contrast, preserves raw zero and NA, and searches exact st
   expect(within(table).getByText('0')).toBeTruthy()
   expect(within(table).getAllByText('NA').length).toBeGreaterThan(0)
   expect(screen.getByRole('combobox',{name:'固定比较'})).toHaveProperty('value','forward')
-  expect(screen.getByRole('option',{name:'control vs treated (reverse)'})).toBeTruthy()
+  expect(screen.getByRole('option',{name:'control vs treated'})).toHaveProperty('value','reverse')
+  expect(screen.queryByText(/\(reverse\)/)).toBeNull()
   fireEvent.change(screen.getByLabelText('特征搜索'),{target:{value:'ENS0001'}})
   fireEvent.click(screen.getByRole('button',{name:'应用筛选'}))
   const across = await screen.findByRole('table',{name:'同一稳定 ID 的跨比较结果'})
@@ -178,6 +208,37 @@ it('renders with style and the reversed comparison while bounding the variable h
   expect(run.body).toMatchObject({plan_version_id:'fixed-plan-version',expected_plan_revision:1,source_digest:sha})
 })
 
+it.each([
+  ['/preview', 1],
+  ['/bio-insight-plans', 2],
+  ['/bio-insight-runs', 3],
+] as const)('shows one cancellable status while generating a Bulk heatmap at %s', async (endpoint, count) => {
+  mockBulkResult()
+  const respond = vi.mocked(apiFetch).getMockImplementation()!
+  vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+    if (init?.method !== 'POST' || !String(url).endsWith(endpoint)) return respond(url, init)
+    return new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), {once:true})
+    })
+  })
+  openResult()
+  await screen.findByRole('table', {name:'Bulk 比较结果'})
+  fireEvent.change(screen.getByLabelText('Bulk 图型'), {target:{value:'bulk_variable_heatmap'}})
+  fireEvent.click(screen.getByRole('button', {name:'按当前筛选绘图'}))
+  fireEvent.click(await screen.findByRole('button', {name:'下一步：检查与运行'}))
+  fireEvent.click(screen.getByRole('button', {name:'生成固定图件'}))
+  await waitFor(() => expect(writeCalls()).toHaveLength(count))
+  const signal = writeCalls().at(-1)?.[1]?.signal
+  expect(screen.getAllByText('正在核验固定来源，大文件可能需要数分钟。')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', {name:'取消等待'}))
+  await waitFor(() => expect(screen.queryByRole('button', {name:'取消等待'})).toBeNull())
+  expect(signal?.aborted).toBe(true)
+  const lookup = screen.queryByRole('button', {name:'查询原请求'})
+  if (endpoint === '/preview') expect(lookup).toBeNull()
+  else expect(lookup).toHaveProperty('disabled', false)
+  expect(writeCalls()).toHaveLength(count)
+})
+
 it('shows the actual short candidate count and opens the same fixed source', async () => {
   const navigate = vi.fn()
   const candidate = {...comparison,id:'candidate-version',run_id:'candidate-run',kind:'candidate',
@@ -213,7 +274,8 @@ it('shows published plot methods, its complete data download and a route to edit
   render(<InsightResults projectId="p1" resultId="figure-version" active onResearch={vi.fn()} onNavigate={navigate}/>)
   await screen.findByRole('heading',{name:'Bulk MA 图'})
   expect(screen.getByText('实际标注 1 个基因，设定 Top N 为 20。')).toBeTruthy()
-  expect(screen.getByText(/treated vs control \(forward\)/)).toBeTruthy()
+  expect(screen.getByText(/treated vs control/)).toBeTruthy()
+  expect(screen.queryByText(/\(forward\)/)).toBeNull()
   expect(screen.getByRole('link',{name:'绘图数据.json'}).getAttribute('href')).toBe('/full-plot.json')
   for (const href of ['/manifest.json', '/internal.json']) expect(document.querySelector(`a[href="${href}"]`)).toBeNull()
   act(() => setLocale('en'))
@@ -275,6 +337,7 @@ it('opens the fixed PCA replot from a validated deep link without selecting or r
     return Response.json({items:[],columns:[],total:0})
   })
   const result = render(<TabularAnalysisResult projectId="p1" result={b03} tab="embedding" onNavigate={navigate}/>)
+  fireEvent.click(screen.getByRole('button',{name:'绘图设置'}))
   fireEvent.click(screen.getByRole('button',{name:'重绘样本 PCA 得分'}))
   const hash = '#project=p1&section=analysis&view=bio-insight-result&processed=processed1&bulkPanel=pca_scores'
   const parsed = parseNavigation(hash)

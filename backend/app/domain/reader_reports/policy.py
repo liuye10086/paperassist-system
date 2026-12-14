@@ -7,7 +7,7 @@ from app.domain.explanation_policy import _small_text
 from app.domain.model_usage.contracts import ModelPolicy, MAX_MICRO_USD
 from app.domain.model_usage.gateway import input_digest
 from app.domain.model_usage.pricing import reserve_micro_usd
-from .content import STANDARD_VERSION, binding_digest, input_text_bytes, instructions
+from .content import STANDARD_VERSION, binding_digest, canonical, input_text_bytes, instructions
 
 
 def real_calls_enabled():
@@ -30,6 +30,20 @@ def configuration():
         return {'policy': parsed.model_dump(mode='json'), 'input_token_allowance': allowance}
     except (OSError, ValueError, KeyError, TypeError):
         raise StorageError('reader_report_not_configured', '详细报告的模型策略或输入上限尚未配置，请联系管理员。', 503) from None
+
+
+def _share_identical_methods(material):
+    """Keep the method record once when its only source repeats it verbatim."""
+    facts = material['facts']
+    sources = facts.get('sources', [])
+    if len(sources) != 1 or not facts.get('methods'):
+        return material
+    source = sources[0]
+    content = source['content']
+    if canonical(content.get('methods')) != canonical(facts['methods']):
+        return material
+    compact = {key: value for key, value in content.items() if key != 'methods'}
+    return {**material, 'facts': {**facts, 'sources': [{**source, 'content': compact}]}}
 
 
 def bundle(material, *, skills=None):
@@ -58,12 +72,26 @@ def bundle(material, *, skills=None):
             'P value and row location when present. Do not infer a missing estimate from a plot. A tested feature '
             'below a selection threshold, an untested feature and an omitted workbook table have different meanings. '
             'Write scientific conclusions as statements. Mention a limitation only where it affects a finding.')
+    evidence = material['facts'].get('table_evidence', {})
+    if 'single_cell_composition' in evidence:
+        prompt += ('\nReport observed unit-mean proportions and their percentage-point difference separately from '
+                   'the statistical test on transformed proportions. Give the recorded adjusted P when available. '
+                   'Keep unassigned categories in the denominator. A complementary change does not establish '
+                   'another independent finding or an absolute change in cell abundance.')
+    if 'single_cell_expression' in evidence:
+        prompt += ('\nUse status_counts and reasons to distinguish pre-test exclusions from noncomputable tests. '
+                   'The summary not_computable_rows may include exclusions. The within-contrast q <= 0.05 counts '
+                   'are descriptive, not a prespecified decision rule. Distinguish them from any plot thresholds. '
+                   'Use the saved estimates and their worksheet rows for concrete examples.')
     if skills is not None:
         prompt = prompt + '\n\n' + skills.instructions
     # The byte estimate and image margin reject oversized requests before transmission.
-    minimum = len(prompt.encode('utf-8')) + input_text_bytes(material) + 8192 * len(material['figures']) + 4096
-    if minimum > config['input_token_allowance']:
-        raise StorageError('reader_report_input_limit', '选定结果与图片超出详细报告的输入额度，请减少选择或由管理员调整配置。', 422)
+    text_budget = config['input_token_allowance'] - len(prompt.encode('utf-8')) - 8192 * len(material['figures']) - 4096
+    if input_text_bytes(material) > text_budget:
+        # Already valid requests retain their exact digest and paid response cache.
+        material = _share_identical_methods(material)
+        if input_text_bytes(material) > text_budget:
+            raise StorageError('reader_report_input_limit', '选定结果与图片超出详细报告的输入额度，请减少选择或由管理员调整配置。', 422)
     parsed = ModelPolicy.model_validate(config['policy'])
     reserved = reserve_micro_usd(parsed, config['input_token_allowance'], 0)
     value = {**config, 'schema_version': 1, 'instructions': prompt, 'material': material,

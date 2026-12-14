@@ -4,7 +4,8 @@ import {getApiUserId,onApiSessionChanged} from '../../shared/api/client'
 import type {BatchItem} from '../files/batchUploadApi'
 import {UploadBatchCard,UploadFileRow,UploadHistory,type MaterialHistory} from '../files/UploadHistory'
 import LocalizedFilePicker from '../files/LocalizedFilePicker'
-import useDraftLeaveGuard,{type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
+import type {RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
+import useUploadLeaveGuard from '../files/useUploadLeaveGuard'
 import {useResearchRead} from '../research-results/api'
 import useResearchDraft from '../research-results/useResearchDraft'
 import {bioRequest,jsonRequest,projectBase,IntakeError} from './api'
@@ -13,7 +14,7 @@ type Item=Pick<BatchItem,'id'|'filename'|'status'|'file_id'> & {size_bytes?:numb
 type Batch={id:string;project_id:string;created_at:string;items:Item[]}
 type Registration={key:string;body:{items:{client_id:string;filename:string;size_bytes:number}[]}}
 type UploadDraft={batch:Batch|null;registration:Registration|null;unknown:boolean}
-type Props={embedded?:boolean;active?:boolean;projectId:string;onChanged:()=>void;registerLeaveGuard?:RegisterLeaveGuard;customerView?:boolean;materialHistory?:MaterialHistory}
+type Props={embedded?:boolean;active?:boolean;projectId:string;onChanged:()=>void;registerLeaveGuard?:RegisterLeaveGuard;customerView?:boolean;materialHistory?:MaterialHistory;onBusyChange?:(busy:boolean)=>void}
 const reselectMessage='请重新选择名称和大小一致的原文件。'
 const acceptedFiles='.tar,.tar.gz,.tgz,.gz,.mtx,.tsv,.csv,.xlsx,.txt,.json,.h5,.h5ad,.png,.jpg,.jpeg'
 const pending=(item:Item)=>!item.file_id&&item.status!=='rejected'
@@ -21,7 +22,7 @@ const pending=(item:Item)=>!item.file_id&&item.status!=='rejected'
 export default function BioUpload(props:Props){
  return <UploadContent key={`${getApiUserId()}:${props.projectId}`} {...props}/>
 }
-function UploadContent({projectId,onChanged,registerLeaveGuard,active=true,embedded=false,customerView=false,materialHistory}:Props){
+function UploadContent({projectId,onChanged,registerLeaveGuard,onBusyChange,active=true,embedded=false,customerView=false,materialHistory}:Props){
  const {t,locale}=useI18n()
  const formatHelpId=useId()
  // File objects stay in memory. Only the original request identity and server snapshot survive a reload.
@@ -36,7 +37,7 @@ function UploadContent({projectId,onChanged,registerLeaveGuard,active=true,embed
  const setBatch=(value:Batch)=>setDraft(old=>({...old,batch:value}))
  const setUnknown=(value:boolean)=>setDraft(old=>({...old,unknown:value}))
  const missingLocal=!!batch&&batch.items.some((item,index)=>pending(item)&&(!files[index]||files[index].name!==item.filename||item.size_bytes!==undefined&&files[index].size!==item.size_bytes))
- useDraftLeaveGuard(registerLeaveGuard,files.length>0&&!batch,busy||unknown)
+ useUploadLeaveGuard(registerLeaveGuard,files.length>0&&!batch,busy,onBusyChange,unknown)
  useEffect(()=>onApiSessionChanged(()=>{request.current?.abort();create.current=null;setFiles([]);setValid(false)}),[])
  useEffect(()=>{live.current=true;return()=>{live.current=false;request.current?.abort()}},[])
 

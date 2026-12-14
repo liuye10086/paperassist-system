@@ -1,3 +1,4 @@
+import {expectCopiedRecord} from './writingRecordTestSupport'
 import {webcrypto} from 'node:crypto'
 import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
@@ -74,9 +75,13 @@ it.each([false,true])('creates a minimal authorization only when every selected 
  fireEvent.click(screen.getByRole('button',{name:'读取同项目稿件与授权'}))
  await screen.findByRole('option',{name:/Saved draft/});await waitFor(()=>expect(screen.getByLabelText('读取其他稿件的冻结预览').matches(':disabled')).toBe(false))
  fireEvent.change(screen.getByLabelText('读取其他稿件的冻结预览'),{target:{value:'m1'}})
- await screen.findAllByRole('button',{name:'核对完整材料 en-full'});await waitFor(()=>expect(screen.getByLabelText('读取其他稿件的冻结预览').matches(':disabled')).toBe(false))
+ await screen.findAllByRole('button',{name:'核对完整材料 · 写作预览 1'});await waitFor(()=>expect(screen.getByLabelText('读取其他稿件的冻结预览').matches(':disabled')).toBe(false))
  const groups=screen.getAllByRole('group',{name:/^逻辑任务 \d$/})
- fireEvent.click(within(groups[0]).getByRole('checkbox',{name:/en-full$/}));fireEvent.click(within(groups[1]).getByRole('checkbox',{name:/zh-full$/}))
+ const en=within(groups[0]).getByRole('checkbox',{name:/写作预览 1$/})
+ const zh=within(groups[1]).getByRole('checkbox',{name:/写作预览 2$/})
+ expect(en).toHaveProperty('value','en-full')
+ expect(zh).toHaveProperty('value','zh-full')
+ fireEvent.click(en);fireEvent.click(zh)
  const create=screen.getByRole('button',{name:'明确创建批次授权'})
  expect(screen.queryByLabelText(/我已核对.*逻辑任务的全部 wire/)).toBeNull()
  expect(create.matches(':disabled')).toBe(mixedLegacy)
@@ -153,9 +158,17 @@ it('opens available context numbers for an explicit context claim without choosi
 it('shows exact context provenance and requires manual independent study and context decisions',async()=>{
  const fetcher=renderNumericReview()
  fireEvent.click(screen.getByRole('button',{name:'读取精确科学审核上下文'}))
- await screen.findByText('materials_and_methods[0]')
- expect(screen.getByText('Use n−1 as the divisor.')).toBeTruthy();expect(screen.getByText('illustrations[0].caption')).toBeTruthy();expect(screen.getByText('The whisker limit is 1.5 IQR.')).toBeTruthy()
- expect(screen.getByText('c1 /numbers/0 = -1')).toBeTruthy();expect(screen.getByText('c2 /numbers/0 = 1.5')).toBeTruthy()
+ await screen.findByText('Use n−1 as the divisor.')
+ for(const [title,source,reference] of [
+  ['Use n−1 as the divisor.','materials_and_methods[0]','c1 /numbers/0 = -1'],
+  ['The whisker limit is 1.5 IQR.','illustrations[0].caption','c2 /numbers/0 = 1.5'],
+ ]){
+  const section=within(screen.getByText(title).closest('article')!)
+  expect(section.queryByText(source)).toBeNull()
+  fireEvent.click(section.getByRole('button',{name:'查看数值来源路径'}))
+  await expectCopiedRecord(source+'\n'+reference)
+  fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
+ }
  await waitFor(()=>expect(screen.getByLabelText('段落主张分类 materials_and_methods:1').matches(':disabled')).toBe(false))
  expect((screen.getByLabelText('段落主张分类 materials_and_methods:1') as HTMLSelectElement).value).toBe('')
  expect(screen.queryAllByLabelText('数值归属')).toHaveLength(0)

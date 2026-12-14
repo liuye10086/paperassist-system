@@ -33,6 +33,8 @@ test('after loading a page-end row, scrolls its far-column cell into view on bot
  await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1))
  const result = scroll.mock.results[0].value
  expect(result.target).toBe(table.querySelector('[data-coordinate="CB39"]'))
+ expect(table.querySelectorAll('tbody tr:first-child td')).toHaveLength(20)
+ expect(table.querySelector('[data-coordinate="A39"]')).toBeNull()
  expect(result.target.className).toContain('profile-cell-selected')
  expect(result.options).toMatchObject({ block: 'nearest', inline: 'nearest' })
 })

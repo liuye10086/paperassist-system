@@ -1,0 +1,43 @@
+.bio-exclusions h4 { margin: 0 0 8px; }
+.bio-exclusions dl, .bio-detail-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+}
+.bio-exclusions dl > div {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  font-size: 14px;
+  background: var(--secondary);
+  padding: 8px 12px;
+  border-radius: 9px;
+}
+.bio-exclusions dd { margin: 0; color: var(--primary); font-weight: 600; }
+.bio-exclusions p { color: var(--muted-foreground); font-size: 13px; }
+.bio-result-block .bio-step-table { max-height: min(420px, 43dvh); }
+.bio-step-table thead th { position: sticky; top: 0; background: var(--secondary); }
+.bio-step-table .status-badge { white-space: nowrap; }
+.bio-advanced .bio-source { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 0; }
+.bio-advanced .bio-source dd { margin: 0; }
+.bio-advanced .bio-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(120px,100%),1fr));
+  margin: 4px 0;
+  border-radius: 12px;
+  background: var(--secondary);
+  padding: 14px 16px;
+  gap: 14px;
+}
+.bio-advanced dt { font-size: 14px; color: var(--muted-foreground); }
+.bio-advanced .bio-metrics dd {
+  margin: 4px 0 0;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  font-weight: 600;
+}
+.bio-detail-actions { padding-top: 4px; }
+.bio-detail-actions > button.detail-trigger { padding: 8px 12px; }

@@ -1,5 +1,5 @@
 import {completeModelSelection} from '../analysis/modelSelection'
-import {excelGoals,selectionMethod} from '../analysis/excelGoals'
+import {excelGoals,selectionMethod,type ExcelGoal} from '../analysis/excelGoals'
 import {PlanFields} from './RequirementSelection'
 import {useWorkflowNavigation} from '../analysis/analysisWorkflowContext'
 import {useAnalysisLeaveGuard} from '../analysis/analysisActivityContext'
@@ -23,6 +23,12 @@ import type {ReactNode} from 'react'
 import type {ResearchRequest} from './researchRequest'
 
 type SavedStudy = {source: PreparedDatasetAnalysisSource; research: ResearchRequest}
+type GoalDraft = {
+  candidate?: {value:AnalysisSelection; parent:Selection}
+  research?: ResearchRequest
+  originRef?: {task_id:string;sha256:string} | null
+  advice?: Recommendation | null
+}
 
 function studyTextForVersion(saved: SavedStudy, source: PreparedDatasetAnalysisSource, current: ResearchRequest) {
   const original = saved.source
@@ -60,36 +66,46 @@ function Launcher({ defaults, descriptiveFields, beforeStart, projectId, fileId,
   const [requestedTask, setRequestedTask] = useState(initialTask)
   const [view,setView]=useState<'create'|'recommendations'|'history'|'review'>(initialTask?'review':'create')
   const [recommendationBusy,setRecommendationBusy]=useState(false)
-  const [originRef,setOriginRef]=useState<{task_id:string;sha256:string}|null>(null)
-  const [advice,setAdvice]=useState<Recommendation|null>(null)
-  const recommendationRef=advice?{task_id:advice.task_id,sha256:advice.sha256}:null
-  const suggestedQuestion=advice?.intent?.objective.trim()
   const goal = excelGoals.find(item=>item.id === navigation?.tableScope)
+  // The worksheet stays mounted while the analyst moves between requested goals.
+  const [drafts,setDrafts] = useState(new Map<ExcelGoal | undefined,GoalDraft>())
+  const savedDrafts = useRef(new Map<ExcelGoal | undefined,string>())
   const [previous] = useState(initialSelection ?? selection)
-  const differentGoal = !!goal && !goal.methods.includes(selectionMethod(previous))
-  const originalSelection = differentGoal ? null : previous
-  const [candidate,setCandidate] = useState<{value:AnalysisSelection; parent:Selection}>()
-  const current = candidate?.value ?? originalSelection
-  const planSelection = current?.task_type === 'descriptive_boxplot'
-    && (!recommendationRef || !sameSelection(candidate?.parent, selection))
-    ? {...selection, ...(current.data_roles ? {data_roles:current.data_roles} : {})}
-    : current
-  function change(value:AnalysisSelection) {
-    setCandidate({value, parent:selection})
-    onSelectionChange?.(value)
-  }
-  const [editedResearch, setResearch] = useState<ResearchRequest | null>(null)
   const [page, setPage] = useState(1)
   const [list, setList] = useState<PlanPage | null>(null)
   const savedResearch = savedStudy && sameSource(savedStudy.source,source) ? savedStudy.research : undefined
-  // Same workbook and population, different question. Never inherit an
-  // independence or pairing declaration from another requested analysis.
-  const initialResearch = differentGoal && savedResearch ? {
-    ...emptyResearchRequest(), question:defaults?.question || savedResearch.question,
-    population:savedResearch.population, study_design:savedResearch.study_design,
-    observation_unit:savedResearch.observation_unit, output_language:savedResearch.output_language,
-  } : savedResearch ?? {...emptyResearchRequest(), ...defaults}
-  const research = editedResearch ?? initialResearch
+  function updateDraft(patch: GoalDraft) {
+    setDrafts(all => new Map(all).set(goal,{...all.get(goal),...patch}))
+  }
+  function change(value:AnalysisSelection) {
+    updateDraft({candidate:{value, parent:selection}})
+    onSelectionChange?.(value)
+  }
+  function setResearch(research:ResearchRequest) { updateDraft({research}) }
+  function draftFor(scope:ExcelGoal | undefined) {
+    const {candidate, research:editedResearch, originRef=null, advice} = drafts.get(scope) ?? {}
+    const recommendationRef = advice ? {task_id:advice.task_id,sha256:advice.sha256} : null
+    const differentGoal = !!scope && !scope.methods.includes(selectionMethod(previous))
+    const originalSelection = differentGoal ? null : previous
+    const current = candidate?.value ?? originalSelection
+    const planSelection = current?.task_type === 'descriptive_boxplot'
+      && (!recommendationRef || !sameSelection(candidate?.parent, selection))
+      ? {...selection, ...(current.data_roles ? {data_roles:current.data_roles} : {})}
+      : current
+    // Reuse the study context, never the question or assumptions of a different goal.
+    const initialResearch = differentGoal && savedResearch ? {
+      ...emptyResearchRequest(), question:defaults?.question ?? '',
+      population:savedResearch.population, study_design:savedResearch.study_design,
+      observation_unit:savedResearch.observation_unit, output_language:savedResearch.output_language,
+    } : savedResearch ?? {...emptyResearchRequest(), ...defaults}
+    const research = editedResearch ?? initialResearch
+    const changed = !sameSelection(planSelection, originalSelection) || !sameSelection(research, initialResearch)
+      || !!originRef || !!recommendationRef
+    const draft = JSON.stringify([research, planSelection, originRef, recommendationRef])
+    return {advice, originRef, recommendationRef, differentGoal, planSelection, research, changed, draft}
+  }
+  const {advice, originRef, recommendationRef, differentGoal, planSelection, research, changed, draft} = draftFor(goal)
+  const suggestedQuestion = advice?.intent?.objective.trim()
   const suggestedStudy = savedStudy && !savedResearch && studyTextForVersion(savedStudy, source, research)
   const [selected, setSelected] = useState<{ taskId: string; inputVersion: AnalysisPlanInputVersion } | null>(
     initialTask ? {taskId:initialTask,inputVersion:{kind:'analysis_plan',source,workflow_version:'analysis_plan_v5'}} : null)
@@ -110,12 +126,12 @@ function Launcher({ defaults, descriptiveFields, beforeStart, projectId, fileId,
   const [listError,setListError]=useState('')
   const action = useRef<AbortController | null>(null)
   const replay = useRef<{ signature: string; key: string } | null>(null)
-  const savedDraft = useRef<string | null>(null)
-  const draft = JSON.stringify([research, planSelection, originRef, recommendationRef])
-  const changed = !sameSelection(planSelection, originalSelection) || !sameSelection(research, initialResearch)
-    || !!originRef || !!recommendationRef
   useEffect(() => onDraftChange?.(changed || differentGoal), [changed, differentGoal, onDraftChange])
-  useAnalysisLeaveGuard(() => !!replay.current || (savedDraft.current === null ? changed : draft !== savedDraft.current), busy || recommendationBusy)
+  useAnalysisLeaveGuard(() => !!replay.current || [...drafts.keys(),goal].some(scope => {
+    const current = draftFor(scope)
+    const saved = savedDrafts.current.get(scope)
+    return saved === undefined ? current.changed : current.draft !== saved
+  }), busy || recommendationBusy)
   const [visitedReviews, setVisitedReviews] = useState<NonNullable<typeof selected>[]>([])
   if (selected && (!taskLayout || view === 'review') && !visitedReviews.some(item => item.taskId === selected.taskId)) setVisitedReviews(items => [...items, selected])
   const fileBase = `/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`
@@ -153,7 +169,7 @@ function Launcher({ defaults, descriptiveFields, beforeStart, projectId, fileId,
         await submitStatistics(current,controller,replay.current.key)
         if (controller.signal.aborted) return
         replay.current = null
-        savedDraft.current = draft
+        savedDrafts.current.set(goal,draft)
         onPublished(savedPlan.plan_id, setupRevision)
         return
       }
@@ -165,7 +181,7 @@ function Launcher({ defaults, descriptiveFields, beforeStart, projectId, fileId,
       const task = await taskRequest(base, controller, (v): v is TaskView => isTask(v, projectId) && v.task_type === 'analysis_plan' && v.input_version.kind === 'analysis_plan' && v.input_version.workflow_version === 'analysis_plan_v5' && sameSource(v.input_version.source, source), '计划创建结果尚未确认，请重新读取列表。',
         { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': replay.current.key }, body: signature })
       if (controller.signal.aborted || task.input_version.kind !== 'analysis_plan') return
-      savedDraft.current = draft
+      savedDrafts.current.set(goal,draft)
       if (run) follow(task.id)
       else setView('review')
       setActionError('');setSelected({ taskId: task.id, inputVersion: task.input_version }); setPage(1); setRefresh(n => n + 1); replay.current = null
@@ -213,11 +229,10 @@ function Launcher({ defaults, descriptiveFields, beforeStart, projectId, fileId,
       {visible.map(item => <button type="button" key={item.task.id} onClick={() => { setSelected({ taskId: item.task.id, inputVersion: item.task.input_version }); setView('review') }} aria-pressed={selected?.taskId === item.task.id}>{t('分析计划第 {revision} 版 · {status}', { revision: item.plan_revision, status: t(statusNames[item.task.status]) })}</button>)}</>}
     </div>
     <div hidden={taskLayout&&view!=='recommendations'}>
-    {source.schema_version===3&&<OriginRecommendation projectId={projectId} source={source} value={originRef} onChange={v=>{setOriginRef(v);setAdvice(null)}} disabled={disabled||busy||recommendationBusy}/>}
+    {source.schema_version===3&&<OriginRecommendation projectId={projectId} source={source} value={originRef} onChange={originRef=>updateDraft({originRef,advice:null})} disabled={disabled||busy||recommendationBusy}/>}
     <AnalysisRecommendation showHistory={taskLayout?view==='recommendations':undefined} schemaVersion={5} onAdoptRequirement={r=>void adoptMissing(r)} projectId={projectId} fileId={fileId} source={source} fields={fields} language={research.output_language} onBusyChange={setRecommendationBusy} disabled={disabled||busy||recommendationBusy} descriptiveSelection={selection} onAdopt={(value,r)=>{
       change(value)
-      setAdvice(r)
-      setOriginRef(null)
+      updateDraft({advice:r,originRef:null})
       setView('create')
       const objective=r.intent?.objective.trim()
       setResearch({...research,output_language:r.output_language,

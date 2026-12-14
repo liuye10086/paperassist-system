@@ -175,7 +175,7 @@ def _document_snapshot(snapshot):
         shown = record['narrative']['methods_summary']
         projected['methods'] = [item for item in content['methods']
                                 if not (item.get('source', {}).get('source_kind') == 'analysis_run'
-                                        and item.get('description') and item['description'] in shown)]
+                                        and item.get('description') and item['description'].strip() in shown)]
     return dict(snapshot, finding=dict(snapshot['finding'], content=projected))
 
 
@@ -213,7 +213,8 @@ def _statistics_word(raw, snapshot, facts, *, declarations=None):
             if type(fact.get('raw_value')) is bool:
                 cells[1].text = _boolean(fact['raw_value'], en)
             if not fact.get('unit') and fact.get('observation_level', 'unknown') == 'unknown':
-                if path == 'statistics.auc':
+                if (path in ('statistics.auc', 'statistics.p_value.value')
+                        or path == 'statistics.coefficient' and fact.get('comparison') in ('pearson', 'spearman')):
                     cells[2].text = 'Dimensionless' if en else '无量纲'
                 elif path == 'check.ready':
                     cells[2].text = 'Status' if en else '状态'
@@ -244,6 +245,24 @@ def _statistics_word(raw, snapshot, facts, *, declarations=None):
     # The shared template always appends its own generic matrix footer for this
     # source type. Only these exact generated paragraphs are eligible for removal.
     paragraphs = doc.paragraphs
+    if doc.inline_shapes:
+        in_figures = False
+        for paragraph in paragraphs:
+            if paragraph.style.name == 'Heading 1':
+                in_figures = paragraph.text == ('Figures and captions' if en else '图件与图注')
+                continue
+            if not in_figures:
+                continue
+            # Single spacing around inline images avoids making the line box
+            # taller than the image. Keep the original dimensions and pixels.
+            fmt = paragraph.paragraph_format
+            fmt.line_spacing = 1.0
+            fmt.space_after = Pt(2)
+            if paragraph._p.xpath('.//w:drawing'):
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            else:
+                for run in paragraph.runs:
+                    run.font.size = Pt(9)
     footer = ('The selected result tables are provided in full. Original matrices and reproduction material are kept separately.'
               if en else '选定的结果表完整保留，原始矩阵和复现资料另行保存。')
     title = 'Result tables and reproduction material' if en else '结果表与复现资料'
@@ -270,6 +289,8 @@ def install(document_module, mapping, workbook_module):
     """Install only inside the dedicated renderer/rebuild process."""
     original=document_module.location_label
     def location_label(value,en,observation_level=None):
+        if value == 'value':
+            return 'Value' if en else '数值'
         return mapping[value][int(en)] if value in mapping else original(value,en,observation_level)
     document_module.location_label=location_label
     original_index=document_module.reader_fact_index

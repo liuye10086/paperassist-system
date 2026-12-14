@@ -66,7 +66,7 @@ function MappingCoverage({coverage,resources,eligibleBackground}:{
  coverage:Coverage[];resources:EnrichmentResourceIdentity[];eligibleBackground:boolean
 }) {
  const {t} = useI18n()
- const name = (id:string) => resources.find(resource=>resource.resource_id===id)?.release??id
+ const name = (id:string) => resources.find(resource=>resource.resource_id===id)?.release??t('本地参考')
  const scopes = coverage.flatMap(scope=>scope.ranking
   ?[{scope,role:'完整排序',counts:scope.ranking}]
   :[{scope,role:eligibleBackground?'可计算背景':'受检背景',counts:scope.background},{scope,role:'筛选前景',counts:scope.foreground}])
@@ -107,7 +107,7 @@ export function BulkEnrichmentFigureResult({result,onNavigate}:{result:Result;on
  return <section className="analysis-detail">
   <h3>{t(curve?'固定 GSEA 曲线':config.enrichment_style==='bar'?'富集条图':'富集点图')}</h3>
   <p>{t('固定比较')} <code>{text(config.contrast_id)}</code></p>
-  {curve&&<p>{t('GSEA 稳定条目行')} <code>{text(config.term_row_key)}</code></p>}
+  {curve&&<p>{t('GSEA 稳定条目行')} · {t(config.term_row_key?'已选择':'尚未选择')}</p>}
   {onNavigate&&<div className="intake-actions">
    <button type="button" onClick={()=>onNavigate({view:'bio-insight-plan',fileId:'',runId:result.run_id})}>{t('打开固定计划修改样式')}</button>
    <button type="button" onClick={()=>onNavigate({view:'bio-insight-result',fileId:'',resultVersionId:source})}>{t('打开此版本的固定来源')}</button>

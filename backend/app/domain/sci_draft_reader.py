@@ -307,7 +307,7 @@ class SciDraftReader:
                 return None
             live.current(db, bundle)
         except StorageError as exc:
-            if exc.code not in ('task_source_conflict', 'manuscript_source_not_visible', 'manuscript_not_found'):
+            if exc.code not in ('task_source_conflict', 'thesis_template_changed', 'manuscript_source_not_visible', 'manuscript_not_found'):
                 raise
             return None
         return bundle['id']
@@ -491,12 +491,17 @@ class SciDraftReader:
             result['draft'] = self.content(db, project, manuscript, row, task)
             current = self.writing.manuscripts.root(db, project, manuscript)['current_revision'] == revision
             result['published_revision'] = row['published_revision']
-            result['can_revise'] = (
-                revisable_draft(row, task)
-                and current
-            )
+            school = row['candidate_json'].get('thesis_context')
+            active = current and row['published_revision'] is None
+            if active and school and school['confirmation_id'] != GENERAL_OUTLINE:
+                from app.domain.school_templates.service import SchoolTemplateService
+                profile = SchoolTemplateService(self.writing.assets).profile_view(db, project)
+                if profile['bound_confirmation_id'] != school['confirmation_id']:
+                    result['revision_blocker'] = 'thesis_template_changed'
+                    active = False
+            result['can_revise'] = active and revisable_draft(row, task)
             result['can_review'] = (
-                current and bool(row['candidate_json'].get('thesis_context')) and row['published_revision'] is None
+                active and bool(school)
                 and task['input_snapshot']['schema_version'] in (2, 4)
                 and not row['candidate_json'].get('thesis_work_draft')
             )

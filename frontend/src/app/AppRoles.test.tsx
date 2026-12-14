@@ -131,7 +131,10 @@ it('assigns, replaces, and revokes analysts in dialogs on the same permissions p
     if (url.endsWith('/me')) return Response.json({
       user: { id: 'admin', email: 'admin@example.test', role: 'admin' }, csrf_token: 'test-csrf',
     })
-    if (url.startsWith(base + '?')) return page([project])
+    if (url.startsWith(base + '?')) {
+      const statuses = new URL(url, 'http://testserver').searchParams.getAll('status')
+      return page(!statuses.length || statuses.includes(project.progress_status) ? [project] : [])
+    }
     if (url.startsWith('/api/v1/admin/users?')) {
       const params = new URL(url, 'http://testserver').searchParams
       const analysts = showEnabledAnalysts ? [...candidates, disabledAnalyst] : [disabledAnalyst]
@@ -140,7 +143,7 @@ it('assigns, replaces, and revokes analysts in dialogs on the same permissions p
     if (url === base + '/project' && init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body))
       project = { ...project, analyst_id: body.analyst_id, analyst_email: candidates.find(user => user.id === body.analyst_id)?.email ?? null,
-        revision: project.revision + 1 }
+        revision: project.revision + 1, progress_status: body.analyst_id ? 'assigned' : 'pending_assignment' }
       return Response.json(project)
     }
     return page([])
@@ -172,6 +175,11 @@ it('assigns, replaces, and revokes analysts in dialogs on the same permissions p
   fireEvent.click(await assigning.findByRole('radio', { name: 'analyst-a@example.test' }))
   expect(assigning.queryByLabelText('撤回理由')).toBeNull()
   fireEvent.click(assigning.getByRole('button', { name: '确认分配' }))
+  await within(table).findByText('待分配项目已处理完。')
+  expect(within(table).queryByText(project.name)).toBeNull()
+  expect(screen.getByRole('status').textContent).toContain('analyst-a@example.test')
+  fireEvent.click(screen.getByRole('button', { name: '全部' }))
+  await within(table).findByText(project.name)
   await within(table).findByText('analyst-a@example.test')
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.queryByText('项目已分配。')).toBeNull()

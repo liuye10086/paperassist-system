@@ -28,7 +28,15 @@ it('distinguishes equal facts from identically named sources by frozen version a
  const context={...reviewContext,facts:[reviewContext.facts[0],{...reviewContext.facts[0],id:'analysis_run:run2:/overall/mean',source_id:'run2'}],relationships:{...reviewContext.relationships,paragraphs:reviewContext.relationships.paragraphs.map(p=>p.id==='result:1'?{...p,source_ids:['run1','run2']}:p)}}
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.includes('/context?')?context:{items:[]})));render(<ManuscriptReview {...props} version={version}/>);await screen.findByLabelText('问题类别');fireEvent.click(screen.getByText('定向段落修正'));fireEvent.click(screen.getByText('段落 2 · 结果'));fireEvent.click(screen.getAllByRole('button',{name:'修正此段'})[1]);fireEvent.click(screen.getByRole('button',{name:'添加数字绑定'}))
  const options=within(screen.getByLabelText('数字对应事实 1')).getAllByRole('option').slice(1)
- expect(options).toHaveLength(2);expect(options[0].textContent).toContain('Measured signal');expect(options[0].textContent).toContain('分析配置版本 3');expect(options[0].textContent).toContain('analysis_run:run1:/overall/mean');expect(options[1].textContent).toContain('analysis_run:run2:/overall/mean');expect(options[0].textContent).not.toBe(options[1].textContent)
+ expect(options).toHaveLength(2)
+ options.forEach((option,index)=>{
+  expect(option.textContent).toContain('Measured signal')
+  expect(option.textContent).toContain('分析配置版本 3')
+  expect(option.textContent).toContain('研究来源 '+(index+1))
+  expect(option.textContent).not.toContain('analysis_run:')
+  expect(option).toHaveProperty('value','analysis_run:run'+(index+1)+':/overall/mean')
+ })
+ expect(options[0].textContent).not.toBe(options[1].textContent)
  fireEvent.change(screen.getByLabelText('原始来源（显式选择）'),{target:{value:'run2'}})
  const selectedSourceFacts=within(screen.getByLabelText('数字对应事实 1')).getAllByRole('option').slice(1)
  expect(selectedSourceFacts).toHaveLength(1);expect(selectedSourceFacts[0]).toHaveProperty('value','analysis_run:run2:/overall/mean')

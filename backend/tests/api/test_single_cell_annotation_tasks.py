@@ -83,3 +83,45 @@ def test_annotation_parent_does_not_infer_unknown_species_from_another_library(s
     service.raw=lambda *args:({},dict(samples=samples),[])
     with pytest.raises(StorageError) as exc:service._parent(None,'p',parent())
     assert exc.value.code=='bio_annotation_invalid'
+
+
+@pytest.mark.parametrize('samples,expected', [
+    ([], 'undeclared'),
+    ([{'species_taxon_id': 9606}, {'species_taxon_id': None}], 'undeclared'),
+    ([{'species_taxon_id': 9606}], 'human'),
+    ([{'species_taxon_id': 9606}, {'species_taxon_id': 10090}], 'incompatible'),
+])
+def test_singler_species_declaration_covers_missing_metadata_but_cannot_override_a_conflict(samples,expected):
+    from app.domain.bioinformatics.annotation_service import BioAnnotationService, species_status
+    from app.domain.bioinformatics.annotation_contracts import BioAnnotationRunRequest, validate_snapshot
+    from app.domain.bioinformatics.contracts import digest
+    from app.core.exceptions import StorageError
+    from pydantic import ValidationError
+    service=object.__new__(BioAnnotationService)
+    service.processed_record=lambda *args: ({},dict(assay='single_cell'),[])
+    service.processed_source=lambda *args:parent()
+    raw={'samples':samples}
+    service.raw=lambda *args:({},raw,[])
+    assert species_status(raw)==expected
+    request=dict(name='SingleR candidates',parent_processed_source=parent(),reference_id='monaco_immune_1.0.0')
+    old=BioAnnotationRunRequest(**request)
+    assert old.model_dump(mode='json',exclude_none=True)=={**request,'seed':0}
+    for bad in ({'species_taxon_id':9606,'basis':'   '},{'species_taxon_id':10090,'basis':'mouse'}):
+        with pytest.raises(ValidationError):
+            BioAnnotationRunRequest(**request,species_declaration=bad)
+    declaration={'species_taxon_id':9606,'basis':'Source metadata, human PBMC, hg19'}
+    declared=BioAnnotationRunRequest(**request,species_declaration=declaration)
+    assert declared.model_dump(mode='json')['species_declaration']==declaration
+    if expected=='incompatible':
+        with pytest.raises(StorageError):
+            service._parent(None,'p',parent(),declaration)
+        return
+    if expected=='human':
+        service._parent(None,'p',parent())
+    service._parent(None,'p',parent(),declaration)
+    value={**snapshot(),'species_declaration':declaration}
+    task=dict(input_snapshot=value,input_digest=digest(value),task_type='bio_annotation',workflow_version='bio_annotation_v1',project_id='p')
+    assert validate_snapshot(task)['species_declaration']==declaration
+    value['species_declaration']['basis']='another source'
+    with pytest.raises(StorageError):
+        validate_snapshot(task)

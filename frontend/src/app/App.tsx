@@ -21,9 +21,11 @@ function RoleWorkspace() {
 function App() {
   const {t} = useI18n()
   return <div className="workspace">
-    <Suspense fallback={<p role="status">{t('正在加载工作台……')}</p>}>
-      <AuthBoundary><RoleWorkspace /></AuthBoundary>
-    </Suspense>
+    <AuthBoundary>
+      <Suspense fallback={<p role="status">{t('正在加载工作台……')}</p>}>
+        <RoleWorkspace />
+      </Suspense>
+    </AuthBoundary>
   </div>
 }
 export default App

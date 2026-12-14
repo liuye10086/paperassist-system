@@ -92,6 +92,25 @@ it('refreshes the download target when a package becomes ready for an already pu
   expect(fetch.mock.calls.map(([url])=>url)).toEqual([base,base])
 })
 
+it('refreshes a published package in place without losing a feedback draft or changing the snapshot',async()=>{
+  const path=base+'/figures-v1'
+  const detail=details['figures-v1'] as Record<string,unknown>
+  const fetch=vi.fn(async (_url:string)=>Response.json({...detail,package_url:path+'/download'}))
+    .mockResolvedValueOnce(Response.json(detail))
+  vi.stubGlobal('fetch',fetch)
+  render(<CustomerDeliveries projectId="history" initialSnapshotId={figures.id} initialDeliveryId={figures.delivery_id}
+    onSelectSnapshot={vi.fn()} headingRef={createRef()} registerLeaveGuard={guard}/>)
+  const input=await screen.findByRole('textbox',{name:'反馈内容'})
+  fireEvent.change(input,{target:{value:'未提交的客户反馈'}})
+  expect(screen.queryByRole('link',{name:'下载交付包'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'刷新交付'}))
+  expect((await screen.findByRole('link',{name:'下载交付包'})).getAttribute('href')).toBe(path+'/download')
+  expect(screen.getByRole('textbox',{name:'反馈内容'})).toBe(input)
+  expect(input).toHaveProperty('value','未提交的客户反馈')
+  expect(fetch.mock.calls.map(([url])=>url)).toEqual([path,path])
+  fireEvent.change(input,{target:{value:''}})
+})
+
 it('does not offer a list download when a response belongs to another delivery',async()=>{
   const wrong={...reportV3,delivery_id:'unrelated',members:[],package_url:base+'/report-v3/download'}
   vi.stubGlobal('fetch',vi.fn(async (url:string)=>Response.json(url===base?{items:[reportV3,reportV1], downloads:{
@@ -110,7 +129,9 @@ it('never turns a foreign, malformed or ambiguous shortcut into a file link',asy
   }
   vi.stubGlobal('fetch',vi.fn(async()=>Response.json({items:[reportV1,reportV3],downloads})))
   render(<CustomerDeliveries projectId="history" onSelectSnapshot={vi.fn()} headingRef={createRef()} registerLeaveGuard={guard}/>)
-  expect(await screen.findAllByRole('button',{name:/下载交付/})).toHaveLength(2)
+  const open = await screen.findAllByRole('button',{name:/查看交付/})
+  expect(open.map(button => button.textContent)).toEqual(['查看并下载','查看并下载'])
+  expect(screen.queryAllByRole('button',{name:/下载交付/})).toHaveLength(0)
   expect(screen.queryByRole('link')).toBeNull()
 })
 
@@ -150,9 +171,12 @@ it('downloads the package or the only file straight from the list and opens the 
   // The older version from before the requirement update stays listed and downloadable (its only file).
   const old = await screen.findByRole('link', { name: '下载交付 血清指标描述报告 第 1 版' })
   expect(old.getAttribute('href')).toBe(`${base}/report-v1/members/old/download`)
-  // Several files and no package: “下载” opens the delivery details.
-  const several = await screen.findByRole('button', { name: '下载交付 补充图件' })
-  expect(several.textContent).toBe('下载')
+  // Without a package there is a single path to the individual file downloads.
+  const group = within(screen.getByRole('region', { name: '补充图件' }))
+  const several = group.getByRole('button', { name: '查看交付 补充图件' })
+  expect(several.textContent).toBe('查看并下载')
+  expect(group.getAllByRole('button')).toEqual([several])
+  expect(group.queryByRole('link')).toBeNull()
   fireEvent.click(several)
   expect(select).toHaveBeenCalledWith('figures-v1')
   fireEvent.click(screen.getByRole('button', { name: '查看交付 血清指标描述报告 第 1 版' }))
@@ -169,6 +193,9 @@ it('labels the current delivery and versions in English', async () => {
   expect(versions(reportGroup)).toEqual([`Version 3 · ${minute(reportV3.published_at, 'en')}`,
     `Version 1 · ${minute(reportV1.published_at, 'en')}`])
   expect(await screen.findByRole('link', { name: 'Download deliverable 血清指标比较报告' })).toBeTruthy()
+  expect(within(reportGroup).getByText('1 file')).toBeTruthy()
+  expect(within(reportGroup).getByText('3 files')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'View deliverable 补充图件' }).textContent).toBe('View and download')
 })
 
 it.each(['zh-CN', 'en'] as const)('shows readable file formats when opening a delivery from the list in %s', async locale => {
@@ -199,7 +226,16 @@ it.each(['zh-CN', 'en'] as const)('shows readable file formats when opening a de
     english ? 'TSV table' : 'TSV 数据表', english ? 'File' : '文件',
   ])
   expect(rows.map(row => row.querySelector('strong')?.textContent)).toEqual(members.map(file => file.name))
-  expect(rows.map(row => row.querySelector('p')?.textContent?.split(' · ')[1])).toEqual(
+  expect(rows.map(row => row.querySelector('p')?.textContent?.split(' · ')[1])).toEqual(members.map(()=>'7.4 MB'))
+  expect(rows.map(row => row.querySelector('p span')?.getAttribute('title'))).toEqual(
     members.map(file => `${file.size_bytes.toLocaleString(locale)} ${english ? 'bytes' : '字节'}`),
   )
+  const preview = within(rows[3]).getByRole('button',{name:english?'Preview figure':'预览图件'})
+  expect(screen.queryByRole('img')).toBeNull()
+  fireEvent.click(preview)
+  const modal=screen.getByRole('dialog',{name:members[3].name})
+  expect(within(modal).getByRole('img').getAttribute('src')).toBe(members[3].download_url)
+  fireEvent.click(within(modal).getByRole('button'))
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(document.activeElement).toBe(preview)
 })

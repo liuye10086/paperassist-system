@@ -36,6 +36,48 @@ it('does not reload the intake or discard edits when changing fields or opening 
  expect(screen.getByLabelText('核心研究问题')).toHaveProperty('value','project one question')
  expect(vi.mocked(apiFetch).mock.calls.filter(([url])=>String(url).endsWith('/research-intake'))).toHaveLength(1)
 })
+function renderExcelDesign({types=['excel_statistics'],experiments=['e1','e1'],saved}:{
+ types?:string[];experiments?:string[];saved?:string
+}={}){
+ const groups=experiments.map((experiment_id,i)=>({id:'g'+i,name:'Group '+i,experiment_id}))
+ const samples=groups.map(group=>({id:'s'+group.id,group_id:group.id,experiment_id:group.experiment_id}))
+ const scope_items=types.map(type=>({id:'customer.type.'+type,status:'planned'}))
+ const current_requirement={operation:'confirm',content:{...emptyRequirement(),sample_information:{groups,samples},scope_items:[
+  ...scope_items,{id:'customer.analysis.excel_statistics.descriptive',status:'planned'},{id:'customer.type.bulk',status:'not_included'}]}}
+ const current_design=saved===undefined?null:{operation:'save',version:1,content:{...emptyDesign(),experiments:[{id:'e1',data_type:saved}]}}
+ vi.mocked(apiFetch).mockImplementation(async url=>Response.json(url.endsWith('/research-intake')?
+  {revision:3,current_requirement,current_design,deliveries:[],capabilities:{},gaps:[]}:url.endsWith('/files')?[]:{items:[],total:0}))
+ return render(<ResearchIntake projectId="p1" active designOnly view="design"/>)
+}
+it('prefills only a new Excel experiment and keeps an explicit clear through a draft restore',async()=>{
+ const page=renderExcelDesign()
+ const field=await screen.findByLabelText('数据类型')
+ expect(field).toHaveProperty('value','普通 Excel 统计')
+ expect(screen.queryByText(/单细胞 RNA 测序/)).toBeNull()
+ expect(screen.getByRole('combobox',{name:'比较组'})).toHaveProperty('value','')
+ expect(screen.getByRole('combobox',{name:'对照组'})).toHaveProperty('value','')
+ expect(screen.getByRole('button',{name:'保存实验设计'})).toHaveProperty('disabled',false)
+ fireEvent.change(field,{target:{value:'随访数据'}})
+ expect(field).toHaveProperty('value','随访数据')
+ fireEvent.change(field,{target:{value:''}})
+ expect(screen.getByRole('button',{name:'保存实验设计'})).toHaveProperty('disabled',true)
+ page.unmount()
+ renderExcelDesign()
+ expect(await screen.findByLabelText('数据类型')).toHaveProperty('value','')
+ fireEvent.click(screen.getByRole('button',{name:'使用客户所选的「普通 Excel 统计」'}))
+ expect(screen.getByLabelText('数据类型')).toHaveProperty('value','普通 Excel 统计')
+ expect(vi.mocked(apiFetch).mock.calls.every(([,init])=>!init?.method)).toBe(true)
+})
+it.each([
+ {kind:'combined scope',options:{types:['excel_statistics','single_cell']},values:['']},
+ {kind:'separate experiments',options:{experiments:['e1','e2']},values:['','']},
+ {kind:'existing design',options:{saved:'既有随访数据'},values:['既有随访数据']},
+ {kind:'saved blank',options:{saved:''},values:['']},
+])('leaves analyst data types unchanged for $kind',async({options,values})=>{
+ renderExcelDesign(options)
+ const fields=await screen.findAllByRole('textbox',{name:/^数据类型/})
+ expect(fields.map(field=>(field as HTMLInputElement).value)).toEqual(values)
+})
 it('saves a comparison selected by group name and preserves the rest of the assigned design',async()=>{
  const groups=[
   {id:'control',name:'对照',experiment_id:'e1'},{id:'treated',name:'处理',experiment_id:'e1'},

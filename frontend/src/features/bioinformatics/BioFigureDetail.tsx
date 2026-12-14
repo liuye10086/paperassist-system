@@ -18,7 +18,6 @@ import BioResultTable from './BioResultTable'
 import {orderMarkerPngMembers} from './markerFigureOrder'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
 import {BioResultDownloads} from './BioResultPanels'
-import './bioResults.css'
 type EditableFigureConfig=FigureConfig&{panel:BioFigurePanel}
 const initial:EditableFigureConfig={panel:'default',color_by:'cluster',kind:'qc',gene_ids:[],layer:'log1p',title:'',palette:'viridis',vmin:null,vmax:null,width:1800,height:1500,dpi:300,output_language:'en'}
 const kinds:Record<FigureConfig['kind'],string>={qc:'质量控制图',pca:'PCA',umap:'UMAP',marker_dotplot:'标记基因气泡图',marker_heatmap:'标记基因热图',spatial_cluster:'空间聚类图',spatial_gene:'空间基因表达',annotation:'人工注释',integration_covariates:'协变量校正前后对比图',integration_harmony:'批次整合前后对比图'}

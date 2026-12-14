@@ -253,6 +253,14 @@ it('keeps the staff school export wording',async()=>{
  fireEvent.click(screen.getByRole('button',{name:'预览学校排版'}))
  expect(await screen.findByText('学校检查允许工程导出。')).toBeTruthy()
 })
+it('keeps document checks readable without exposing internal identities in expanded staff details',()=>{
+ const {container}=render(<SchoolExportDetails plan={{...plan,styles:{body:{font:'Times New Roman',template_id:'internal-template',source_sha256:'e'.repeat(64)}}}}/>)
+ fireEvent.click(screen.getByText('规则与冻结来源'))
+ expect(screen.getByText('正文英文采用TNR')).toBeTruthy()
+ expect(screen.getByText('Times New Roman')).toBeTruthy()
+ expect(screen.getByText('封面作者待补充')).toBeTruthy()
+ expect(container.textContent).not.toMatch(/confirm1|internal-template|[a-f\d]{64}/)
+})
 // B05 task 11: the customer Word page names what the customer fills in and what the button checks.
 const thanks={id:'chapter-thanks',title:'致谢',level:1,purpose:'acknowledgements',output_language:'zh-CN',result_group_ids:[]}
 const thanksVersion=()=>{const value=customerVersion();value.snapshot.thesis_context!.chapters=[...customerChapters,thanks] as never;return value}

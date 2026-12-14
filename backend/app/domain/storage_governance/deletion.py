@@ -231,7 +231,7 @@ class DeletionService:
             raise StorageError('storage_deletion_input_invalid','删除范围或理由无效。',422)
         with self.store.connection(write=True) as db:
             self._owner(db,pid)
-            unknown=storage.reconcile_intents(db,self.store.directory)
+            unknown=storage.reconcile_intents(db,self.store.directory,verify_settled=True)
             facts=self._facts(db,pid,scope_kind,file_id)
             if unknown:facts['blockers']=sorted(set(facts['blockers'])|{'unattributed_control_evidence'})
             identifier=str(uuid4())
@@ -286,7 +286,7 @@ class DeletionService:
                 if row['state']=='partial_retained':return self._view(db,row)
             else:
                 if retry:raise error('storage_deletion_idempotency_conflict')
-                unknown=storage.reconcile_intents(db,self.store.directory)
+                unknown=storage.reconcile_intents(db,self.store.directory,verify_settled=True)
                 current=self._facts(db,pid,row['scope_kind'],row['file_id'])
                 if unknown or current['blockers']:raise error('storage_deletion_blocked')
                 if digest(current)!=confirmed:raise error('storage_deletion_plan_changed')
@@ -315,7 +315,7 @@ class DeletionService:
                     if db.execute('SELECT state FROM storage_deletion_items WHERE operation_id=%s AND object_id=%s',(identifier,item['object_id'])).fetchone()['state']=='deleted':continue
                     # Full safety recheck per retry, without comparing changing
                     # deletion item state to the immutable original plan.
-                    if storage.reconcile_intents(db,self.store.directory):raise error('storage_deletion_blocked')
+                    if storage.reconcile_intents(db,self.store.directory,verify_settled=True):raise error('storage_deletion_blocked')
                     fresh=self._facts(db,pid,row['scope_kind'],row['file_id'])
                     if set(fresh['blockers'])-{'registered_identity_changed'}:raise error('storage_deletion_blocked')
                     selected=next((x for x in fresh['items'] if x['object_id']==item['object_id']),None)

@@ -55,6 +55,7 @@ export default function AnalystDelivery({ projectId, active, snapshotId, deliver
   const delivery = intake.data?.deliveries?.find(item => item.kind === 'analysis')
   // From the assignment itself, so a published snapshot stays confirmed even if the refreshed progress fails to load.
   const assignmentRevision = workspace?.assignmentRevision
+  const publicationIds = new Set([...(workspace?.value?.publications.map(item=>item.id) ?? []), ...(workspace?.published ?? [])])
   return <div hidden={!active} className="analyst-delivery">
     <header className="analyst-project-details-heading">
       <h1>{t('分析交付')}</h1>
@@ -69,6 +70,7 @@ export default function AnalystDelivery({ projectId, active, snapshotId, deliver
     {delivery && <DeliveryPackagePanel projectId={projectId} deliveryId={delivery.id} analysisOnly
       active={active} snapshotId={deliveryId === delivery.id ? snapshotId : undefined} onSelect={snapshot => onSelect(delivery.id, snapshot)}
       reportDelivery={reportDelivery} publishReviewed={workspace?.publishReviewed} publishing={workspace?.busy}
+      publishedSnapshotId={publicationIds.size===1 ? publicationIds.values().next().value : undefined}
       publicationError={workspace?.error}
       requiredVersionId={workspace ? workspace.value?.requirement?.id ?? '' : undefined}
       registerLeaveGuard={registerLeaveGuard}

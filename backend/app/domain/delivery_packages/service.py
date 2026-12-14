@@ -10,7 +10,7 @@ from app.db.jsonb import jsonb_limit_exceeded
 from app.domain.research_intake.service import request_key
 from app.domain.bioinformatics.service import append_checkpoint
 from .contracts import SnapshotWrite,Selection,AcceptanceWrite
-from .reader_files import analysis_member_filenames, analysis_package_filename, native_filename, reader_zip, research_member_filename
+from .reader_files import analysis_member_filenames, analysis_package_filename, native_filename, reader_zip, research_member_filename, summary_title
 from .report_figures import REPORT_IMAGE_FORMATS, report_figure_candidates
 from .sources import resolve_members,require_document_delivery
 
@@ -215,7 +215,10 @@ class DeliveryService(ResearchResultsStore):
                     figure_context = """, CASE WHEN m.role='zip' AND m.format='zip' THEN jsonb_build_object(
                         'figures', coalesce(v.content_json->'figures','[]'::jsonb), 'language',v.content_json->'language',
                         'reader_report',jsonb_build_object('figures',coalesce(v.content_json#>'{reader_report,figures}','[]'::jsonb)))
-                        END AS figure_context"""
+                        END AS figure_context,
+                        CASE WHEN v.content_json#>>'{reader_report,origin}'='statistics_summary'
+                             THEN v.content_json#>>'{finding,content,methods,0,title}' END AS summary_method,
+                        v.content_json#>>'{reader_report,sources,0,setup_revision}' AS setup_revision"""
                 for row in db.execute(f"SELECT m.*,v.root_id,v.revision,v.created_at AS generated_at,v.{title_column}->>'title' AS title {figure_context} FROM research_{family}_members m JOIN research_{family}_versions v ON v.id=m.{family}_version_id JOIN tasks t ON t.id=v.task_id WHERE m.project_id=%s AND m.user_id=%s AND t.status='succeeded' ORDER BY v.created_at DESC,m.key",(project,self.store.user_id)):
                     if include_report_figures and row['figure_context'] is not None:
                         for figure in report_figure_candidates(row['figure_context']):
@@ -228,7 +231,8 @@ class DeliveryService(ResearchResultsStore):
                     if row['format']=='pdf' or (assigned and not analysis_member_supported(kind, row['format'])):continue
                     label=f"{family} r{row['revision']} {row['key']}"
                     if registered['kind']=='analysis':
-                        label=research_member_filename(kind,row['format'],row['title'])
+                        title = summary_title(row['title'],row['summary_method'],row['setup_revision']) if include_report_figures else row['title']
+                        label=research_member_filename(kind,row['format'],title)
                     item = dict(selection=dict(kind=kind, version_id=row[family+'_version_id'], member_id=row['id']),
                                 label=label, format=row['format'], status='succeeded', sha256=row['sha256'], created_at=row['generated_at'])
                     if include_report_figures:

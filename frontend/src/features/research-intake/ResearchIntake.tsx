@@ -8,6 +8,7 @@ import RequirementForm from './RequirementForm'
 import useResearchDraft from '../research-results/useResearchDraft'
 import DesignForm from './DesignForm'
 import AssignedDesignGuide from './AssignedDesignGuide'
+import {onlyExcelStatistics} from '../customer/customerRequirementChoices'
 import {guidedDesignIssue,hasGuidedDesignFields} from './guidedDesign'
 import type {ReactNode} from 'react'
 import {assignedDesignContent} from './assignedSampleRegistration'
@@ -40,7 +41,9 @@ function IntakeScope({projectId,active,view,onDesignSaved,panelRequest,onViewCha
  const editing=panel==='edit'||panel==='full'
  const panelKind=view==='design'?'design':'requirements';const [panelView,setPanelView]=useState(panelKind);if(panelView!==panelKind){setPanelView(panelKind);setPanel('edit')}
  const seenPanelRequest=useRef<number|null>(null);useEffect(()=>{if(active&&!guidedDesign&&panelRequest&&seenPanelRequest.current!==panelRequest.sequence){seenPanelRequest.current=panelRequest.sequence;setSavedPanel(panelRequest.panel)}},[active,panelRequest,guidedDesign,setSavedPanel])
- const editableDesign=useMemo(()=>designOnly&&root?assignedDesignContent(design,root.current_requirement,root.current_design):design,[designOnly,root,design])
+ const excelOnly=designOnly && root?.current_requirement?.operation==='confirm' && onlyExcelStatistics(root.current_requirement.content)
+ const defaultType=excelOnly?t('普通 Excel 统计'):''
+ const editableDesign=useMemo(()=>designOnly&&root?assignedDesignContent(design,root.current_requirement,root.current_design,defaultType):design,[designOnly,root,design,defaultType])
  const kind=view==='design'?'design':'requirements';const draft=kind==='design'?editableDesign:requirement;
  const draftRefs=useMemo(()=>kind==='design'?designMaterialRefs(refs.design,(editableDesign.samples??[]) as SampleRegistration['samples']):refs.requirements,[kind,refs,editableDesign.samples])
  const setDraft=kind==='design'?setDesign:setRequirement;const current=kind==='design'?root?.current_design:root?.current_requirement
@@ -141,7 +144,7 @@ function IntakeScope({projectId,active,view,onDesignSaved,panelRequest,onViewCha
  {error&&<p role="alert" className="error-panel">{t(error)}</p>}{notice&&<p role="status">{t(notice)}</p>}{!valid&&<p role="alert">{t('项目不存在或无权访问。')}</p>}{valid&&!root&&<button type="button" onClick={()=>setAttempt(v=>v+1)}>{t('重新读取')}</button>}
  {valid&&root&&(view==='deliveries'?<DeliveryRegistry projectId={projectId} active={active} selectedId={deliveryId} snapshotId={snapshotId} onSelect={onDeliverySelect} registerLeaveGuard={registerLeaveGuard} items={root.deliveries} capabilities={root.capabilities}/>:<><div className="intake-main-body">
  {!designOnly&&<div className="intake-editor-host" hidden={panel!=='edit'||kind!=='requirements'}><RequirementForm analysisOnly={analysisOnly} step={formStep} onStepChange={setFormStep} files={files} value={historicalShown?.content??requirement} disabled={busy||!!historicalShown||!!unknown} onChange={changedRequirement}/></div>}<div className="intake-editor-host" hidden={!editing||kind!=='design'}>{basic && !historicalShown
-  ? <AssignedDesignGuide value={editableDesign} requirement={root.current_requirement} onChange={changedDesign} disabled={busy||!!unknown} materialRequest={materialRequest}
+  ? <AssignedDesignGuide value={editableDesign} requirement={root.current_requirement} excelOnly={excelOnly} onChange={changedDesign} disabled={busy||!!unknown} materialRequest={materialRequest}
       onSampleDetails={()=>{setDetailModule('samples');setGuidePanel('full')}}/>
   : <DesignForm initialModule={guidedDesign?detailModule:undefined} mode={designOnly?'assignedDesign':undefined} sources={[...files.map(file=>({kind:'file' as const,id:file.id,name:file.filename})),...datasets]} projectId={projectId} value={historicalShown?.content??editableDesign} disabled={busy||!!historicalShown||!!unknown} onChange={changedDesign}/>}</div>
 <div className="intake-support-panel" hidden={panel!=='materials'}> {<MaterialReferences value={historicalShown?cleanMaterialRefs(historicalShown.material_refs??[]):draftRefs} sources={[...files.map(file=>({kind:'file' as const,id:file.id,name:file.filename})),...datasets]} disabled={busy||!!unknown||!!historicalShown} onChange={value=>setRefs({...refs,[kind]:value})}/>} {!historicalShown&&sourcePage*5<sourceTotal&&<button type="button" disabled={busy} onClick={()=>setSourcePage(page=>page+1)}>{t('读取更多数据集来源')}</button>}

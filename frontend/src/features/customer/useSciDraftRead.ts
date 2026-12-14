@@ -30,6 +30,7 @@ export type DraftReplyPart = {section_id: string | null; text: string}
 type Detail = { project_id: string; manuscript_id: string; request_id: string; revision: number; status: TaskStatus; editable_section_ids?: string[]
   error_code: string | null; draft: Draft | null; previous_request_id: string | null; changes: DraftChange[]; can_revise: boolean;
   writing_call_estimate_micro_usd?: number; can_review?: boolean; published_revision?: number | null
+  revision_blocker?: 'thesis_template_changed'
   draft_advice?: true; advice?: string; target_sections?: string[]; partial_reply?: DraftReplyPart[]
   chapter_progress?: {completed:number;total:number;next:string[];reused?:number;bundle_id?:string} }
 

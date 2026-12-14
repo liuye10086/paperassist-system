@@ -12,6 +12,36 @@ def execute(task, provider=None):
     return run_literature_task(task['id'], task['revision'], client=provider)
 
 
+@pytest.mark.parametrize('fail_fetches', [0, 1])
+def test_search_reconciles_once_per_writer_and_finishes_in_order(client, monkeypatch, fail_fetches):
+    from app.domain.storage_governance import service as ledger
+
+    task = create(client, project(client)).json()
+    provider = SyntheticNcbi(1, fail_fetches=fail_fetches)
+    original = ledger.reconcile_intents
+    scans = []
+
+    def track_scan(db, root, *, progress=None):
+        scans.append(len(provider.calls))
+        return original(db, root, progress=progress)
+
+    monkeypatch.setattr(ledger, 'reconcile_intents', track_scan)
+    result = execute(task, provider)
+    if fail_fetches:
+        assert result['error_code'] == 'ncbi_unavailable'
+        result = execute(result, provider)
+    assert result['status'] == 'succeeded'
+    # Each request has one admission. Only a successful response is published.
+    assert scans == ([0, 1, 1, 2, 3] if fail_fetches else [0, 1, 1, 2])
+    with database_connection() as db:
+        rows = db.execute('SELECT next_node,created_at FROM task_checkpoints WHERE task_id=%s ORDER BY seq',
+                          (task['id'],)).fetchall()
+        assert [row['next_node'] for row in rows] == ['search', 'fetch', 'publish', 'done']
+        assert rows[-1]['created_at'] >= rows[-2]['created_at']
+        completed = db.execute('SELECT updated_at FROM tasks WHERE id=%s', (task['id'],)).fetchone()
+        assert rows[-1]['created_at'] == completed['updated_at']
+
+
 @pytest.mark.parametrize('stage', ['admission', 'publication'])
 def test_slow_storage_reconciliation_keeps_literature_lease(client, monkeypatch, stage):
     import time

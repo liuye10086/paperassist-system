@@ -6,3 +6,7 @@ it('labels removed objects as parent locations rather than current manuscript lo
  expect(label).toContain('父稿位置（本稿已移出）')
  expect(label).toContain('图 1')
 })
+it('does not fall back to internal section identifiers for an unknown manuscript location',()=>{
+ const location={kind:'section',id:'section:one',section_id:'section:one'} as RevisionLocation
+ expect(locationText(location,key=>key)).toBe('稿件位置')
+})

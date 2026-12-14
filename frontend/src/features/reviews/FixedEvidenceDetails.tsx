@@ -1,18 +1,18 @@
 import {useI18n} from '../../shared/i18n'
-import {contentText,object,type Evidence} from './revisionTypes'
-import {customerEvidenceExcerpt,customerEvidenceLabel} from './customerReviewDisplay'
-
-function evidenceLabel(evidence:Evidence){
- const value=evidence.content
- const filename=object(value)?[value.filename,value.label,value.title,object(value.file)?value.file.filename:null].find(v=>typeof v==='string'&&v.trim()):typeof value==='string'?value:null
- return evidence.kind+(typeof filename==='string'?' · '+filename.slice(0,100)+(filename.length>100?'…':''):'')
-}
+import DetailDialog from '../../shared/components/DetailDialog'
+import ReadableDetails from '../../shared/components/ReadableDetails'
+import type {Evidence,RevisionLocation} from './revisionTypes'
+import {customerChangeText,customerEvidenceExcerpt,customerEvidenceLabel} from './customerReviewDisplay'
 
 type Props = {evidence: Evidence; customer?: boolean; names?: ReadonlyMap<string, string>}
 
-export function EvidenceLabel({evidence, customer, names}:Props) {
+export function EvidenceLabel({evidence,names,customer}:Props) {
  const {t}=useI18n()
- return <>{customer ? customerEvidenceLabel(evidence,t,names) : evidenceLabel(evidence)}</>
+ if(!customer&&typeof evidence.content==='string'){
+  const text=customerEvidenceExcerpt(evidence,t)
+  if(text)return <>{text}</>
+ }
+ return <>{customerEvidenceLabel(evidence,t,names)}</>
 }
 
 export default function FixedEvidenceDetails({evidence,customer,names}:Props) {
@@ -24,7 +24,21 @@ export default function FixedEvidenceDetails({evidence,customer,names}:Props) {
    {excerpt&&<p>{excerpt}</p>}
   </div>
  }
- return <details className="review-fixed-evidence"><summary>{evidenceLabel(evidence)} · <small title={evidence.sha256}>SHA256 {evidence.sha256.slice(0,12)}…</small></summary><p>SHA256 {evidence.sha256}</p><pre className="review-original" aria-label={t('固定证据正文')}>{contentText(evidence.content)}</pre></details>
+ return <DetailDialog title={t('固定证据正文')} trigger={<EvidenceLabel evidence={evidence} names={names}/>}>
+  <ReadableDetails value={evidence.content} readerView/>
+ </DetailDialog>
 }
 
-export function FixedChangeValue({value}:{value:unknown}){const {t}=useI18n();return value!==null&&typeof value==='object'?<details className="review-fixed-value"><summary>{t('展开固定结构化内容')}{Array.isArray(value)?' · '+t('{number} 项',{number:value.length}):''}</summary><pre className="review-original">{contentText(value)}</pre></details>:<>{contentText(value)}</>}
+export function FixedChangeValue({value,kind,before,customer,locations}:{
+ value:unknown;kind?:string;before?:unknown;customer?:boolean;locations?:RevisionLocation[]
+}){
+ const {t}=useI18n()
+ if(customer||kind==='reorder_paragraphs')return <>{customerChangeText(value,t,kind,before,locations)}</>
+ if(value==null||typeof value!=='object')return <>{value==null?'—':String(value)}</>
+ const title=t('展开固定结构化内容')
+ const label=kind==='bind_citation'?customerChangeText(value,t,kind):title
+ return <DetailDialog title={title} trigger={label+(Array.isArray(value)?' · '+t('{number} 项',{number:value.length}):'')}>
+  {kind==='bind_citation'&&<p>{label}</p>}
+  <ReadableDetails value={value} readerView/>
+ </DetailDialog>
+}

@@ -308,7 +308,8 @@ class TaskExecutionStore:
                 explanation_id=snapshot['explanation']['id'] if task['task_type'] == 'word_report' else None)
             scoped = TaskStore(task['user_id'], self.config)
             project = scoped.require_project(db, task['project_id'])
-            current = scoped.source_snapshot(db, project, request, directory=self.assets.directory, report_policy=snapshot.get('reader_export',{}).get('policy'))
+            current = scoped.source_snapshot(db, project, request, directory=self.assets.directory,
+                report_policy=snapshot.get('reader_export',{}).get('policy'), recheck_task_id=task['id'])
             if not snapshots_match(current, snapshot):
                 raise source_conflict()
             from app.domain.descriptive import verify_result

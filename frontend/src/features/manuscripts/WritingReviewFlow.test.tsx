@@ -1,3 +1,4 @@
+import {expectCopiedRecord} from './writingRecordTestSupport'
 import {StrictMode} from 'react'
 import {STANDARD_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
 import {webcrypto} from 'node:crypto'
@@ -14,7 +15,12 @@ afterEach(()=>{cleanup();vi.useRealTimers();vi.unstubAllGlobals()})
 const props={projectId:'p1',manuscriptId:'m1',request:liveRequest,onPublished:vi.fn()}
 it('requires every scientific classification and explicit title abstract checks, binds corrected canonical text, then asks for artifact selection',async()=>{
  const fetcher=vi.fn(async(url:string,init?:RequestInit)=>Response.json(url.endsWith('/review-context')?reviewContext:url.endsWith('/b1')?bundleFixture():init?.method==='POST'?scienceReview:{items:[]}));vi.stubGlobal('fetch',fetcher)
- render(<WritingScienceReview {...props}/>);fireEvent.click(screen.getByRole('button',{name:'读取精确科学审核上下文'}));await screen.findByText('原始 SHA: '+reviewContext.candidate_sha256)
+ render(<WritingScienceReview {...props}/>);fireEvent.click(screen.getByRole('button',{name:'读取精确科学审核上下文'}));await screen.findByRole('button',{name:'核对候选与审核版本'})
+ expect(screen.queryByText(reviewContext.candidate_sha256)).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'核对候选与审核版本'}))
+ expect(screen.queryByText(reviewContext.candidate_sha256)).toBeNull()
+ await expectCopiedRecord(reviewContext.candidate_sha256)
+ fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
  expect(screen.getByRole('button',{name:'封存本次科学审核'}).matches(':disabled')).toBe(true)
  await waitFor(()=>expect(screen.getByLabelText('精确审后文本 title:1').matches(':disabled')).toBe(false))
  for(const id of reviewContext.required_paragraph_ids){fireEvent.change(screen.getByLabelText(`段落主张分类 ${id}`),{target:{value:'non_claim'}});fireEvent.change(screen.getByLabelText(`科学核对理由 ${id}`),{target:{value:'Checked against frozen source'}})}
@@ -263,13 +269,18 @@ it('keeps the explicit science review choice for internal roles',async()=>{
  sessionStorage.clear()
  const sealed={done:false};vi.stubGlobal('fetch',customerScienceFetch(sealed))
  render(<WritingScienceReview {...props}/>);fireEvent.click(screen.getByRole('button',{name:'读取精确科学审核上下文'}))
- await screen.findByText('原始 SHA: '+reviewContext.candidate_sha256)
+ await screen.findByRole('button',{name:'核对候选与审核版本'})
+ expect(screen.queryByText(reviewContext.candidate_sha256)).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'核对候选与审核版本'}))
+ expect(screen.queryByText(reviewContext.candidate_sha256)).toBeNull()
+ await expectCopiedRecord(reviewContext.candidate_sha256)
+ fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
  await waitFor(()=>expect(screen.getByLabelText('标题研究对象一致').matches(':disabled')).toBe(false))
  for(const id of reviewContext.required_paragraph_ids){fireEvent.change(screen.getByLabelText(`段落主张分类 ${id}`),{target:{value:'non_claim'}});fireEvent.change(screen.getByLabelText(`科学核对理由 ${id}`),{target:{value:'Checked'}})}
  for(const name of ['标题研究对象一致','标题方向一致','标题强度一致','摘要目的一致','摘要方法一致','摘要关键结果一致','摘要结论一致'])fireEvent.click(screen.getByLabelText(name))
  fireEvent.change(screen.getByLabelText('标题一致性依据'),{target:{value:'T'}});fireEvent.change(screen.getByLabelText('摘要一致性依据'),{target:{value:'A'}})
  fireEvent.click(screen.getByRole('button',{name:'封存本次科学审核'}))
- await waitFor(()=>expect(screen.getByRole('option',{name:/science1/})).toBeTruthy())
+ await waitFor(()=>expect(screen.getByRole('option',{name:/科学审核记录 1/})).toHaveProperty('value','science1'))
  expect((screen.getByLabelText('明确选择科学审核产物') as HTMLSelectElement).value).toBe('')
  expect(screen.queryByText('科学核对已完成，已进入语言核对。')).toBeNull()
  expect(screen.queryByRole('region',{name:'独立语言审核与发布'})).toBeNull()

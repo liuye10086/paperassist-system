@@ -1,5 +1,6 @@
 import '../research-results/researchLayout.css'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
+import PagedList from '../../shared/components/PagedList'
 import {deliveryMemberContainsPdf as retiredCandidate} from '../../shared/pdfDelivery'
 import ReadableDetails from '../../shared/components/ReadableDetails'
 import ReviewedRelease from '../analyst/ReviewedRelease'
@@ -17,9 +18,10 @@ import {intakeRequest,jsonRequest} from './api'
 import useDeliveryOperation from './useDeliveryOperation'
 import useDeliveryRead from './useDeliveryRead'
 import {DeliveryMemberDetails, DeliverySourceNotices} from './DeliverySourceNotices'
-import {completenessLabels,deliveryBase,deliveryHref,selectionKey,stageName,type Candidate,type DeliveryCandidates,type DeliveryPreview,type DeliverySnapshot,type SnapshotWrite} from './deliveryPackageContracts'
+import {completenessLabels,deliveryBase,deliveryHref,selectionKey,singleDeliveryTitle,stageName,type Candidate,type DeliveryCandidates,type DeliveryPreview,type DeliverySnapshot,type SnapshotWrite} from './deliveryPackageContracts'
 type Props={
  reportDelivery?:ReportDelivery
+ publishedSnapshotId?:string
  publishReviewed?:(value:ReviewedPublication,done:(id:string)=>void)=>void
  publishing?:boolean
  publicationError?:string
@@ -28,11 +30,30 @@ const modeName=(mode:string)=>mode==='blind'?'盲审交付':'普通交付'
 const formatName=(format:string)=>({docx:'Word 文档',pdf:'PDF 文档',png:'PNG 图片',tiff:'TIFF 图片',jpg:'JPG 图片',jpeg:'JPEG 图片',svg:'SVG 矢量图',zip:'ZIP 压缩包',csv:'CSV 数据表',tsv:'TSV 数据表',xlsx:'Excel 数据表'}[format]??'其他格式文件')
 const reviewName=(mode?:string)=>mode==='blind'?'盲审版':mode==='identified'?'署名版':mode?'审阅模式待核对':''
 const languageName=(language?:string)=>language?({'zh-CN':'简体中文',zh:'中文',en:'英文','en-US':'英文'}[language]??'其他语言'):''
-const noticeText=(text:string)=>text.replace(/required_format:/g,'缺少必需格式：').replace(/font_verification:/g,'字体核对：').replace(/pending_verification/g,'待核对').replace(/unknown/g,'未知').replace(/mapping_status:/g,'图号对应状态：').replace(/figure_mapping:/g,'图号与面板对应待核对：').replace(/text_verification:/g,'图中文字待核对：').replace(/semantic_verification:/g,'科学含义待核对：').replace(/source_alignment:/g,'来源对应关系待核对：').replace(/source_quality:/g,'来源质量待核对：')
+const noticeLabels:Record<string,string>={
+ required_format:'缺少必需格式：',font_verification:'字体核对：',mapping_status:'图号对应状态：',
+ figure_mapping:'图号与面板对应待核对：',text_verification:'图中文字待核对：',semantic_verification:'科学含义待核对：',
+ source_alignment:'来源对应关系待核对：',source_quality:'来源质量待核对：',
+}
 const emptyDraft=():SnapshotWrite=>({stage:'first',parent_snapshot_id:null,expected_revision:0,requirement_version_id:'',change_note:'',opinion_round:'',opinion_round_id:null,opinion_round_event_id:null,mode:'complete',required_formats:[],quality_items:[],members:[]})
 const lines=(value:string)=>value.split(/[,，\n]/).map(s=>s.trim()).filter(Boolean)
+function revisionDraft(s:DeliverySnapshot,analysisOnly:boolean,requirement=s.requirement_version_id):SnapshotWrite{
+ const binding=analysisOnly?undefined:s.opinion_round_binding
+ const fixed=binding?.status==='fixed_existing_event'
+ const sameRequirement=requirement===s.requirement_version_id
+ return {
+  stage:'revision',parent_snapshot_id:s.id,expected_revision:s.revision,
+  requirement_version_id:requirement,change_note:'',
+  opinion_round:analysisOnly?'分析交付':s.opinion_round,
+  opinion_round_id:fixed?String(binding.round_id):null,
+  opinion_round_event_id:fixed?String(binding.event_id):null,
+  mode:'complete',required_formats:sameRequirement?s.required_formats:[],
+  quality_items:sameRequirement?s.manual_quality_items??s.quality_items:[],
+  members:sameRequirement?s.members.map(m=>m.selection):[],
+ }
+}
 export default function DeliveryPackagePanel(props:Props){return <Panel key={`${props.projectId}:${props.deliveryId}`} {...props}/>}
-function Panel({reportDelivery,publishReviewed,publishing=false,publicationError,projectId,deliveryId,active,snapshotId='',onSelect,registerLeaveGuard,analysisOnly=false,requiredVersionId,renderSnapshotActions,publicationHistory}:Props){
+function Panel({reportDelivery,publishedSnapshotId,publishReviewed,publishing=false,publicationError,projectId,deliveryId,active,snapshotId='',onSelect,registerLeaveGuard,analysisOnly=false,requiredVersionId,renderSnapshotActions,publicationHistory}:Props){
  const {t,locale}=useI18n(),base=deliveryBase(projectId,deliveryId)
  const [valid,setValid]=useState(true),[reload,setReload]=useState(0),[editing,setEditing]=useState(false)
  const destination=JSON.stringify([snapshotId,reportDelivery])
@@ -71,16 +92,20 @@ function Panel({reportDelivery,publishReviewed,publishing=false,publicationError
  const selected=candidates&&detail.data?.id===readId?detail.data:null
  const hasDraft=JSON.stringify(savedDraft)!==JSON.stringify(emptyDraft())
  const first=analysisOnly&&!hasDraft&&!latest&&requiredVersionId
- const linked=first && candidates && reportDelivery?.forRequirement===requiredVersionId
-  && candidates.requirements.some(item=>item.id===requiredVersionId)
+ const currentRequirement=requiredVersionId&&candidates?.requirements.some(item=>item.id===requiredVersionId)
+ // A confirmed snapshot may still be awaiting publication. Never choose it as a parent implicitly.
+ const revision=analysisOnly&&!hasDraft&&!readId&&!freeze.unknown&&!publicationError&&currentRequirement
+  &&history.length===1&&latest.id===publishedSnapshotId&&latest.mode==='complete'
+  ?revisionDraft(latest,true,requiredVersionId):null
+ const linked=(first||revision) && currentRequirement && candidates && reportDelivery?.forRequirement===requiredVersionId
   ? reportFiles(reportDelivery,candidates.items) : null
- const deliveryView=view || (!analysisOnly || snapshotId ? 'snapshot' : linked ? 'draft' : 'candidates')
+ const deliveryView=view || (!analysisOnly || snapshotId ? 'snapshot' : first&&linked ? 'draft' : 'candidates')
  // An incoming report is a suggestion until the analyst edits or releases it.
- const draft:SnapshotWrite={...savedDraft,mode:'complete',
+ const draft:SnapshotWrite=revision?{...revision,members:reportDelivery?linked?.members??[]:revision.members}:{...savedDraft,mode:'complete',
   ...(first ? {requirement_version_id:first,opinion_round:'分析交付'} : {}),
   ...(linked ? {members:linked.members,change_note:t('首次交付 {name}',{name:linked.name})} : {})}
  const signature=JSON.stringify([draft,requiredVersionId,readId])
- const initial=useDeliveryRead(enabled&&linked&&!freeze.unknown?JSON.stringify([base,signature,reload]):null,
+ const initial=useDeliveryRead(enabled&&first&&linked&&!freeze.unknown?JSON.stringify([base,signature,reload]):null,
   signal=>intakeRequest<DeliveryPreview>(base+'/snapshots/preview',{...jsonRequest(draft),signal}),
   '核对失败，草稿已保留。')
  const preview=checked?.signature===signature&&checked.catalog===candidates?checked.snapshot:initial.data
@@ -92,17 +117,7 @@ function Panel({reportDelivery,publishReviewed,publishing=false,publicationError
  function edit(p:Partial<SnapshotWrite>){if(linked)setDeliveryView(deliveryView);setDraft({...draft,...p});setChecked(null);setCheckError('');freeze.clearError()}
  function derive(s:DeliverySnapshot){
   if(blocked)return
-  const binding=analysisOnly?undefined:s.opinion_round_binding
-  const fixed=binding?.status==='fixed_existing_event'
-  setDraft({
-   stage:'revision',parent_snapshot_id:s.id,expected_revision:s.revision,
-   requirement_version_id:s.requirement_version_id,change_note:'',
-   opinion_round:analysisOnly?'分析交付':s.opinion_round,
-   opinion_round_id:fixed?String(binding.round_id):null,
-   opinion_round_event_id:fixed?String(binding.event_id):null,
-   mode:'complete',required_formats:s.required_formats,quality_items:s.manual_quality_items??s.quality_items,
-   members:s.members.map(m=>m.selection),
-  })
+  setDraft(revisionDraft(s,analysisOnly))
   setEditing(true);setChecked(null);setCheckError('')
  }
  function toggle(c:Candidate,checked:boolean){edit({members:checked?[...draft.members,c.selection]:draft.members.filter(m=>selectionKey(m)!==selectionKey(c.selection))})}
@@ -153,7 +168,11 @@ function Panel({reportDelivery,publishReviewed,publishing=false,publicationError
  const freezeFields=<>
    <label>{t('交付阶段')}<select value={draft.stage} onChange={e=>edit({stage:e.target.value as SnapshotWrite['stage']})}><option value="first" disabled={!!draft.parent_snapshot_id}>{t('首次交付')}</option><option value="revision" disabled={!draft.parent_snapshot_id}>{t('修订交付')}</option><option value="final" disabled={!draft.parent_snapshot_id}>{t('最终阶段（不等于接受）')}</option></select></label>
    {!analysisOnly&&<p>{t('固定父快照')} {draft.parent_snapshot_id?t('已选定原交付版本'):t('首次交付，无原版本')} · {t('期望修订号')} {draft.expected_revision}</p>}
-   {latest&&<div className={analysisOnly?'analyst-delivery-actions':undefined}><span>{analysisOnly?`${t('最近确认')}: ${snapshotLabel(latest)}`:`${t('服务器当前父快照')} · ${t('版本')} ${latest.revision}`}</span><button type="button" onClick={()=>edit({parent_snapshot_id:latest.id,expected_revision:latest.revision,stage:draft.stage==='first'?'revision':draft.stage})}>{t(analysisOnly?'采用最近的交付（保留选择）':'已比较，明确采用此父快照与修订号（保留选择）')}</button></div>}
+   {latest&&<div className={analysisOnly?'analyst-delivery-actions':undefined}>
+    <span>{analysisOnly?`${t('最近确认')}: ${snapshotLabel(latest)}`:`${t('服务器当前父快照')} · ${t('版本')} ${latest.revision}`}</span>
+    {(!analysisOnly||draft.parent_snapshot_id!==latest.id||draft.expected_revision!==latest.revision)&&
+     <button type="button" onClick={()=>edit({parent_snapshot_id:latest.id,expected_revision:latest.revision,stage:draft.stage==='first'?'revision':draft.stage})}>{t(analysisOnly?'采用最近的交付（保留选择）':'已比较，明确采用此父快照与修订号（保留选择）')}</button>}
+   </div>}
    <label>{t(analysisOnly?'关联客户需求':'固定需求版本')}<select value={draft.requirement_version_id} onChange={e=>edit({requirement_version_id:e.target.value})}><option value="">{t(analysisOnly?'请选择客户需求':'请选择需求版本')}</option>{candidates?.requirements.filter(r=>requiredVersionId===undefined||r.id===requiredVersionId).map(r=><option key={r.id} value={r.id}>{analysisOnly?[t('客户最新提交'),r.created_at&&new Date(r.created_at).toLocaleString(locale)].filter(Boolean).join(' · '):`${t('已保存需求')} · ${t('版本')} ${r.version}`}</option>)}</select></label>
    {retiredPdf&&<p role="alert">{t('新交付不再支持 PDF 成果，请移除此原选择；其他草稿内容保留。')}</p>}{pdfRequired&&<p role="alert">{t('交付不再支持 PDF 必需格式，请移除后继续；其他草稿内容保留。')}<button type="button" onClick={()=>edit({required_formats:draft.required_formats.filter(format=>format.toLowerCase()!=='pdf')})}>{t('移除 PDF 格式')}</button></p>}<label>{t(analysisOnly?'本次必需格式':'本次必需格式（逗号分隔）')}<DelimitedInput placeholder={analysisOnly?t('用逗号分隔，例如 png, docx'):undefined} value={draft.required_formats} onChange={value=>edit({required_formats:value.map(v=>v.toLowerCase())})}/></label>
    <label>{t('本次修改说明')}<textarea rows={2} maxLength={8000} value={draft.change_note} onChange={e=>edit({change_note:e.target.value})}/></label>
@@ -192,7 +211,8 @@ function Panel({reportDelivery,publishReviewed,publishing=false,publicationError
    </fieldset>}
   </div>
  }
- const missing=draft.members.filter(m=>!available.some(c=>selectionKey(c.selection)===selectionKey(m))).map(m=>
+ const availableKeys=new Set(available.map(c=>selectionKey(c.selection)))
+ const missing=draft.members.filter(m=>!availableKeys.has(selectionKey(m))).map(m=>
   <p key={selectionKey(m)} className="warning-panel">{t('原选择当前不可选，请明确移除或核对来源')} {t('此前选定的成果')} {draft.members.indexOf(m)+1} <button type="button" onClick={()=>edit({members:draft.members.filter(s=>selectionKey(s)!==selectionKey(m))})}>{t('移除此原选择')}</button></p>)
  const canFreeze=preview&&ready&&!freeze.error
  const unresolved=preview?.completeness==='quality_unresolved' && preview.quality_items.length>0
@@ -205,13 +225,15 @@ function Panel({reportDelivery,publishReviewed,publishing=false,publicationError
  const operationStatus=<>{freeze.unknown&&(retiredFreeze||freezeCheck?.containsPdf)&&<p>{t('此历史交付包含 PDF，仅保留状态与原请求查询。')}</p>}<OperationStatus operation={{...freeze,retryable:freeze.retryable&&!retiredFreeze&&!loading&&!!candidates&&!!freezeCheck&&!freezeCheck.containsPdf}}/></>
 
  if(analysisOnly){
-  const canEdit=!!candidates&&(!latest||hasDraft||editing)
+  const canEdit=!!candidates&&(!latest||hasDraft||editing||!!revision)
   const waitForRequirement=requiredVersionId===''
   const moveToPublication=<button type="button" onClick={()=>setDeliveryView('snapshot')}>{t('查看已确认的交付内容')}</button>
   return <section hidden={!active} className="analyst-delivery-panel" aria-busy={loading||freeze.busy}>
    {error&&<p role="alert" className="error-panel">{t(error)}</p>}
+   {revision&&deliveryView==='candidates'&&<p className="analyst-delivery-hint">{t(latest.requirement_version_id!==requiredVersionId
+    ?'已关联客户最新需求，未沿用旧需求的文件和说明。':'正在准备修订交付，已发布的文件保持不变。')}</p>}
    {reportDelivery && candidates && !linked && !view && <p className="analyst-delivery-hint">{t(hasDraft
-     ? '已保留交付草稿，请手动选择要追加的文件。' : latest ? '已有交付版本，请核对后准备修订交付。'
+     ? '已保留交付草稿，请手动选择要追加的文件。' : latest&&!revision ? '已有交付版本，请核对后准备修订交付。'
      : '需求或报告已变化，请从交付候选中重新选择。')}</p>}
    {initial.loading && <p role="status">{t('正在核对交付内容……')}</p>}
    <ModuleViews label={t('交付流程')} value={deliveryView} onChange={setDeliveryView}>
@@ -224,7 +246,7 @@ function Panel({reportDelivery,publishReviewed,publishing=false,publicationError
        const items=available.filter(c=>c.status===status)
        return items.length>0&&<div className="analyst-delivery-candidate-group" key={status}>
         <h3>{t(status==='succeeded'?'分析成果':'已上传文件')}</h3>
-        {items.map(candidate)}
+        <PagedList items={items} pageSize={12}>{rows=>rows.map(candidate)}</PagedList>
        </div>
       })}
       {missing}
@@ -247,7 +269,7 @@ function Panel({reportDelivery,publishReviewed,publishing=false,publicationError
         <button type="button" disabled aria-describedby={publishHintId}>{t('发布给客户')}</button></>}</div>
       </div>
       {releaseHash && preview && <ReviewedRelease key={releaseHash} disabled={blocked} unresolved={unresolved}
-       name={linked?.name || preview.members[0]?.display_name?.replace(/\.[^.]+$/,'') || t('分析交付')}
+       name={linked?.name || singleDeliveryTitle(preview.members) || t('分析交付（{count} 个文件）',{count:preview.members.length})}
        onRelease={title=>{if(child.canReplace())publishReviewed?.({
         delivery_id:deliveryId,preview_sha256:releaseHash,snapshot:draft,title,
         ...(unresolved?{reviewed_quality_items:true}:{}),
@@ -291,14 +313,14 @@ function Panel({reportDelivery,publishReviewed,publishing=false,publicationError
   <h3>{t('固定交付快照与接受记录')}</h3>{refresh}{error&&<p role="alert">{t(error)}</p>}
   <ModuleViews label={t('固定交付快照与接受记录')} value={deliveryView} onChange={setDeliveryView}>
    <ModuleView id="snapshot" title={t('固定交付快照')}>
-    <h4>{t('历史快照')}</h4><ul className="research-record-list">{history.map(s=><li key={s.id}><a href={deliveryHref(projectId,deliveryId,s.id)} onClick={e=>{if(!openSnapshot(s.id))e.preventDefault()}}>{t(stageName(s.stage))} · {t('版本')} {s.revision} · {t(modeName(s.mode))} · {new Date(s.created_at).toLocaleString(locale)}</a></li>)}</ul>
+   <h4>{t('历史快照')}</h4><PagedList items={history} pageSize={8}>{rows=><ul className="research-record-list">{rows.map(s=><li key={s.id}><a href={deliveryHref(projectId,deliveryId,s.id)} onClick={e=>{if(!openSnapshot(s.id))e.preventDefault()}}>{t(stageName(s.stage))} · {t('版本')} {s.revision} · {t(modeName(s.mode))} · {new Date(s.created_at).toLocaleString(locale)}</a></li>)}</ul>}</PagedList>
     {!history.length&&candidates&&<button type="button" disabled={blocked||requiredVersionId===''} onClick={()=>{setEditing(true);setDeliveryView('draft')}}>{t('准备首次交付')}</button>}
     {!editing&&hasDraft&&<button type="button" disabled={blocked} onClick={()=>{setEditing(true);setDeliveryView('draft')}}>{t('继续已保留的交付草稿')}</button>}
     {selected&&<><SnapshotFacts snapshot={selected}/><p><a href={deliveryHref(projectId,deliveryId,selected.id)}>{t('此快照的固定链接')}</a></p>{startRevision}{olderSnapshot}{renderSnapshotActions?.(selected)}</>}
    </ModuleView>
    <ModuleView id="draft" title={t('交付草稿')}>
     {editing&&<><fieldset disabled={blocked}><legend>{t('本次固定交付输入')}</legend>{freezeFields}
-     <h4>{t('选择已有成员')}</h4>{available.map(candidate)}<p>{count}</p>{missing}{checkButton}
+     <h4>{t('选择已有成员')}</h4><PagedList items={available} pageSize={12}>{rows=>rows.map(candidate)}</PagedList><p>{count}</p>{missing}{checkButton}
     </fieldset>{canFreeze&&<><SnapshotFacts snapshot={preview}/>{freezeButton}</>}</>}
    </ModuleView>
    <ModuleView id="package" title={t('封包与接受')}>{selected&&<PackageAndAcceptance key={selected.id+':'+selected.sha256} projectId={projectId}
@@ -309,36 +331,48 @@ function Panel({reportDelivery,publishReviewed,publishing=false,publicationError
 }
 function SnapshotFacts({snapshot:s,candidates}:{snapshot:DeliverySnapshot;candidates?:Candidate[]}){
  const{t,locale}=useI18n()
- const memberLabel=(member:DeliverySnapshot['members'][number])=>member.display_name??candidates?.find(c=>selectionKey(c.selection)===selectionKey(member.selection))?.label??t('交付文件')
- const displayNotice=(text:string)=>s.manual_quality_items?.includes(text)?text:s.members.reduce((result,member)=>result.replaceAll(member.name,memberLabel(member)).replaceAll(member.id,memberLabel(member)),noticeText(text))
+ const memberLabel=(member:DeliverySnapshot['members'][number])=>member.display_name??candidates?.find(c=>selectionKey(c.selection)===selectionKey(member.selection))?.label??(candidates?t('交付文件'):member.name)
+ function displayNotice(text:string){
+  if(s.manual_quality_items?.includes(text))return text
+  const [kind,value]=text.split(':',2)
+  if(!value||!Object.hasOwn(noticeLabels,kind))return text
+  const member=s.members.find(m=>m.id===value||m.name===value)
+  const detail=kind==='required_format'?value:member?memberLabel(member)
+   :value==='unknown'?t('未知'):value==='pending_verification'?t('待核对'):t('交付文件')
+  return t(noticeLabels[kind])+detail
+ }
+ const review=<>
+  <Notices title="必需格式缺口" items={s.gaps.map(displayNotice)}/>
+  <Notices title="质量待核对事项" items={s.quality_items.map(displayNotice)}/>
+  {!!s.source_notices?.length&&<div className="analyst-delivery-records"><DeliverySourceNotices snapshot={s} memberLabel={memberLabel}/></div>}
+ </>
  if(candidates)return <section aria-label={t('交付内容与缺口核对')} className="analyst-delivery-review">
   <div className="analyst-delivery-bar">
    <h3>{t(s.sha256?'已确认的交付内容':'交付内容尚未确认')}</h3>
    <span className={`status-badge analyst-delivery-completeness${s.completeness==='complete'?' is-complete':''}`}>{t(completenessLabels[s.completeness])}</span>
   </div>
   <p className="analyst-delivery-hint">{t(stageName(s.stage))}{s.created_at&&` · ${new Date(s.created_at).toLocaleString(locale)}`} · {t('已选择成员数')} {s.members.length}</p>
-  <ul className="analyst-delivery-members">{s.members.map(m=><li key={m.id}>
+  <PagedList items={s.members} pageSize={8}>{rows=><ul className="analyst-delivery-members">{rows.map(m=><li key={m.id}>
    <strong>{memberLabel(m)}</strong><span>{t(formatName(m.format))}</span>
    {m.download_url&&!retiredCandidate(m)&&<ProjectDownloadLink href={m.download_url} filename={memberLabel(m)} ariaLabel={`${t('下载已有成员')} ${memberLabel(m)}`}>{t('下载')}</ProjectDownloadLink>}
-  </li>)}</ul>
-  <Notices title="必需格式缺口" items={s.gaps.map(displayNotice)}/>
-  <Notices title="质量待核对事项" items={s.quality_items.map(displayNotice)}/>
-  {Boolean(s.source_notices?.length)&&<div className="analyst-delivery-records"><h4>{t('来源限制与材料声明')}</h4><DeliverySourceNotices snapshot={s} memberLabel={memberLabel}/></div>}
+  </li>)}</ul>}</PagedList>
+  {review}
   {s.sha256&&<ModuleViews label={t('快照资料')} lazy>
    <ModuleView id="changes" title={t('本次调整')}>
     <p>{s.change_note}</p><p>{t('新增')} {s.changes.added.length} · {t('移除')} {s.changes.removed.length} · {t('替换')} {s.changes.replaced.length}</p>
    </ModuleView>
    <ModuleView id="source" title={t('质量与限制')}>
     <p>{t('本次必需格式')} {s.required_formats.map(format=>t(formatName(format))).join('、')||t('未指定')}</p>
-    {s.members.map(m=><div key={m.id} className="analyst-delivery-records">
+    <PagedList items={s.members} pageSize={4}>{rows=>rows.map(m=><div key={m.id} className="analyst-delivery-records">
      <h4>{memberLabel(m)}</h4><DeliveryMemberDetails snapshot={s} member={m}/>
-    </div>)}
+    </div>)}</PagedList>
    </ModuleView>
   </ModuleViews>}
  </section>
  return <section aria-label={t('冻结成员与缺口核对')}><h4>{t(completenessLabels[s.completeness])}</h4><p>{t('版本')} {s.revision} · {t(stageName(s.stage))} · {t(modeName(s.mode))} · {t(s.sha256?'交付记录已保存':'预览尚未冻结')}</p>
- <ModuleViews label={t('冻结成员与缺口核对')}><ModuleView id="members" title={t('所选成员')}><ul>{s.members.map(m=><li key={m.id}><strong>{m.name}</strong> · {t(formatName(m.format))} · {t(languageName(m.language))} {t(reviewName(m.review_mode))}{m.download_url&&!retiredCandidate(m)&&<ProjectDownloadLink href={m.download_url} filename={m.name}>{t('下载已有成员')} {m.name}</ProjectDownloadLink>}<ReadableDetails value={{image:m.image,presentation:m.presentation,source_metadata:m.source_metadata}}/></li>)}</ul></ModuleView>
- <ModuleView id="quality" title={t('质量与限制')}><p>{t('本次必需格式')} {s.required_formats.map(format=>t(formatName(format))).join('、')||t('未指定')}</p><Notices title="必需格式缺口" items={s.gaps.map(displayNotice)}/><Notices title="质量待核对事项" items={s.quality_items.map(displayNotice)}/><h4>{t('来源限制与材料声明')}</h4><ReadableDetails value={s.source_notices??[]}/><p>{t('最终交付阶段、任务成功与格式齐备均不自动代表客户接受。')}</p></ModuleView>
+ {review}
+ <ModuleViews label={t('冻结成员与缺口核对')} lazy><ModuleView id="members" title={t('所选成员')}><PagedList items={s.members} pageSize={8}>{rows=><ul>{rows.map(m=><li key={m.id}><strong>{memberLabel(m)}</strong> · {t(formatName(m.format))} · {t(languageName(m.language))} {t(reviewName(m.review_mode))}{m.download_url&&!retiredCandidate(m)&&<ProjectDownloadLink href={m.download_url} filename={memberLabel(m)}>{t('下载已有成员')} {memberLabel(m)}</ProjectDownloadLink>}<DeliveryMemberDetails snapshot={s} member={m}/></li>)}</ul>}</PagedList></ModuleView>
+ <ModuleView id="quality" title={t('质量与限制')}><p>{t('本次必需格式')} {s.required_formats.map(format=>t(formatName(format))).join('、')||t('未指定')}</p><p>{t('最终交付阶段、任务成功与格式齐备均不自动代表客户接受。')}</p></ModuleView>
  <ModuleView id="changes" title={t('版本变更')}><p>{s.change_note} · {s.opinion_round}</p><p>{t('新增')} {s.changes.added.length} · {t('移除')} {s.changes.removed.length} · {t('替换')} {s.changes.replaced.length}</p><p>{s.changes.reason}</p>{s.opinion_round_binding&&<><h4>{t('意见轮次绑定说明')}</h4><ReadableDetails value={s.opinion_round_binding}/></>}</ModuleView></ModuleViews></section>
 }
 

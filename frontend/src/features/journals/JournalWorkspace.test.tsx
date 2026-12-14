@@ -42,8 +42,8 @@ it('creates before a draft, freezes explicit old revision and creates a new batc
 })
 it('shows frozen evidence, synthetic labels, unknown fields and history despite an unavailable successor',async()=>{
  const old=recommendation();old.input_snapshot.materials=[{kind:'original',id:'f1',file_id:'f1',label:'Fixed research source',content:{items:[]}}] as never[]
- setup([recommendation('j2','succeeded',200),old],[{...profile,id:'profile-new',source_status:'unavailable',name:'synthetic Updated'}]);await screen.findByRole('button',{name:/j1/});fireEvent.click(screen.getByRole('button',{name:/j1/}));await screen.findByText('明确主题标签匹配');expect(screen.getAllByText('合成材料，仅验证离线工程').length).toBeGreaterThan(1);expect(screen.getAllByText('未知').length).toBeGreaterThan(0);expect(screen.getAllByText('paragraph 1').length).toBeGreaterThan(0);expect(screen.getByText(/Fixed research source/)).toBeTruthy()
- const detail=screen.getByRole('region',{name:'当前建议批次'});expect(within(detail).getByText(/100 USD/)).toBeTruthy();expect(within(detail).getAllByText('synthetic Journal').length).toBeGreaterThan(0);expect(within(detail).queryByText('synthetic Updated')).toBeNull();expect(screen.getByText(/SCI\/SCIE、JIF\/JCR、分区未接入/)).toBeTruthy()
+ setup([recommendation('j2','succeeded',200),old],[{...profile,id:'profile-new',source_status:'unavailable',name:'synthetic Updated'}]);await screen.findByRole('button',{name:/建议批次 1/});fireEvent.click(screen.getByRole('button',{name:/建议批次 1/}));await screen.findByText('明确主题标签匹配');expect(screen.getAllByText('合成材料，仅验证离线工程').length).toBeGreaterThan(1);expect(screen.getAllByText('未知').length).toBeGreaterThan(0);expect(screen.getAllByText('paragraph 1').length).toBeGreaterThan(0);fireEvent.click(screen.getByRole('button',{name:'查看研究信息和来源'}));expect(screen.getByText(/Fixed research source/)).toBeTruthy()
+ const detail=screen.getByRole('dialog',{name:'本批使用的研究信息'});expect(within(detail).getByText(/100 USD/)).toBeTruthy();expect(within(detail).getAllByText('synthetic Journal').length).toBeGreaterThan(0);expect(within(detail).queryByText('synthetic Updated')).toBeNull();expect(screen.getByText(/SCI\/SCIE、JIF\/JCR、分区未接入/)).toBeTruthy()
 })
 it('finishes initial loading on error and does not label real local material as synthetic',async()=>{
  setup([],[{...profile,name:'Local journal',source_type:'user_provided',synthetic:false,verification_level:'user_material_only'}],true)
@@ -136,7 +136,7 @@ it('treats unknown recommendation results as confirmable dirty state and reuses 
 })
 it('keeps the selected historical batch when a late creation finishes in another task view',async()=>{
  const {fetch}=setup([recommendation('j1')],[profile],false,true)
- fireEvent.click(await screen.findByRole('button',{name:'建议批次'}));fireEvent.click(await screen.findByRole('button',{name:/Cancer.*j1/}))
+ fireEvent.click(await screen.findByRole('button',{name:'建议批次'}));fireEvent.click(await screen.findByRole('button',{name:/Cancer.*建议批次 1/}))
  fireEvent.click(screen.getByRole('button',{name:'研究条件'}));await fillResearch()
  let finish!:(value:Response)=>void;const original=fetch.getMockImplementation()!
  fetch.mockImplementation(async(url,init)=>init?.method==='POST'?new Promise<Response>(resolve=>{finish=resolve}):original(url,init))
@@ -144,5 +144,5 @@ it('keeps the selected historical batch when a late creation finishes in another
  await act(async()=>finish(Response.json(recommendation('j2'),{status:202})))
  expect(screen.getByRole('region',{name:'期刊来源列表'})).toBeTruthy()
  fireEvent.click(screen.getByRole('button',{name:'建议批次'}))
- expect(within(screen.getByRole('region',{name:'当前建议批次'})).getByRole('heading',{level:3}).textContent).toContain('j1')
+ expect(within(screen.getByRole('region',{name:'当前建议批次'})).getByRole('heading',{level:3}).textContent).toContain('建议批次 1')
 })

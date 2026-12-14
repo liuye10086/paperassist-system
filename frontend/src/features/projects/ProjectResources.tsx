@@ -258,8 +258,10 @@ function ResourceContent({ researchTopic, projectId, onSaved, section, onSection
       <nav hidden={!!onBackToResults||analysis.view==='overview'||!!analysis.entry} className="analysis-overview-nav" aria-label={t('分析工作区')}>
         <button type="button" onClick={()=>navigateAnalysis({view:'overview',fileId:analysis.fileId,entry:analysis.entry,intent:analysis.intent})}>← {t('返回分析入口')}</button>
       </nav>
-      {analysis.bulkView&&entryAvailable&&<BulkWorkflowNav view={analysis.bulkView} nested={!bulkHome} onNavigate={navigateAnalysis}/>}
-      <AnalysisEntryContext navigation={analysis} version={fixedVersion} current={current} loading={fixed.loading} error={fixedError} files={files} filesUnknown={loading||!!error||imports.unknown} imports={imports.data??[]} onReload={fixed.refresh} onNavigate={navigateAnalysis} onFile={openFile}/>
+      <div className={analysis.bulkView&&entryAvailable&&!bulkHome?'bulk-step-context':'analysis-context-row'}>
+        {analysis.bulkView&&entryAvailable&&<BulkWorkflowNav view={analysis.bulkView} nested={!bulkHome} onNavigate={navigateAnalysis}/>}
+        <AnalysisEntryContext navigation={analysis} version={fixedVersion} current={current} loading={fixed.loading} error={fixedError} files={files} filesUnknown={loading||!!error||imports.unknown} imports={imports.data??[]} onReload={fixed.refresh} onNavigate={navigateAnalysis} onFile={openFile}/>
+      </div>
       <div className="analysis-module-body" hidden={bioView}>
       {analysis.bulkView&&entryAvailable&&<BulkWorkflowWorkspace key={bulkOverviewRevision} {...{projectId,analysisOnly,allowNewAnalysis,files,outputLanguage,deliveryTarget}}
         navigation={analysis} active={analysisActive&&bulkHome} onNavigate={navigateAnalysis} onUpload={analysisOnly ? undefined : openBulkUpload}/>}

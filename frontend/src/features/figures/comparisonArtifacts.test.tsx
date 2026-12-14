@@ -4,10 +4,10 @@ import userEvent from '@testing-library/user-event'
 import BoxplotFigure from './BoxplotFigure'
 import AnalysisExplanation from '../explanations/AnalysisExplanation'
 import WordReport from '../reports/WordReport'
-import {comparisonResult} from '../analysis/comparisonFixtures'
+import {comparisonResult,comparisonSelection} from '../analysis/comparisonFixtures'
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
 const source=comparisonResult.source
-const props={base:'/api/v1/projects/p1/files/f1',runId:'run4',revision:2,source:source as never,canGenerate:true,disabled:false,onBusyChange:()=>{},modern:true,comparison:true,planSha:comparisonResult.analysis_plan.sha256,outputLanguage:'en' as const}
+const props={base:'/api/v1/projects/p1/files/f1',runId:'run4',revision:2,source:source as never,canGenerate:true,disabled:false,onBusyChange:()=>{},modern:true,comparison:{...comparisonSelection,groups:[...comparisonSelection.groups]},planSha:comparisonResult.analysis_plan.sha256,outputLanguage:'en' as const}
 const figure={source,source_sha256:source.source_sha256,id:'fig4',analysis_run_id:'run4',setup_revision:2,schema_version:3,figure_kind:'group_boxplot',language:'en',plan_sha256:props.planSha,title:'Figure 1. Group comparison',caption:'Synthetic group distribution',x_label:'Group',y_label:'Outcome',sha256:'f'.repeat(64),created_at:'2026-10-14T00:00:00Z',engine:{id:'openai_comparison_plot_v3',provider:'openai',model:'synthetic'},verification:{status:'matched',note:'Checked'}}
 const explanation={source,source_sha256:source.source_sha256,id:'exp4',analysis_run_id:'run4',figure_id:'fig4',figure_sha256:figure.sha256,setup_revision:2,schema_version:3,language:'en',plan_sha256:props.planSha,created_at:figure.created_at,engine:{id:'analysis_explanation_v3',provider:'openai',model:'synthetic'},verification:{status:'references_checked',note:'Checked'},sections:['purpose','data','methods','results','interpretation','paper_text'].map(key=>({key,title:key,text:'Synthetic '+key,evidence:[]})),limitations:[],provenance:{}}
 test('comparison plot opens v5 external preview and waits for an independent send action',async()=>{
@@ -23,7 +23,7 @@ test('comparison plot opens v5 external preview and waits for an independent sen
 test.each(['figure','explanation','report'] as const)('rejects comparison %s with the wrong frozen schema or plan',async kind=>{
  const item=kind==='figure'?{...figure,plan_sha256:'d'.repeat(64)}:kind==='explanation'?{...explanation,schema_version:2}:{...explanation,schema_version:2,engine:{id:'word_analysis_report_v3'},filename:'report.docx',explanation_id:'exp4'}
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('/plot-config')?{configured:false,message:'',model:null}:{current_revision:2,is_current:true,ready:true,figure_id:'fig4',[kind]:item,job:null,task:null,issues:[]})))
- render(kind==='figure'?<BoxplotFigure {...props} figureKind="group_boxplot"/>:kind==='explanation'?<AnalysisExplanation {...props} figureId="fig4" configuration={{configured:false,message:'',model:null}}/>:<WordReport {...props} figureId="fig4" explanationId="exp4"/>)
+ render(kind==='figure'?<BoxplotFigure {...props} figureKind="group_boxplot"/>:kind==='explanation'?<AnalysisExplanation {...props} figureId="fig4" configuration={{configured:false,message:'',model:null}}/>:<WordReport {...props} comparison figureId="fig4" explanationId="exp4"/>)
  expect(await screen.findAllByText('数据来源或版本不一致，请重新载入配置。')).toBeTruthy()
 })
 test('saved comparison figure explanation and Word chain restores without model requests',async()=>{

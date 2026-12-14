@@ -153,7 +153,9 @@ it('creates a customer project, opens five steps, and sends feedback on a publis
   expect(document.activeElement).toBe(screen.getByRole('heading', { name: delivery.title, level: 1 }))
   fireEvent.change(screen.getByRole('textbox', { name: '反馈内容' }), { target: { value: '热图配色清晰。' } })
   fireEvent.click(screen.getByRole('button', { name: '发送反馈' }))
-  await screen.findByText('反馈已发送。')
+  const receipt = await screen.findByText('反馈已发送。')
+  expect(receipt.classList.contains('visually-hidden')).toBe(false)
+  expect(receipt.getAttribute('role')).toBe('status')
   await screen.findByText('热图配色清晰。')
   const [, sent] = fetch.mock.calls.find(([url]) => url === customer + '/feedback')!
   expect(JSON.parse(String(sent?.body))).toEqual({ message: '热图配色清晰。', snapshot_id: delivery.id })

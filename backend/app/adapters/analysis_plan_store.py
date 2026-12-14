@@ -44,9 +44,12 @@ class AnalysisPlanStore:
             numeric = check.get('data_check')
             if (task['input_snapshot'].get('request_material', {}).get('run_after_check')
                     and (state['plan_revision'] == 1 or state.get('run_after_recheck'))
-                    and not needs_input and numeric
-                    and not numeric['issues'] and (numeric['selection_check'] or {}).get('ready')):
-                decision = dict(operation='approve', run_after_publish=True, resolutions={},
+                    and not needs_input and numeric and (numeric['selection_check'] or {}).get('ready')
+                    and all(issue['code'] == 'unit_unconfirmed' and issue['severity'] == 'warning'
+                            and issue['allowed_resolutions'] == ['unknown'] for issue in numeric['issues'])):
+                # An omitted unit stays unknown. Never infer a label or convert values.
+                resolutions = {issue['id']: 'unknown' for issue in numeric['issues']}
+                decision = dict(operation='approve', run_after_publish=True, resolutions=resolutions,
                                 input_version=state['input_version'], expected_task_revision=task['revision'],
                                 plan_revision=state['plan_revision'], checkpoint_id=reviewed['id'],
                                 wait_id=get_open_wait(db, task)['id'])

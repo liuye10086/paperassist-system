@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'backend'))
 from dotenv import dotenv_values
+from app.core.paths import development_worker_project
 
 
 @dataclass(frozen=True)
@@ -83,11 +84,10 @@ def stage_runtime_manifest(values: dict[str, str], key: str, directory: Path, na
 
 def _identity(root: Path, test_id: str | None = None):
     root = root.resolve()
-    identity = hashlib.sha256(os.path.normcase(str(root)).encode()).hexdigest()[:12]
     if test_id is not None and not re.fullmatch('[0-9a-f]{32}', test_id):
         raise ValueError('Test stack requires a UUID hex identifier.')
     name = 'test-' + test_id if test_id else 'development'
-    project = 'pa-test-' + test_id if test_id else 'paperassist-' + identity
+    project = 'pa-test-' + test_id if test_id else development_worker_project(root)
     return root, root / 'script' / '.runtime' / 'workers' / name, project
 
 
@@ -203,21 +203,28 @@ def prepare(root: Path, values: dict, *, test_id=None, assets: Path | None = Non
     private_write(directory / 'ncbi-config',ncbi_text)
     default_fonts = str(Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts') if os.name == 'nt' else '/usr/local/share/fonts/paperassist'
     fonts = str(Path(values.get('PAPERASSIST_PDF_FONTS_DIR') or default_fonts).expanduser().resolve())
-    writing_live_enabled = '1' if not test_id and values.get('PAPERASSIST_WRITING_LIVE_ENABLED') == '1' else '0'
+    model_switches = {
+        key: '1' if not test_id and values.get(key) == '1' else '0'
+        for key in ('PAPERASSIST_WRITING_LIVE_ENABLED', 'PAPERASSIST_LITERATURE_REVIEW_ENABLED',
+                    'PAPERASSIST_READER_REPORT_MODEL_ENABLED')
+    }
     skill_workflows = (values.get('PAPERASSIST_SKILL_WORKFLOWS') or '') if not test_id else ''
     skill_manifest_pin = (values.get('PAPERASSIST_SKILLS_MANIFEST_SHA256') or '') if not test_id else ''
-    reader_live_enabled = '1' if not test_id and values.get('PAPERASSIST_READER_REPORT_MODEL_ENABLED') == '1' else '0'
-    fingerprint = hashlib.sha256((url.render_as_string(hide_password=False) + '\0' + model_key + '\0' + ncbi_text + '\0' + writing_live_enabled
-                                  + '\0' + reader_live_enabled + '\0' + fonts + '\0' + str(data) + '\0' + build_fingerprint()
+    numerical_image = values.get('PAPERASSIST_DEV_NUMERICAL_IMAGE') or ''
+    receipts = {
+        name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
+        for name in ('bio-runtime.json', 'single-cell-runtime.json', 'bio-insights-runtime.json',
+                     'bio-tabular-runtime.json', 'bulk-model-runtime.json', 'bulk-display-runtime.json')
+    }
+    fingerprint = hashlib.sha256((url.render_as_string(hide_password=False) + '\0' + model_key + '\0' + ncbi_text
+                                  + '\0' + json.dumps(model_switches, sort_keys=True) + '\0' + fonts + '\0' + str(data) + '\0' + build_fingerprint()
                                   + '\0' + skill_workflows + '\0' + skill_manifest_pin
                                   + '\0' + str(staging_source) + '\0' + str(insights_staging_source) + '\0' + str(research_staging_source)
                                   + '\0' + tabular_manifest_path
                                   + '\0' + json.dumps(renderer_host)
-                                  + '\0' + hashlib.sha256((directory / 'bio-insights-runtime.json').read_bytes()).hexdigest()
-                                  + '\0' + hashlib.sha256((directory / 'bio-tabular-runtime.json').read_bytes()).hexdigest()
-                                  + '\0' + hashlib.sha256((directory / 'bulk-model-runtime.json').read_bytes()).hexdigest()
-                                  + '\0' + hashlib.sha256((directory / 'bulk-display-runtime.json').read_bytes()).hexdigest()).encode()).hexdigest()
+                                  + '\0' + numerical_image + '\0' + json.dumps(receipts)).encode()).hexdigest()
     environment = {
+        'PAPERASSIST_DEV_NUMERICAL_IMAGE': numerical_image,
         'COMPOSE_PROFILES': 'host-word-fields' if renderer_host else '',
         'PAPERASSIST_STACK_PROJECT': project,
         'PAPERASSIST_STACK_ROOT': str(root),
@@ -228,10 +235,9 @@ def prepare(root: Path, values: dict, *, test_id=None, assets: Path | None = Non
         'PAPERASSIST_DB_SCHEMA': schema,
         'PAPERASSIST_TASK_QUEUE': 'paperassist.test.' + test_id if test_id else 'paperassist.word',
         'PAPERASSIST_QUEUE_TEST_ALLOWED': '1' if test_id else '0',
-        'PAPERASSIST_WRITING_LIVE_ENABLED': writing_live_enabled,
+        **model_switches,
         'PAPERASSIST_SKILL_WORKFLOWS': skill_workflows,
         'PAPERASSIST_SKILLS_MANIFEST_SHA256': skill_manifest_pin,
-        'PAPERASSIST_READER_REPORT_MODEL_ENABLED': reader_live_enabled,
         'PAPERASSIST_DATABASE_SECRET_KEY': key + '_FILE',
         'PAPERASSIST_WORKER_CONFIG_REVISION': fingerprint,
         'PAPERASSIST_BIO_RUNTIME_MANIFEST': bio_manifest_path,

@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useI18n, apiError } from '../../shared/i18n';
 import { onApiSessionChanged } from '../../shared/api/client';
 import { useDocumentVisible } from '../tasks/useDocumentVisible';
 import { pollTaskRead, reconnectMessage } from '../tasks/taskApi';
-import { batchRequest, isBatch, mergeBatch, uploadQueue, uploadStatusLabels, validateFile, validateSelection, type BatchItem, type UploadBatch, type BatchPage } from './batchUploadApi';
+import { batchRequest, isBatch, matchesRegistration, mergeBatch, uploadQueue, uploadStatusLabels, validateFile, validateSelection, type BatchItem, type UploadBatch, type BatchPage, type BatchRegistration } from './batchUploadApi';
 import { formatFileSize } from './fileSize';
 import { UploadBatchCard, UploadFileRow, UploadHistory, type MaterialHistory } from './UploadHistory';
 import LocalizedFilePicker from './LocalizedFilePicker';
-import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard';
+import type { RegisterLeaveGuard } from '../projects/useDraftLeaveGuard';
+import useUploadLeaveGuard from './useUploadLeaveGuard';
 
-export default function BatchUpload({ projectId, active, onUnavailable, onChanged, trackedItems, registerLeaveGuard,
+export default function BatchUpload({ projectId, active, onUnavailable, onChanged, trackedItems, registerLeaveGuard, onBusyChange,
     embedded = false, customerView = false, writingMaterials, materialHistory, schoolTemplate = false, reviewDocument = false }: {
     projectId: string;
     active: boolean;
@@ -18,6 +19,7 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
     onChanged: (fileIds?: string[], parsedItems?: Pick<BatchItem,'id'|'file_id'>[]) => void;
     trackedItems?: { ids: string[]; register: (ids: string[]) => void };
     registerLeaveGuard?: RegisterLeaveGuard;
+    onBusyChange?: (busy: boolean) => void;
     embedded?: boolean;
     customerView?: boolean;
     writingMaterials?: 'sci' | 'thesis';
@@ -46,25 +48,20 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
     const [selection, setSelection] = useState<File[]>([]);
     const [batches, setBatches] = useState<UploadBatch[]>([]);
     const [error, setError] = useState('');
-    const [busy, setBusy] = useState(false);
+    const [sending, setSending] = useState(false);
+    const [recovery, setRecovery] = useState<'checking' | 'unknown' | null>(null);
+    const busy = sending || recovery === 'checking';
     const [local, setLocal] = useState<Record<string, string>>({});
     const [refresh, setRefresh] = useState(0);
     const [page, setPage] = useState(1);
     const [total, setTotal] = useState<number | null>(null);
-    useDraftLeaveGuard(registerLeaveGuard, selection.length > 0, busy);
+    useUploadLeaveGuard(registerLeaveGuard, selection.length > 0, busy, onBusyChange);
     const mounted = useRef(true);
     const controllers = useRef(new Set<AbortController>());
     const stopPolling = useRef<(() => void) | null>(null);
     const files = useRef(new Map<string, File>());
     const snapshots = useRef(new Map<string, UploadBatch>());
-    const registration = useRef<{
-        key: string;
-        items: {
-            client_id: string;
-            filename: string;
-            size_bytes: number;
-        }[];
-    } | null>(null);
+    const registration = useRef<BatchRegistration | null>(null);
     const running = useRef(false);
     const base = `/api/v1/projects/${encodeURIComponent(projectId)}/file-batches`;
     const sessionItems = useRef(new Set<string>());
@@ -84,7 +81,8 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
         setSelection([]);
         setBatches([]);
         setLocal({});
-        setBusy(false);
+        setSending(false);
+        setRecovery(null);
     }, []);
     useEffect(() => {
         mounted.current = true;
@@ -139,10 +137,19 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
         return merged;
     }
     async function reread(batchId: string) {
-        const value = await request(`${base}/${encodeURIComponent(batchId)}`, (v): v is UploadBatch => isBatch(v, projectId));
+        const value = await request(`${base}/${encodeURIComponent(batchId)}`, (v): v is UploadBatch => isBatch(v, projectId) && v.id === batchId);
         accept(value);
         return snapshots.current.get(batchId) ?? value;
     }
+    const reconcileRegistration = useEffectEvent((rows: UploadBatch[]) => {
+        const pending = registration.current;
+        if (!recovery || !pending || running.current || !mounted.current) return false;
+        const receipt = rows.find(batch => matchesRegistration(batch, pending));
+        if (receipt) void start(receipt);
+        else setRecovery('unknown');
+        // The first read may have raced the original transaction. Allow one more read, never replay the POST.
+        return recovery === 'checking' && !receipt;
+    });
     useEffect(() => {
         if (!active || !visible || !mounted.current)
             return;
@@ -156,9 +163,12 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
                 const currentPage = result.items.map(accept);
                 setBatches(currentPage);
                 setLoadError('');
-                return currentPage.some(b => b.items.some(i => ['pending', 'queued', 'parsing'].includes(i.status)));
+                return reconcileRegistration(currentPage) || currentPage.some(b => b.items.some(i => ['pending', 'queued', 'parsing'].includes(i.status)));
             },
-            (_cause, reconnecting) => setLoadError(reconnecting ? reconnectMessage : '批次状态读取失败，请重试。'),
+            (_cause, reconnecting) => {
+                reconcileRegistration([]);
+                setLoadError(reconnecting ? reconnectMessage : '批次状态读取失败，请重试。');
+            },
         );
         return stopPolling.current;
         // Revisions guard snapshots. Each page has one sequential poll.
@@ -166,7 +176,9 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
     }, [base, projectId, active, visible, page, refresh, onUnavailable]);
     async function send(batch: UploadBatch, itemId: string) {
         const file = files.current.get(itemId);
-        if (!file || !mounted.current)
+        const item = snapshots.current.get(batch.id)?.items.find(i => i.id === itemId);
+        if (!mounted.current || !file || item?.status !== 'pending' || item.file_id ||
+            file.name !== item.filename || file.size !== item.size_bytes)
             return;
         setLocal(s => ({ ...s, [itemId]: '正在上传' }));
         try {
@@ -200,7 +212,7 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
             catch { /* Keep unknown outcome and require an explicit reread before retry. */ }
         }
     }
-    async function start() {
+    async function start(receipt?: UploadBatch) {
         if (running.current || !mounted.current)
             return;
         const invalid = validateSelection(selection, !!writingMaterials) ?? selection.map(file => formatError(file.name)).find(Boolean);
@@ -209,22 +221,29 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
             return;
         }
         running.current = true;
-        setBusy(true);
+        setSending(true);
+        setRecovery(null);
         setError('');
         if (!registration.current) {
-            registration.current = { key: crypto.randomUUID(), items: selection.map(file => {
+            registration.current = { key: crypto.randomUUID(), projectId, items: selection.map(file => {
                     const client_id = crypto.randomUUID();
-                    files.current.set(client_id, file);
                     sessionItems.current.add(client_id);
                     return { client_id, filename: file.name, size_bytes: file.size };
                 }) };
             tracked.current?.register(registration.current.items.map(item => item.client_id));
         }
+        const pending = registration.current;
         try {
-            const registered = await request(base, (v): v is UploadBatch => isBatch(v, projectId), { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': registration.current.key }, body: JSON.stringify({ items: registration.current.items }) });
-            if (!mounted.current)
+            const registered = receipt ?? await request(base, (v): v is UploadBatch => isBatch(v, projectId) && matchesRegistration(v, pending),
+                { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': pending.key }, body: JSON.stringify({ items: pending.items }) });
+            if (!mounted.current || pending !== registration.current)
                 return;
+            // A recovered receipt can start only this first transfer. Item retries remain explicit.
+            registration.current = null;
             const confirmed = accept(registered);
+            confirmed.items.forEach((item, i) => {
+                if (item.status === 'pending') files.current.set(item.id, selection[i]);
+            });
             // A new batch belongs to page one. Resume polling before uploads finish.
             setBatches(current => page === 1 ? [confirmed, ...current.filter(b => b.id !== confirmed.id)].slice(0, 5) : [confirmed]);
             setPage(1);
@@ -232,32 +251,39 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
             const controller = new AbortController();
             controllers.current.add(controller);
             try {
-                await uploadQueue(registered.items.filter(i => i.status === 'pending'), controller.signal, i => send(registered, i.id));
+                await uploadQueue(confirmed.items.filter(i => i.status === 'pending'), controller.signal, i => send(confirmed, i.id));
             }
             finally {
                 controllers.current.delete(controller);
             }
             if (mounted.current) {
-                registration.current = null;
                 setSelection([]);
                 setRefresh(v => v + 1);
             }
         }
-        catch {
-            if (mounted.current)
-                setError('登记结果待确认，请使用原选择重试。');
+        catch (issue) {
+            if (!mounted.current) return;
+            if (issue instanceof Error && 'status' in issue && typeof issue.status === 'number' &&
+                issue.status < 500 && issue.status !== 408) {
+                registration.current = null;
+                setError(issue.message);
+                return;
+            }
+            setRecovery('checking');
+            setPage(1);
+            setRefresh(v => v + 1);
         }
         finally {
             running.current = false;
             if (mounted.current)
-                setBusy(false);
+                setSending(false);
         }
     }
     async function retry(batch: UploadBatch, itemId: string) {
         if (running.current)
             return;
         running.current = true;
-        setBusy(true);
+        setSending(true);
         try {
             const latest = await reread(batch.id);
             if (latest.items.find(i => i.id === itemId)?.status === 'pending')
@@ -270,7 +296,7 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
         finally {
             running.current = false;
             if (mounted.current)
-                setBusy(false);
+                setSending(false);
         }
     }
     const editLocked = materialHistory?.editing;
@@ -307,6 +333,7 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
     function selectFiles(next: File[]) {
         setSelection(next);
         registration.current = null;
+        setRecovery(null);
         setError('');
     }
     const filePicker = customerView ? <div className="upload-file-picker localized-upload-file-picker">
@@ -320,7 +347,7 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
     </label>;
     const uploadButton = <button type="button" className="button-primary" disabled={busy || editLocked || !selection.length || selection.length > 10}
         onClick={() => void start()}>{t(busy ? '正在上传' : '开始上传')}</button>;
-    const showRefresh = !embedded || Boolean(loadError || error) || batches.length > 0 || Object.values(local).some(Boolean);
+    const showRefresh = !embedded || Boolean(loadError || error || recovery) || batches.length > 0 || Object.values(local).some(Boolean);
     const batchPagination = total !== null && total > 5 && <nav className="upload-batch-pagination" aria-label={t('上传批次')}>
         <button type="button" disabled={page === 1 || editLocked} onClick={() => {
             setBatches([]);
@@ -353,7 +380,10 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
             {!customerView && uploadButton}
             {showRefresh && <button type="button" onClick={() => setRefresh(v => v + 1)}>{t('重新读取批次')}</button>}
         </div>}
- {selection.length > 10 && <p role="alert">{t('每批最多选择 10 个文件。')}</p>}{error && <p role="alert">{t(error)}</p>}{loadError && <p role={loadError === reconnectMessage ? 'status' : 'alert'}>{t(loadError)}</p>}
+        {recovery === 'unknown' && <p role="alert">{t('登记结果待确认，请使用原选择重试。')}</p>}
+        {selection.length > 10 && <p role="alert">{t('每批最多选择 10 个文件。')}</p>}
+        {error && <p role="alert">{t(error)}</p>}
+        {loadError && <p role={loadError === reconnectMessage ? 'status' : 'alert'}>{t(loadError)}</p>}
         {materialHistory ? <UploadHistory projectId={projectId} history={materialHistory} batchPagination={batchPagination}
             emptyBatches={!loadError && total === 0} onRefresh={() => setRefresh(value => value + 1)}>{batchCards}</UploadHistory>
             : visibleBatches.length > 0 && <section className="upload-batch-history" aria-label={historyTitle}>

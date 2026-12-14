@@ -1,6 +1,7 @@
+import {ReviewValue} from './ReviewDetails'
 import {useI18n} from '../../shared/i18n'
 import type {Snapshot} from './manuscriptTypes'
-import {decisionStatus,formatValue,frozenDecisions,targetLabel} from './reviewPresentation'
+import {decisionStatus,frozenDecisions,targetLabel} from './reviewPresentation'
 
 type FrozenDecision=NonNullable<Snapshot['review']>['decisions'][number]
 export function FrozenDecisionDetails({decision}:{decision:FrozenDecision}){
@@ -11,8 +12,8 @@ export function FrozenDecisionDetails({decision}:{decision:FrozenDecision}){
   <details><summary>{t('冻结确认的理由与依据')}</summary>
    <p>{t('说明理由')} · {decision.reason}</p>
    <p>{t('证据依据')} · {decision.evidence}</p>
-   <p>{t('基础版本 {number}',{number:decision.base_revision})} · {decision.created_by} · {decision.created_at}</p>
-   <p>{t('来源版本与内容')} · {formatValue(decision.source_versions)}</p>
+   <p>{t('基础版本 {number}',{number:decision.base_revision})} · {decision.created_at}</p>
+   <ReviewValue label={t('来源版本与内容')} value={decision.source_versions}/>
   </details>
  </div>
 }

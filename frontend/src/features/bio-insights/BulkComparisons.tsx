@@ -5,13 +5,14 @@ import {projectBase} from './api'
 import BulkEnrichmentSource from './BulkEnrichmentSource'
 import {
   bulkComparisonLabel, bulkFigureLabels, bulkQColumns, fixedBulkEnrichmentIdentity, validBulkSelection,
-  type BulkComparisonPage, type BulkFigureType, type BulkPlanSeed, type BulkQColumn,
+  type BulkContrast, type BulkComparisonPage, type BulkFigureType, type BulkPlanSeed, type BulkQColumn,
   type BulkSelection, type BulkSubset,
 } from './bulk'
 import type {Config, Result, Source} from './contracts'
 import {useInsightRead} from './hooks'
 import {Field, Paging, ReadState} from './InsightShared'
-import {defaultConfig, displayRaw} from './state'
+import {defaultConfig} from './state'
+import {resultCellText, resultColumnLabel} from '../bioinformatics/resultColumns'
 
 const testStatus:Record<string,string>={tested:'已检验',excluded:'已排除',not_computable:'无法计算'}
 const subsetLabels = {all:'全量',deg:'全部 DEG',up:'上调 DEG',down:'下调 DEG'}
@@ -41,6 +42,7 @@ export default function BulkComparisons({projectId,result,active,onPlan,allowNew
   const [filter,setFilter] = useState(defaults)
   const [requestedContrast,setRequestedContrast] = useState('')
   const [page,setPage] = useState(1)
+  const [exact,setExact] = useState(false)
   const [plot,setPlot] = useState<BulkFigureType>('bulk_volcano')
   const reportContextId=compact?.reportContextId
   const [view,setView]=useState<{id:string;reportContextId?:string}|null>(null)
@@ -76,7 +78,7 @@ export default function BulkComparisons({projectId,result,active,onPlan,allowNew
   const actionsReady = comparisonReady&&!dirty
   const resultSource:Source = {
     source_kind:'bio_insight_result_version',source_id:result.id,sha256:result.manifest_sha256,
-    role:'result',locator:{kind:'object'},title:selected?bulkComparisonLabel(selected):undefined,
+    role:'result',locator:{kind:'object'},title:selected?bulkComparisonLabel(selected,contrasts):undefined,
   }
   const startFigure = (figureType:BulkFigureType,featureId?:string) => {
     if (!actionsReady) return
@@ -109,8 +111,7 @@ export default function BulkComparisons({projectId,result,active,onPlan,allowNew
   const deg = selection.direction==='both'?selected?.deg:selected?.[selection.direction]
   const columns = data?(compact?['feature_id','symbol','effect_value','p_value',selection.q_column,'test_status']:readerColumns)
     .filter(column=>data.columns.includes(column)):[]
-  const compactLabels=compact?{feature_id:'特征 ID',symbol:'基因名',contrast_id:'比较',effect_value:'log2FC',
-    p_value:'原始 P 值',test_status:'检验状态',[selection.q_column]:bulkQColumns[selection.q_column]}:undefined
+  const compactLabels={feature_id:'特征 ID',effect_value:'log2FC',...bulkQColumns}
   const applyFilters=(event:FormEvent<HTMLFormElement>)=>{
     event.preventDefault()
     if (invalid) return
@@ -122,7 +123,7 @@ export default function BulkComparisons({projectId,result,active,onPlan,allowNew
   }
   const contrastField=<Field label="固定比较" value={contrastId} onChange={value=>{setRequestedContrast(value);setPage(1)}}>
     {!contrasts.length&&<option value="">{t('读取默认比较')}</option>}
-    {contrasts.map(item=><option key={item.contrast_id} value={item.contrast_id}>{bulkComparisonLabel(item)}</option>)}
+    {contrasts.map(item=><option key={item.contrast_id} value={item.contrast_id}>{bulkComparisonLabel(item,contrasts)}</option>)}
   </Field>
   const scopeField=<Field label="结果范围" value={draft.subset} onChange={value=>setDraft({...draft,subset:value as BulkSubset})}>
     {Object.entries(subsetLabels).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}
@@ -140,7 +141,10 @@ export default function BulkComparisons({projectId,result,active,onPlan,allowNew
     <p className="muted">{t('比较内 BH 使用单个比较的检验族。冻结比较族 BH 使用已声明的跨比较检验族。模型原生调整值可因独立过滤而缺失。')}</p>
     <p className="muted">{t('全量按原表顺序。DEG 按所选 q 升序、绝对效应降序、稳定 ID 排序。零效应归为无方向。')}</p>
   </>
-  const count=<p>{data&&t('当前范围匹配 {matched} 行，当前比较全量 {total} 行。',{matched:data.matched_total,total:data.total})}</p>
+  const count=data&&<div className="bulk-count">
+    <span>{t('当前范围匹配 {matched} 行，当前比较全量 {total} 行。',{matched:data.matched_total,total:data.total})}</span>
+    <label className="intake-check"><input type="checkbox" checked={exact} onChange={event=>setExact(event.target.checked)}/>{t('显示原始精度')}</label>
+  </div>
   const noneFound=deg===0&&<p role="status">{t('当前比较在此阈值和方向下有 0 个 DEG。')}</p>
   const plots=onPlan&&<section aria-label={t('使用当前固定比较')}>
     <div className={compact?'bulk-result-toolbar':'intake-actions'}>
@@ -158,12 +162,15 @@ export default function BulkComparisons({projectId,result,active,onPlan,allowNew
     </div>
     <p className="muted">{t('ORA 使用已应用的 DEG 阈值与方向。GSEA 使用所选比较的完整有符号 Wald 排名，包括未达 DEG 阈值的基因。')}</p>
   </section>
+  const showAcross=data&&data.feature_matches.length>0&&(
+    data.feature_matches.length>1||!data.items.some(row=>row.feature_id===data.feature_matches[0].feature_id&&row.contrast_id===data.feature_matches[0].contrast_id)
+  )
   const rows=data&&<>
-    <BulkRows title="Bulk 比较结果" columns={columns} rows={data.items} labels={compactLabels}
+    <Paging page={page} size={pageSize} total={data.matched_total} onPage={setPage}/>
+    <BulkRows key={page} exact={exact} contrasts={contrasts} title="Bulk 比较结果" columns={columns} rows={data.items} labels={compactLabels}
       onExpression={onPlan?featureId=>startFigure('bulk_expression',featureId):undefined} disabled={!actionsReady}/>
     {!data.items.length&&<p>{t('当前范围没有匹配行，完整结果仍可下载。')}</p>}
-    <Paging page={page} size={pageSize} total={data.matched_total} onPage={setPage}/>
-    {data.feature_matches.length>0&&<BulkRows title="同一稳定 ID 的跨比较结果"
+    {showAcross&&<BulkRows exact={exact} contrasts={contrasts} title="同一稳定 ID 的跨比较结果"
       columns={compact&&data.columns.includes('contrast_id')?['contrast_id',...columns]:columns} rows={data.feature_matches} labels={compactLabels}/>}
   </>
 
@@ -177,7 +184,7 @@ export default function BulkComparisons({projectId,result,active,onPlan,allowNew
       <ReadState {...read}/>
       {data&&selected&&<>
         <div className="bulk-result-summary">
-          <strong>{selected.numerator} vs {selected.denominator}</strong>
+          <strong>{bulkComparisonLabel(selected,contrasts)}</strong>
           <span>{t(bulkQColumns[selection.q_column])} · q ≤ {selection.q_threshold} · |log2FC| ≥ {selection.minimum_absolute_effect}</span>
           <span>{t('上调')} {selected.up} · {t('下调')} {selected.down}</span>
         </div>
@@ -209,11 +216,11 @@ export default function BulkComparisons({projectId,result,active,onPlan,allowNew
     {filterNotes}{thresholdError}
     <ReadState {...read}/>
     {data&&selected&&<>
-      <p><strong>{bulkComparisonLabel(selected)}</strong> · {t(bulkQColumns[selection.q_column])} ({selection.q_column}) · q ≤ {selection.q_threshold} · |log2FC| ≥ {selection.minimum_absolute_effect}</p>
+      <p><strong>{bulkComparisonLabel(selected,contrasts)}</strong> · {t(bulkQColumns[selection.q_column])}  · q ≤ {selection.q_threshold} · |log2FC| ≥ {selection.minimum_absolute_effect}</p>
       <div className="field-table-scroll"><table className="field-table" aria-label={t('Bulk 比较汇总')}>
         <thead><tr><th>{t('固定比较')}</th>{summaryColumns.map(([key,label])=><th key={key}>{t(label)}</th>)}</tr></thead>
         <tbody>{data.contrasts.map(item=><tr key={item.contrast_id} aria-current={item.contrast_id===data.contrast_id?'true':undefined}>
-          <th scope="row">{bulkComparisonLabel(item)}</th>{summaryColumns.map(([key])=><td key={key}>{item[key]}</td>)}
+          <th scope="row">{bulkComparisonLabel(item,contrasts)}</th>{summaryColumns.map(([key])=><td key={key}>{item[key]}</td>)}
         </tr>)}</tbody>
       </table></div>
       <p className="muted">{t('已尝试检验包含不可计算行。NA 为缺失或不可计算，0 为保存的数值。精确稳定 ID 可跨比较核对。')}</p>
@@ -222,13 +229,28 @@ export default function BulkComparisons({projectId,result,active,onPlan,allowNew
   </section>
 }
 
-function BulkRows({title,columns,rows,labels,onExpression,disabled}:{title:string;columns:string[];rows:Record<string,unknown>[];labels?:Record<string,string>;onExpression?:(id:string)=>void;disabled?:boolean}) {
+const numericColumns = new Set(['effect_value','base_mean','statistic','p_value','q_within_contrast','q_global_family','original_method_adjustment'])
+
+function BulkRows({title,columns,rows,labels,onExpression,disabled,exact,contrasts}:{
+  title:string;columns:string[];rows:Record<string,unknown>[];labels?:Record<string,string>;onExpression?:(id:string)=>void
+  disabled?:boolean;exact:boolean;contrasts:BulkContrast[]
+}) {
   const {t} = useI18n()
-  return <div className="field-table-scroll"><table className="field-table" aria-label={t(title)}>
-    <thead><tr>{columns.map(column=><th key={column}>{labels?.[column]?t(labels[column]):column}</th>)}{onExpression&&<th>{t('单基因表达')}</th>}</tr></thead>
+  const directions = new Map(contrasts.map(c=>[c.contrast_id,bulkComparisonLabel(c,contrasts)]))
+  function cell(column:string,value:unknown) {
+    if(column==='contrast_id') return directions.get(String(value)) ?? '—'
+    if(column==='test_status'&&Object.hasOwn(testStatus,String(value))) return t(testStatus[String(value)])
+    const raw = resultCellText(column,value,t)
+    if(!exact && numericColumns.has(column) && raw.length>9 && Number.isFinite(Number(raw)) && Number(raw)!==0) {
+      return <span title={raw}>{Number(raw).toPrecision(5)}</span>
+    }
+    return raw
+  }
+  return <div className="field-table-scroll bulk-comparison-grid"><table className="field-table" aria-label={t(title)}>
+    <thead><tr>{columns.map(column=><th key={column}>{resultColumnLabel(column,t,labels)}</th>)}{onExpression&&<th>{t('单基因表达')}</th>}</tr></thead>
     <tbody>{rows.map((row,index)=><tr key={String(row.row_key??index)}>
-      {columns.map(column=><td key={column}>{column==='test_status'&&Object.hasOwn(testStatus,String(row[column]))?t(testStatus[String(row[column])]):displayRaw(row[column])}</td>)}
-      {onExpression&&<td>{typeof row.feature_id==='string'&&row.feature_id&&<button type="button" disabled={disabled}
+      {columns.map(column=><td key={column}>{cell(column,row[column])}</td>)}
+      {onExpression&&<td>{typeof row.feature_id==='string'&&row.feature_id&&<button type="button" className="button-ghost" disabled={disabled}
         aria-label={t('绘制表达 · {id}',{id:row.feature_id})}
         onClick={()=>onExpression(String(row.feature_id))}>{t('绘制表达')}</button>}</td>}
     </tr>)}</tbody>

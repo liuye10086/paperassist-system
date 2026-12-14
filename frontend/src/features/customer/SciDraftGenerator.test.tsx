@@ -499,10 +499,12 @@ it('keeps the current reference cards mounted while reloading a saved selection'
   expect(screen.getByRole('navigation', {name: '候选文献分页'})).toBe(pagination)
   expect(screen.getByRole('button', {name: '已选文献 1'})).toBeTruthy()
   expect(screen.getByRole('button', {name: '生成初稿'})).toHaveProperty('disabled', true)
+  expect(screen.getByText('正在读取稿件资料……')).toBeTruthy()
   expect(checkbox).toHaveProperty('disabled', true)
 
   finishRefresh()
   await screen.findByRole('button', {name: '已选文献 2'})
+  expect(screen.queryByText('正在读取稿件资料……')).toBeNull()
   await waitFor(() => expect(checkbox).toHaveProperty('checked', true))
   expect(within(list).getByRole('checkbox', {name: last.record.title})).toBe(checkbox)
   expect(within(pagination).getByText('共 13 项 · 第 2 / 2 页')).toBeTruthy()

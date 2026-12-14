@@ -137,8 +137,14 @@ export function validBulkSelection(value:unknown):value is BulkSelection {
     &&Number.isFinite(s.minimum_absolute_effect)&&s.minimum_absolute_effect>=0&&s.minimum_absolute_effect<=1000000
 }
 
-export function bulkComparisonLabel(contrast:Pick<BulkContrast,'numerator'|'denominator'|'contrast_id'>) {
-  return `${contrast.numerator} vs ${contrast.denominator} (${contrast.contrast_id})`
+type ContrastDirection = Pick<BulkContrast,'numerator'|'denominator'|'contrast_id'>
+
+export function bulkComparisonLabel(contrast:ContrastDirection, contrasts:readonly ContrastDirection[] = []) {
+  const {numerator,denominator,contrast_id}=contrast
+  const label=`${numerator} vs ${denominator}`
+  const matching=contrasts.filter(item=>item.numerator===numerator&&item.denominator===denominator)
+  const index=matching.findIndex(item=>item.contrast_id===contrast_id)
+  return matching.length>1&&index>=0?`${label} (${index+1}/${matching.length})`:label
 }
 
 export function bulkPlanScope({config,source}:BulkPlanSeed) {

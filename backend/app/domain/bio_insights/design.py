@@ -164,7 +164,7 @@ def validate_design(config, observations, features):
         warnings.append('软件只核对对应表一致性，不能证明真实供体独立性；最低数量不等于功效保证。')
     else:
         warnings.append('spot_exploratory：spot 不是独立生物学重复，P/q 仅作探索性排序。')
-        if config.data_driven_grouping:warnings.append('分组来自同一表达数据，属于数据驱动分组。')
+    if config.data_driven_grouping:warnings.append('分组来自同一表达数据，属于数据驱动分组。')
 
     explicit={_key(e):e.reason for e in config.excluded_observations}
     excluded_donors={e.donor:e.reason for e in config.excluded_donors}

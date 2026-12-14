@@ -1,4 +1,5 @@
 import WorkbenchGeneration from './WorkbenchGeneration'
+import ProjectionExclusions from './ProjectionExclusions'
 import FigureDescription from './FigureDescription'
 import ExplanationVerificationNotice from '../tasks/ExplanationVerificationNotice'
 import SendAnalysisToWriting from '../manuscripts/SendAnalysisToWriting'
@@ -12,6 +13,9 @@ import {isTask,statusNames,type TaskView} from '../tasks/taskTypes'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
 import ConfigurationEditor,{type Field} from './ConfigurationEditor'
 import {defaultConfig,configurationIssues,compatibleKinds,kindLabels,type FigureKind,type FigureConfig} from './config'
+import DetailDialog from '../../shared/components/DetailDialog'
+import ReadableDetails from '../../shared/components/ReadableDetails'
+import PagedList from '../../shared/components/PagedList'
 import {workbenchRequest} from './api'
 import {object,text,identifier,hash,isConfiguredFigure,isBoundExplanation,type ConfiguredFigure,type BoundExplanation} from './contracts'
 import './workbench.css'
@@ -129,14 +133,19 @@ function Workbench({base,runId,setupRevision,source,language,resultType,mode,dis
   if(value.revision!==(editing?.revision??0)+1||value.version.revision!==value.revision
     ||editing&&(value.id!==editing.id||value.version.id===editing.version.id))
    throw new Error('数据来源或版本不一致，请重新载入配置。')
-  setEditing(value);setDraftDirty(false);setSelectedId(value.id);setPreview(null)
-  setSelectedVersions(old=>({...old,[value.id]:value.version.id}))
-  if(view)setTaskView('detail')
-  if(checkNow&&!value.projection&&!value.projection_task){
-   try{await checkVersion(value,signal)}
-   catch(error){if(alive.current&&!signal.aborted)refresh();throw error}
+  setEditing(value);setDraftDirty(false);setPreview(null)
+  try{
+   if(checkNow&&!value.projection&&!value.projection_task)await checkVersion(value,signal)
+  }finally{
+   if(alive.current&&!signal.aborted){
+    // The previous list predates the saved version and cannot establish that it is missing.
+    setState(null)
+    setSelectedId(value.id)
+    setSelectedVersions(old=>({...old,[value.id]:value.version.id}))
+    if(view)setTaskView('detail')
+    refresh()
+   }
   }
-  if(alive.current&&!signal.aborted)refresh()
  })}
  async function checkVersion(entry:Entry,signal:AbortSignal){
   const value=await workbenchRequest(`${endpoint}/versions/${encodeURIComponent(entry.version.id)}/check`,signal,validCheck,{})
@@ -287,7 +296,8 @@ function Workbench({base,runId,setupRevision,source,language,resultType,mode,dis
  {state.configurations.map(current=>{const versions=current.versions??[current];const entry=selectedVersions[current.id]?versions.find(v=>v.version.id===selectedVersions[current.id]):current;if(!entry)return <article key={current.id} hidden={!!view&&(selectedId!==current.id||visibleTaskView==='list'||visibleTaskView==='edit')}><p role="alert">{t('所选配置版本当前不可用，请重新读取；不会自动替换为最新版本。')}</p></article>;return <article className="figure-version" key={current.id} hidden={!!view&&(selectedId!==current.id||visibleTaskView==='list'||visibleTaskView==='edit')}>{versions.length>1&&<label>{t('查看配置版本')}<select value={entry.version.id} disabled={busy} onChange={event=>{setSelectedVersions(old=>({...old,[current.id]:event.target.value}));setPreview(null)}}>{versions.map(version=><option key={version.version.id} value={version.version.id}>{t('配置版本 {number}',{number:version.revision})}{version.version.id===current.version.id?` · ${t('最新配置')}`:''}</option>)}</select></label>}{entry.version.id!==current.version.id&&<p className="warning-panel">{t('当前操作绑定所选历史版本，不会更换报告集合已冻结的引用。')}</p>}<h4>{entry.version.config.style.title||t(kindLabels[entry.version.config.figure_kind])} · {t('配置版本 {number}',{number:entry.revision})}</h4>
  <p>{t(entry.projection?'已确认计算口径':'草稿尚未确认计算口径')}</p>
  <div hidden={view==='explanation'||!!view&&visibleTaskView==='export'}><div className="analysis-actions"><button type="button" disabled={busy||disabled} onClick={()=>editDraft(entry,current)}>{t('编辑为新配置版本')}</button>{!entry.projection&&!entry.projection_task&&<button type="button" disabled={busy||disabled} onClick={()=>void check(entry)}>{t('检查计算与缺项')}</button>}{canRetryProjection(entry)&&<button type="button" disabled={busy||disabled} onClick={()=>void retryProjection(entry)}>{t('重试本地投影')}</button>}</div>
- {checks[entry.version.id]?.check&&<div className="warning-panel"><p>{t('投影人群 {population} 条，有效 {valid} 条，排除 {excluded} 条，纵轴缺失 {missing} 条。',{population:checks[entry.version.id].check!.population_n,valid:checks[entry.version.id].check!.valid_n,excluded:checks[entry.version.id].check!.excluded_n,missing:checks[entry.version.id].check!.missing_y_n})}</p>{checks[entry.version.id].check!.original_statistical_n!==undefined&&<p>{t('原统计有效记录 {count} 条；投影人数单独计算。',{count:checks[entry.version.id].check!.original_statistical_n!})}</p>}{checks[entry.version.id].diagnostics?.map((d,i)=><p key={i}>{d.label}：{d.reason}</p>)}<section className="artifact-details"><h5>{t('排除记录与来源坐标')}</h5><ul>{[...(checks[entry.version.id].check!.population_excluded??[]),...checks[entry.version.id].check!.excluded].map((row,i)=><li key={i}>{t('原始行 {row}：{reason}',{row:row.row,reason:t(({missing_group:'分组缺失',missing_x:'横轴缺失',missing_y:'数值缺失',missing_category:'类别缺失',category_not_included:'不在确认纳入类别内',selected_missing:'所选字段缺失',group_not_selected:'未纳入该组',outside_population:'不在已确认人群内'} as Record<string,string>)[row.reason]??'按已确认规则排除')})}</li>)}</ul></section><p>{t('此确认只批准图表计算，不改写分析计划，也不授权外发。')}</p>{!entry.projection&&<button type="button" disabled={busy||disabled||!!entry.projection_task&&entry.projection_task.status!=='waiting_confirmation'} onClick={()=>void confirm(entry)}>{t('独立确认并保存计算')}</button>}</div>}
+ {checks[entry.version.id]?.check&&<div className="warning-panel"><p>{t('投影人群 {population} 条，有效 {valid} 条，排除 {excluded} 条，纵轴缺失 {missing} 条。',{population:checks[entry.version.id].check!.population_n,valid:checks[entry.version.id].check!.valid_n,excluded:checks[entry.version.id].check!.excluded_n,missing:checks[entry.version.id].check!.missing_y_n})}</p>{checks[entry.version.id].check!.original_statistical_n!==undefined&&<p>{t('原统计有效记录 {count} 条；投影人数单独计算。',{count:checks[entry.version.id].check!.original_statistical_n!})}</p>}{checks[entry.version.id].diagnostics?.map((d,i)=><p key={i}>{d.label}：{d.reason}</p>)}<ProjectionExclusions check={checks[entry.version.id].check!}/><p>{t('此确认只批准图表计算，不改写分析计划，也不授权外发。')}</p>{!entry.projection&&<button type="button" disabled={busy||disabled||!!entry.projection_task&&entry.projection_task.status!=='waiting_confirmation'} onClick={()=>void confirm(entry)}>{t('独立确认并保存计算')}</button>}</div>}
+
  {entry.projection_task&&<p role="status">{t('本地投影任务')}：{t(statusNames[entry.projection_task.status])}</p>}
  {entry.projection_task?.error_code&&<p role="alert">{canRetryProjection(entry)
   ?t('本地投影超过执行时限，未保存图表计算。可重试此版本的本地投影。')
@@ -300,17 +310,20 @@ function Workbench({base,runId,setupRevision,source,language,resultType,mode,dis
  {view==='explanation'&&!entry.figure&&<p>{t('请先在图表任务中生成所选版本的图表。')}</p>}
  {view==='figure'&&entry.figure&&<nav className="output-task-toolbar" aria-label={t('图表任务')}><button type="button" aria-current={visibleTaskView==='detail'?'page':undefined} onClick={()=>setTaskView('detail')}>{t('图表')}</button><button type="button" aria-current={visibleTaskView==='export'?'page':undefined} onClick={()=>setTaskView('export')}>{t('下载')}</button></nav>}
  {entry.figure&&<><SendAnalysisToWriting key={entry.figure.id} fileId={source.file_id} runId={runId} figureId={entry.figure.id} disabled={disabled||busy}/><div hidden={view==='explanation'||!!view&&visibleTaskView==='export'}><img src={`${endpoint}/figures/${encodeURIComponent(entry.figure.id)}/png`} alt={entry.figure.title}/><FigureDescription title={entry.figure.title} caption={entry.figure.caption} presentation={entry.figure.presentation} number={1}/><p className="muted">{t('单图说明使用图1；集合图号由各集合独立冻结。')}</p></div><div hidden={!!view&&visibleTaskView!=='export'} className="analysis-actions"><ProjectDownloadLink href={`${endpoint}/figures/${encodeURIComponent(entry.figure.id)}/package`} filename="figure-package.zip">{t('下载 PNG 与绑定说明')}</ProjectDownloadLink><ProjectDownloadLink href={`${endpoint}/figures/${encodeURIComponent(entry.figure.id)}/png`} filename="figure.png">{t('仅下载原始 PNG')}</ProjectDownloadLink></div><div hidden={view==='figure'}>{(!entry.explanation||entry.figure.engine.id==='openai_figure_workbench_v3'&&['figure_explanation_v3','figure_explanation_v4'].includes(entry.explanation.engine?.id??''))&&generation(entry,'explanation')}</div></>}
- {entry.explanation&&<section hidden={view==='figure'} className="artifact-details"><h4>{t('查看绑定此图的六节解释')}</h4><p className="warning-panel">{t('AI 草稿，需人工审核。')}</p>{entry.explanation.sections.map(s=><section key={s.key}><h5>{s.title}</h5><p>{s.text}</p>{s.evidence&&s.evidence.length>0&&<div><h6>{t('事实依据')}</h6><dl>{s.evidence.map((e,i)=><div key={i}><dt>{e.label}</dt><dd>{e.value===null?t('未提供或无法计算'):typeof e.value==='boolean'?t(e.value?'是':'否'):String(e.value)}</dd></div>)}</dl></div>}</section>)}{entry.explanation.limitations.map((s,i)=><p key={i}>{s}</p>)}</section>}
+ {entry.explanation&&<section hidden={view==='figure'} className="artifact-details"><h4>{t('查看绑定此图的六节解释')}</h4><p className="warning-panel">{t('AI 草稿，需人工审核。')}</p>{entry.explanation.sections.map(s=><section key={s.key}><h5>{s.title}</h5><p>{s.text}</p>{s.evidence&&s.evidence.length>0&&<div><h6>{t('事实依据')}</h6><PagedList items={s.evidence}>{(rows,start)=><dl>{rows.map((e,i)=><div key={start+i}><dt>{e.label}</dt><dd>{e.value===null?t('未提供或无法计算'):typeof e.value==='boolean'?t(e.value?'是':'否'):String(e.value)}</dd></div>)}</dl>}</PagedList></div>}</section>)}{entry.explanation.limitations.map((s,i)=><p key={i}>{s}</p>)}</section>}
  </article>})}
  {view&&selectedId&&!state.configurations.some(e=>e.id===selectedId)&&visibleTaskView!=='list'&&visibleTaskView!=='edit'&&<p role="alert">{t('所选配置版本当前不可用，请重新读取；不会自动替换为最新版本。')}</p>}
  {preview&&invalidatedPreview&&<p role="alert" hidden={!!view&&(view!=='figure'||visibleTaskView==='list'||visibleTaskView==='edit'||preview.entry.id!==selectedId)} className="error-panel">{t(projectionConflictNotice,{number:preview.entry.revision})}</p>}
  {preview&&!invalidatedPreview&&<section hidden={!!view&&(preview.kind!==view||visibleTaskView==='list'||visibleTaskView==='edit'||preview.entry.id!==selectedId)} className="warning-panel" aria-label={t('本次外发材料')}><h4>{t('本次外发材料')}</h4>
  {preview.kind==='figure'&&<p>{t('配置版本 {number}',{number:preview.entry.revision})} · {t('统计配置修订 {number}',{number:setupRevision})}</p>}
- <p>{t(preview.kind==='figure'?'本次生成调用收费绘图服务，自动核验后保存新图。':'本次解释调用收费服务，使用所选图与核验事实。')}</p><p>{t('标题、类别标签和日期也可能包含敏感信息，请逐项核对。')}</p><pre className="external-payload">{JSON.stringify(preview.value.payload,null,2)}</pre>
+ <p>{t(preview.kind==='figure'?'本次生成调用收费绘图服务，自动核验后保存新图。':'本次解释调用收费服务，使用所选图与核验事实。')}</p><p>{t('标题、类别标签和日期也可能包含敏感信息，请逐项核对。')}</p>
+ <DetailDialog title={t('本次外发材料')} trigger={t('查看外发材料明细')}>
+ <ReadableDetails value={preview.value.payload} readerView/>
  {preview.value.skills_snapshot&&<section><h5>{t('本次统计解释规则')}</h5>
  <p>{preview.value.skills_snapshot.trace.skills.map(rule=>rule.name+' '+rule.version).join(', ')}</p>
  <pre className="external-payload">{preview.value.skills_snapshot.instructions}</pre>
  <details><summary>{t('查看完整外发指令')}</summary><pre className="external-payload">{preview.value.effective_instructions}</pre></details></section>}
+ </DetailDialog>
  <div className="analysis-actions"><button type="button" disabled={busy} onClick={()=>setPreview(null)}>{t('返回修改')}</button></div></section>}
  </>}
  </section>

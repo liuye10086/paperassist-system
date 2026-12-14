@@ -61,13 +61,56 @@ def test_storage_scan_explicitly_reconciles_and_returns_current_status(admin,acc
     store,pid=project(accounts)
     calls=[]
     reconcile=service.reconcile_intents
-    def counted(db,root):
-        calls.append(root)
-        return reconcile(db,root)
+    def counted(db,root,*,verify_settled=False):
+        calls.append((root,verify_settled))
+        return reconcile(db,root,verify_settled=verify_settled)
     monkeypatch.setattr(service,'reconcile_intents',counted)
     response=admin.post('/api/v1/admin/storage/scan')
     assert response.status_code==200,response.text
-    assert calls==[store.directory] and response.json()['reconciliation_status']=='current'
+    assert calls==[(store.directory,True)] and response.json()['reconciliation_status']=='current'
+
+
+def test_journal_batch_skips_settled_files_but_audits_them_and_checks_pending(accounts,monkeypatch):
+    from app.domain.storage_governance import service as ledger
+    store,pid=project(accounts)
+    root=store.directory
+    with store.connection(write=True) as db:
+        for i in range(6):
+            path=root/f'item-{i}'
+            with ledger.publication(db,root,pid,f'op-{i}',path,b'item',recover=True) as item:
+                path.write_bytes(b'item')
+        target=root/'candidate'
+        candidate=ledger.admit_candidate(db,root,pid,'candidate',target,32,task_id='task',source_identity='test')
+        ledger.capture_candidate(db,root,candidate['id'],b'new',[target],source_identity='test',
+            descriptor=b'{}',descriptor_path=root/'descriptor',write_path=target)
+        ledger.publish_candidate(db,root,candidate['id'])
+        hold=ledger.admit_candidate(db,root,pid,'pending',root/'pending',10,task_id='next',source_identity='test')
+    with store.connection(write=True) as db:
+        execute=db.execute
+        read_intent=ledger._read_intent
+        statements=[];reads=[]
+        def track(sql,params=()):
+            statements.append(sql)
+            return execute(sql,params)
+        def read(directory,path):
+            reads.append(path.name)
+            return read_intent(directory,path)
+        monkeypatch.setattr(db,'execute',track)
+        monkeypatch.setattr(ledger,'_read_intent',read)
+        assert ledger.reconcile_intents(db,root)==0
+        assert reads==[hold['id']+'.allocation.json']
+        assert len(statements)==2 and all(sql.lstrip().startswith('SELECT') for sql in statements)
+        reads.clear();statements.clear()
+        assert ledger.reconcile_intents(db,root,verify_settled=True)==0
+        assert set(reads)=={p.name for p in (root/'.storage-intents').glob('*.json')}
+        assert len(statements)==1 and statements[0].lstrip().startswith('SELECT')
+        # Only this isolated test's immutable journal is deliberately corrupted.
+        (root/'.storage-intents'/(item['id']+'.json')).write_bytes(b'{}')
+        assert ledger.inventory(db,root)['status']=='unknown'
+        (root/'.storage-intents'/(hold['id']+'.allocation.json')).write_bytes(b'{}')
+        with pytest.raises(StorageError) as error:
+            ledger.reserve(db,root,pid,'new',root/'new',3)
+        assert error.value.code=='storage_accounting_unknown'
 
 
 def test_deferred_storage_read_previews_unreconciled_intent_without_writing(accounts):

@@ -156,6 +156,7 @@ export const errorMessages: Record<string, {
  bio_recipe_invalid:{zh:'配方参数无效，请核对范围、数据层与线粒体规则。',en:'The recipe is invalid. Review parameter ranges, data layers and the mitochondrial rule.'},
  bio_mapping_invalid:{zh:'条码映射无效，请核对条码、未知值和固定表格来源。',en:'The barcode mapping is invalid. Review barcodes, unknown values and the fixed table source.'},
  bio_annotation_invalid:{zh:'人工注释无效，请核对区域、优先级、标签与依据。',en:'The annotation is invalid. Review regions, priorities, labels and evidence.'},
+ bio_annotation_species_invalid:{zh:'SingleR 仅支持人类样本。请核对样本物种及来源依据，再刷新参考与候选任务。',en:'SingleR supports human samples only. Check the sample species and its source evidence, then refresh the references and candidate tasks.'},
  bio_confirmation_stale:{zh:'QC 候选或确认状态已失效，请重新读取原运行。',en:'The QC candidate or confirmation is stale. Reload the original run.'},
  bio_resource_exceeded:{zh:'此生信任务超过资源上限，请核对输入与参数。',en:'This biological task exceeds resource limits. Review inputs and parameters.'},
  bio_result_not_ready:{zh:'尚无正式处理结果，请查看原任务状态。',en:'No published processed result is available. Review the original task.'},

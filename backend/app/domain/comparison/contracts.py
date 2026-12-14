@@ -58,6 +58,8 @@ class ComparisonSelection(RoleSelection, StrictModel):
     pair_id_column: ColumnId | None
     before_column: ColumnId | None
     after_column: ColumnId | None
+    # Absence preserves the original before-minus-after selection and its frozen digest.
+    paired_direction: Literal['after_minus_before'] | None = Field(default=None, exclude_if=lambda v: v is None)
     unit: str = Field(max_length=80)
     missing_policy: Literal['complete_cases','complete_pairs']
     posthoc: Literal['none','all_pairs_holm']
@@ -67,6 +69,10 @@ class ComparisonSelection(RoleSelection, StrictModel):
     def coherent(self):
         methods={'independent':('welch_t','mann_whitney_u'),'paired':('paired_t','wilcoxon'),'multiple':('welch_anova','kruskal_wallis')}
         if self.method not in methods[self.design]: raise ValueError('Method does not match design.')
+        if 'paired_direction' in self.model_fields_set and (
+                self.paired_direction is None or self.design != 'paired' or
+                self.data_roles and self.data_roles.structure not in ('unknown', 'paired_wide')):
+            raise ValueError('A paired difference direction requires a wide paired design.')
         if self.design=='paired' and self.data_roles and self.data_roles.structure=='paired_long':
             if (len({self.numeric_column, self.pair_id_column, self.data_roles.time}) != 3
                 or self.numeric_column!=self.data_roles.endpoint or self.pair_id_column!=self.data_roles.individual_id
@@ -89,10 +95,18 @@ class ComparisonSelection(RoleSelection, StrictModel):
         return self
 
 
+def measurement_columns(selection):
+    if selection.design != 'paired' or selection.numeric_column is not None:
+        return [selection.numeric_column]
+    if selection.paired_direction == 'after_minus_before':
+        return [selection.after_column, selection.before_column]
+    return [selection.before_column, selection.after_column]
+
+
 def selected_columns(selection):
     if selection.data_roles and selection.data_roles.structure=='paired_long':
         return [selection.pair_id_column,selection.data_roles.time,selection.numeric_column]
-    return [selection.pair_id_column,selection.before_column,selection.after_column] if selection.design=='paired' else [selection.numeric_column,selection.group_column]
+    return [selection.pair_id_column, *measurement_columns(selection)] if selection.design=='paired' else [selection.numeric_column,selection.group_column]
 
 
 class GroupOption(GroupIdentity):

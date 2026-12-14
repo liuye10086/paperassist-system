@@ -28,6 +28,26 @@ def valid_task(db,task,file):
         return False
 
 
+def material_references(db, file_id, version_ids, owner_id):
+    # Requirements belong to the customer. Designs retain the actual author,
+    # including analysts whose assignment has since ended.
+    rows = db.execute('''
+        SELECT r.*,
+            CASE WHEN r.requirement_version_id IS NOT NULL THEN q.created_by = %s
+                 ELSE d.created_by = %s OR d.created_by = (
+                     SELECT e.analyst_id FROM project_assignment_events e
+                     WHERE e.project_id = d.project_id AND e.owner_id = %s AND e.created_at <= d.created_at
+                     ORDER BY e.revision DESC LIMIT 1
+                 )
+            END AS author_valid
+        FROM research_material_refs r
+        LEFT JOIN research_requirement_versions q ON q.id = r.requirement_version_id AND q.project_id = r.project_id
+        LEFT JOIN research_design_versions d ON d.id = r.design_version_id AND d.project_id = r.project_id
+        WHERE r.file_id = %s OR r.bio_dataset_version_id = ANY(%s)
+    ''', (owner_id, owner_id, owner_id, file_id, version_ids))
+    return [dict(row) for row in rows]
+
+
 def read_groups(db,file,user_id):
     imports=[dict(row) for row in db.execute('''SELECT i.* FROM bio_imports i JOIN bio_import_files f
         ON f.import_id=i.id WHERE f.file_id=%s''',(file['id'],))]
@@ -39,8 +59,7 @@ def read_groups(db,file,user_id):
         'bio_dataset_versions':versions,
         'bio_datasets':[dict(row) for row in db.execute('SELECT * FROM bio_datasets WHERE id=ANY(%s)',([r['dataset_id'] for r in imports],))],
         'bio_dataset_members':[dict(row) for row in db.execute('SELECT * FROM bio_dataset_members WHERE source_file_id=%s',(file['id'],))],
-        'research_material_refs':[dict(row) for row in db.execute('''SELECT * FROM research_material_refs
-            WHERE file_id=%s OR bio_dataset_version_id=ANY(%s)''',(file['id'],version_ids))],
+        'research_material_refs':material_references(db, file['id'], version_ids, user_id),
     }
     owner=db.execute('SELECT owner_id FROM projects WHERE id=%s',(file['project_id'],)).fetchone()
     valid_owner=bool(owner and owner['owner_id']==user_id)
@@ -52,7 +71,5 @@ def read_groups(db,file,user_id):
                 task=tasks.get(row['task_id'])
                 row['_integrity_valid'] &= bool(task and task['user_id']==user_id and valid_task(db,task,file))
             if name=='research_material_refs':
-                table,column=('research_requirement_versions','requirement_version_id') if row['requirement_version_id'] else ('research_design_versions','design_version_id')
-                source=db.execute(f'SELECT project_id,created_by FROM {table} WHERE id=%s',(row[column],)).fetchone()
-                row['_integrity_valid'] &= bool(source and source['project_id']==file['project_id'] and source['created_by']==user_id)
+                row['_integrity_valid'] &= bool(row.pop('author_valid'))
     return groups

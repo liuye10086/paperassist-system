@@ -4,6 +4,7 @@ import { PreparedAnalysisContext } from './preparedAnalysisContext'
 import { unchangedPreparation, unchangedQuality, usesOriginalFields, type QualityRequest } from './unchangedPreparation'
 import { onApiSessionChanged } from '../../shared/api/client'
 import { safeError, useI18n } from '../../shared/i18n'
+import PagedList from '../../shared/components/PagedList'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
 import { isDatasetSource, sameSource, type RawDatasetAnalysisSource } from '../analysis/datasetSource'
 import SourceSummary from '../analysis/SourceSummary'
@@ -193,7 +194,7 @@ function Panel({ projectId, taskId, blocked = false, onChanged, refreshKey = 0, 
    </div>
    <details className="preparation-details"><summary>{t('查看字段和完整整理规则')}</summary>{rules}</details>
  </> : rules}
- {review.changes.length > 0 && <table><caption>{t('前 20 项单元格变化（完整数据见 JSON）')}</caption><thead><tr><th>{t('原始位置')}</th><th>{t('整理前')}</th><th>{t('整理后')}</th></tr></thead><tbody>{review.changes.map(c => <tr key={c.coordinate}><th>{c.coordinate}</th><td><pre>{JSON.stringify(c.before.value)}</pre></td><td><pre>{JSON.stringify(c.after.value)}</pre></td></tr>)}</tbody></table>}
+ {review.changes.length > 0 && <PagedList items={review.changes}>{changes => <table><caption>{t('前 20 项单元格变化（完整数据见 JSON）')}</caption><thead><tr><th>{t('原始位置')}</th><th>{t('整理前')}</th><th>{t('整理后')}</th></tr></thead><tbody>{changes.map(c => <tr key={c.coordinate}><th>{c.coordinate}</th><td><pre>{JSON.stringify(c.before.value)}</pre></td><td><pre>{JSON.stringify(c.after.value)}</pre></td></tr>)}</tbody></table>}</PagedList>}
  {review.preview_download_url && <ProjectDownloadLink href={review.preview_download_url} filename="preparation-preview.json">{t('下载完整预览 JSON')}</ProjectDownloadLink>}
  {review.task.status === 'waiting_confirmation' && review.wait?.status === 'open' && review.preview && <>
   {editing && draft && <><RangeEditor recipe={draft} onChange={setDraft} disabled={busy || blocked} /><button disabled={busy || blocked} onClick={() => void readFields()}>{t('读取建议字段')}</button><PreparationEditor recipe={draft} onChange={setDraft} disabled={busy || blocked} /></>}
@@ -223,5 +224,5 @@ export function RangeEditor({ recipe, onChange, disabled }: { recipe: Preparatio
 export function PreparationRulesView({ recipe }: { recipe: PreparationRecipe }) { const { t } = useI18n(); return <div className="structure-table-scroll"><table><caption>{t('当前整理规则')}</caption><thead><tr><th>{t('列')}</th><th>{t('字段名称')}</th><th>{t('单位')}</th><th>{t('去除首尾空白')}</th><th>{t('缺失标记')}</th></tr></thead><tbody>{recipe.fields.map(f => <tr key={f.column}><th>{columnLetter(f.column)}</th><td>{f.name}</td><td>{f.unit.status === 'confirmed' ? f.unit.value === '' ? t('无单位（已确认）') : f.unit.value : t('单位未确认')}</td><td>{t(f.trim_text ? '开启' : '关闭')}</td><td><pre>{f.missing_markers.length ? JSON.stringify(f.missing_markers) : t('关闭')}</pre></td></tr>)}</tbody></table></div> }
 const issueLabels: Record<string, string> = { formula_unverified: '公式未核验', error_values: '错误值', mixed_types: '混合类型', unconfirmed_unit: '单位未确认', merged_cells: '合并单元格' }
 export function PreparationSummaryView({ summary: s }: { summary: PreparationSummary }) { const { t } = useI18n(); return <><p>{t('记录 {records} 行；变化 {cells} 格、{rows} 行；去除空白 {trimmed} 格；缺失标记 {missing} 格。', { records: s.record_count, cells: s.changed_cell_count, rows: s.changed_row_count, trimmed: s.trimmed_cell_count, missing: s.missing_marker_cell_count })}</p>
- {s.columns.length > 0 && <table><caption>{t('整理后的字段概况')}</caption><thead><tr><th>{t('字段名称')}</th><th>{t('类型')}</th><th>{t('缺失')}</th><th>{t('非缺失')}</th></tr></thead><tbody>{s.columns.map(c => <tr key={c.column}><th>{c.name}</th><td>{c.observed_types.map(k => t(`读取类型：${k}`)).join(' / ')}</td><td>{c.missing_count}</td><td>{c.non_missing_count}</td></tr>)}</tbody></table>}
- {s.unresolved.length > 0 && <ul className="warning-panel">{s.unresolved.map((issue, i) => <li key={i}>{t(issueLabels[issue.code] ?? '需人工核对')} · {issue.column ?? t('数据区域')} · {issue.count}</li>)}</ul>}</> }
+ {s.columns.length > 0 && <PagedList items={s.columns}>{columns => <table><caption>{t('整理后的字段概况')}</caption><thead><tr><th>{t('字段名称')}</th><th>{t('类型')}</th><th>{t('缺失')}</th><th>{t('非缺失')}</th></tr></thead><tbody>{columns.map(c => <tr key={c.column}><th>{c.name}</th><td>{c.observed_types.map(k => t(`读取类型：${k}`)).join(' / ')}</td><td>{c.missing_count}</td><td>{c.non_missing_count}</td></tr>)}</tbody></table>}</PagedList>}
+ {s.unresolved.length > 0 && <PagedList items={s.unresolved}>{issues => <ul className="warning-panel">{issues.map((issue, i) => <li key={i}>{t(issueLabels[issue.code] ?? '需人工核对')} · {issue.column ?? t('数据区域')} · {issue.count}</li>)}</ul>}</PagedList>}</> }

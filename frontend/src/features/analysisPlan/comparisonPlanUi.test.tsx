@@ -29,7 +29,9 @@ test('same-looking numeric and textual groups remain separately identifiable in 
 test('paired form exposes ID audit, frozen difference direction and complete pairs in English',async()=>{
  setLocale('en');mount({...comparisonSelection,design:'paired',method:'wilcoxon',groups:[],numeric_column:null,group_column:null,pair_id_column:'A',before_column:'F',after_column:'G',missing_policy:'complete_pairs',assumptions:{independent_units:false,distribution:'unknown',inference_confirmed:false}})
  expect(screen.getByLabelText('Pair ID column')).toBeTruthy()
- expect(screen.getByText('Difference direction: Before − After.')).toBeTruthy()
+ expect(screen.getByLabelText('Paired difference direction')).toHaveProperty('value','before_minus_after')
+ expect(screen.getByRole('option',{name:'Before − After'})).toHaveProperty('selected',true)
+ expect(screen.getByRole('option',{name:'After − Before'})).toHaveProperty('selected',false)
  expect(screen.getByText('IDs must be present and unique in every source row; an incomplete measurement excludes the entire pair.')).toBeTruthy()
  expect(screen.getByText('Pair IDs stay local and are excluded from model materials.')).toBeTruthy()
  await waitFor(()=>expect(screen.queryByText('分析计划')).toBeNull())

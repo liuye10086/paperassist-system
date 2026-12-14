@@ -34,8 +34,26 @@
   padding: 8px 16px;
   border-block-end: 1px solid var(--border);
 }
-.sci-revision-heading-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+/* Keep the first action in place as the title, Word links and review controls load. */
+.sci-revision-preview .sci-revision-heading { align-items: flex-start; }
+.sci-revision-preview .sci-revision-heading > h2 {
+  display: flex;
+  align-items: center;
+  min-block-size: 40px;
+  flex-basis: 3.5em;
+}
+.sci-revision-preview .sci-revision-heading > h2:lang(en) { flex-basis: 11em; }
+.sci-revision-heading-actions {
+  display: flex;
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+  align-items: flex-start;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .sci-revision-heading-actions .sci-revision-adjust-sources {
+  margin-inline-end: auto;
   background: var(--accent-surface);
   border-color: var(--primary);
   color: var(--accent-foreground);
@@ -135,7 +153,6 @@
 .sci-revision-prompt:focus-within { border-color: var(--ring); box-shadow: 0 0 0 2px var(--accent-surface); }
 .sci-revision-prompt textarea { display: block; width: 100%; resize: none; border: 0; background: transparent; }
 .sci-revision-prompt textarea:focus-visible { outline: none; }
-.sci-review-info { margin: 0 12px 4px; font-size: .875rem; }
 .sci-revision-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px 8px; }
 .sci-revision-tools button { display: inline-flex; gap: 4px; align-items: center; }
 .sci-revision-tools button[aria-expanded='true'] { background: var(--accent-surface); color: var(--accent-foreground); }

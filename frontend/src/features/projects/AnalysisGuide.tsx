@@ -9,6 +9,24 @@ import type { AnalysisNavigation } from './analysisViews'
 import AnalysisRequestList from './AnalysisRequestList'
 import type {EntryImport} from './analysisEntryState'
 import {bulkRoute} from '../bio-insights/bulkWorkflow'
+import {WorkspaceIcon} from './WorkspaceShell'
+
+const toolGroups = [
+  ['数据与方案', 'folder', [
+    ['profile', '数据概况', '查看数据质量和字段分布。'],
+    ['plan', '分析方案', '核对研究问题、分析方法与方案。'],
+    ['bio-insight-plan', '生信计划与运行', '查看已保存的生信计划、运行记录和固定结果。'],
+  ]],
+  ['统计与生信结果', 'chart', [
+    ['statistics', '统计结果', '查看当前分析结果，按需要继续计算。'],
+    ['bio-insight-runs', '查看洞察分析结果', '查看差异表达、功能分析与专题的固定结果。'],
+  ]],
+  ['图表与成果', 'files', [
+    ['figure', '图表工作台', '根据已有结果出图和调整样式。'],
+    ['report', '报告与集合', '组织已有结果并导出报告。'],
+    ['research-findings', '研究发现与核对', '核对研究结果，准备后续论文材料。'],
+  ]],
+] as const
 
 function GuideContent({ projectId, onUpload, version, files, loading, error, filesLoading, filesError, onRefresh, onReloadFiles, onNavigate, onFile, onRequirements, onDeliveries, scopeId, imports, importsUnknown, importsError, guidedRna=false, alternateQuality, assigned=false, embedded=false }: {
   guidedRna?:boolean;alternateQuality?:ReactNode;projectId?:string;onUpload?:()=>void
@@ -32,21 +50,32 @@ function GuideContent({ projectId, onUpload, version, files, loading, error, fil
         ['setup', '表格数据与统计', '适合实验指标、临床、行为学等表格；选择文件与分组后分析。'],
         ['bio-datasets', '组学与生信数据', '适合转录组、单细胞、空间、蛋白组等；先核对数据集与样本。'],
         ['bio-insights', '差异、通路与候选筛选', '基于已准备的数据开展组间比较、功能分析与候选筛选。'],
-      ] as const).map(([view, title, help]) => <button key={view} type="button" onClick={() => onNavigate({view,fileId:''})}><strong>{t(title)}</strong><span>{t(help)}</span><span aria-hidden="true">→</span></button>)}
+      ] as const).map(([view, title, help]) => <button key={view} type="button" onClick={() => onNavigate({view,fileId:''})}>
+        <strong><WorkspaceIcon name={view==='setup'?'chart':view==='bio-datasets'?'folder':'home'}/>{t(title)}</strong>
+        <span>{t(help)}</span>
+      </button>)}
     </div>
-    </section>}<div hidden={panel!=='history'}>{alternateQuality}<section className="analysis-tools"><h3>{t('已有分析与工具')}</h3><div className="analysis-tool-grid">
-      {!assigned && <button type="button" onClick={() => onNavigate({view:'research-request',fileId:''})}>
-        <strong>{t('从外部材料补充统计需求')}</strong>
-      </button>}{([
-      ['bio-insight-plan', '生信计划与运行', '查看已保存的生信计划、运行记录和固定结果。'],
-      ['bio-insight-runs', '查看洞察分析结果', '查看差异表达、功能分析与专题的固定结果。'],
-      ['profile', '数据概况', '查看数据质量和字段分布。'],
-      ['plan', '分析方案', '核对研究问题、分析方法与方案。'],
-      ['statistics', '统计结果', '查看当前分析结果，按需要继续计算。'],
-      ['figure', '图表工作台', '根据已有结果出图和调整样式。'],
-      ['report', '报告与集合', '组织已有结果并导出报告。'],
-      ['research-findings', '研究发现与核对', '核对研究结果，准备后续论文材料。'],
-    ] as const).map(([view, title, help]) => <button key={view} type="button" onClick={() => onNavigate({view,fileId:''})}><strong>{t(title)}</strong><span>{t(help)}</span></button>)}</div></section></div></div>
+    </section>}
+    {panel==='history'&&<>
+      {alternateQuality}
+      <section className="analysis-tools">
+        <header className="analysis-overview-heading">
+          <h3>{t('已有分析与工具')}</h3>
+          {!assigned && <button className="button-quiet" type="button" onClick={() => onNavigate({view:'research-request',fileId:''})}>
+            {t('从外部材料补充统计需求')}
+          </button>}
+        </header>
+        <div className="analysis-tool-grid">
+          {toolGroups.map(([category, icon, tools]) => <section key={category}>
+            <h4><WorkspaceIcon name={icon}/>{t(category)}</h4>
+            {tools.map(([view, title, help]) => <button key={view} type="button" onClick={() => onNavigate({view,fileId:''})}>
+              <strong>{t(title)}</strong><span>{t(help)}</span><WorkspaceIcon name="arrow"/>
+            </button>)}
+          </section>)}
+        </div>
+      </section>
+    </>}
+    </div>
   </div>
 }
 export default function AnalysisGuide(props:Parameters<typeof GuideContent>[0]){

@@ -142,6 +142,19 @@ it.each([{ canGenerate: false }, { disabled: true }, { explanationId: '' }])('bl
   vi.stubGlobal('fetch', vi.fn(() => json(state))); render(<WordReport {...props} {...extra} />)
   await waitFor(() => expect(screen.getByRole('region', { name: 'Word 分析报告' }).getAttribute('aria-busy')).toBe('false')); expect(generate().disabled).toBe(true)
 })
+it('exports only when the server validates the historical source and the requested revision', async () => {
+  const archived = {...state, is_current:false, current_revision:3, generation_compatible:true}
+  const fetch = vi.fn((_url:string,init?:RequestInit)=>json(init?.method==='POST'?{...archived,report}:archived))
+  vi.stubGlobal('fetch',fetch)
+  render(<WordReport {...props}/>)
+  await waitFor(()=>expect(generate().disabled).toBe(false))
+  fireEvent.click(generate())
+  expect(await screen.findByRole('link',{name:'下载 Word 报告'})).toBeTruthy()
+  const submits=fetch.mock.calls.filter(([,init])=>init?.method==='POST')
+  expect(submits).toHaveLength(1)
+  expect(JSON.parse(String(submits[0][1]?.body))).toEqual({expected_revision:1,figure_id:'figure',explanation_id:'exp'})
+})
+
 it('preserves historical download but blocks stale generation', async () => {
   vi.stubGlobal('fetch', vi.fn(() => json({ ...state, is_current: false, current_revision: 2, report })))
   render(<WordReport {...props} />); await screen.findByRole('link', { name: '下载 Word 报告' }); expect(generate().disabled).toBe(true)

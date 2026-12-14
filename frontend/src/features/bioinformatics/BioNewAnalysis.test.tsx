@@ -5,7 +5,7 @@ import BioNewAnalysis from './BioNewAnalysis'
 import {capabilitiesFixture,rawFixture,recipeFixture,setupFixture} from './spatialFixtures'
 import useProjectSelection from '../projects/useProjectSelection'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:()=>()=>{}}))
-afterEach(()=>{cleanup();vi.clearAllMocks();sessionStorage.clear();window.history.replaceState(null,'','/')})
+afterEach(()=>{cleanup();vi.restoreAllMocks();vi.clearAllMocks();sessionStorage.clear();window.history.replaceState(null,'','/')})
 const singleCellSource={...rawFixture,parser_version:'single_cell_import_v1'}
 const singleCellCapabilities={...capabilitiesFixture,raw_source:singleCellSource,recipes:['single_cell_explore_v1']}
 it('rejects a setup response bound to another dataset before remembering or opening it',async()=>{
@@ -80,5 +80,24 @@ it('disables single-cell start while the runtime is unavailable',async()=>{
  expect(screen.queryByText('bio_environment_unavailable')).toBeNull()
  expect(vi.mocked(apiFetch).mock.calls.some(c=>c[1]?.method==='POST')).toBe(false)
 })
-function Harness(){const s=useProjectSelection(()=>{},()=>{});return <><output>{s.analysisNavigation.view}</output><BioNewAnalysis projectId="p1" source={rawFixture} onNavigate={s.selectAnalysis} registerLeaveGuard={s.registerLeaveGuard}/></>}
+function Harness({source=rawFixture}:{source?:typeof rawFixture}){const s=useProjectSelection(()=>{},()=>{});return <><output>{s.analysisNavigation.view}</output><BioNewAnalysis projectId="p1" source={source} onNavigate={s.selectAnalysis} registerLeaveGuard={s.registerLeaveGuard}/></>}
+
+it('opens a single-cell run with edited settings through the real leave guard',async()=>{
+ window.history.replaceState(null,'','/#project=p1&section=analysis&view=bio-dataset&dataset=d1&version=v1')
+ vi.spyOn(window,'confirm').mockReturnValue(false)
+ vi.spyOn(window,'alert').mockImplementation(()=>{})
+ vi.mocked(apiFetch).mockImplementation(async(url,init)=>{
+  if(init?.method==='POST')return Response.json({id:'single1',task:{id:'task1'}})
+  if(String(url).endsWith('/p1'))return Response.json({id:'p1',name:'Research',research_topic:'T',project_type:'research',file_count:0,created_at:'x',updated_at:'x'})
+  return Response.json(singleCellCapabilities)
+ })
+ render(<Harness source={singleCellSource}/>)
+ fireEvent.change(await screen.findByLabelText('最低检测基因数'),{target:{value:'7'}})
+ fireEvent.click(screen.getByRole('button',{name:'下一步：检查并运行'}))
+ fireEvent.click(screen.getByRole('button',{name:'开始单细胞分析'}))
+ await waitFor(()=>expect(window.location.hash).toContain('view=bio-analysis&run=single1'))
+ expect(window.confirm).not.toHaveBeenCalled()
+ expect(window.alert).not.toHaveBeenCalled()
+ expect(vi.mocked(apiFetch).mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(1)
+})
 it('can navigate to a successfully saved setup through the real pending leave guard',async()=>{window.history.replaceState(null,'','/#project=p1&section=analysis&view=bio-dataset&dataset=d1&version=v1');vi.spyOn(window,'alert').mockImplementation(()=>{});vi.mocked(apiFetch).mockImplementation(async(url,init)=>Response.json(init?.method==='POST'?recipeFixture:String(url).endsWith('/p1')?{id:'p1',name:'Research',research_topic:'T',project_type:'research',file_count:0,created_at:'x',updated_at:'x'}:capabilitiesFixture));render(<Harness/>);fireEvent.click(await screen.findByText('新建空间分析配置'));await waitFor(()=>expect(window.location.hash).toContain('view=bio-analysis-setup&setup=setup1'));expect(window.alert).not.toHaveBeenCalled()})

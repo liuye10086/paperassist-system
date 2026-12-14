@@ -261,7 +261,13 @@ it('pins the current thesis conversation and keeps history navigation on the sel
   await screen.findByText('Previous thesis')
   expect(screen.queryByRole('region', {name:'修改对话'})).toBeNull()
   fireEvent.click(screen.getByRole('button', {name:'查看这版正文'}))
-  expect((await screen.findByRole('region', {name:'修改对话'})).textContent).toBe('previous')
+  expect(await screen.findByText('Read previous')).toBeTruthy()
+  expect(screen.queryByRole('region', {name:'修改对话'})).toBeNull()
+  const fixed = new URLSearchParams(location.hash.slice(1))
+  expect([fixed.get('view'),fixed.get('writingRequest')]).toEqual(['body','previous'])
+  fireEvent.click(screen.getByRole('button', {name:'查看当前初稿'}))
+  expect((await screen.findByRole('region', {name:'修改对话'})).textContent).toBe('original')
+  await waitFor(() => expect(location.hash).toContain('writingRequest=original'))
 })
 
 it('still resolves a bookmarked saved thesis Word export', async () => {

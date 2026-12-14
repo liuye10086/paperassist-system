@@ -22,11 +22,14 @@ ZH_INFERENCE_TOPIC = r'(?:因果|疗效|治疗效果)'
 ZH_INFERENCE_OBJECT = (
     rf'(?:总体推断|因果关系|{ZH_INFERENCE_TOPIC}(?:{ZH_INFERENCE_JOIN}{ZH_INFERENCE_TOPIC})?(?:判断|推断|结论))'
 )
+ZH_EXISTENCE_OBJECT = r'(?:总体差异|组间差异|因果关系)'
 # A denial may govern a list of noun phrases. Keep the surrounding clauses for validation.
 ZH_UNSUPPORTED_INFERENCES = re.compile(
-    r'(?<![^，,。.；;！？!?\n])\s*(?:(?:这些|该|本次|本)(?:结果|数据|研究))?不支持'
-    + ZH_INFERENCE_OBJECT + rf'(?:{ZH_INFERENCE_JOIN}{ZH_INFERENCE_OBJECT})*'
-    + r'(?=\s*(?:[，,。.；;！？!?\n]|$))'
+    r'(?<![^，,。.；;！？!?\n])\s*(?:(?:这些|该|本次|本)(?:结果|数据|研究))?'
+    rf'(?:不支持{ZH_INFERENCE_OBJECT}(?:{ZH_INFERENCE_JOIN}{ZH_INFERENCE_OBJECT})*'
+    r'|(?:不能|无法|不足以)(?:据此)?(?:认定|推断|证明|确定)存在'
+    rf'{ZH_EXISTENCE_OBJECT}(?:{ZH_INFERENCE_JOIN}{ZH_EXISTENCE_OBJECT})*)'
+    r'(?=\s*(?:[，,。.；;！？!?\n]|$))'
 )
 ZH_CLAUSE_SPLIT=re.compile(r'[，,。；;！？!?\n]|但是|然而|但|并且|而且|以及|同时|且|却|仍|或者|或')
 ZH_NEGATION_REVERSAL = re.compile(r'(?:并非|绝非|不是|不)\s*$')

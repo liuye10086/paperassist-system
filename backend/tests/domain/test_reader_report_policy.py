@@ -41,6 +41,36 @@ def test_reader_generation_ignores_retired_task_cap(tmp_path, monkeypatch, cap):
     assert result['reserved_micro_usd'] == 200000
 
 
+def test_only_oversized_single_source_reuses_identical_methods_without_changing_preview_or_charges(tmp_path, monkeypatch):
+    from copy import deepcopy
+    from app.core.exceptions import StorageError
+    from app.domain.reader_reports.policy import bundle
+    from app.domain.model_usage.gateway import input_digest
+    methods = [{'title': 'DESeq2', 'description': 'x' * 25000}]
+    source = {'title': 'Airway', 'content': {'methods': deepcopy(methods), 'summary': {'tested': 22187}}}
+    facts = {'methods': methods, 'sources': [source], 'facts': [{'value': 1025}]}
+    original = {'language': 'en', 'facts': facts, 'figures': []}
+    settings(tmp_path, monkeypatch, allowance=80000)
+    assert bundle(original)['material'] == original
+    settings(tmp_path, monkeypatch, allowance=50000)
+    frozen = bundle(original)
+    compact = frozen['material']
+    assert compact['facts']['methods'] == source['content']['methods'] == methods
+    assert compact['facts']['sources'] == [{'title': 'Airway', 'content': {'summary': {'tested': 22187}}}]
+    assert compact['facts']['facts'] == facts['facts']
+    assert frozen['reserved_micro_usd'] == 200000
+    assert frozen['input_digest'] == input_digest(instructions=frozen['instructions'], payload=compact)
+    source['content']['methods'][0]['title'] = 'Distinct method'
+    with pytest.raises(StorageError, match='输入额度'):
+        bundle(original)
+    source['content']['methods'] = deepcopy(methods)
+    with pytest.raises(StorageError, match='输入额度'):
+        bundle({**original, 'facts': {**facts, 'sources': [source, source]}})
+    settings(tmp_path, monkeypatch, allowance=15000)
+    with pytest.raises(StorageError, match='输入额度'):
+        bundle(original)
+
+
 @pytest.mark.parametrize('field', ['caption_facts', 'source_caption'])
 def test_figure_text_counts_against_policy_while_image_url_is_excluded(tmp_path, monkeypatch, field):
     from app.core.exceptions import StorageError

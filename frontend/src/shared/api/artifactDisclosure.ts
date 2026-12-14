@@ -1,4 +1,4 @@
-import {object,exact,comparisonDesign,comparisonMethods,type ComparisonMethod} from '../../features/analysis/analysisSelection'
+import {object,exact,comparisonDesign,comparisonMethods,pairedMeasurements,type ComparisonSelection,type ComparisonMethod} from '../../features/analysis/analysisSelection'
 import {validExternalText} from '../../features/analysisPlan/recommendationApi'
 export type ArtifactDisclosure = {
   version: 1 | 2 | 3 | 4 | 5 | 6
@@ -7,7 +7,7 @@ export type ArtifactDisclosure = {
   task_type: 'boxplot' | 'explanation'
   source_digest: string
   has_saved_result: boolean
-  summary: { verification_scope?:'local_effect_projection'|'independent_curve_calculation';outbound_data?:'local_effects_and_intervals'|'necessary_anonymous_observations';valid_count: number; excluded_count: number; group_count: number; figure_kind?:'boxplot'|'scatter'|'correlation_heatmap'|'group_boxplot'|'paired_connected'|'forest'|'roc_curve'|'kaplan_meier';method?:'descriptive'|'pearson'|'spearman'|ComparisonMethod|'ols'|'logistic'|'roc_auc'|'kaplan_meier';mode?:'pair'|'matrix'|null;output_language?:'zh-CN'|'en';variable_count?:number;variables?:{column:string;name:string;unit:string}[];design?:'independent'|'paired'|'multiple';paired_direction?:'before_minus_after'|'first_minus_second'|null;posthoc?:'none'|'all_pairs_holm';observation_basis?:'complete_pairs'|'independent_rows' }
+  summary: { verification_scope?:'local_effect_projection'|'independent_curve_calculation';outbound_data?:'local_effects_and_intervals'|'necessary_anonymous_observations';valid_count: number; excluded_count: number; group_count: number; figure_kind?:'boxplot'|'scatter'|'correlation_heatmap'|'group_boxplot'|'paired_connected'|'forest'|'roc_curve'|'kaplan_meier';method?:'descriptive'|'pearson'|'spearman'|ComparisonMethod|'ols'|'logistic'|'roc_auc'|'kaplan_meier';mode?:'pair'|'matrix'|null;output_language?:'zh-CN'|'en';variable_count?:number;variables?:{column:string;name:string;unit:string}[];design?:'independent'|'paired'|'multiple';paired_direction?:'before_minus_after'|'after_minus_before'|'first_minus_second'|null;posthoc?:'none'|'all_pairs_holm';observation_basis?:'complete_pairs'|'independent_rows' }
   labels: { key: string; value: string }[]
 }
 export type ExternalProcessingConfirmation = {
@@ -34,7 +34,7 @@ export function artifactConfirmation(disclosure: ArtifactDisclosure,
   return {version: disclosure.version, confirmed: true, source_digest: disclosure.source_digest, labels: {...labels}}
 }
 
-export function isArtifactDisclosure(value: unknown, kind: ArtifactDisclosure['task_type']): value is ArtifactDisclosure {
+export function isArtifactDisclosure(value: unknown, kind: ArtifactDisclosure['task_type'], comparison?:ComparisonSelection): value is ArtifactDisclosure {
   if (!value || typeof value !== 'object') return false
   const data = value as ArtifactDisclosure
   if (![1, 2, 3,4,5,6].includes(data.version) || data.provider !== 'openai' || data.task_type !== kind || typeof data.source_digest !== 'string'
@@ -53,7 +53,12 @@ export function isArtifactDisclosure(value: unknown, kind: ArtifactDisclosure['t
   if(data.version===5){
     const s=data.summary,paired=s.design==='paired'
     const long=paired && s.paired_direction==='first_minus_second'
-    if(!object(value)||!exact(value,['version','provider','task_type','source_digest','has_saved_result','source','summary','labels'])||!object(s)||!exact(s,['valid_count','excluded_count','group_count','figure_kind','method','mode','output_language','variable_count','variables','design','paired_direction','posthoc','observation_basis'])||!data.source||data.source.dataset_kind!=='prepared'||!Number.isSafeInteger(data.source.parent_dataset_version)||(data.source.parent_dataset_version??0)<1||!Object.hasOwn(comparisonMethods,String(s.method))||s.design!==comparisonDesign(s.method as ComparisonMethod)||s.figure_kind!==(paired?'paired_connected':'group_boxplot')||(!long && s.paired_direction!==(paired?'before_minus_after':null))||s.observation_basis!==(paired?'complete_pairs':'independent_rows')||s.mode!==null||!['none','all_pairs_holm'].includes(String(s.posthoc))||s.design!=='multiple'&&s.posthoc!=='none'||!['zh-CN','en'].includes(String(s.output_language))||!Array.isArray(s.variables)||s.variable_count!==s.variables.length||s.variables.length!==(paired && !long ? 2 : 1)||!s.variables.every(v=>object(v)&&exact(v,['column','name','unit'])&&/^[A-Z]{1,3}$/.test(v.column)&&typeof v.name==='string'&&typeof v.unit==='string')||new Set(s.variables.map(v=>v.column)).size!==s.variables.length||s.group_count<(s.design==='multiple'?3:2)||s.group_count>(s.design==='multiple'?6:2))return false
+    if(!object(value)||!exact(value,['version','provider','task_type','source_digest','has_saved_result','source','summary','labels'])||!object(s)||!exact(s,['valid_count','excluded_count','group_count','figure_kind','method','mode','output_language','variable_count','variables','design','paired_direction','posthoc','observation_basis'])||!data.source||data.source.dataset_kind!=='prepared'||!Number.isSafeInteger(data.source.parent_dataset_version)||(data.source.parent_dataset_version??0)<1||!Object.hasOwn(comparisonMethods,String(s.method))||s.design!==comparisonDesign(s.method as ComparisonMethod)||s.figure_kind!==(paired?'paired_connected':'group_boxplot')||(!long && s.paired_direction!==(paired?(comparison?.paired_direction??'before_minus_after'):null))||s.observation_basis!==(paired?'complete_pairs':'independent_rows')||s.mode!==null||!['none','all_pairs_holm'].includes(String(s.posthoc))||s.design!=='multiple'&&s.posthoc!=='none'||!['zh-CN','en'].includes(String(s.output_language))||!Array.isArray(s.variables)||s.variable_count!==s.variables.length||s.variables.length!==(paired && !long ? 2 : 1)||!s.variables.every(v=>object(v)&&exact(v,['column','name','unit'])&&/^[A-Z]{1,3}$/.test(v.column)&&typeof v.name==='string'&&typeof v.unit==='string')||new Set(s.variables.map(v=>v.column)).size!==s.variables.length||s.group_count<(s.design==='multiple'?3:2)||s.group_count>(s.design==='multiple'?6:2))return false
+    if(comparison){
+      if(s.design!==comparison.design || s.method!==comparison.method || long!==(comparison.data_roles?.structure==='paired_long'))return false
+      const expected=paired&&!long?pairedMeasurements(comparison):[comparison.numeric_column]
+      if(s.variables.some((v,i)=>v.column!==expected[i]))return false
+    }
     const keys=[...s.variables.flatMap(v=>['field:'+v.column,'unit:'+v.column]),...Array.from({length:s.group_count},(_,i)=>`group:${i}`),...(kind==='explanation'?['figure_title','research_summary']:[])]
     return data.labels.length===keys.length&&keys.every(k=>data.labels.filter(l=>object(l)&&exact(l,['key','value'])&&l.key===k&&typeof l.value==='string').length===1)
   }

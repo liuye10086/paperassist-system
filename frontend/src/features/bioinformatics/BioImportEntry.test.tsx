@@ -2,8 +2,93 @@ import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import {apiFetch} from '../../shared/api/client'
 import BioImports from './BioImports'
+import {canLeaveDrafts,type LeaveGuard,type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner',onApiSessionChanged:()=>()=>{}}))
-afterEach(()=>{cleanup();sessionStorage.clear();vi.clearAllMocks()})
+afterEach(()=>{cleanup();sessionStorage.clear();vi.restoreAllMocks();vi.clearAllMocks()})
+
+function singleCellEntry(count=2) {
+ const files=['matrix.mtx','features.tsv','barcodes.tsv'].map((filename,i)=>({id:'f'+i,filename,file_type:'bio_component'}))
+ const datasets=Array.from({length:count},(_,i)=>({id:'d'+i,name:'Cells '+i,assay:'single_cell',current_version_id:'v'+i}))
+ vi.mocked(apiFetch).mockImplementation(async (url,init)=>{
+  if(init?.method==='POST')return new Promise<Response>(()=>{})
+  return Response.json(url.endsWith('/files')?files:{items:datasets,total:count})
+ })
+ const guards=new Set<LeaveGuard>()
+ const registerLeaveGuard:RegisterLeaveGuard=guard=>{guards.add(guard);return()=>guards.delete(guard)}
+ const navigate=vi.fn()
+ const props={projectId:'p1',active:true,analysisOnly:true,sectioned:true,qualityMode:false,registerLeaveGuard,
+  entryKey:'r1:single-cell',initialFileIds:files.map(f=>f.id),
+  navigation:{view:'bio-datasets',fileId:'',intent:'single_cell_import',entry:{requirementVersionId:'r1',scopeItemId:'customer.type.single_cell'}} as const,
+  onNavigate:(next:unknown)=>{if(canLeaveDrafts(guards))navigate(next)}}
+ const confirm=vi.spyOn(window,'confirm').mockReturnValue(false)
+ const view=render(<BioImports {...props}/>)
+ return {view,props,navigate,confirm,leave:()=>canLeaveDrafts(guards)}
+}
+
+it('opens published single-cell datasets first and never guards automatically suggested originals',async()=>{
+ const {view,props,navigate,confirm,leave}=singleCellEntry()
+ const open=await screen.findAllByRole('button',{name:'查看数据集'})
+ expect(open).toHaveLength(2)
+ fireEvent.click(open[1])
+ expect(navigate).toHaveBeenCalledWith(expect.objectContaining({view:'bio-dataset',datasetId:'d1',versionId:'v1'}))
+ fireEvent.click(screen.getByRole('button',{name:'导入与检查'}))
+ await waitFor(()=>expect(screen.getByRole('checkbox',{name:/matrix.mtx/})).toHaveProperty('checked',true))
+ expect(leave()).toBe(true)
+ view.rerender(<BioImports {...props} navigation={{...props.navigation,view:'bio-dataset',datasetId:'d1',versionId:'v1'}}/>)
+ expect(leave()).toBe(true)
+ expect(confirm).not.toHaveBeenCalled()
+ expect(vi.mocked(apiFetch).mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
+})
+
+it('recognizes an existing automatic selection after refresh and protects a restored manual name',async()=>{
+ const key='paperassist.research-draft.v1:owner:p1:bio-import:single-cell'
+ sessionStorage.setItem(key+':entry',JSON.stringify({usedEntry:'r1:single-cell',everSelected:true}))
+ sessionStorage.setItem(key+':selected',JSON.stringify(['f0','f1','f2']))
+ const first=singleCellEntry()
+ await screen.findAllByRole('button',{name:'查看数据集'})
+ expect(first.leave()).toBe(true)
+ first.view.unmount()
+ sessionStorage.setItem(key+':name',JSON.stringify('My matrix'))
+ const next=singleCellEntry()
+ expect(await screen.findByRole('textbox',{name:'数据集名称'})).toHaveProperty('value','My matrix')
+ expect(next.leave()).toBe(false)
+})
+
+it('protects single-cell edits but allows navigation after reverting a suggestion or changing views',async()=>{
+ const {leave,view,props,confirm}=singleCellEntry(1)
+ const matrix=await screen.findByRole('checkbox',{name:/matrix.mtx/})
+ await waitFor(()=>expect(matrix).toHaveProperty('checked',true))
+ expect(leave()).toBe(true)
+ fireEvent.click(matrix)
+ expect(leave()).toBe(false)
+ fireEvent.click(matrix)
+ expect(leave()).toBe(true)
+ const role=screen.getByRole('combobox',{name:/生信文件用途 matrix.mtx/})
+ fireEvent.change(role,{target:{value:'matrix'}})
+ expect(leave()).toBe(false)
+ fireEvent.change(role,{target:{value:'auto'}})
+ expect(leave()).toBe(true)
+ fireEvent.click(screen.getByRole('button',{name:'填写样本信息'}))
+ expect(leave()).toBe(false)
+ confirm.mockReturnValueOnce(true)
+ expect(leave()).toBe(true)
+ view.rerender(<BioImports {...props} navigation={{...props.navigation,view:'bio-dataset',datasetId:'d0',versionId:'v0'}}/>)
+ expect(leave()).toBe(true)
+ expect(confirm).toHaveBeenCalledTimes(4)
+})
+
+it('blocks navigation during a pending import even when the analyst accepts discard prompts',async()=>{
+ const {leave,confirm}=singleCellEntry(0)
+ const alert=vi.spyOn(window,'alert').mockImplementation(()=>{})
+ confirm.mockReturnValue(true)
+ await waitFor(()=>expect(screen.getByRole('checkbox',{name:/matrix.mtx/})).toHaveProperty('checked',true))
+ fireEvent.change(screen.getByLabelText('数据集名称'),{target:{value:'Cells'}})
+ fireEvent.click(screen.getByRole('button',{name:'开始结构导入'}))
+ await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.some(([,init])=>init?.method==='POST')).toBe(true))
+ expect(leave()).toBe(false)
+ expect(alert).toHaveBeenCalledOnce()
+ expect(confirm).not.toHaveBeenCalled()
+})
 it('switches quality modules without stacking them or losing an import draft',async()=>{
  vi.mocked(apiFetch).mockImplementation(async url=>Response.json(String(url).endsWith('/files')?[{id:'f1',filename:'a.h5',file_type:'bio_component'}]:{items:[],total:0}))
  const {container}=render(<BioImports projectId="p1" active sectioned navigation={{view:'bio-datasets',fileId:''}} onNavigate={vi.fn()}/>)

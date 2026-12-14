@@ -50,6 +50,17 @@
   gap: 8px 16px;
 }
 .bulk-fixed-result-heading { justify-content: space-between; }
+.bulk-fixed-result > .bio-counts {
+ display:flex; gap:0; flex-wrap:wrap; margin:12px 0; padding:12px 0;
+ background:linear-gradient(100deg,var(--accent-surface),var(--card));
+ border:1px solid var(--border); border-radius:12px;
+}
+.bulk-fixed-result > .bio-counts div { flex:1 1 auto; padding:0 clamp(10px,2vw,24px); }
+.bulk-fixed-result > .bio-counts div + div { border-inline-start:1px solid var(--border); }
+.bulk-fixed-result > .bio-counts dt { color:var(--muted-foreground); font-size:13px; }
+.bulk-fixed-result > .bio-counts dd { margin:4px 0 0; font-size:21px; font-weight:600; color:var(--primary); }
+.bulk-fixed-result > .warning-panel { margin:8px 0; padding:10px 14px; line-height:1.6; }
+.bulk-fixed-result > .warning-panel ul { margin:0; padding-inline-start:18px; }
 .bulk-fixed-result-heading > div > :is(h2, p) { margin: 0; }
 .bulk-fixed-result-heading p { margin-block-start: 4px; }
 .bulk-fixed-result .module-view-content { padding-inline: 0; }
@@ -73,6 +84,18 @@
 .bulk-result-summary { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .bulk-result-summary span { color: var(--text); font-size: 13px; }
 .bulk-fixed-result .field-table td { font-variant-numeric: tabular-nums; }
+.bulk-count, .bulk-count > label { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; }
+.bulk-count { justify-content:space-between; margin:12px 0; color:var(--muted-foreground); font-size:13px; }
+.bulk-count > label input { width:16px; height:16px; margin:0; }
+.field-table-scroll.bulk-comparison-grid {
+ max-height:clamp(290px, 48dvh, 560px); overflow:auto;
+ border:1px solid var(--border); border-radius:10px; margin:8px 0;
+}
+.bulk-comparison-grid .field-table :is(td, th) { white-space:nowrap; font-variant-numeric:tabular-nums; padding:8px 12px; }
+.bulk-comparison-grid .field-table thead th { position:sticky; top:0; z-index:1; background:var(--secondary); }
+.bulk-comparison-grid .field-table tbody tr:hover { background:var(--accent-surface); }
+.bulk-comparison-grid .field-table button { min-height:28px; margin:0; padding:4px 8px; font-size:13px; }
+.bulk-comparison-grid [title] { cursor:help; }
 .bulk-result-plan-link { margin-block: 4px 8px; }
 @media (max-width: 600px) {
   .project-analysis-page .insight-workspace { height: auto; }

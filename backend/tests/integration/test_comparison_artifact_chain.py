@@ -94,7 +94,7 @@ class ComparisonPlotProvider(SyntheticPlotProvider):
         return json.dumps(manifest,ensure_ascii=False).encode()
 
 
-def complete_chain(client,method,language):
+def plotted_result(client,method,language):
     base,file,result=result_for(client,method,language)
     task,_=comparison_task(client,base,file,result,'boxplot');provider=ComparisonPlotProvider()
     done=finish_plot(task,provider)
@@ -104,6 +104,11 @@ def complete_chain(client,method,language):
     with database_connection() as db: figure=json.loads(db.execute('SELECT figure_json FROM figures WHERE id=%s',(done['result_figure_id'],)).fetchone()['figure_json'])
     assert figure['schema_version']==3 and figure['engine']['id']=='openai_comparison_plot_v3'
     assert figure['statistics']['sample_sizes']==result['statistics']['sample_sizes']
+    return base,file,result,figure,provider
+
+
+def complete_chain(client,method,language):
+    base,file,result,figure,provider=plotted_result(client,method,language)
     task,_=comparison_task(client,base,file,result,'explanation',figure);provider_explain=ModernExplanationProvider()
     done=run_explanation(task,provider_explain)
     assert done is not None and done['status']=='succeeded',done
@@ -120,6 +125,61 @@ def complete_chain(client,method,language):
     if result['selection']['posthoc']=='all_pairs_holm': assert 'Holm' in text and ('simultaneous' if language=='en' else '同时') in text
     with ZipFile(BytesIO(historical[1])) as archive: assert [archive.read(name) for name in archive.namelist() if name.startswith('word/media/')]==[provider.png]
     return base,file,result,figure,explanation,reader,historical
+
+
+def test_frozen_result_rechecks_completed_explanation_and_exports_only_its_own_word(client, monkeypatch):
+    from app.core.exceptions import PlotError, StorageError
+    from app.domain.tasks import explanation_execution
+    from tests.api.test_analysis import selection as descriptive_selection
+    from tests.integration.test_reports import export
+    from tests.helpers.research_report import assert_word_figure_pixels
+
+    base, file, result, figure, plot = plotted_result(client, 'paired_t', 'zh-CN')
+    task, _ = comparison_task(client, base, file, result, 'explanation', figure)
+    provider = ModernExplanationProvider()
+
+    def reject_before_fix(*args, **kwargs):
+        raise PlotError('explanation_invalid', '原核验规则拒绝了已完成的解释。')
+
+    with monkeypatch.context() as old:
+        old.setattr(explanation_execution, 'render_explanation', reject_before_fix)
+        failed = run_explanation(task, provider)
+    assert failed['error_code'] == 'explanation_invalid'
+    changed = client.put(base + '/analysis-setup', json=descriptive_selection(
+        dataset_id=result['source']['dataset_id'], expected_revision=1,
+        sheet_name=result['selection']['sheet_name'], numeric_column='B', group_column=None, unit=''))
+    assert changed.status_code == 200, changed.text
+    for kind, source in [('boxplot', None), ('explanation', figure)]:
+        with pytest.raises(StorageError) as denied:
+            confirmed_task(client, base, file, result, kind, source)
+        assert denied.value.code == 'task_source_conflict'
+
+    path = '/api/v1/tasks/' + task['id']
+    workspace = client.get(path + '/workspace').json()
+    assert not workspace['source']['is_current'] and 'retry' in workspace['allowed_actions']
+    retry = client.post(path + '/retry', json={'expected_revision': failed['revision']})
+    assert retry.status_code == 202, retry.text
+    done = run_explanation(retry.json(), provider)
+    assert done['id'] == task['id'] and done['status'] == 'succeeded', done
+    assert len(provider.posts) == len(provider.gets) == 1
+
+    url = base + '/analysis-runs/' + result['id'] + '/report'
+    state = client.get(url).json()
+    assert not state['is_current'] and state['ready']
+    explanation = {'id': done['result_explanation_id']}
+    assert export(client, url, figure, explanation, expected_revision=2).status_code == 409
+    assert export(client, url, figure, explanation, figure_id='other').status_code == 409
+    exported = export(client, url, figure, explanation)
+    assert exported.status_code == 200, exported.text
+    report = exported.json()['report']
+    assert report['analysis_run_id'] == result['id'] and report['setup_revision'] == 1
+    assert report['explanation_id'] == explanation['id'] and report['figure_id'] == figure['id']
+    word = client.get(url + '/' + report['id'] + '/download')
+    assert word.status_code == 200
+    assert_word_figure_pixels(word.content, plot.png)
+    assert export(client, url, figure, explanation).json()['report']['id'] == report['id']
+    with database_connection() as db:
+        assert db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n'] == 2
 
 
 @pytest.mark.parametrize('method,language',[('welch_t','en'),('mann_whitney_u','zh-CN'),('paired_t','zh-CN'),('wilcoxon','en'),('welch_anova','en'),('kruskal_wallis','zh-CN')])

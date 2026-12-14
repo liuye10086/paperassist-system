@@ -1,3 +1,4 @@
+import PagedList from '../../shared/components/PagedList'
 import {isTabularRaw} from './tabularContracts'
 import type {BioConfirmationRequest} from './spatialContracts'
 import BioQcSummary from './BioQcSummary'
@@ -42,10 +43,10 @@ export default function BioAnalysisReview({projectId,runId,onNavigate,registerLe
    <div className="bio-workspace-status"><p role="status">{t(runStatus(data))}</p><a href={`#project=${encodeURIComponent(projectId)}&section=tasks&task=${encodeURIComponent(data.task.id)}`}>{t('查看项目任务')}</a></div>
    {data.task.error_code&&<p role="alert">{t(apiError({code:data.task.error_code},'任务暂未完成，请查看处理说明。'))}</p>}
    {data.candidate&&<>
-    <ModuleViews label={t('QC 核对模块')}>
+    <ModuleViews lazy label={t('QC 核对模块')}>
      <ModuleView id="overview" title={t('QC 概况')}><BioQcSummary summary={data.candidate.summary} observationLabel={tabular?'样本':singleCell?'细胞':'空间位点'} featureLabel={tabular?'特征':'基因'}/><BioChecks layout="table" checks={Object.entries(data.candidate.checks).map(([code,state])=>({name:qcCheckLabels[code]??'质量核对',status:state==='verified'?'passed':state}))}/></ModuleView>
      <ModuleView id="parameters" title={t('有效参数')}><p>{t('参数已用于本次 QC 候选，完整记录可在高级详情中展开。')}</p><section className="customer-advanced-details"><h4>{t('查看完整参数与 QC 记录')}</h4><BioJson value={data.candidate.effective_params}/><h3>{t('固定来源')}</h3><BioSource source={data.raw_source}/><h3>{t('完整 QC 记录')}</h3><BioJson value={data.candidate.summary}/></section></ModuleView>
-     <ModuleView id="images" title={t('QC 图像')}>{data.candidate.members.filter(m=>m.format==='png').map(m=><BioMemberImage key={m.id} projectId={projectId} member={m}/>)}</ModuleView>
+     <ModuleView id="images" title={t('QC 图像')}><PagedList items={data.candidate.members.filter(m=>m.format==='png')} pageSize={4}>{page=>page.map(m=><BioMemberImage key={m.id} projectId={projectId} member={m}/>)}</PagedList></ModuleView>
      <ModuleView id="files" title={t('结果文件')}><BioSpatialMembers projectId={projectId} members={data.candidate.members}/></ModuleView>
     </ModuleViews>
     {hasCandidateConfirmation(data)&&<div className="bio-confirmation-actions">

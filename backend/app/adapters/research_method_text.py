@@ -249,7 +249,10 @@ def _details(value, en, path='', *, reader=False, observation_level=None, field=
             if reader and reader_internal_field(key):continue
             name=reader_label(key,'en' if en else 'zh-CN',observation_level=observation_level) if reader else key
             label = path + (' / ' if reader else '.') + name if path else name
-            if key in BULK_IDENTITIES and isinstance(item, list):
+            if reader and field == 'source' and key in ('url', 'name') and isinstance(item, str):
+                # Keep source identifiers and URLs literal, including underscores.
+                lines.append(label + ': ' + reader_prose(item))
+            elif key in BULK_IDENTITIES and isinstance(item, list):
                 # A reference plus count/hash is exact and does not expose a
                 # large barcode/gene vector as a paragraph or spreadsheet cell.
                 label = label.replace('observation_keys', 'spot membership' if en else 'spot 成员')
@@ -499,6 +502,18 @@ def _single_cell_topic_reader_method(parameters, config, en):
     return dict(title=title, paragraphs=paragraphs)
 
 
+def _reader_fit_warnings(fit, en):
+    """Keep PyDESeq2's dispersion caveat without contradicting the recorded model rank."""
+    warnings = fit.get('warnings') or []
+    if (fit.get('residual_degrees_freedom') or 0) < 3:
+        return warnings
+    caveat = ('The software flagged potentially unreliable MAD estimation of log dispersion. '
+              'The model residual degrees of freedom are reported above. See the reproduction package for the original warning.'
+              if en else '软件提示，对数离散度的中位数绝对偏差（MAD）估计可能不稳定。模型残差自由度以上方记录为准，原始警告见复现资料。')
+    return [caveat if warning.startswith('As the residual degrees of freedom is less than 3, the distribution of log dispersions ')
+            else warning for warning in warnings]
+
+
 def present_method(method, language, *, reference='', duplicate_of=None, reader=False):
     """Return title/paragraphs for recognized methods only; no input mutation."""
     if not insight_method(method):
@@ -617,6 +632,8 @@ def present_method(method, language, *, reference='', duplicate_of=None, reader=
         if config.get('mode')=='bulk_counts':
             fields('模型设置','Count model settings',('minimum_total_counts','size_factor_method'))
             for diagnostic in p.get('model_diagnostics',[]):
+                if reader and diagnostic.get('warnings'):
+                    diagnostic = dict(diagnostic, warnings=_reader_fit_warnings(diagnostic, en))
                 add('实际模型诊断','Effective model diagnostics',{k:diagnostic[k] for k in ('contrast_id','formula','rank','residual_degrees_freedom','parameters','warnings','fit_type_requested','fit_type_effective') if k in diagnostic})
         add('缺失与排除','Missingness and exclusions',dict(missing_policy=config.get('missing_policy'),excluded_samples=config.get('excluded_samples',[])))
         if config.get('inference_unit')=='technical':
@@ -744,6 +761,8 @@ def present_method(method, language, *, reference='', duplicate_of=None, reader=
         if not p.get('resources'):add('资源版本','Resource release',{'resources':missing})
         for resource in p.get('resources',[]):
             selected={k:resource[k] for k in ('resource_id','release','namespace','species_taxon_id','sha256') if k in resource}
+            if reader and not reader_prose(selected.get('resource_id')):
+                selected.pop('resource_id', None)
             selected['source']={k:resource.get('source',{})[k] for k in ('name','institution','release_date','url') if k in resource.get('source',{})}
             if resource.get('usage'):selected['usage']=resource['usage']
             add('资源版本','Resource release',selected)
@@ -831,7 +850,7 @@ def _bulk_reader_method(method, en):
             line = (' · ').join(f'{name} {value}' for name, value in settings if value is not None)
             if line:
                 paragraphs.append(line)
-            paragraphs.extend(fit.get('warnings') or [])
+            paragraphs.extend(_reader_fit_warnings(fit, en))
         if p.get('correction') == 'BH_predeclared_tests_NA_internal_one':
             paragraphs.append('Benjamini–Hochberg adjustment used the prespecified test set. Missing P values were treated as one only during adjustment and remain missing in the results.'
                               if en else '预先确定的检验集合采用 Benjamini–Hochberg 校正。缺失 P 值仅在校正计算中按 1 处理，结果表仍保留缺失标记。')

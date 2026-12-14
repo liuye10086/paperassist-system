@@ -1,4 +1,6 @@
 export const researchResultsMessages:Record<string,string> = {
+  '查看外发材料明细': 'Review materials sent to the model',
+  '查看逐图解读（{count} 张）': 'View figure interpretations ({count})',
   '研究成图': 'Composed figure',
   '原始面板 {number}': 'Original panel {number}',
   '正文沿用已保存的统计结果和解释。图像细节需结合原图人工核对。': 'The report uses saved statistics and interpretations. Check image details against the original figures.',
@@ -244,6 +246,9 @@ export const researchResultsMessages:Record<string,string> = {
   "报告冻结发现、图和原始结果表；DOCX、XLSX、方法、清单与 ZIP 一起留档。": "Reports freeze findings, figures, and original tables. DOCX, XLSX, methods, manifest, and ZIP are archived together.",
   "新建研究报告": "New research report",
   "刷新报告版本": "Refresh report versions",
+  "复用原解读更新排版": "Update formatting using the saved interpretation",
+  "用差异结果表更新解读": "Update interpretation with differential expression results",
+  "旧版解读未使用差异结果表。更新将优先复用已有解读，否则向外部模型发送差异结果摘要、研究问题和图件，按实际用量计费。旧报告仍可下载。": "The previous interpretation did not use the differential expression table. We will reuse an updated interpretation if available. Otherwise, we will send the results summary, research question and figures to an external model and charge for actual usage. The previous report remains available for download.",
   "正在读取报告……": "Loading reports…",
   "固定发现版本": "Fixed findings version",
   "报告成员": "Report members",

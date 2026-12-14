@@ -138,17 +138,74 @@ def reader_fact_unit(fact, record):
     return unit
 
 
-def bulk_fact_units(finding, en):
-    """Counted quantities for Bulk source values, keyed to the method that produced them."""
+_BULK_SCOPES = {
+    'bulk_volcano': ('火山图', 'Volcano plot'), 'bulk_ma': ('MA 图', 'MA plot'),
+    'bulk_heatmap': ('差异热图', 'Differential heatmap'), 'bulk_variable_heatmap': ('高变特征热图', 'Variable feature heatmap'),
+    'bulk_expression': ('表达图', 'Expression plot'), 'bulk_summary': ('差异概览', 'Contrast summary'),
+    'ora': ('ORA', 'ORA'), 'gsea_prerank': ('GSEA', 'GSEA'),
+    'enrichment': ('ORA 图', 'ORA plot'), 'gsea': ('GSEA 图', 'GSEA plot'),
+}
+
+
+def _bulk_source_types(finding):
+    """Use the matching frozen method, never a field name or the current analysis alone."""
     source_types = {}
     for method in finding.get('methods', []):
         ref = method.get('source') or {}
         parameters = method.get('parameters') or {}
         config = parameters.get('frozen_config') or {}
         kind = config.get('figure_type') or config.get('mode') or parameters.get('assay')
-        if ref.get('sha256') and kind in ('bulk_counts', 'bulk_rna_counts', 'bulk_expression', 'bulk_heatmap',
-                    'bulk_variable_heatmap', 'bulk_volcano', 'bulk_ma', 'bulk_summary'):
+        if config.get('kind') in ('ora', 'gsea_prerank') and config.get('bulk_enrichment') is not None:
+            kind = config['kind']
+        if kind in ('enrichment', 'gsea') and not config.get('bulk_enrichment_render'):
+            continue
+        if ref.get('sha256') and (kind in _BULK_SCOPES or kind in ('bulk_counts', 'bulk_rna_counts')):
             source_types[(ref['source_kind'], ref['source_id'], ref['sha256'])] = kind
+    return source_types
+
+
+_BULK_FIELDS = {
+    'numerator': ('比较组', 'Numerator'), 'denominator': ('参照组', 'Denominator'),
+    'contrast_id': ('比较编号', 'Contrast ID'), 'figure_type': ('图件类型', 'Figure type'),
+    'actual_figure_type': ('实际图件类型', 'Rendered figure type'),
+    'empty_result': ('结果是否为空', 'Empty result'), 'empty_reason': ('结果为空的原因', 'Reason for empty result'),
+    'displayed_count': ('展示数量', 'Displayed count'), 'omitted_count': ('未展示数量', 'Omitted count'),
+    'requested_top_n': ('请求展示的特征数上限', 'Requested feature limit'),
+    'displayed_feature_count': ('已展示特征数', 'Displayed features'),
+    'significant_terms': ('显著条目数', 'Significant terms'), 'excluded_terms': ('排除条目数', 'Excluded terms'),
+    'empty_foregrounds': ('空前景集数', 'Empty foreground sets'), 'ranking_size': ('排序基因数', 'Ranked genes'),
+    'eligible_set_count': ('合格基因集数', 'Eligible gene sets'),
+    'empty_eligible_sets': ('是否无合格基因集', 'No eligible gene sets'),
+    'eligible_term_family_complete': ('合格条目检验族是否完整', 'Complete family of eligible terms'),
+    'not_applicable_reason': ('不适用原因', 'Reason not applicable'),
+}
+_BULK_POINT_FIELDS = {
+    'displayed_count': ('已绘制点数', 'Plotted points'), 'omitted_count': ('未绘制特征数', 'Unplotted features'),
+    'requested_top_n': ('特征标注数量上限', 'Feature label limit'),
+    'displayed_feature_count': ('已标注特征数', 'Labeled features'),
+}
+_BULK_HEATMAP_FIELDS = {
+    'displayed_count': ('已展示单元格数', 'Displayed cells'), 'omitted_count': ('未展示单元格数', 'Omitted cells'),
+}
+_BULK_GSEA_FIELDS = {
+    'significant_terms': ('显著基因集数', 'Significant gene sets'), 'excluded_terms': ('排除基因集数', 'Excluded gene sets'),
+}
+
+
+def _bulk_location(kind, field, fallback, en):
+    label = _BULK_FIELDS.get(field)
+    if kind in ('bulk_volcano', 'bulk_ma'):
+        label = _BULK_POINT_FIELDS.get(field, label)
+    elif kind in ('bulk_heatmap', 'bulk_variable_heatmap'):
+        label = _BULK_HEATMAP_FIELDS.get(field, label)
+    elif kind == 'gsea_prerank':
+        label = _BULK_GSEA_FIELDS.get(field, label)
+    return _BULK_SCOPES[kind][en] + ' / ' + (label[en] if label else fallback)
+
+
+def bulk_fact_units(finding, en):
+    """Counted quantities for Bulk source values, keyed to the method that produced them."""
+    source_types = _bulk_source_types(finding)
     if not source_types:
         return {}
     features = ('特征', 'features')
@@ -174,7 +231,12 @@ def bulk_fact_units(finding, en):
         if not kind or not path.startswith('summary.') or fact.get('unit'):
             continue
         field = path.removeprefix('summary.')
-        if field.startswith('family.') and field.rsplit('.', 1)[-1] in ('family_size','valid_p_values','na_p_values'):
+        if kind in ('ora', 'gsea_prerank'):
+            if field in ('row_count', 'significant_terms', 'excluded_terms', 'eligible_set_count') or field.endswith('.family_size'):
+                unit = ('条目', 'terms') if kind == 'ora' else ('基因集', 'gene sets')
+            else:
+                unit = {'ranking_size': ('基因', 'genes'), 'empty_foregrounds': ('前景集', 'foreground sets')}.get(field)
+        elif field.startswith('family.') and field.rsplit('.', 1)[-1] in ('family_size','valid_p_values','na_p_values'):
             unit = tests
         elif field in ('displayed_count', 'omitted_count'):
             unit = mark_units.get(kind)
@@ -211,6 +273,7 @@ def reader_fact_index(finding, en, observation_levels=None):
         if isinstance(nested,dict):collect(nested)
     collect(finding or {})
     locations={};titles={};numbers={};path_numbers={}
+    bulk_types = _bulk_source_types(finding or {})
     for identifier,fact in facts.items():
         locator=fact.get('locator') or {};keys=locator.get('row_key')
         candidates=[source for source in sources.get(fact.get('source_id'),[])
@@ -235,6 +298,9 @@ def reader_fact_index(finding, en, observation_levels=None):
                 path_labels[index]=f'{label} {number}'
             locations[identifier]=fact_location(locator,en,path_labels=path_labels,
                 observation_level=processed_observation_level(fact,observation_levels))
+            kind = bulk_types.get((fact.get('source_kind'), fact.get('source_id'), fact.get('source_sha256')))
+            if kind in _BULK_SCOPES and original[0] == 'summary':
+                locations[identifier] = _bulk_location(kind, '.'.join(parts), locations[identifier], en)
             continue
         identity=(fact.get('source_kind'),fact.get('source_id'),fact.get('source_sha256'),locator.get('table'),tuple(sorted(keys.items())))
         number=numbers.setdefault(identity,len(numbers)+1)

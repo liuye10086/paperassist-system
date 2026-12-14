@@ -70,8 +70,12 @@ test.each([3,4])('v3 figure with historical explanation v%i upgrades only after 
  const generate=await screen.findByRole('button',{name:'生成新版六节解释'})
  await waitFor(()=>expect((generate as HTMLButtonElement).disabled).toBe(false))
  if(engine===4){
+  expect(screen.queryByText(skills.instructions)).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'查看外发材料明细'}))
   expect(screen.getByText(skills.instructions)).toBeTruthy()
   expect(screen.getByText(/statistical-reading/)).toBeTruthy()
+  expect(screen.getByRole('dialog').textContent).not.toMatch(/instructions_sha256|manifest_sha256|[a-f0-9]{64}/)
+  fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
  }
  expect(posts).toHaveLength(1)
  expect(screen.queryByLabelText('已核对本次材料并同意外发与费用')).toBeNull()

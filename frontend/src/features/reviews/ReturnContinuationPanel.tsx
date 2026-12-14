@@ -9,7 +9,7 @@ import {safeError,useI18n} from '../../shared/i18n'
 import {useDocumentVisible} from '../tasks/useDocumentVisible'
 import type {Inputs,Round} from './reviewTypes'
 import {reviewHash} from './reviewTypes'
-import {reviewBase,revisionHash,contentText} from './revisionTypes'
+import {reviewBase,revisionHash} from './revisionTypes'
 import {manuscriptHash,validContinuation,validReturn,type ContinuationContext,type ManuscriptInput,type NextRoundInput,type UserReturn,type ReturnMapping} from './continuationTypes'
 import {useReviewRequest} from './useReviewRequest'
 import {customerReturnLocation,reviewSectionTitle} from './customerReviewDisplay'
@@ -138,8 +138,8 @@ function Panel({expanded,projectId,projectType,round,documents,recentFileIds=noF
    <button type="button" className="button-primary" disabled={!input||!doc} onClick={register}>{t('核对差异')}</button>
    <button type="button" disabled={!input} onClick={()=>{if(input)onPrepareNext({previous_round_id:round.id,manuscript:{id:input.id,revision:input.revision,version_id:input.version_id}})}}>{t('开始下一轮（不使用返回稿）')}</button></fieldset>
   :<fieldset disabled={busy||!context}><legend>{t('登记清洁回传')}</legend><label>{t('回传依据的公共稿件版本')}<select value={versionId} onChange={e=>{setVersionId(e.target.value);setSourceRun('');setExportId('')}}><option value="">{t('请明确选择公共版本')}</option>{context?.eligible_inputs.map(i=><option key={i.version_id} value={i.version_id}>{i.title} · {t('版本 {number}',{number:i.revision})}</option>)}</select></label>
-  <label>{t('原系统修改批次（可选）')}<select value={sourceRun} onChange={e=>setSourceRun(e.target.value)}><option value="">{t('不关联')}</option>{runs.map((r,index)=><option key={r.id} value={r.id}>{customer?t('修改批次 {number}',{number:runs.length-index}):t('成功修改批次')+' · '+r.id}</option>)}</select></label>{sourceRun&&<a href={revisionHash(projectId,round.id,sourceRun)}>{t('查看对应系统修改与回复')}</a>}
-  <label>{t('原 DOCX 导出（可选）')}<select value={exportId} onChange={e=>setExportId(e.target.value)}><option value="">{t('不关联')}</option>{input?.exports.filter(e=>e.status==='succeeded').map((e,i)=><option key={e.id} value={e.id}>{t('固定导出 {number}',{number:i+1})}{!customer&&' · '+e.id}</option>)}</select></label>
+  <label>{t('原系统修改批次（可选）')}<select value={sourceRun} onChange={e=>setSourceRun(e.target.value)}><option value="">{t('不关联')}</option>{runs.map((r,index)=><option key={r.id} value={r.id}>{t('修改批次 {number}',{number:runs.length-index})}</option>)}</select></label>{sourceRun&&<a href={revisionHash(projectId,round.id,sourceRun)}>{t('查看对应系统修改与回复')}</a>}
+  <label>{t('原 DOCX 导出（可选）')}<select value={exportId} onChange={e=>setExportId(e.target.value)}><option value="">{t('不关联')}</option>{input?.exports.filter(e=>e.status==='succeeded').map((e,i)=><option key={e.id} value={e.id}>{t('固定导出 {number}',{number:i+1})}{e.created_at&&' · '+new Date(e.created_at).toLocaleString(locale)}</option>)}</select></label>
   <label>{t('清洁 DOCX 解析版本')}<select value={parseId} onChange={e=>setParseId(e.target.value)}><option value="">{t('请选择解析文件')}</option>{documents.filter(d=>d.kind==='docx_document').map(d=><option key={d.document_version_id} value={d.document_version_id}>{d.filename} · {t('版本 {number}',{number:d.version})}</option>)}</select></label><p>{t('可使用本页上传解析入口补充 DOCX。图片、表格、域、页眉、注释和修订等不支持内容会阻止采用，请保留原件并处理问题。')}</p>
   <button type="button" disabled={!input||!doc} onClick={register}>{t('登记回传原件')}</button>
   <button type="button" disabled={!input} onClick={()=>{if(input)onPrepareNext({previous_round_id:round.id,manuscript:{id:input.id,revision:input.revision,version_id:input.version_id}})}}>{t('用所选公共版本准备下一轮')}</button></fieldset>}
@@ -167,7 +167,7 @@ function Panel({expanded,projectId,projectType,round,documents,recentFileIds=noF
     mappingDirty.current=false;setReturned(preview);setMappings(preview.mappings)
    })}>{t(customer?'重新核对差异':'预览回传差异与问题')}</button>}
   </fieldset>
-  {returned.differences.map((d,i)=><article key={i}><h5>{checkMessage(d.message)}</h5><small>{customer?customerReturnLocation(d.location,returned.target_chapters,t):contentText(d.location)}</small><dl><dt>{t('修改前')}</dt><dd>{d.before}</dd><dt>{t('修改后')}</dt><dd>{d.after}</dd></dl></article>)}{returned.issues.map((issue,i)=><p key={i} className="warning-panel">{protocolLabel(severities,issue.severity)} · {checkMessage(issue.message)}{customer?returnIssueLocation(issue.location):' · '+contentText(issue.location)}</p>)}
+  {returned.differences.map((d,i)=><article key={i}><h5>{checkMessage(d.message)}</h5><small>{customerReturnLocation(d.location,returned.target_chapters,t)}</small><dl><dt>{t('修改前')}</dt><dd>{d.before}</dd><dt>{t('修改后')}</dt><dd>{d.after}</dd></dl></article>)}{returned.issues.map((issue,i)=><p key={i} className="warning-panel">{protocolLabel(severities,issue.severity)} · {checkMessage(issue.message)}{returnIssueLocation(issue.location)}</p>)}
   <p>{t(customer?'改动过的段落需要重新核对引用和数值；未改动的段落保持不变。':'已改变正文的引用和数值绑定需重新核验；未改动的段落保留原绑定。')}</p>
   <button type="button" disabled={busy||!!returned.output||!mapped||!returned.can_adopt||!returned.preview_sha256||!context}
    onClick={()=>void run(async()=>{

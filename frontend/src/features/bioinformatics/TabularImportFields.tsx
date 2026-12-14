@@ -1,8 +1,9 @@
 import {useI18n} from '../../shared/i18n'
+import {tabularLabel} from './tabularLabels'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
 import type {TabularAssay, TabularScale, TableRole, TabularSampleMetadataMapping} from './tabularContracts'
 import {assayLabels,tabularAssays} from './tabularContracts'
-import {format,labels,lines,matrixColumns,roles,type ImportFile,type TabularDraft} from './tabularImport'
+import {format,labels,lines,matrixColumns,roles,sampleMapping,type ImportFile,type TabularDraft} from './tabularImport'
 
 const sheetLabels:Record<TableRole,string>={quantitative_matrix:'定量矩阵工作表名称',sample_metadata:'样本信息工作表名称',feature_metadata:'特征注释工作表名称'}
 const sampleMappingLabels = {
@@ -10,8 +11,8 @@ const sampleMappingLabels = {
  pair_id:'pair_id（可选）',batch:'batch（可选）',donor:'donor（可选）',sample_role:'sample_role（可选）',
 } as const
 
-export default function TabularImportFields({draft,onChange,files,columns=[],bulkOnly=false,guidedBulk=false}:{
- draft:TabularDraft;onChange:(draft:TabularDraft)=>void;files:ImportFile[];columns?:string[];bulkOnly?:boolean;guidedBulk?:boolean
+export default function TabularImportFields({draft,onChange,files,columns=[],metadataColumns=[],bulkOnly=false,guidedBulk=false}:{
+ draft:TabularDraft;onChange:(draft:TabularDraft)=>void;files:ImportFile[];columns?:string[];metadataColumns?:string[];bulkOnly?:boolean;guidedBulk?:boolean
 }) {
  const {t}=useI18n(),change=<K extends keyof TabularDraft>(key:K,value:TabularDraft[K])=>onChange({...draft,[key]:value}),scale=(value:Partial<TabularScale>)=>change('scale',{...draft.scale,...value}),mapping=(value:Partial<TabularSampleMetadataMapping>)=>change('metadataMapping',{...draft.metadataMapping,...value})
  const choices=draft.assay==='microbiome'?['raw_counts','relative_abundance']:draft.assay==='bulk_rna_counts'?['raw_counts']:draft.assay==='normalized_expression'?['tpm','fpkm','normalized','log2','ln','log10']:['intensity','concentration','relative_abundance','normalized','log2','ln','log10']
@@ -27,8 +28,9 @@ export default function TabularImportFields({draft,onChange,files,columns=[],bul
    {workbook&&<label>{t(sheetLabels[role])}<input value={draft.sheets[role]} maxLength={200} onChange={e=>change('sheets',{...draft.sheets,[role]:e.target.value})}/></label>}
   </div>
  }
+ const mapped=sampleMapping(draft,metadataColumns)
  function mappingField(key:keyof typeof sampleMappingLabels) {
-  return <label key={key}>{t(sampleMappingLabels[key])}<input value={draft.metadataMapping[key]??''} maxLength={200} onChange={e=>mapping({[key]:e.target.value})}/></label>
+  return <label key={key}>{t(sampleMappingLabels[key])}<input value={mapped[key]??''} maxLength={200} onChange={e=>mapping({[key]:e.target.value})}/></label>
  }
  const reports=['上游质量报告（可选）','第二份上游质量报告（可选）'].map((label,index)=><label key={label}>{t(label)}
     <select value={draft.qualityReports[index]??''} onChange={event=>{
@@ -46,7 +48,7 @@ export default function TabularImportFields({draft,onChange,files,columns=[],bul
   <select value={matrix.feature} onChange={e=>change('featureColumn',e.target.value)}>
    <option value="">{t('请选择特征标识列')}</option>
    {columns.map(column=><option key={column} value={column}>{column}</option>)}
-  </select>:<input value={draft.featureColumn} maxLength={200} onChange={e=>change('featureColumn',e.target.value)}/>}</label>
+  </select>:<input value={draft.featureColumn??matrix.feature} maxLength={200} onChange={e=>change('featureColumn',e.target.value)}/>}</label>
  const samples=<>
   <label>{t('样本列名（每行一个，保留原始顺序）')}<textarea value={matrix.samples}
    onChange={e=>onChange({...draft,samples:e.target.value,clearedMatrix:!e.target.value&&draft.files.quantitative_matrix||undefined})} rows={6}/></label>
@@ -56,8 +58,8 @@ export default function TabularImportFields({draft,onChange,files,columns=[],bul
  const method=<label>{t('上游定量与处理方法')}<textarea value={draft.scale.upstream_method} maxLength={4000} onChange={e=>scale({upstream_method:e.target.value})}/></label>
  const species=<label>{t('物种 Taxon ID（未知留空）')}<input type="number" min={1} value={draft.scale.species_taxon_id??''} onChange={e=>scale({species_taxon_id:e.target.value?Number(e.target.value):null})}/></label>
  const scaleType=<>
-  <label>{t('输入数值尺度')}<select value={draft.scale.kind} onChange={e=>scale({kind:e.target.value as TabularScale['kind']})}>{choices.map(key=><option key={key} value={key}>{key}</option>)}</select></label>
-  <label>{t('输入来源/尺度声明')}<select value={draft.scale.input_origin??'unknown'} onChange={e=>scale({input_origin:e.target.value as TabularScale['input_origin']})}>{['bulk_rna','single_cell_expression','tpm','fpkm','log','vst','rlog','z_score','unknown'].map(key=><option key={key} value={key}>{key}</option>)}</select></label>
+  <label>{t('输入数值尺度')}<select value={draft.scale.kind} onChange={e=>scale({kind:e.target.value as TabularScale['kind']})}>{choices.map(key=><option key={key} value={key}>{tabularLabel(key,t)}</option>)}</select></label>
+  <label>{t('输入来源/尺度声明')}<select value={draft.scale.input_origin??'unknown'} onChange={e=>scale({input_origin:e.target.value as TabularScale['input_origin']})}>{['bulk_rna','single_cell_expression','tpm','fpkm','log','vst','rlog','z_score','unknown'].map(key=><option key={key} value={key}>{tabularLabel(key,t)}</option>)}</select></label>
   <label>{t('数值单位')}<input value={draft.scale.unit} maxLength={200} onChange={e=>scale({unit:e.target.value})}/></label>
  </>
  const transforms=<label>{t('已有变换（每行一个）')}<textarea value={draft.scale.upstream_transforms.join('\n')} onChange={e=>scale({upstream_transforms:lines(e.target.value)})}/></label>

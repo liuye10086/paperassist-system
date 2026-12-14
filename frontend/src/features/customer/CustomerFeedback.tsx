@@ -64,15 +64,15 @@ export default function CustomerFeedback({ projectId, snapshotId, entries, onSav
   return <section className="customer-feedback" aria-label={t('反馈')}>
     <h3>{t('反馈')}</h3>
     <form onSubmit={event => void submit(event)}>
-      <label>{t('反馈内容')}
-        <textarea rows={3} maxLength={4000} required value={draft.message} readOnly={!!draft.submission}
+      <label><span className="visually-hidden">{t('反馈内容')}</span>
+        <textarea placeholder={t('请填写需要调整的内容')} rows={3} maxLength={4000} required value={draft.message} readOnly={!!draft.submission}
           disabled={busy} onChange={event => { setDraft({ message: event.target.value, submission: null }); setSaved(false) }} />
       </label>
       <button type="submit" className="button-primary" disabled={busy || !draft.message.trim()}>
         {t(busy ? '正在发送……' : draft.submission ? '重试发送反馈' : '发送反馈')}
       </button>
     </form>
-    {saved && <p className="visually-hidden" role="status">{t('反馈已发送。')}</p>}
+    {saved && <p role="status">{t('反馈已发送。')}</p>}
     {error && <p role="alert" className="error-panel">{t(error)}</p>}
     {entries.length > 0 && <ul className="customer-feedback-history" aria-label={t('反馈记录')}>
       {entries.map(entry => <li key={entry.id}><time dateTime={entry.created_at}>{new Date(entry.created_at).toLocaleString(locale)}</time>

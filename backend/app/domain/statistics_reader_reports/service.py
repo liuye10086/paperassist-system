@@ -16,8 +16,8 @@ from app.domain.storage_governance.guards import require_scope_open
 
 from .contracts import AnalysisSelection, StatisticsReportPrepareRequest, SummarySelection
 from .materials import assemble_statistics_material
-from .narrative import (ADAPTER_VERSION, CURRENT_CONTEXT_SCHEMA, ORIGIN, STANDARD_CONTEXT_SCHEMA,
-                        SUMMARY_ADAPTER, SUMMARY_ORIGIN, paired_presentation)
+from .narrative import (ADAPTER_VERSION, CURRENT_CONTEXT_SCHEMA, LOCAL_DESIGN_SCHEMA, ORIGIN, STANDARD_CONTEXT_SCHEMA,
+                        SUMMARY_ADAPTER, SUMMARY_ORIGIN, paired_presentation, study_declaration)
 from app.domain.reader_reports.question import current_report_question
 
 KIND = 'statistics_report_context'
@@ -89,16 +89,16 @@ class StatisticsReaderReportService(ResearchResultsStore):
     def _build(self, db, project, request, *, phase, context_schema_version, report_question=None, progress=None,
                include_saved_estimates=True, frozen_summary=None):
         require_phase(phase, db, self.assets, project)
-        if type(context_schema_version) is not int or not 1 <= context_schema_version <= CURRENT_CONTEXT_SCHEMA:
+        selection = request.selection
+        summary_only = isinstance(selection, SummarySelection)
+        if type(context_schema_version) is not int or not 1 <= context_schema_version <= LOCAL_DESIGN_SCHEMA:
             raise invalid()
         reader = ResearchSourceReader(self.assets)
-        selection = request.selection
 
         def read_result(run_id):
             return reader._read_source_in_phase(
                 project, dict(source_kind='analysis_run', source_id=run_id), db=db, phase=phase, progress=progress)
 
-        summary_only = isinstance(selection, SummarySelection)
         if summary_only and (context_schema_version < 8 or report_question is not None):
             raise invalid()
         include_saved_estimates = summary_only and context_schema_version >= 9 and include_saved_estimates
@@ -111,6 +111,8 @@ class StatisticsReaderReportService(ResearchResultsStore):
             collection, collection_sha = self._collection_snapshot(db, project, selection, request.language)
             items = collection['items']
             sources = [read_result(identifier) for identifier in dict.fromkeys(item['result']['id'] for item in items)]
+        if context_schema_version == LOCAL_DESIGN_SCHEMA and not any(study_declaration(item['result']) for item in items):
+            context_schema_version = CURRENT_CONTEXT_SCHEMA
         # V14 distinguishes equal pairs kept by the t test from exclusions
         # and separate source rows in long data. Reuse unrelated contexts.
         if context_schema_version == CURRENT_CONTEXT_SCHEMA and not any(paired_presentation(item['result']) for item in items):
@@ -174,7 +176,7 @@ class StatisticsReaderReportService(ResearchResultsStore):
         with self.store.connection(write=True) as db:
             return self.prepare_in_transaction(db, project, request, key)
 
-    def prepare_in_transaction(self, db, project, request, key, *, report_question=_CURRENT_QUESTION):
+    def prepare_in_transaction(self, db, project, request, key, *, report_question=_CURRENT_QUESTION, local_word=False):
         """New submissions resolve the current brief; older waiting intents with no brief retain schema 2."""
         require_key(key)
         request = StatisticsReportPrepareRequest.model_validate(request)
@@ -194,7 +196,9 @@ class StatisticsReaderReportService(ResearchResultsStore):
             project_row = self.store.require_project(db, project)
             report_question = current_report_question(db, project, project_row['research_topic'])
         with VerificationPhase(db, self.assets, project) as phase:
-            content, _ = self._build(db, project, request, phase=phase, context_schema_version=CURRENT_CONTEXT_SCHEMA,
+            # Keep paid reader contexts and waiting exports without a brief on their original keys.
+            schema = LOCAL_DESIGN_SCHEMA if summary_only or (local_word and report_question is not None) else CURRENT_CONTEXT_SCHEMA
+            content, _ = self._build(db, project, request, phase=phase, context_schema_version=schema,
                                      report_question=report_question)
         require_scope_open(db, project, file_ids=set(content['source_file_ids']))
         sha = digest(content)

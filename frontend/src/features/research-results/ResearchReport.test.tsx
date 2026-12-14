@@ -89,7 +89,7 @@ it('uses the fixed native narrative in the preview and retains raw method detail
  expect(source.textContent).toContain('private_protocol_parameter')
 })
 
-it('shows complete method parameters directly while preserving large fixed inputs and locale labels',async()=>{
+it('loads method parameters on request and preserves all rows across pages and locales',async()=>{
  const observations=Array.from({length:1162},(_,index)=>({processed_version_id:'018e1234-1111-5555-8888-0123456789ab',barcode:`AAACAACGAATAGTTC-${String(index).padStart(4,'0')}`}))
  const groups=[{label:'numerator',observation_keys:observations.slice(0,580)},{label:'denominator',observation_keys:observations.slice(580)}]
  const parameters={plan_config:{groups},executed_config:{groups},primary_q:0,data_driven_grouping:false,missing:null,empty_text:'',empty_list:[],empty_object:{}}
@@ -103,6 +103,7 @@ it('shows complete method parameters directly while preserving large fixed input
  vi.stubGlobal('fetch',fetch)
  render(<ResearchReport projectId="p1" active selectedId="report" onSelect={vi.fn()}/>)
  await screen.findByRole('heading',{name:'Frozen report'})
+ expect(document.body.textContent).not.toContain('AAACAACGAATAGTTC-')
  for(const method of methods){
   const description=screen.getByText(`${method.title} · ${method.description}`,{exact:false})
   expect(description.closest('details')).toBeNull()
@@ -113,8 +114,24 @@ it('shows complete method parameters directly while preserving large fixed input
  const sections=headings.map(heading=>heading.parentElement!)
  expect(document.querySelector('details')).toBeNull()
  const methodParameters=sections[0].querySelector('dl')!
- const shownBarcodes=()=>Array.from(methodParameters.querySelectorAll('dd > span'),cell=>cell.textContent)
-  .filter(value=>value?.startsWith('AAACAACGAATAGTTC-'))
+ function shownBarcodes(){
+  const pages=Array.from(methodParameters.querySelectorAll<HTMLElement>('nav.record-pages'))
+  expect(pages).toHaveLength(4)
+  return pages.flatMap(nav=>{
+   const next=nav.querySelectorAll('button')[2]
+   const values:(string|null)[]=[]
+   do {
+    if(values.length)fireEvent.click(next)
+    const cells=Array.from(nav.nextElementSibling!.querySelectorAll('dd > span'),cell=>cell.textContent)
+     .filter(value=>value?.startsWith('AAACAACGAATAGTTC-'))
+    expect(cells.length).toBeGreaterThan(0)
+    expect(cells.length).toBeLessThanOrEqual(20)
+    values.push(...cells)
+   }while(!next.disabled&&values.length<=observations.length)
+   fireEvent.click(nav.querySelector('button')!)
+   return values
+  })
+ }
  const expectedBarcodes=[...observations,...observations].map(observation=>observation.barcode)
  expect(sections[0].querySelector('pre,code')).toBeNull()
  expect(methodParameters.textContent).not.toContain('sha256')
@@ -150,7 +167,7 @@ it.each(['succeeded','running','failed'])('keeps %s report content separate from
  expect(fetch.mock.calls.some(([url])=>url.endsWith('/progress'))).toBe(false)
  fireEvent.click(screen.getByRole('button',{name:'下载文件'}))
  expect(screen.getByRole('link',{name:'下载 analysis.docx'})).toBeTruthy()
- expect(screen.getByText('Source table metadata').closest('[hidden]')).toBeTruthy()
+ expect(screen.queryByText('Source table metadata')).toBeNull()
  expect(screen.queryByRole('heading',{name:'原始结果表与行数'})).toBeNull()
  fireEvent.click(screen.getByRole('button',{name:'处理记录'}))
  expect(await screen.findByRole('heading',{name:'已记录阶段与耗时'})).toBeTruthy()

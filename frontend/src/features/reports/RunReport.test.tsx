@@ -1,4 +1,6 @@
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
+import {StrictMode} from 'react'
+import {clearApiSession,setApiSession} from '../../shared/api/client'
 import {afterEach, expect, it, vi} from 'vitest'
 import type {Result} from '../analysis/StatisticsResults'
 import {correlationResult} from '../analysis/correlationFixtures'
@@ -16,7 +18,10 @@ const endpoint = project+'/statistics-reader-reports'
 const link = endpoint+'/c1/reports/v1/members/docx/download'
 const item = {id:'v1',task_id:'t1',task:{id:'t1',task_type:'research_report',project_id:'p1',status:'succeeded'},
   members:[{role:'docx',format:'docx',id:'m1',key:'docx',size_bytes:1024,download_url:link}]}
-afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals()})
+const summaryContext={...context,selection:{kind:'statistics_summary',file_id:'f1',analysis_run_id:result.id,setup_revision:result.setup_revision},
+  title:'统计结果摘要',report:{...report,title:'统计结果摘要'},report_question:null,
+  local_reuse:{available:true,origin:'statistics_summary',adapter_version:'statistics_summary_v1'}}
+afterEach(()=>{cleanup();clearApiSession();sessionStorage.clear();vi.unstubAllGlobals()})
 
 function setup(mode:'create'|'mismatch'|'saved'|'lost'|'invalid'){
   let saved = mode==='saved'||mode==='invalid'
@@ -103,6 +108,53 @@ it.each(['create','saved','wrong-revision','wrong-origin','bad-member'] as const
   expect(fetch.mock.calls.some(([url])=>url.includes('narratives'))).toBe(false)
 })
 
+it('restores the verified summary using only reads after remount and never shares it with a different run, revision, project or user', async()=>{
+  setApiSession('fixture-token','analyst')
+  let resolveContext!: (response:Response)=>void
+  const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url===endpoint+'/prepare')return Response.json(summaryContext)
+    if(url===endpoint+'/c1')return new Promise<Response>(resolve=>{resolveContext=resolve})
+    if(url===endpoint+'/c1/reports?page=1')return Response.json({items:[item],total:1,page_size:20,page:1})
+    throw new Error('Unexpected call '+init?.method+' '+url)
+  })
+  vi.stubGlobal('fetch',fetch)
+  const panel=(run=result,path=base,disabled=false)=><StrictMode>
+    <RunReport base={path} result={run} disabled={disabled} summaryOnly/>
+  </StrictMode>
+  const button={name:'生成统计摘要 Word'}
+  const initial=render(panel())
+  fireEvent.click(screen.getByRole('button',button))
+  await screen.findByRole('link',{name:/统计结果摘要\.docx/})
+  initial.unmount()
+  fetch.mockClear()
+  const view=render(panel({...result,id:'another-run'}))
+  view.rerender(panel({...result,setup_revision:result.setup_revision+1}))
+  view.rerender(panel(result,base.replace('p1','p2')))
+  expect(fetch).not.toHaveBeenCalled()
+  expect(screen.getByRole('button',button)).toBeTruthy()
+  view.rerender(panel(result,base,true))
+  expect(fetch).not.toHaveBeenCalled()
+  view.rerender(panel())
+  expect(fetch.mock.calls.map(([url])=>url)).toEqual([endpoint+'/c1'])
+  expect(screen.queryByRole('button',button)).toBeNull()
+  await act(async()=>resolveContext(Response.json(summaryContext)))
+  expect((await screen.findByRole('link',{name:/统计结果摘要\.docx/})).getAttribute('href')).toBe(link)
+  // StrictMode aborts the first history load before replaying its mount effect.
+  const reports=endpoint+'/c1/reports?page=1'
+  expect(fetch.mock.calls.map(([url])=>url)).toEqual([endpoint+'/c1',reports,reports])
+  expect(fetch.mock.calls[1][1]?.signal?.aborted).toBe(true)
+  expect(fetch.mock.calls[2][1]?.signal?.aborted).toBe(false)
+  expect(fetch.mock.calls.every(([,init])=>(init?.method??'GET')==='GET')).toBe(true)
+  view.unmount()
+  fetch.mockClear()
+  clearApiSession()
+  setApiSession('new-token','other-analyst')
+  render(panel())
+  expect(fetch).not.toHaveBeenCalled()
+  expect(screen.getByRole('button',button)).toBeTruthy()
+  expect(Object.keys(sessionStorage).some(key=>key.includes('statistics-summary:'))).toBe(false)
+})
+
 it.each(['new','cached','saved','mismatch','wrong-task','disabled','local-failure'] as const)(
   'generates a complete report from the selected run once, stopping on unsafe state (%s)',async mode=>{
   let saved=mode==='saved'
@@ -147,12 +199,9 @@ it.each(['new','cached','saved','mismatch','wrong-task','disabled','local-failur
 it('shows a finished queued export within eight seconds and stops polling without resubmission',async ()=>{
   vi.useFakeTimers()
   try{
-    const data={...context,selection:{kind:'statistics_summary',file_id:'f1',analysis_run_id:result.id,setup_revision:result.setup_revision},
-      title:'统计结果摘要',report:{...report,title:'统计结果摘要'},report_question:null,
-      local_reuse:{available:true,origin:'statistics_summary',adapter_version:'statistics_summary_v1'}}
     let reads=0,finished=false
     const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
-      if(url===endpoint+'/prepare')return Response.json(data)
+      if(url===endpoint+'/prepare')return Response.json(summaryContext)
       if(url===endpoint+'/c1/reports?page=1'){
         reads++
         return Response.json({items:[finished?item:{...item,task:{...item.task,status:'queued'},members:[]}],total:1,page_size:20,page:1})

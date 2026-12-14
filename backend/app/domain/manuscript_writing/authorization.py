@@ -5,7 +5,7 @@ from app.core.exceptions import StorageError
 from app.adapters.task_store import source_conflict
 from app.domain.literature.service import digest
 from app.domain.manuscripts.service import now
-from app.domain.manuscripts.sources import require_visible_snapshot, writing_changes as changes
+from app.domain.manuscripts.sources import require_unchanged_writing_sources, require_visible_snapshot
 from app.domain.dataset_preparation.service import require_key, append_checkpoint
 from .bundle import build_bundle, chapter_quote, require_current_source_projection, validate_bundle
 from .live_contracts import PreviewRequest, AuthorizationRequest, LiveWritingRequest, WORKFLOW,preview_data,scoped_draft_revision
@@ -92,7 +92,8 @@ class LiveWritingService:
         version=self.manuscripts.version(db,bundle['project_id'],bundle['manuscript_id'],bundle['request_json']['base_revision'])
         root=self.manuscripts.root(db,bundle['project_id'],bundle['manuscript_id'])
         if (root['current_revision']!=bundle['request_json']['base_revision'] or version['id']!=bundle['base_version_id']
-            or version['snapshot_json']!=bundle['base_snapshot'] or changes(self.manuscripts,bundle['project_id'],bundle['base_snapshot'])): raise source_conflict()
+            or version['snapshot_json']!=bundle['base_snapshot']): raise source_conflict()
+        require_unchanged_writing_sources(self.manuscripts, bundle['project_id'], bundle['base_snapshot'])
         self.require_customer_writing_input(db, bundle['project_id'], bundle['request_json'], bundle['base_snapshot'])
         if bundle['request_json'].get('revision_of_request_id'):
             request = bundle['request_json']
@@ -217,7 +218,7 @@ class LiveWritingService:
                 return self.bundle_view(db, self.bundle(db,project,old['id'])),200
             version=self.manuscripts.version(db,project,identity,body['base_revision'])
             if root['current_revision']!=body['base_revision'] or self.store.require_task(db,version['task_id'])['status']!='succeeded': raise source_conflict()
-            if changes(self.manuscripts,project,version['snapshot_json']): raise source_conflict()
+            require_unchanged_writing_sources(self.manuscripts, project, version['snapshot_json'])
             self.require_customer_writing_input(db, project, body, version['snapshot_json'])
             if body['mode']=='rewrite_section' and not version['snapshot_json'].get('sections'): raise StorageError('manuscript_writing_base_incomplete','重写需要已发布完整稿。',409)
             configuration=resolve(db)
@@ -442,7 +443,7 @@ class LiveWritingService:
                     auth, _ = self.require_authorized(db,project,execution,bundle)
                 except StorageError as exc:
                     # The idempotency lookup found no task and this branch has yet to insert one.
-                    if exc.code != 'task_source_conflict':
+                    if exc.code not in ('task_source_conflict', 'thesis_template_changed'):
                         raise
                     raise StorageError('manuscript_writing_preview_stale',
                                        '本次写作预览已失效，未创建写作任务。请核对当前材料。',409) from exc

@@ -1,4 +1,12 @@
 export const analysisOutputsMessages: Record<string,string> = {
+ '纳入的来源行': 'Included source rows',
+ '查看纳入行（{count}）': 'View included rows ({count})',
+ '查看排除原因（{count}）': 'View exclusions ({count})',
+ '按分析规则排除': 'Excluded by the analysis rules',
+ '查看来源位置（{count}）': 'View source locations ({count})',
+ '查看质量处理记录': 'View quality processing record',
+ '查看研究需求与分析依据': 'View research question and analysis rationale',
+ '部分分组存在统计限制，请逐页核对表下提示。': 'Some groups have statistical limitations. Review the notes under each page of the table.',
  '查看或修改外发名称': 'Review or edit outbound labels',
  '模型 {model} · Token 费用估算上限 {amount}。': 'Model {model} · Estimated maximum token cost {amount}. ',
  '绘图工具另计，按实际用量收费。': 'Plotting tools cost extra. Charges depend on actual use.',

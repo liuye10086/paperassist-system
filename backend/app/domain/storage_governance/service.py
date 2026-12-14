@@ -284,20 +284,70 @@ def _journal(db,root,row):
         except (ValueError,KeyError,TypeError):raise invalid() from None
 
 
-def reconcile_intents(db,root,*,progress=None):
+def _intent_index(db,root,*,progress=None,verify_settled=False,preview=False):
+    """List once and match IDs to this transaction's ledger, never to a process cache."""
     directory=Path(root)/'.storage-intents'
-    if not directory.exists():return 0
-    _key(root,directory);unknown=_reconcile_candidates(db,root,progress=progress)
-    for path in directory.glob('*.json'):
+    paths={'json':[], 'allocation.json':[], 'capture.json':[], 'complete.json':[]}
+    if not directory.exists():return paths,{},0
+    _key(root,directory)
+    files=[];unknown=0
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if not entry.name.lower().endswith('.json'):continue
+            if progress is not None:progress()
+            identifier,_,suffix=entry.name.partition('.')
+            if preview and suffix in ('allocation.json','capture.json','complete.json'):continue
+            try:
+                if suffix not in paths or str(UUID(identifier))!=identifier or not entry.is_file(follow_symlinks=False):
+                    raise invalid()
+            except (OSError,ValueError,StorageError):
+                unknown+=1
+                continue
+            files.append((identifier,suffix,entry.name))
+    if not files:return paths,{},unknown
+    ids=list({identifier for identifier,_,_ in files})
+    # A settled reservation has already accounted for its immutable bytes.
+    # Explicit audits and deletion still verify every retained journal in full.
+    settled={}
+    if not verify_settled:
+        settled={r['id']:r['candidate'] for r in db.execute("""
+            SELECT r.id, r.capacity_bytes IS NOT NULL AS candidate
+            FROM storage_reservations r JOIN projects p ON p.id=r.project_id
+            WHERE r.id=ANY(%s) AND r.namespace=%s AND r.state='settled' AND r.sha256 IS NOT NULL
+              AND r.owner_id IS NOT DISTINCT FROM p.owner_id
+              AND (r.capacity_bytes IS NULL OR r.candidate_json->'descriptor_complete'='true'::jsonb)
+        """,(ids,NAMESPACE))}
+    pending=set()
+    for identifier,suffix,name in files:
+        if settled.get(identifier)==(suffix!='json'):continue
+        paths[suffix].append(directory/name)
+        pending.add(identifier)
+    rows={}
+    if pending:
+        rows={r['id']:dict(r) for r in db.execute("""
+            SELECT r.*, p.owner_id AS project_owner_id FROM storage_reservations r
+            JOIN projects p ON p.id=r.project_id WHERE r.id=ANY(%s)
+        """,(list(pending),))}
+    return paths,rows,unknown
+
+
+def _read_intent(root,path):
+    _key(root,path)
+    with path.open('rb') as stream:raw=stream.read(8193)
+    if len(raw)>8192:raise invalid()
+    row=json.loads(raw)
+    if row['namespace']!=NAMESPACE or row['id']!=path.name.partition('.')[0]:raise invalid()
+    return row
+
+
+def reconcile_intents(db,root,*,progress=None,verify_settled=False):
+    paths,rows,unknown=_intent_index(db,root,progress=progress,verify_settled=verify_settled)
+    unknown+=_reconcile_candidates(db,root,paths,rows,progress=progress)
+    for path in paths['json']:
         if progress is not None:progress()
-        if path.name.endswith(('.allocation.json','.capture.json','.complete.json')):continue
         try:
-            _key(root,path)
-            with path.open('rb') as stream:raw=stream.read(8193)
-            if len(raw)>8192:raise invalid()
-            row=json.loads(raw)
-            if row['namespace']!=NAMESPACE or str(UUID(row['id']))+'.json'!=path.name:raise invalid()
-            persisted=db.execute('SELECT * FROM storage_reservations WHERE id=%s',(row['id'],)).fetchone()
+            row=_read_intent(root,path)
+            persisted=rows.get(row['id'])
             if persisted:
                 if any(persisted[k]!=row[k] for k in ('project_id','owner_id','operation_key','object_key','size_bytes','kind','task_id')):raise invalid()
                 continue
@@ -319,19 +369,12 @@ def preview_intents(db,root,*,user_id=None,project_id=None):
     reserve/settle or explicit admin scan still performs the authoritative
     reconciliation before any new publication.
     """
-    directory=Path(root)/'.storage-intents'
-    if not directory.exists():return dict(unresolved=0,reserved_bytes=0,unknown_reservation_count=0,reservation_count=0)
-    _key(root,directory);unresolved=0;unknown_count=0;reservation_count=0;pending={}
-    for path in directory.glob('*.json'):
-        if path.name.endswith(('.allocation.json','.capture.json','.complete.json')):continue
+    paths,rows,unresolved=_intent_index(db,root,preview=True)
+    unknown_count=0;reservation_count=0;pending={}
+    for path in paths['json']:
         try:
-            _key(root,path)
-            with path.open('rb') as stream:raw=stream.read(8193)
-            if len(raw)>8192:raise invalid()
-            row=json.loads(raw)
-            if row['namespace']!=NAMESPACE or str(UUID(row['id']))+'.json'!=path.name:raise invalid()
-            persisted=db.execute('SELECT 1 FROM storage_reservations WHERE id=%s',(row['id'],)).fetchone()
-            if persisted:continue
+            row=_read_intent(root,path)
+            if row['id'] in rows:continue
             _key(root,Path(root)/row['object_key'])
             project=_project(db,row['project_id'])
             if row['owner_id']!=project['owner_id']:raise invalid()
@@ -349,7 +392,11 @@ def preview_intents(db,root,*,user_id=None,project_id=None):
 
 def recover_reservation(db,root,reservation_id,*,progress=None):
     """Explicit local-only recovery; verifies original identity and bytes, no provider call."""
-    if reconcile_intents(db,root,progress=progress):raise invalid()
+    if reconcile_intents(db,root,progress=progress,verify_settled=True):raise invalid()
+    return _recover_reconciled(db,root,reservation_id)
+
+
+def _recover_reconciled(db,root,reservation_id):
     row=db.execute('SELECT * FROM storage_reservations WHERE id=%s',(reservation_id,)).fetchone()
     if not row or row['state'] not in ('unknown','reserved','settled'):raise invalid()
     if row.get('capacity_bytes') is not None:raise invalid()
@@ -388,7 +435,8 @@ def publication_identity(db,root,project_id,operation_key,path,size_bytes,digest
             db.execute("UPDATE storage_reservations SET state='reserved' WHERE id=%s",(prior['id'],))
         row=dict(db.execute('SELECT * FROM storage_reservations WHERE id=%s',(prior['id'],)).fetchone())
     else:
-        row=reserve(db,root,project_id,operation_key,path,size_bytes,kind=kind,task_id=task_id,sha256=digest)
+        row=_reserve_reconciled(db,root,project_id,operation_key,path,size_bytes,kind=kind,
+            task_id=task_id,sha256=digest,allow_attributed_unknown=False)
     with publication_reserved(db,root,row,recover=recover):
         yield row
 
@@ -399,7 +447,7 @@ def publication_reserved(db,root,row,*,recover=False):
     _journal(db,root,row)
     try:
         yield row
-        if recover:recover_reservation(db,root,row['id'])
+        if recover:_recover_reconciled(db,root,row['id'])
         else:settle(db,root,row['id'])
     except BaseException:
         # Caller may roll back; journal remains and prevents lost attribution.

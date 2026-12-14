@@ -51,6 +51,7 @@ export const analysisViewsMessages: Record<string, string> = {
   '载入已发布分析计划': 'Load published analysis plan',
   '成果任务': 'Artifact tasks',
   '当前结果成果': 'Single-run artifacts',
+  '所选历史成果': 'Selected historical artifacts',
   '图表工作台与集合': 'Figure workbench and collections',
   '单次运行成果': 'Run used for individual artifacts',
   '选择整理数据版本后可生成并确认分析方案；原始数据可保存字段配置后直接执行描述统计。': 'Select a prepared dataset version to generate and confirm an analysis plan. For raw data, save the field configuration to run descriptive statistics directly.',

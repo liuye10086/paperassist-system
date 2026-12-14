@@ -1,0 +1,42 @@
+.bio-report { min-width:0; }
+.bio-report .bio-report-bar {
+ display:flex;
+ align-items:center;
+ flex-wrap:wrap;
+ gap:8px 12px;
+ padding:12px 16px;
+ background:linear-gradient(105deg, var(--accent-surface), var(--card) 68%);
+ border:1px solid color-mix(in srgb, var(--primary) 18%, var(--border));
+ border-radius:12px;
+}
+.bio-report .bio-report-bar h3 {
+ display:inline-flex;
+ align-items:center;
+ gap:8px;
+ font-size:15px;
+ font-weight:600;
+ color:var(--primary);
+ margin:0;
+}
+.bio-report .bio-report-bar :is(button,select) { margin:0; min-height:34px; font-size:13px; width:auto; max-width:100%; }
+.bio-report .bio-report-bar select { min-width:7rem; padding-block:4px; }
+.bio-report .bio-report-bar .button-primary, .bio-report-bar .bio-report-source { margin-inline-start:auto; }
+.bio-report-bar .button-primary + .bio-report-source { margin-inline-start:0; }
+.bio-report-bar .report-disclosure { order:1; margin:0; font-size:12px; line-height:1.6; }
+.bio-report-figures { padding:0; border:0; margin:0; min-width:0; }
+.report-figure-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 16rem),1fr)); gap:8px; margin-bottom:18px; }
+.report-figure-grid label {
+ display:flex; align-items:center; gap:10px; margin:0; padding:12px;
+ border:1px solid var(--border); border-radius:10px; cursor:pointer;
+}
+.report-figure-grid label:has(:checked) { background:var(--accent-surface); border-color:var(--primary); }
+.report-figure-grid input { width:16px; height:16px; flex:none; margin:0; accent-color:var(--primary); }
+.report-figure-order { border-top:1px solid var(--border); padding-top:12px; }
+.report-figure-order > div, .report-figure-order li div { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.report-figure-order :is(span,strong) { flex:1 1 12rem; }
+.report-figure-order button { font-size:13px; min-height:30px; margin:0; padding:3px 8px; }
+@media(max-width:640px) {
+ .bio-report .bio-report-bar { padding:12px; gap:8px; }
+ .bio-report .bio-report-bar h3 { flex-basis:100%; }
+ .bio-report .bio-report-bar :is(button,select) { flex:1 1 auto; margin:0; }
+}

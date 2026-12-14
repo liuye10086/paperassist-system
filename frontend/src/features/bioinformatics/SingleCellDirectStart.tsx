@@ -39,6 +39,8 @@ function SingleCellStartForm({guided=false,allowNewAnalysis=true,projectId,sourc
  const params=draft??read.value?.default_params
  const estimate=read.value?.resource_estimate
  const reviewQc=read.value?.requires_qc_confirmation
+ const linkedSamples=!!observationMapVersionId&&!!designVersionId
+ const needsBasis=linkedSamples&&!!params?.donor_design_confirmed&&!params.independence_basis?.trim()
  const selectedLimits=(params?.doublet?.enabled||params?.decontx?.enabled||params?.harmony?.enabled)?estimate?.optional_r_limits??estimate?.configured_limits:estimate?.configured_limits
  const denseValues=estimate&&params&&estimate.matrix.observations!==null&&estimate.matrix.features!==null?estimate.matrix.observations*Math.min(params.hvg_count,estimate.matrix.features):null
  const blockers=read.value?.blockers.filter(code=>!estimate||code!=='single_cell_dense_hvg_limit')??[]
@@ -70,9 +72,19 @@ function SingleCellStartForm({guided=false,allowNewAnalysis=true,projectId,sourc
       <p>{t('仅为估算：原始 CSR 按 int64 counts 与索引计算，HVG 按当前参数和 float32 计算，QC 后可能减少。未包含 R 模型及校正副本、标准化副本、PCA、邻居、绘图和运行环境开销，不是进程峰值承诺。')}</p>
     </section>
    </section>}
-   {params&&<form onSubmit={event=>{event.preventDefault();if(blocked||!resourceAvailable)return;if(step==='parameters'){setSaved(value=>({...value,params,step:'review'}));return}if(!allowNewAnalysis)return;void writer.submit(`${base}/single-cell-analysis-runs`,{name,raw_source:source,...(observationMapVersionId?{observation_map_version_id:observationMapVersionId}:{}),...(designVersionId?{design_version_id:designVersionId}:{}),params:{...params,in_tissue_only:false}})}}>
+   {params&&<form onSubmit={event=>{event.preventDefault();if(blocked||!resourceAvailable||needsBasis)return;if(step==='parameters'){setSaved(value=>({...value,params,step:'review'}));return}if(!allowNewAnalysis)return;void writer.submit(`${base}/single-cell-analysis-runs`,{name,raw_source:source,...(observationMapVersionId?{observation_map_version_id:observationMapVersionId}:{}),...(designVersionId?{design_version_id:designVersionId}:{}),params:{...params,in_tissue_only:false}})}}>
     <fieldset hidden={step!=='parameters'} disabled={blocked||step!=='parameters'}><legend>{t('分析参数')}</legend>
      <label>{t('分析名称')}<input required maxLength={200} value={name} onChange={e=>setName(e.target.value)}/></label>
+     {linkedSamples&&<>
+      <label className="intake-check"><input type="checkbox" checked={!!params.donor_design_confirmed}
+       onChange={e=>setDraft({...params,donor_design_confirmed:e.target.checked,independence_basis:''})}/>
+       {t('已核对供者独立性和配对关系，生成供者汇总')}</label>
+      {params.donor_design_confirmed&&<>
+       <p>{t('按聚类、供者和条件汇总原始计数。同一供者的技术重复不增加独立样本数。')}</p>
+       <label>{t('独立性或配对依据')}<textarea required maxLength={4000} value={params.independence_basis??''}
+        onChange={e=>update('independence_basis',e.target.value)}/></label>
+      </>}
+     </>}
      {guided&&<div className="single-cell-actions"><p>{t('首次可直接用当前参数运行质控。')}</p><button type="button" onClick={e=>{if(!advanced||e.currentTarget.form?.reportValidity())setAdvanced(!advanced)}}>{t(advanced?'收起高级参数':'调整高级参数')}</button></div>}
      <div hidden={!advanced}><div className="intake-rows">{fields.map(([key,label,min,max,step])=><label key={key}>{t(label)}<input required type="number" min={min} max={max} step={step} value={String(params[key])} onChange={e=>update(key,Number(e.target.value) as never)}/></label>)}</div>
      <label>{t('最高 counts（留空为不设限）')}<input type="number" min={1} value={params.max_counts??''} onChange={e=>update('max_counts',e.target.value===''?null:Number(e.target.value))}/></label>
@@ -89,6 +101,7 @@ function SingleCellStartForm({guided=false,allowNewAnalysis=true,projectId,sourc
     {step==='review'&&<section aria-label={t('分析前核对')}>
      <h4>{t('检查并运行')}</h4><p>{name}</p>
      <dl className="bio-source"><dt>{t('最低 counts')}</dt><dd>{params.min_counts}</dd><dt>{t('最低检测基因数')}</dt><dd>{params.min_genes}</dd><dt>{t('HVG 数量')}</dt><dd>{params.hvg_count}</dd><dt>{t('输出语言')}</dt><dd>{params.output_language==='en'?'English':'简体中文'}</dd></dl>
+     {linkedSamples&&params.donor_design_confirmed&&<p>{t('供者汇总依据')} · {params.independence_basis}</p>}
      {reviewQc?<p>{t('提交后可在运行页核对保留的细胞、过滤记录和有效参数。')}</p>:<>
       <p>{t('流程：细胞质控 → 标准化 → 降维与聚类 → 图表与 Word。')}</p>
       <p>{t('点击开始后才会提交计算；任务按顺序排队，完成后可查看结果和下载 Word。')}</p>
@@ -97,7 +110,7 @@ function SingleCellStartForm({guided=false,allowNewAnalysis=true,projectId,sourc
     </section>}
     <footer className="bio-confirmation-actions">
      {step==='review'&&<button type="button" disabled={blocked} onClick={()=>setStep('parameters')}>{t('上一步：调整参数')}</button>}
-     <button type="submit" className="button-primary" disabled={blocked||!resourceAvailable||step==='review'&&!allowNewAnalysis}>{t(step==='parameters'?'下一步：检查并运行':reviewQc?'开始单细胞质控':'开始单细胞分析')}</button>
+     <button type="submit" className="button-primary" disabled={blocked||!resourceAvailable||needsBasis||step==='review'&&!allowNewAnalysis}>{t(step==='parameters'?'下一步：检查并运行':reviewQc?'开始单细胞质控':'开始单细胞分析')}</button>
     </footer>
    </form>}
   </>}

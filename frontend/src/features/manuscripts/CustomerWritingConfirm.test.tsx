@@ -1,3 +1,4 @@
+import {expectCopiedRecord} from './writingRecordTestSupport'
 // A single writing action is still bound to the exact authorized materials:
 // local wireDigest must match bundle_sha256, the grant is bound to exactly one [{bundle_id,bundle_sha256}],
 // the execution body is the one WritingLive has always sent, and an unknown result is never resent automatically.
@@ -363,12 +364,18 @@ it.each([['budget_exceeded','model_budget_missing'],['model_budget_missing',null
 
 it.each([
  {role:'customer',reason:null,title:'写作记录 1'},
- {role:'staff',reason:'model_budget_missing',title:liveRequest.id},
+ {role:'staff',reason:'model_budget_missing',title:'写作记录 1'},
 ])('shows the confirmation heading for $role',async({role,reason,title})=>{
  const request:LiveRequest={...liveRequest,candidate:null,task:{...liveRequest.task,status:'waiting_confirmation',display_status:'waiting_confirmation',reason_code:reason}}
  serve({previews:[],auths:[],requests:[request],enabled:true})
  render(<WritingLive {...props} customerSci={role==='customer'?sci:undefined}/>)
- await screen.findByRole('heading',{name:`${title} · 待用户确认`})
+ await screen.findByRole('heading',{name:title+' · 待用户确认'})
+ if(role==='staff'){
+  expect(screen.queryByText(liveRequest.id)).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'核对写作记录标识'}))
+  await expectCopiedRecord(liveRequest.id)
+  fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
+ }
 })
 
 it('includes every cited excerpt in the automatic review preview',async()=>{

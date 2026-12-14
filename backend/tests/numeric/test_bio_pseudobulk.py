@@ -25,8 +25,11 @@ def test_raw_gene_pseudobulk_matches_direct_pydeseq2(tmp_path,paired):
     from pydeseq2.ds import DeseqStats
     from pydeseq2.default_inference import DefaultInference
     matrix,s,cfg=donor_fixture(tmp_path,paired)
+    cfg['data_driven_grouping']=False
     result,w=execute(tmp_path,payload(cfg,[s]),'out')
     got=rows(w)
+    assert {row['data_driven_grouping'] for row in got} == {'False'}
+    assert not any('同一表达数据' in message for message in result['methods']['warnings'])
     assert len(got)==80 and next(r for r in got if r['feature_id']=='g79')['reason']=='minimum_total_counts'
     aggregation=rows(w,'aggregation_units');assert len(aggregation)==6
     pb=matrix.reshape(6,2,80).sum(1)

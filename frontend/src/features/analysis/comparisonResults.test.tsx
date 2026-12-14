@@ -1,5 +1,5 @@
 import {afterEach,expect,test,vi} from 'vitest'
-import {cleanup,render,screen} from '@testing-library/react'
+import {cleanup,fireEvent,render,screen} from '@testing-library/react'
 import StatisticsResults from './StatisticsResults'
 import {comparisonResult} from './comparisonFixtures'
 import {setLocale} from '../../shared/i18n'
@@ -7,6 +7,13 @@ import ComparisonResults from './ComparisonResults'
 import {resultForMethod} from './comparisonFixtures'
 import type {ComparisonResult} from './comparisonResult'
 afterEach(()=>{cleanup();vi.unstubAllGlobals();setLocale('zh-CN')})
+test('repeats neither the shared paired unit warning nor an identical rendered message',()=>{
+ const note='单位标签须由用户确认；不自动换算。'
+ const result=resultForMethod('wilcoxon') as ComparisonResult
+ const check={...result.check,warnings:[note,note]}
+ render(<ComparisonResults result={{...result,check}}/>)
+ expect(screen.getAllByText(note)).toHaveLength(1)
+})
 test('comparison results render local numeric facts and row exclusions without technical identities',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL)=>String(input).endsWith('/analysis-result')?new Response(JSON.stringify({current_revision:2,is_current:true,result:comparisonResult})):new Response(JSON.stringify({current_revision:2,is_current:true,figure:null,job:null,configured:false,model:null}))))
  render(<StatisticsResults base="/api/v1/projects/p1/files/f1" savedRevision={2} savedSelection={comparisonResult.selection as never} savedSource={comparisonResult.source as never} fieldsMatch disabled={false} onBusyChange={()=>{}}/>)
@@ -14,6 +21,8 @@ test('comparison results render local numeric facts and row exclusions without t
  expect(screen.getByText('纳入 6 条独立观察；排除 1 行。')).toBeTruthy()
  expect(screen.getByText('均值差')).toBeTruthy()
  expect(screen.getByText('普通 95% 置信区间')).toBeTruthy()
+ expect(screen.queryByText('来源行 8 · D8 · 未纳入该组')).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'查看排除原因（1）'}))
  expect(screen.getByText('来源行 8 · D8 · 未纳入该组')).toBeTruthy()
  expect(screen.queryByText(comparisonResult.analysis_plan.sha256)).toBeNull()
  expect(screen.queryByText(comparisonResult.id)).toBeNull()

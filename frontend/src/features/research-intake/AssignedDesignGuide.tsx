@@ -4,9 +4,9 @@ import { analysisTypes } from '../customer/customerRequirementChoices'
 import type { Content, Version } from './contracts'
 import type { Comparison, Design, Group } from './guidedDesign'
 
-export default function AssignedDesignGuide({ value, requirement, onChange, disabled, materialRequest, onSampleDetails }: {
+export default function AssignedDesignGuide({ value, requirement, excelOnly, onChange, disabled, materialRequest, onSampleDetails }: {
   value: Design; onChange: (content: Content) => void; disabled: boolean
-  requirement: Version|null; materialRequest?: ReactNode; onSampleDetails: () => void
+  requirement: Version|null; excelOnly: boolean; materialRequest?: ReactNode; onSampleDetails: () => void
 }) {
   const { t } = useI18n()
   const { experiments = [], groups = [], samples = [], comparisons = [], observation = {} } = value
@@ -68,7 +68,8 @@ export default function AssignedDesignGuide({ value, requirement, onChange, disa
       {!groups.length && <p>{t('如果只是先核对输入文件，可以直接进入上方第 3 步「执行分析」。')}</p>}
     </section>
     {experiments.length > 0 && <section>
-      <h3>{t('确认数据类型')}</h3><p>{t('按实际收到的数据填写，例如「单细胞 RNA 测序」或「Bulk RNA-seq」。')}</p>
+      <h3>{t('确认数据类型')}</h3>
+      <p>{t(excelOnly ? '可按表格内容修改数据类型，例如「问卷评分」或「随访记录」。' : '按实际收到的数据填写，例如「单细胞 RNA 测序」或「Bulk RNA-seq」。')}</p>
       <div className="design-guide-inputs">{experiments.map((exp, index) => {
         const related = groups.filter(group => group.experiment_id === exp.id)
         return <div className="design-guide-type" key={exp.id}><label>{experiments.length === 1 ? t('数据类型') : t('数据类型（{experiment}）', {experiment:exp.id})}
@@ -106,7 +107,9 @@ export default function AssignedDesignGuide({ value, requirement, onChange, disa
     {(experiments.length > 0 || groups.length > 0 || replicate?.value) && <section>
       <h3>{t('说明独立重复')}</h3>
       <label>{t('哪些样本来自不同个体或独立培养？')}<textarea rows={2} maxLength={4000} disabled={disabled}
-        placeholder={t(replicate?.state === 'not_applicable' ? '不适用' : '例如，每只果蝇作为一个独立重复。不确定时可以留空。')}
+        placeholder={t(replicate?.state === 'not_applicable' ? '不适用' : excelOnly
+          ? '请说明每行代表什么，以及同一个体的多次测量如何对应。'
+          : '例如，每只果蝇作为一个独立重复。不确定时可以留空。')}
         value={replicate?.value ?? ''} onChange={e => {
           const text = e.target.value
           onChange({...value, observation:{...observation, biological_replicate:{state:text.trim() ? 'known' : 'pending', value:text.trim() ? text : null}}})

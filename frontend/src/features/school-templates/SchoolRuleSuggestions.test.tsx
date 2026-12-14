@@ -47,7 +47,13 @@ it('excludes known identity source notes from selectable sending while preservin
  const sent=fetch.mock.calls.find(([url])=>url.endsWith('/rule-suggestion-preview'))!
  expect(JSON.parse(String(sent[1]?.body))).toMatchObject({note_ids:['ordinary-note']})
 })
-async function choose(user:ReturnType<typeof userEvent.setup>,id:string){await screen.findByRole('option',{name:new RegExp(id)});await user.selectOptions(screen.getByLabelText('纳入确认的建议产物'),id)}
+async function choose(user:ReturnType<typeof userEvent.setup>,id:string){
+ const options=await screen.findAllByRole('option',{name:/第 \d+ 次建议/})
+ const item=options.find(option=>(option as HTMLOptionElement).value===id)
+ expect(item).toBeTruthy()
+ expect(item?.textContent).not.toContain(id)
+ await user.selectOptions(screen.getByLabelText('纳入确认的建议产物'),id)
+}
 
 it('requires explicit note selection and previews only frozen selected note identifiers',async()=>{
  const {fetch}=setup();const user=userEvent.setup();render(<SchoolTemplates projectId="p1" active navigation={{view:'confirm',templateId:'v1'}}/>)
@@ -59,7 +65,11 @@ it('requires explicit note selection and previews only frozen selected note iden
  const call=fetch.mock.calls.find(([url])=>url.endsWith('/rule-suggestion-preview'))!
  expect(JSON.parse(String(call[1]?.body))).toEqual({analysis_sha256:hash,note_ids:['n1']})
  expect(String(call[1]?.body)).not.toContain('秘密姓名')
+ expect(screen.queryByText('/p[4]')).toBeNull()
+ await user.click(screen.getByRole('button',{name:'查看外发材料明细'}))
  expect(screen.getByText('/p[4]')).toBeTruthy()
+ expect(document.body.textContent).not.toMatch(/SHA-256|[a-f0-9]{64}/)
+ await user.click(screen.getByRole('button',{name:'关闭详情'}))
  expect((screen.getByRole('button',{name:'生成规范建议'}) as HTMLButtonElement).disabled).toBe(true)
 })
 
@@ -159,7 +169,8 @@ it('invalidates a decision when a refreshed artifact SHA changes without renderi
 
 it('can refresh saved suggestions on a confirmed template while its decisions stay frozen',async()=>{
  const {fetch}=setup({confirmed:true});const user=userEvent.setup();render(<SchoolTemplates projectId="p1" active navigation={{view:'confirm',templateId:'v1'}}/>)
- await screen.findByRole('option',{name:/sg1/});const before=fetch.mock.calls.filter(([url])=>url.endsWith('/rule-suggestions')).length
+ expect(await screen.findByRole('option',{name:/第 1 次建议/})).toHaveProperty('value','sg1')
+ const before=fetch.mock.calls.filter(([url])=>url.endsWith('/rule-suggestions')).length
  await user.click(screen.getByRole('button',{name:'刷新建议列表'}))
  await waitFor(()=>expect(fetch.mock.calls.filter(([url])=>url.endsWith('/rule-suggestions')).length).toBeGreaterThan(before))
  expect((screen.getByLabelText('纳入确认的建议产物') as HTMLSelectElement).disabled).toBe(true)

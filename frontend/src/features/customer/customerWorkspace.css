@@ -46,6 +46,7 @@
   margin-block-start: auto;
   padding-block-start: 16px;
 }
+.customer-materials > .customer-step-actions { align-items: center; gap: 12px; }
 
 .sci-template-panel, .sci-template-step > .customer-step-actions {
   width: min(100%, 960px);
@@ -432,7 +433,8 @@
 .customer-delivery-group {
   margin-block: 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 14px;
+  box-shadow: 0 4px 14px #244a390a;
   overflow: hidden;
 }
 .customer-delivery-group-heading {
@@ -441,16 +443,17 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 12px;
-  padding: 8px 14px;
+  padding: 16px 20px;
   border-block-end: 1px solid var(--border);
-  background: var(--secondary);
+  background:#eff5ec;
   overflow-wrap: anywhere;
 }
 .customer-delivery-group-heading h2 { font-size: 16px; }
-.customer-delivery-group > :is(h3, p) { margin: 0; padding: 6px 14px; }
-.customer-delivery-group > h3 { border-block-start: 1px solid var(--border); }
+.customer-delivery-group > :is(h3, p) { margin: 0; padding: 10px 20px; }
+.customer-delivery-group > h3 { border-block-start: 1px solid var(--border); font-size:14px; color:var(--muted-foreground) }
 .customer-delivery-group > p { font-size: 13px; }
-.customer-delivery-group .customer-delivery-row { padding: 8px 14px; }
+.customer-delivery-group .customer-delivery-row { padding: 12px 20px; }
+.customer-delivery-group > ul:first-of-type .customer-download-link { background:var(--primary); color:white }
 .customer-delivery-group .customer-delivery-row + .customer-delivery-row { border-block-start: 1px solid var(--border); }
 :is(.customer-deliveries, .customer-analysis-results) .customer-delivery-row {
   display: flex;
@@ -472,10 +475,56 @@
 .customer-delivery-info p { margin: 0; font-size: 13px; }
 :is(.customer-deliveries, .customer-analysis-results) .customer-delivery-row > .customer-actions { justify-content: flex-end; overflow-wrap: anywhere; }
 .customer-analysis-results > .customer-card-list button[aria-current='true'],
-.customer-delivery-member button[aria-pressed='true'] { border-color: var(--primary); }
-.customer-delivery-heading { margin: 16px 0 8px; }
+.customer-delivery-member button:hover { border-color: var(--primary); }
+.customer-deliveries { container-type:inline-size }
+.customer-deliveries .customer-delivery-heading {
+  position:relative; isolation:isolate; overflow:hidden; margin:6px 0 22px; border-radius:16px;
+  background:#244a39; padding:20px 24px; color:white; box-shadow:0 6px 16px #244a3917;
+}
+.customer-delivery-heading::before, .customer-delivery-heading::after {
+  content:''; position:absolute; z-index:-1; right:6%; top:-185px; width:315px; height:315px;
+  border:1px solid #daefbd29; border-radius:50%; box-shadow:0 0 0 28px #c3e4ab0a,0 0 0 56px #c3e4ab0a;
+}
+.customer-delivery-heading::after { top:26px; right:-48px }
+.customer-delivery-heading .delivery-kicker { display:flex; gap:8px; align-items:center; color:#d8ebc4; font-weight:600; font-size:13px }
+.delivery-kicker::before { content:''; width:7px; height:7px; border-radius:50%; background:#a6d765 }
+.customer-delivery-heading .customer-delivery-info { display:grid; gap:6px }
+.customer-delivery-heading .customer-delivery-info h1 { color:white; margin:0; font-weight:600; font-size:clamp(17px,2.1cqi,22px); line-height:1.45 }
+.customer-delivery-heading .customer-delivery-info :is(p, time, .version-label) { color:#dce9df }
+.customer-delivery-heading .customer-actions .customer-download-link { color:#193b2a; background:#e3f4cb; padding-inline:18px; font-weight:600 }
+.customer-delivery-heading .customer-actions .customer-download-link:hover { background:white }
+.delivery-content { display:grid; grid-template-columns:minmax(0,1fr) minmax(260px,30%); gap:24px; align-items:start }
+.delivery-content .customer-feedback { margin:0; border-radius:14px; background:var(--secondary); padding:18px; min-width:0 }
+.delivery-content .customer-feedback form { margin:12px 0 0 }
+.delivery-content .customer-feedback form label { display:block }
+.delivery-content .customer-feedback textarea { min-height:106px; border:1px solid #b7c5b5; background:white; padding:12px; border-radius:9px }
+.delivery-content .customer-feedback form button { justify-self:end }
+.delivery-content :is(h2,h3) { font-size:16px; margin:0 0 12px; font-weight:600 }
+.delivery-files { min-width:0 }
+.delivery-files .customer-list.delivered-files { gap:0; margin:0; border:1px solid var(--border); border-radius:14px; overflow:hidden }
+.delivery-files .delivered-files > .customer-delivery-member { border:none; border-radius:0; padding:10px 14px }
+.delivery-files .delivered-files > .customer-delivery-member + li { border-top:1px solid var(--border) }
+.delivery-files .customer-delivery-member:hover { background:#f7f9f6 }
+.delivered-files .customer-delivery-info { display:grid; gap:2px }
+.delivered-files .customer-delivery-info p { font-size:12px; font-variant-numeric:tabular-nums }
+.delivered-files .customer-actions .customer-download-link { min-height:34px; padding:6px 10px; border-color:transparent; background:transparent; font-weight:600; color:var(--primary) }
+.delivered-files .customer-actions .customer-download-link:hover { background:var(--accent-surface) }
+.delivery-file-icon { display:grid; place-items:center; height:38px; width:38px; border-radius:10px; color:var(--muted-foreground); background:var(--secondary) }
+.delivery-file-icon[data-format='docx'] { background:#eaf2ff; color:#3166a4 }
+.delivery-file-icon:is([data-format='xlsx'],[data-format='tsv'],[data-format='csv']) { background:#e4f4e9; color:#20714a }
+.delivery-file-icon[data-format='pdf'] { background:#fff0e7; color:#a64910 }
+@media(min-width:1000px) and (max-height:760px) {
+  .customer-deliveries .customer-delivery-heading { padding:14px 20px; margin:0 0 14px }
+  .delivery-files .delivered-files > .customer-delivery-member { padding-block:6px }
+  .customer-deliveries .customer-section-heading { margin-bottom:12px }
+}
+@container (max-width:820px) { .delivery-content { grid-template-columns:1fr; gap:18px } }
+@container (max-width:500px) {
+  .customer-deliveries .customer-delivery-heading { padding:16px }
+  .delivered-files .customer-delivery-row .customer-actions { flex:1 1 100% }
+}
 .customer-list > .customer-delivery-member { display: block; }
-.customer-delivery-image { display: block; max-width: 100%; max-height: 480px; object-fit: contain; margin-top: 14px; }
+.customer-delivery-image { display: block; max-width: 100%; max-height: 70dvh; object-fit: contain; margin:auto; }
 .customer-progress-state {
   border-radius: 8px;
   background: var(--secondary);

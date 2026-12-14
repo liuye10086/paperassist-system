@@ -195,8 +195,8 @@ class Retrieval:
                 with self.repository.connection(write=True) as db:
                     task, _, previous = self.load(db)
                     if previous['next_node'] != 'publish': raise source_conflict()
-                    append_checkpoint(db,task,'publish','done',previous['state_json'],previous)
                     self.repository._finish(db,task,'succeeded',None)
+                    append_checkpoint(db,task,'publish','done',previous['state_json'],previous)
                     return TaskStore.public_task(task)
             else: raise source_conflict()
 

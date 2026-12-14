@@ -62,6 +62,7 @@ export const fileLibraryMessages: Record<string, string> = {
   '已保存，等待解析': 'Saved, waiting to parse',
   '解析完成': 'Parsed',
   '正在上传': 'Uploading',
+  '文件正在上传，请稍候再继续。': 'Please wait for your files to finish uploading.',
   '开始上传': 'Start upload',
   '重新读取批次': 'Reread batches',
   '上传批次': 'Upload batch',

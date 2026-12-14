@@ -1,3 +1,4 @@
+import {expectCopiedRecord} from './writingRecordTestSupport'
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import WritingScienceReview from './WritingScienceReview'
@@ -35,7 +36,11 @@ it('opens school controlled writing and sends schema3 dynamic writable targets w
  await waitFor(()=>expect(screen.getByLabelText('受控写作方式').matches(':disabled')).toBe(false))
  fireEvent.change(screen.getByLabelText('受控写作方式'),{target:{value:'rewrite_section'}})
  const select=screen.getByLabelText('重写目标章节');expect(within(select).getAllByRole('option').map(x=>(x as HTMLOptionElement).value)).toEqual(['abstract-zh','abstract-en','methods-dynamic'])
- expect(screen.getByText(/declaration-x.*zh-CN/)).toBeTruthy()
+ expect(screen.getByText(/人工声明 · 中文.*受保护/)).toBeTruthy()
+ expect(screen.queryByText(/declaration-x/)).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'核对章节与语言'}))
+ await expectCopiedRecord('declaration-x · zh-CN')
+ fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
  fireEvent.change(select,{target:{value:'methods-dynamic'}});fireEvent.click(screen.getByRole('button',{name:'冻结完整外发预览'}))
  await waitFor(()=>expect(fetcher.mock.calls.some(([,i])=>i?.method==='POST')).toBe(true))
  const input=JSON.parse(String(fetcher.mock.calls.find(([,i])=>i?.method==='POST')![1]?.body));expect(input.schema_version).toBe(3);expect(input.target_section).toBe('methods-dynamic')

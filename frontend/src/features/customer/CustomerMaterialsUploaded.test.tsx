@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { clearApiSession, setApiSession } from '../../shared/api/client'
+import { canLeaveDrafts, type LeaveGuard } from '../projects/useDraftLeaveGuard'
 import CustomerMaterials from './CustomerMaterials'
 
 const base = '/api/v1/projects/customer-project-1'
@@ -16,6 +17,50 @@ beforeEach(() => {
     : Response.json({ items: [], total: 0, page: 1, page_size: 5 })))
 })
 afterEach(() => { cleanup(); clearApiSession(); vi.unstubAllGlobals() })
+
+it('protects active uploads with an inline status and releases navigation once bytes are received', async () => {
+  const guards = new Set<LeaveGuard>()
+  const next = vi.fn(), alert = vi.fn()
+  vi.stubGlobal('alert', alert)
+  let accept!: () => void
+  const receipt = {id:'batch-1', project_id:'customer-project-1', revision:1, created_at:items[0].uploaded_at,
+    items:[{id:'',filename:'sample.xlsx',ordinal:0,size_bytes:1,status:'pending',file_id:null as string|null,task:null,error:null}]}
+  vi.stubGlobal('fetch', vi.fn(async (url:string, init:RequestInit) => {
+    if (url.endsWith('/file-batches') && init.method === 'POST') {
+      receipt.items[0].id = JSON.parse(String(init.body)).items[0].client_id
+      return Response.json(receipt)
+    }
+    if (url.includes('/items/')) return new Promise<Response>(resolve => {
+      accept = () => {
+        receipt.items[0].file_id = 'received'
+        receipt.items[0].status = 'queued'
+        receipt.revision++
+        resolve(Response.json(receipt.items[0]))
+      }
+    })
+    if (url.endsWith('/batch-1')) return Response.json(receipt)
+    const rows = url.includes('/file-batches?') && receipt.items[0].id ? [receipt] : []
+    return Response.json({items:rows,total:rows.length,page:1,page_size:5})
+  }))
+  render(<CustomerMaterials projectId="customer-project-1" onContinue={next} onUnavailable={vi.fn()}
+    registerLeaveGuard={guard => {guards.add(guard); return () => guards.delete(guard)}} />)
+  const button = screen.getByRole('button',{name:'下一步 选择需求'})
+  fireEvent.change(screen.getByLabelText('批量选择 Excel / Word / PDF / 图片 文件'),{target:{files:[new File(['a'],'sample.xlsx')]}})
+  fireEvent.click(screen.getByRole('button',{name:'开始上传'}))
+  await waitFor(() => expect(accept).toBeTypeOf('function'))
+  expect(button).toHaveProperty('disabled',true)
+  expect(screen.getByText('文件正在上传，请稍候再继续。')).toBeTruthy()
+  fireEvent.click(button)
+  expect(next).not.toHaveBeenCalled()
+  expect(canLeaveDrafts(guards)).toBe(false)
+  expect(alert).not.toHaveBeenCalled()
+  accept()
+  await waitFor(() => expect(button).toHaveProperty('disabled',false))
+  expect(canLeaveDrafts(guards)).toBe(true)
+  expect(screen.queryByText('文件正在上传，请稍候再继续。')).toBeNull()
+  fireEvent.click(button)
+  expect(next).toHaveBeenCalledOnce()
+})
 
 it('shows batched and older files once, with the description editor in the uploaded materials section', async () => {
   const methods = file('file-batched', 'methods.docx')

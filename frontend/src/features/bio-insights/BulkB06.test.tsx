@@ -87,7 +87,8 @@ it('shows the actual unknown namespace before either enrichment configuration is
   mockRequests({namespace:'unknown'})
   openResult()
   const actions=within(await screen.findByRole('region',{name:'使用当前固定比较'}))
-  expect(actions.getByText('unknown')).toBeTruthy()
+  expect(actions.getByText('来源命名空间').nextElementSibling?.textContent).toBe('未知，待核对')
+  expect(actions.queryByText('unknown')).toBeNull()
   expect(actions.getByText(/返回矩阵导入.*真实的 ID 命名空间/)).toBeTruthy()
   expect(actions.getByRole('button',{name:'用完整 Wald 排名配置 GSEA'})).toBeTruthy()
   expect(postCalls()).toHaveLength(0)
@@ -130,6 +131,78 @@ it('previews ORA from the fixed comparison with the applied native q rule and ex
       direction:'down',q_column:'original_method_adjustment',q_threshold:0.1,minimum_absolute_effect:1.5,
       bulk_enrichment:{source_taxon_id:9606,taxon_evidence:'airway package sample metadata'}}})
   expect(requestBody(0).config).not.toHaveProperty('foreground_member_key')
+})
+
+async function openEnrichmentReview(action:string) {
+  openResult()
+  fireEvent.click(await screen.findByRole('button',{name:action}))
+  expect(screen.getByRole('button',{name:'下一步：检查与运行'})).toHaveProperty('disabled',true)
+  await addResource('go-local',/Local GO/)
+  fireEvent.change(screen.getByRole('combobox',{name:'来源使用角色'}),{target:{value:'id_mapping'}})
+  await addResource('mapping-local',/Local ID map/)
+  expect(postCalls()).toHaveLength(0)
+  fireEvent.click(screen.getByRole('button',{name:'下一步：检查与运行'}))
+}
+
+it.each([
+  ['ora','用当前筛选配置 ORA'],
+  ['gsea_prerank','用完整 Wald 排名配置 GSEA'],
+])('automatically checks fixed %s once and starts only on explicit run, including double clicks',async (kind,action) => {
+  mockRequests({knownTaxon:true})
+  await openEnrichmentReview(action)
+  await screen.findByRole('table',{name:'固定资源兼容性'})
+  expect(postCalls()).toHaveLength(1)
+  expect(postCalls()[0][0]).toMatch(/\/preview$/)
+  expect(requestBody(0)).toMatchObject({kind,decision:'draft'})
+  fireEvent.click(screen.getByRole('button',{name:'上一步'}))
+  fireEvent.click(screen.getByRole('button',{name:'下一步：检查与运行'}))
+  const run = screen.getByRole('button',{name:'运行固定富集'})
+  expect(run).toHaveProperty('disabled',false)
+  expect(screen.queryByRole('button',{name:'预检当前设计'})).toBeNull()
+  fireEvent.click(run)
+  fireEvent.click(run)
+  await waitFor(()=>expect(postCalls()).toHaveLength(3))
+  expect(requestBody(1)).toEqual({...requestBody(0),decision:'confirmed'})
+  expect(postCalls()[2][0]).toMatch(/\/bio-insight-runs$/)
+  expect(requestBody(2)).toEqual({plan_version_id:'saved-version',expected_plan_revision:1,source_digest:sha})
+})
+
+it('blocks an incompatible enrichment and rechecks changed parameters without saving or running',async () => {
+  mockRequests({knownTaxon:true})
+  const respond = vi.mocked(apiFetch).getMockImplementation()!
+  vi.mocked(apiFetch).mockImplementation(async (url,init) =>
+    String(url).endsWith('/preview') && postCalls().length===1
+      ?Response.json({executable:false,blocking_reasons:['固定基因集与背景不匹配']})
+      :respond(url,init))
+  await openEnrichmentReview('用当前筛选配置 ORA')
+  await screen.findByText('固定基因集与背景不匹配',{selector:'li'})
+  expect(screen.getByRole('button',{name:'运行固定富集'})).toHaveProperty('disabled',true)
+  expect(postCalls()).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button',{name:'上一步'}))
+  fireEvent.change(screen.getByLabelText('映射并与背景相交后最小集合大小'),{target:{value:'7'}})
+  fireEvent.click(screen.getByRole('button',{name:'下一步：检查与运行'}))
+  await screen.findByRole('table',{name:'固定资源兼容性'})
+  expect(screen.getByRole('button',{name:'运行固定富集'})).toHaveProperty('disabled',false)
+  expect(postCalls()).toHaveLength(2)
+  expect(requestBody(1)).toMatchObject({kind:'ora',decision:'draft',config:{min_size:7}})
+})
+
+it('lets the analyst retry a failed automatic GSEA check without retrying on its own',async () => {
+  mockRequests({knownTaxon:true})
+  const respond = vi.mocked(apiFetch).getMockImplementation()!
+  vi.mocked(apiFetch).mockImplementation(async (url,init) => {
+    if (String(url).endsWith('/preview') && postCalls().length===1) throw new TypeError('Connection interrupted')
+    return respond(url,init)
+  })
+  await openEnrichmentReview('用完整 Wald 排名配置 GSEA')
+  await screen.findByRole('alert')
+  expect(postCalls()).toHaveLength(1)
+  expect(screen.getByRole('button',{name:'运行固定富集'})).toHaveProperty('disabled',true)
+  fireEvent.click(screen.getByRole('button',{name:'预检当前设计'}))
+  await screen.findByRole('table',{name:'固定资源兼容性'})
+  expect(postCalls()).toHaveLength(2)
+  expect(requestBody(1)).toEqual(requestBody(0))
+  expect(screen.getByRole('button',{name:'运行固定富集'})).toHaveProperty('disabled',false)
 })
 
 it('uses the complete Wald ranking even with zero DEG and un-applied filter edits',async () => {

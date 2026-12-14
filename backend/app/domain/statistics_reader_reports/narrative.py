@@ -12,6 +12,8 @@ ORIGIN = 'saved_explanation_reuse'
 STANDARD_CONTEXT_SCHEMA = 13
 # V14 fixed row/pair units. V15 derives the caption from checked pair links.
 CURRENT_CONTEXT_SCHEMA = 15
+# Only local Word exports with a study declaration use this layout.
+LOCAL_DESIGN_SCHEMA = 16
 SUMMARY_ORIGIN = 'statistics_summary'
 SUMMARY_ADAPTER = 'statistics_summary_v1'
 
@@ -99,7 +101,8 @@ def number(value, language):
 
 def paired_presentation(result):
     selection = result.get('selection', {})
-    return long_pair(selection) or selection.get('method') == 'paired_t'
+    return (long_pair(selection) or selection.get('method') == 'paired_t'
+            or selection.get('paired_direction') == 'after_minus_before')
 
 
 def narrative_result(result, context_schema_version):
@@ -135,8 +138,12 @@ def observations(result, language):
                                    f'There were {pairs} complete pairs. Differences use {first} − {second}.')
             else:
                 pairs = measure(result.get('check', {}).get('valid_count'))
-                groups = localized(language, f'共有 {pairs} 个完整配对，差值按前减后计算。',
-                                   f'There were {pairs} complete pairs. Differences use before minus after.')
+                if paired_direction(result['selection']) == 'after_minus_before':
+                    groups = localized(language, f'共有 {pairs} 个完整配对，差值按后测减前测计算。',
+                                       f'There were {pairs} complete pairs. Differences use after minus before.')
+                else:
+                    groups = localized(language, f'共有 {pairs} 个完整配对，差值按前减后计算。',
+                                       f'There were {pairs} complete pairs. Differences use before minus after.')
         return groups + localized(language, f' 原检验的 P 值为 {p}。效应方向和适用的区间、校正规则以结果表为准。',
                                   f' The saved test P value was {p}. The workbook records the effect direction and applicable intervals and adjustments.')
     if kind == 'regression':
@@ -213,8 +220,38 @@ def unit_text(result, language, *, omit_missing=False):
         language, '当前来源未声明测量单位。', 'The source does not specify measurement units.')
 
 
+def study_declaration(result):
+    return result.get('analysis_context', {}).get('plan', {}).get('research_request', {})
+
+
+def _local_design(result, language, limit, report_question):
+    """One field per paragraph, preserving the author's own terminal punctuation."""
+    declaration = study_declaration(result)
+    lines = []
+    for key, zh, en in (('question', '研究问题', 'Research question'),
+                        ('study_design', '研究设计', 'Study design'),
+                        ('observation_unit', '观测单位', 'Observation unit')):
+        text = clean(declaration.get(key))
+        if key == 'question' and report_question and text.rstrip(' ?？。.').casefold() == report_question.rstrip(' ?？。.').casefold():
+            continue
+        if text:
+            if len(text) > limit:
+                text = text[:limit].rstrip() + '…'
+            lines.append(localized(language, f'{zh}　{text}', f'{en} — {text}'))
+    relation = {'independent': ('独立观测', 'Independent observations'),
+                'paired': ('配对观测', 'Paired observations'),
+                'repeated': ('重复观测', 'Repeated observations')}.get(declaration.get('observation_structure'))
+    if relation:
+        lines.append(localized(language, f'观测结构（研究者声明）　{relation[0]}',
+                               f'Declared observation structure — {relation[1]}'))
+    units = unit_text(result, language, omit_missing=True)
+    if units:
+        lines.append(units)
+    return '\n'.join(lines)
+
+
 def design(result, language, limit=240, *, report_question=None):
-    declaration = result.get('analysis_context', {}).get('plan', {}).get('research_request', {})
+    declaration = study_declaration(result)
     structure = {
         'independent': ('声明为独立观测。', 'Observations were declared independent.'),
         'paired': ('声明为配对观测。', 'Observations were declared paired.'),
@@ -354,7 +391,7 @@ def figure_output(item, position, language, *, context_schema_version=2, paired=
     kind = figure.get('figure_kind') or figure_kind(result)
     presentation = figure.get('presentation', {})
     parts = [localized(language, *FIGURE_READING[kind])]
-    if context_schema_version >= 15 and kind == 'paired_connected':
+    if kind == 'paired_connected' and (context_schema_version >= 15 or result['selection'].get('paired_direction') == 'after_minus_before'):
         first, second = (clean(group['label']) for group in result['groups'])
         parts = [localized(language,
             f'每条线连接同一观察单位的两次测量。按分析方案中的顺序计算差值（{first} − {second}）。',
@@ -502,6 +539,13 @@ def build_reader_output(language, sources, items, *, context_schema_version=2, r
         question = clean((report_question or {}).get('question'))
         entries = []
         for prefix, result in zip(scopes, results, strict=True):
+            if context_schema_version >= LOCAL_DESIGN_SCHEMA:
+                description = _local_design(result, language, design_limit, question)
+                if description:
+                    if len(results) > 1:
+                        description = prefix.rstrip('。.') + '\n' + description
+                    entries.append(description)
+                continue
             parts = (design(result, language, design_limit, report_question=question), unit_text(result, language, omit_missing=True))
             description = ' '.join(filter(None, parts))
             if description:

@@ -144,7 +144,13 @@ def _matching_start(db, project, request, digest):
             or any(plan[k] != request[k] for k in ('selection', 'research_request', 'recommendation_ref', 'origin_recommendation_ref'))):
         return None
     run = _statistics_task(db, task, plan)
-    return task if run and run['status'] in ('queued', 'running', 'succeeded') else None
+    if not run or run['status'] not in ('queued', 'running', 'succeeded'):
+        return None
+    if plan['selection']['task_type'] == 'survival':
+        from app.domain.survival.contracts import ENGINE
+        if run['input_snapshot'].get('engine_id') != ENGINE:
+            return None
+    return task
 
 
 def create_requirement(service,project,request,key,*,db=None,parent=None):

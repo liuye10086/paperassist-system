@@ -33,7 +33,7 @@ def scan(db,root):
             database_bytes='not_in_asset_quota',automatic_deletion=False)
         db.execute('INSERT INTO storage_inventory_scans(id,summary) VALUES(1,%s) ON CONFLICT(id) DO UPDATE SET summary=excluded.summary',(Jsonb(summary),))
         return summary
-    intent_unknown=s.reconcile_intents(db,root) if safe_root else 0
+    intent_unknown=s.reconcile_intents(db,root,verify_settled=True) if safe_root else 0
     def typed_failure(kind):typed_errors[kind]=typed_errors.get(kind,0)+1
     pending={};controllers={};control_names=set()
     for row in db.execute('SELECT * FROM storage_reservations WHERE namespace=%s',(s.NAMESPACE,)):

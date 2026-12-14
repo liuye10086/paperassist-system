@@ -1,3 +1,5 @@
+import CopyReference from './CopyReference'
+import PagedList from '../../shared/components/PagedList'
 import {protocolLabel,quotaScopes} from '../../shared/i18n/protocolLabels'
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
@@ -78,7 +80,7 @@ export default function StoragePanel({admin,onForbidden,active=true,registerLeav
    <section className="usage-layer" hidden={!show('inventory')} aria-label={t('资产盘点')}><h3>{t('资产盘点')}</h3>
     {inventory?<><p><DateValue value={inventory.scanned_at}/> · {name(inventory.status)}</p><p>{t(inventory.coverage==='asset_files'?'覆盖：资产文件；不含数据库正文。':inventory.coverage==='not_started'?'覆盖：盘点尚未开始。':'覆盖范围未知。')}</p>{inventory.error_code==='storage_control_directory_unsafe'&&<p>{t('控制目录不安全，本次盘点未开始。')}</p>}<p>{t('盘点对象 / 字节 / 未知对象 / 未知字节 / 失败')}：{inventory.physical_object_count??t('未知')} / {bytes(inventory.physical_bytes)} / {inventory.unknown_count} / {bytes(inventory.unknown_bytes)} / {inventory.scan_failure_count}</p></>:<p>{t('尚无盘点记录；不能推断为零。')}</p>}
    </section>
-   <div className="usage-layer" hidden={!show('audit')}><h3>{t('配额变更审计（最近 100 条）')}</h3><ReadState {...events}/>{events.data?.items.length===0&&<p>{t('暂无配额变更记录。')}</p>}{events.data?.items.map(e=><p key={e.id}>{protocolLabel(quotaScopes,e.scope_type,'未知范围')} / {e.scope_id} · {e.actor_user_id??t('未知')} · {e.before_limit_bytes} → {e.after_limit_bytes} · {name(e.before_mode)} → {name(e.after_mode)} · {e.reason} · <DateValue value={e.created_at}/></p>)}</div>
+   <div className="usage-layer" hidden={!show('audit')}><h3>{t('配额变更审计（最近 100 条）')}</h3><ReadState {...events}/>{events.data?.items.length===0&&<p>{t('暂无配额变更记录。')}</p>}{events.data&&<PagedList items={events.data.items} pageSize={10}>{rows=>rows.map(e=><p key={e.id}>{protocolLabel(quotaScopes,e.scope_type,'未知范围')} / <CopyReference label="安全标识" value={e.scope_id}/> · <CopyReference label="操作者账号标识" value={e.actor_user_id}/> · {e.before_limit_bytes} → {e.after_limit_bytes} · {name(e.before_mode)} → {name(e.after_mode)} · {e.reason} · <DateValue value={e.created_at}/></p>)}</PagedList>}</div>
    <div className="usage-layer" hidden={!show('recovery')}>
     <h3>{t('备份与实际恢复结果')}</h3>
     <ReadState {...recovery}/>
@@ -87,7 +89,7 @@ export default function StoragePanel({admin,onForbidden,active=true,registerLeav
      <p>{t('备份无限期保留。')}</p>
      {receipt.status==='unavailable'?<p>{t('备份点')}：{t('未知')} · {t('实际恢复')}：{t('未知')}</p>:<>
       {receipt.synthetic_only&&<p>{t('仅合成夹具验证范围')} · {receipt.source_schema}</p>}
-      <p>{t('备份点')}：<DateValue value={receipt.backup.finished_at}/> · {name(receipt.backup.status)}{receipt.backup.consistency_id&&<> · {receipt.backup.consistency_id}</>}</p>
+      <p>{t('备份点')}：<DateValue value={receipt.backup.finished_at}/> · {name(receipt.backup.status)}{receipt.backup.consistency_id&&<CopyReference label="备份记录" value={receipt.backup.consistency_id}/>} </p>
       <p>{t(receipt.synthetic_only===false?'隔离恢复核验':'实际恢复')}：<DateValue value={receipt.restore.finished_at}/>
        {receipt.restore.status!=='complete'&&<> · {name(receipt.restore.status)}</>} · {t('验证结果')} {name(receipt.restore.verification)}
        {receipt.restore.duration_seconds!=null&&<> · {t('耗时（秒）')} {receipt.restore.duration_seconds}</>}

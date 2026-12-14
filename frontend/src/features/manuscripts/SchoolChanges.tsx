@@ -121,7 +121,7 @@ function ChangePanel({projectId,manuscriptId,version,currentRevision,active,temp
     <label>{t('回传 DOCX 原件')}<select value={fileId} onChange={e=>{setFileId(e.target.value);setParses([]);setParseId('')}}><option value="">{t('请选择文件')}</option>{files.filter(f=>f.file_type==='docx'||f.filename.toLowerCase().endsWith('.docx')).map(f=><option key={f.id} value={f.id} disabled={f.parse_status!=='parsed'}>{f.filename}{f.parse_status!=='parsed'?` · ${t('等待文件解析')}`:''}</option>)}</select></label>
     {files.length<total&&<button type="button" onClick={()=>setFilePage(n=>n+1)}>{t('读取更多回传原件')}</button>}
     <label>{t('固定解析版本')}<select value={parseId} onChange={e=>setParseId(e.target.value)}><option value="">{t('请选择解析版本')}</option>{parses.map(p=><option key={p.id} value={p.id}>{t('解析版本 {revision}',{revision:p.version})}</option>)}</select></label>
-    <label>{t('下载来源 Word（可选）')}<select value={exportId} onChange={e=>setExportId(e.target.value)}><option value="">{t('由固定父稿核对')}</option>{version.exports.filter(e=>e.status==='succeeded').map(e=><option key={e.id} value={e.id}>{e.filename??e.id}</option>)}</select></label>
+    <label>{t('下载来源 Word（可选）')}<select value={exportId} onChange={e=>setExportId(e.target.value)}><option value="">{t('由固定父稿核对')}</option>{version.exports.filter(e=>e.status==='succeeded').map((e,i)=><option key={e.id} value={e.id}>{e.filename??'Word '+(i+1)}</option>)}</select></label>
     <button type="button" disabled={!fileId||!parseId} onClick={()=>void run(()=>register('docx_return'))}>{t('登记回传稿')}</button>
    </fieldset>
    {upload&&<BatchUpload projectId={projectId} active={active} onUnavailable={clear} onChanged={()=>{setFilePage(1);setRefresh(n=>n+1)}}/>}</>}

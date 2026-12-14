@@ -42,7 +42,7 @@ function draftDetail(id: string, previous: string | null, status: 'queued' | 'ru
       keywords:[], acknowledgements:'', references:[]} : null}
 }
 
-function server(lost = false, original: LiveRequest = parent) {
+function server(lost = false, original: LiveRequest = parent, advice = '先概括主要结论，再保留一句局限说明。') {
   const posts: string[] = [], reads: string[] = [], records = [original]
   let bundle = bundleFixture()
   const chapters = original.candidate?.thesis_context?.chapters
@@ -61,8 +61,7 @@ function server(lost = false, original: LiveRequest = parent) {
         const detail = draftDetail(request.id, request.input.revision_of_request_id ?? null)
         const scoped = {...detail, target_sections:request.input.target_sections, writing_call_estimate_micro_usd:170000}
         if ('draft_advice' in request.input && request.input.draft_advice === true) {
-          return Response.json({...scoped, draft:null, changes:[], can_revise:false, draft_advice:true,
-            advice:'先概括主要结论，再保留一句局限说明。'})
+          return Response.json({...scoped, draft:null, changes:[], can_revise:false, draft_advice:true, advice})
         }
         if (!chapters) return Response.json(scoped)
         return Response.json({...scoped, can_revise:request.published_revision === null, editable_section_ids:[methods.id, conclusion.id],
@@ -123,12 +122,19 @@ it('shows author fields and manuscript sections without the template banner', as
   expect(api.posts).toEqual([])
 })
 
+function expectNoRevisionNotices() {
+  const chat = within(screen.getByRole('region', {name:'修改对话'}))
+  expect(chat.queryByText(/将(评审问题|修改意见)、原稿|单次调用预计最多/)).toBeNull()
+  expect(chat.queryByText('查看发送范围和费用说明')).toBeNull()
+  expect(chat.queryByText('评审只给建议，不改动原稿。')).toBeNull()
+}
+
 it('uses the shared thesis chat to upload, revise chapters, ask advice and follow up while retaining the school protocol', async () => {
   const api = server(false, school)
   const adjust = vi.fn()
   render(<SciDraftRevision {...props} thesis onAdjustSources={adjust}/>)
   await screen.findByRole('heading', {name:'Original draft'})
-  expect(screen.getByRole('region', {name:'修改对话'})).toBeTruthy()
+  expectNoRevisionNotices()
   expect(screen.queryByRole('checkbox')).toBeNull()
   const upload = screen.getByLabelText('上传意见文件')
   fireEvent.change(upload, {target:{files:[new File(['image'], 'requirements.png')]}})
@@ -141,6 +147,7 @@ it('uses the shared thesis chat to upload, revise chapters, ask advice and follo
   fireEvent.click(screen.getByRole('checkbox', {name:'选择 Study conclusions'}))
   function send(message: string, name = '发送修改意见') {
     fireEvent.change(screen.getByRole('textbox', {name:'修改意见'}), {target:{value:message}})
+    expectNoRevisionNotices()
     fireEvent.click(screen.getByRole('button', {name}))
   }
   send('Explain the selected school chapters.')
@@ -162,6 +169,31 @@ it('uses the shared thesis chat to upload, revise chapters, ask advice and follo
   expect(screen.getByRole('link', {name:'按学校模板下载 Word'}).getAttribute('href')).toContain('/w4/draft-reader/word?revision=1')
   fireEvent.click(screen.getByRole('button', {name:'调整所选文献'}))
   expect(adjust).toHaveBeenCalledOnce()
+  expect(adjust).toHaveBeenCalledWith({...props,requestId:'w4'})
+})
+
+it('keeps an older thesis readable and offers the new template before a conflicting review', async () => {
+  const adjust=vi.fn()
+  const fetcher=vi.fn(async ()=>Response.json({...draftDetail('w1',null),can_revise:false,can_review:false,
+    revision_blocker:'thesis_template_changed'}))
+  vi.stubGlobal('fetch',fetcher)
+  render(<SciDraftRevision {...props} thesis onAdjustSources={adjust} onFormal={vi.fn()}/>)
+  expect(await screen.findByText(/学校模板已更换/)).toBeTruthy()
+  expect(screen.getByRole('link',{name:'按学校模板下载 Word'}).getAttribute('href')).toContain('/w1/draft-reader/word?revision=1')
+  expect(screen.queryByRole('button',{name:'获取评审建议'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'正式审核与 Word'})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'按当前模板准备新稿'}))
+  expect(adjust).toHaveBeenCalledWith(props)
+  expect(fetcher).toHaveBeenCalledOnce()
+})
+
+it('shows the actual word count and shortfall inside the SCI revision preview', async () => {
+  const data=draftDetail('w1',null)
+  const length_summary={target:{scope:'body',unit:'words',min:2000,max:4996},body:661,abstract:122,
+    unit:'words',status:'below',sections:[]}
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...data,draft:{...data.draft,length_summary}})))
+  render(<SciDraftRevision {...props}/>)
+  expect(await screen.findByText(/正文 661，摘要 122.*低于下限/)).toBeTruthy()
 })
 
 it('recovers an unscoped thesis receipt created by the previous revision form', async () => {
@@ -207,6 +239,35 @@ it('uses the active thesis abstract for a generic request and both for an explic
   expect(resolveDraftChat('修改中文摘要和英文摘要', abstracts, scope).sectionIds).toEqual(['chapter-zh', 'chapter-en'])
 })
 
+it('shows emphasized review headings without treating model text as HTML', async () => {
+  server(false, parent, '1. **核对引文** 请读原文。\n2. **注意** <b>保留限定</b>')
+  render(<SciDraftRevision {...props}/>)
+  await screen.findByRole('heading', {name:'Original draft'})
+  fireEvent.click(screen.getByRole('button', {name:'获取评审建议'}))
+  const emphasis = await screen.findByText('核对引文')
+  expect(emphasis.tagName).toBe('STRONG')
+  expect(emphasis.parentElement?.textContent).toBe('1. 核对引文 请读原文。\n2. 注意 <b>保留限定</b>')
+})
+
+it('drops file-wide scope when imported feedback is cleared, including after refresh', async () => {
+  const api = server()
+  const pane = <SciDraftRevision {...props} onAdjustSources={vi.fn()}/>
+  const view = render(pane)
+  await screen.findByRole('heading', {name:'Original draft'})
+  fireEvent.change(screen.getByLabelText('上传意见文件'), {target:{files:[new File(['text'], 'opinion.pdf')]}})
+  const box = await screen.findByDisplayValue('Review the uploaded comparison.')
+  expect(screen.getByText('全文（按意见文件）')).toBeTruthy()
+  fireEvent.change(box, {target:{value:'  '}})
+  expect(screen.queryByText('全文（按意见文件）')).toBeNull()
+  view.unmount()
+  render(pane)
+  await screen.findByRole('heading', {name:'Original draft'})
+  expect(screen.queryByText('全文（按意见文件）')).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:'获取评审建议'}))
+  await screen.findByText('先概括主要结论，再保留一句局限说明。')
+  expect(api.input()).toMatchObject({draft_advice:true,target_sections:['title']})
+})
+
 it('sends SCI feedback directly and bases the next message on the completed revision', async () => {
   const api = server()
   render(<SciDraftRevision {...props} onAdjustSources={vi.fn()}/>)
@@ -216,8 +277,7 @@ it('sends SCI feedback directly and bases the next message on the completed revi
   expect(screen.getByText('全文（按意见文件）')).toBeTruthy()
   fireEvent.change(box, {target: {value: 'Clarify the control group.'}})
   expect(api.posts).toEqual(['draft-feedback'])
-  expect(screen.getByText(/OpenAI.*US\$0\.17/)).toBeTruthy()
-  expect(screen.getByText('查看发送范围和费用说明').closest('details')?.open).toBe(false)
+  expectNoRevisionNotices()
   expect(screen.queryByRole('checkbox')).toBeNull()
   const send = screen.getByRole('button', {name:'发送修改意见'})
   expect(send).toHaveProperty('disabled', false)
@@ -308,10 +368,10 @@ it('shows a review action before charging, then applies only the reviewed sectio
   const view = render(<SciDraftRevision {...props}/>)
   await screen.findByRole('heading', {name:'Original draft'})
   const field = screen.getByRole('textbox', {name:'修改意见'})
+  expectNoRevisionNotices()
   fireEvent.change(field, {target:{value:'请评审讨论'}})
   const review = screen.getByRole('button', {name:'获取评审建议'})
-  expect(screen.getByText(/评审问题、原稿/).textContent).toContain('US$0.17')
-  expect(screen.getByText('评审只给建议，不改动原稿。')).toBeTruthy()
+  expectNoRevisionNotices()
   expect(screen.queryByRole('button', {name:'发送修改意见'})).toBeNull()
   expect(api.posts).toEqual([])
   fireEvent.click(review)

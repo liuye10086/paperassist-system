@@ -1,3 +1,4 @@
+import SourceRowDetails from './SourceRowDetails'
 import {workflowNotice} from '../../shared/i18n/workflowMessages'
 import {useI18n} from '../../shared/i18n'
 import ComparisonSelectionSummary from './ComparisonSelectionSummary'
@@ -21,9 +22,9 @@ export default function ComparisonResults({result}:{result:ComparisonResult}){
  {paired&&result.selection.method==='wilcoxon'&&<p>{t('零差值 {count} 对；仅在符号秩计算时排除，仍计入完整对。',{count:stats.inference.zero_count})}</p>}
  <div className="field-table-scroll" role="region" aria-label={t('统计结果，可横向滚动')} tabIndex={0}><table className="field-table statistics-table"><caption>{t('分组描述统计')}</caption><thead><tr>{['范围 / 分组','样本数 n','均值','样本标准差','最小值','Q1','中位数','Q3','最大值'].map(l=><th key={l} scope="col">{t(l)}</th>)}</tr></thead><tbody>{result.groups.map((g,i)=><tr key={i}><th scope="row">{g.label}</th><td>{g.statistics.n}</td>{(['mean','std','min','q1','median','q3','max'] as const).map(k=><td key={k} title={g.statistics[k]===null?t("无法计算，详见下方提示"):String(g.statistics[k])}>{number(g.statistics[k])}</td>)}</tr>)}</tbody></table></div>
  {stats.family.policy==='all_pairs_holm'&&<><p>{t('比较族包含 {count} 个预先声明的组对；α = 0.05。',{count:stats.family.size})}</p><p>{t('组对区间是普通区间，未经多重比较调整，不是同时置信区间。')}</p><div className="field-table-scroll"><table className="field-table statistics-table"><caption>{t('全部组对结果（Holm）')}</caption><thead><tr>{['组对','检验统计量','效应','原始 P','Holm 校正 P','普通 95% 置信区间'].map(k=><th scope="col" key={k}>{t(k)}</th>)}</tr></thead><tbody>{stats.pairwise.map((p,i)=><tr key={i}><th scope="row">{result.groups[p.left_index].label} − {result.groups[p.right_index].label}</th><td>{p.statistic.name} = {number(p.statistic.value)}</td><td>{number(p.estimate.value)}</td><td title={String(p.p_value.value)}>{number(p.p_value.value)}</td><td title={String(p.adjusted_p_value)}>{number(p.adjusted_p_value)}</td><td>{interval(p)}</td></tr>)}</tbody></table></div></>}
- {result.check.warnings.length>0&&<ul className="warning-panel">{result.check.warnings.map((w,i)=><li key={i}>{workflowNotice(w,t)}</li>)}</ul>}
+ {result.check.warnings.length>0&&<ul className="warning-panel">{[...new Set(result.check.warnings.map(w=>workflowNotice(w,t)))].map(message=><li key={message}>{message}</li>)}</ul>}
  {result.groups.some(g=>g.statistics.warnings.length>0||g.statistics.std===null)&&<ul className="warning-panel">{result.groups.flatMap((g,i)=>[...(g.statistics.std===null?[<li key={`${i}:std`}>{g.label}：{t(g.statistics.n<2?'有效样本不足2条，标准差无法计算。':'标准差超出数值范围，无法计算。')}</li>]:[]),...g.statistics.warnings.map((w,j)=><li key={`${i}:w:${j}`}>{g.label}：{workflowNotice(w,t)}</li>)])}</ul>}
  {stats.warnings.length>0&&<ul className="warning-panel">{stats.warnings.map(w=><li key={w}>{t(warningLabels[w])}</li>)}</ul>}
- <p className="muted">{t('显示保留 6 位有效数字，保存值保留完整精度。')}</p><section className="analysis-detail"><h3>{t('来源行与排除原因')}</h3><p>{t('纳入来源行：{rows}',{rows:result.row_audit.included_rows.join(', ')})}</p>{result.row_audit.excluded_rows.map(r=><p key={r.row}>{t('来源行 {row} · {coordinates} · {reason}',{row:r.row,coordinates:r.coordinates.join(', '),reason:t(r.reason==='incomplete_pair'?'缺少另一时点或终点值，整对排除':r.reason==='selected_missing'?'所选测量或分组缺失':'未纳入该组')})}</p>)}</section>
+ <p className="muted">{t('显示保留 6 位有效数字，保存值保留完整精度。')}</p><SourceRowDetails audit={result.row_audit} comparison/>
  </div>
 }

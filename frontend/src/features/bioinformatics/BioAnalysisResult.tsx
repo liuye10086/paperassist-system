@@ -17,7 +17,7 @@ import {useI18n} from '../../shared/i18n'
 import {bioResultTabs,type AnalysisEntryContext,type AnalysisNavigation,type BioResultTab} from '../projects/analysisViews'
 import type {RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import {projectBase} from './api'
-import {BioJson,BioSource} from './BioSpatialShared'
+import BioAdvancedRecords from './BioAdvancedRecords'
 import {isProcessedBioSource,type BioProcessed} from './spatialContracts'
 import BioResultTable from './BioResultTable'
 import BioSpatialResult from './BioSpatialResult'
@@ -25,7 +25,6 @@ import {BioFigureComposer} from './BioFigureDetail'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
 import {BioResultDownloads,BioResultFigures,BioResultSteps} from './BioResultPanels'
 import {isTechnicalResultFile,resultTableLabels} from './bioPresentation'
-import './bioResults.css'
 
 const labels={qc:'QC 与过滤',embedding:'PCA / UMAP',clusters:'聚类',markers:'探索性 marker',spatial:'空间与人工注释',methods:'方法与复现'}
 const resultKeys={
@@ -39,7 +38,7 @@ export default function BioAnalysisResult({projectId,processedId,tab,onNavigate,
  onNavigate:(n:AnalysisNavigation)=>void;registerLeaveGuard?:RegisterLeaveGuard;qualityMode?:boolean;allowNewAnalysis?:boolean;
  location?:ReportLocation;reportContextId?:string;active?:boolean
 }){
- const {t}=useI18n(),read=useBioRead<BioProcessed|TabularProcessed>(`${projectBase(projectId)}/bio-processed-datasets/${encodeURIComponent(processedId)}`),data=read.value
+ const {t,locale}=useI18n(),read=useBioRead<BioProcessed|TabularProcessed>(`${projectBase(projectId)}/bio-processed-datasets/${encodeURIComponent(processedId)}`),data=read.value
  const [repeat,setRepeat]=useState<RepeatContext|null>(null)
  const fixed=useBioReportContext(projectId,reportContextId,active,context=>context.selection.kind==='processed'
   &&context.selection.processed_version_id===processedId&&(!context.selection.annotation_version_id||tab==='spatial'))
@@ -52,17 +51,25 @@ export default function BioAnalysisResult({projectId,processedId,tab,onNavigate,
  if(data.id!==processedId||!isProcessedBioSource(data.source,projectId)||data.source.processed_dataset_version_id!==processedId)return <p role="alert">{t('固定来源身份不匹配，请重新打开。')}</p>
  const singleCell=data.manifest.assay==='single_cell'
  const result=data as BioProcessed
+ const keys=tab==='methods'||tab==='spatial'?null:resultKeys[tab]
+ const figures=keys?result.figures.filter(figure=>keys.test(figure.config.kind)):[]
+ const tables=keys?result.tables.filter(table=>keys.test(table.key)&&!isTechnicalResultFile(table.key)):[]
+ const clusterTablesOnly=singleCell&&tab==='clusters'&&!figures.length&&tables.length>0
+ if(clusterTablesOnly)tables.sort((a,b)=>Number(b.status==='completed')-Number(a.status==='completed'))
  const summary=data.manifest.summary&&typeof data.manifest.summary==='object'?data.manifest.summary as Record<string,unknown>:{}
  return <section className="bio-workspace bio-fixed-result">
   <header className="bio-fixed-result-heading">
    <div><h2>{t(singleCell?'单细胞分析处理结果':'空间分析处理结果')}</h2>
-    <p>{t('基于已导入的研究资料')}</p>
+    <p>{typeof summary.retained_observations==='number'&&typeof summary.retained_features==='number'
+      ?t(singleCell?'保留 {observations} 个细胞 · {features} 个基因':'保留 {observations} 个空间位点 · {features} 个基因',
+        {observations:summary.retained_observations.toLocaleString(locale),features:summary.retained_features.toLocaleString(locale)})
+      :t('基于已导入的研究资料')}</p>
    </div>
   </header>
   <ProcessedReaderReport {...{projectId,result,active,location,deliveryTarget}} restored={restoredAnnotationId?undefined:restored}
    title={singleCell?'单细胞分析报告':'空间分析报告'}/>
   {!allowNewAnalysis&&<p role="status">{t('新分析条件尚未就绪；已有结果仍可查看下载，请先核对材料并保存需求。')}</p>}
-  <p className="bio-result-scope">{t(singleCell?'cell 不代表独立 donor；marker 和人工标签是探索性结果，技术重复不会增加 n。':'spot 或组织片段不代表独立供体；marker 仅为探索性区域或 cluster 关联。')}</p>
+  <p className="bio-result-scope">{t(singleCell?'同一供者的多个细胞和技术重复不增加独立供者数。标记基因与人工注释仅供探索。':'空间位点和组织片段不能作为独立供者。标记基因仅提示与区域或聚类的探索性关联。')}</p>
   {!qualityMode&&singleCell&&entry?.scopeItemId==='customer.analysis.single_cell.pseudotime'&&
    <RequestedTrajectory {...{projectId,allowNewAnalysis,onNavigate}} result={result}/>}
   <nav className="bio-fixed-result-nav" aria-label={t('生信结果标签页')}>
@@ -72,12 +79,7 @@ export default function BioAnalysisResult({projectId,processedId,tab,onNavigate,
   {tab==='methods'?<ModuleViews lazy key={tab} label={t('方法与复现')}>
    <ModuleView id="steps" title={t('处理步骤')}><BioResultSteps steps={result.steps}/></ModuleView>
    <ModuleView id="advanced" title={t('高级数据')}>
-    <section className="bio-result-block bio-result-records">
-     <h3>{t('查看高级数据结构')}</h3><BioJson value={result.shape}/>
-     <h3>{t('方法记录')}</h3><BioSource source={result.source.raw_source}/>
-     {Boolean(result.manifest.methods)&&<BioJson value={result.manifest.methods}/>}
-     {Boolean(result.manifest.resources)&&<><h3>{t('实际资源记录')}</h3><BioJson value={result.manifest.resources}/></>}
-    </section>
+    <BioAdvancedRecords result={result}/>
    </ModuleView>
    <ModuleView id="files" title={t('结果文件')}><BioResultDownloads {...{projectId,singleCell,processedId,deliveryTarget}} members={result.members}/></ModuleView>
    {singleCell&&<ModuleView id="robustness" title={t('稳健性与重复计算')}>
@@ -101,12 +103,11 @@ export default function BioAnalysisResult({projectId,processedId,tab,onNavigate,
     {tab==='qc'&&<ModuleView id="summary" title={t('QC 概况')}>
      <div className="bio-result-block"><BioQcSummary observationLabel={singleCell?'cell':'spot'} summary={summary}/></div>
     </ModuleView>}
-    <ModuleView id="figures" title={t('图表预览')}>
+    {!clusterTablesOnly&&<ModuleView id="figures" title={t('图表预览')}>
      {singleCell&&tab==='embedding'&&<SingleCellIntegrationResult summary={summary}/>}
-     <BioResultFigures projectId={projectId} figures={result.figures.filter(f=>resultKeys[tab].test(f.config.kind))} onNavigate={onNavigate}/>
-    </ModuleView>
-    <ModuleView id="tables" title={t('结果表')}><BioResultTables projectId={projectId} processedId={processedId}
-     tables={result.tables.filter(table=>resultKeys[tab].test(table.key)&&!isTechnicalResultFile(table.key))}/></ModuleView>
+     <BioResultFigures projectId={projectId} figures={figures} onNavigate={onNavigate}/>
+    </ModuleView>}
+    <ModuleView id="tables" title={t('结果表')}><BioResultTables projectId={projectId} processedId={processedId} tables={tables}/></ModuleView>
     {tab==='qc'&&<ModuleView id="matrix" title={t('矩阵预览')}>
      <BioMatrixPreview projectId={projectId} processedId={processedId}
       layers={data.manifest.layers&&typeof data.manifest.layers==='object'&&'decontx_counts' in data.manifest.layers?['counts','normalized','log1p','decontx_counts']:undefined}/>

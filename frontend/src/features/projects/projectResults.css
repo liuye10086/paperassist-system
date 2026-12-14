@@ -17,7 +17,6 @@
 .project-results-page .artifact-card-actions button { min-height: 32px; padding: 6px 10px; font-size: 12px; }
 .project-results-page .summary-artifact-list > li > a { margin: 0; padding: 0; }
 .project-results-page .summary-artifact-list > li > .summary-artifact-content:first-child { grid-column: 1 / -1; }
-.project-results-page .artifact-source-identifiers h4 { margin: 0 0 14px; font-size: 14px; }
 .project-results-page .artifact-source-identifiers dl { margin-bottom: 0; }
 .project-results-page .summary-pagination,
 .research-panel .research-pagination { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 18px; font-size: 12px; }

@@ -1,3 +1,4 @@
+import { isEarlierRevision } from '../../shared/api/artifactSubmission'
 import SendAnalysisToWriting from '../manuscripts/SendAnalysisToWriting'
 import { useAnalysisLeaveGuard } from '../analysis/analysisActivityContext'
 import LayoutExports from '../layout-exports/LayoutExports'
@@ -50,7 +51,8 @@ function ReportPanel({ base, runId, revision, figureId, explanationId, canGenera
   const sameSelection = (saved: Report) => saved.setup_revision === revision && saved.analysis_run_id === runId
     && saved.figure_id === figureId && saved.explanation_id === explanationId
   const current = !!state?.is_current && state.current_revision === revision && (!report || reader || sameSelection(report))
-  const allowed = sessionValid && !!state?.ready && current && !!figureId && !!explanationId && canGenerate && !disabled
+  const archived = state?.generation_compatible === true && isEarlierRevision(state, revision) && (!report || reader || sameSelection(report))
+  const allowed = sessionValid && !!state?.ready && (current || archived) && !!figureId && !!explanationId && canGenerate && !disabled
     && !loading && !submitting && !pending && !needsReport && !error && (!currentDetailed || failed)
   useAnalysisLeaveGuard(unconfirmed, submitting)
   useEffect(() => { active.current = true; return () => { active.current = false; action.current?.abort() } }, [])

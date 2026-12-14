@@ -1,3 +1,5 @@
+import {sourceName} from './sourceNames'
+import PagedList from '../../shared/components/PagedList'
 import {useState} from 'react'
 import {useI18n} from '../../shared/i18n'
 import {sourceLabels,type Source,type SourceKind,type SourceItem,type Page} from './contracts'
@@ -44,7 +46,7 @@ export default function InsightSources({projectId,value,onChange,active=true,bul
    </Field>
    <Field label="选择固定来源版本" value={id} onChange={setId}>
     <option value="">{t('请选择')}</option>
-    {eligible.map(item=><option value={item.source_id} key={item.source_id} disabled={!item.sha256}>{title(item)}</option>)}
+    {eligible.map((item,index)=><option value={item.source_id} key={item.source_id} disabled={!item.sha256}>{bulkResources?title(item):sourceName(item,(page-1)*20+index,t)}</option>)}
    </Field>
   </div>
   <ReadState {...list}/>
@@ -54,11 +56,11 @@ export default function InsightSources({projectId,value,onChange,active=true,bul
    <button type="button" disabled={bulkResources?!picked:!id} onClick={add}>{t('加入固定来源')}</button>
    {bulkResources&&<button type="button" disabled={list.loading} onClick={list.refresh}>{t('刷新固定资源')}</button>}
   </div>
-  <ul>{value.map((s,i)=>{
+  <PagedList items={value}>{(list,start)=><ul>{list.map((s,i)=>{
    const item = items.find(row=>row.source_id===s.source_id)
    return <li key={`${s.source_kind}:${s.source_id}:${s.role}`}>
-    <strong>{t(sourceLabels[s.source_kind])} · {t(roles[s.role as keyof typeof roles]??s.role)}</strong> {s.title??(bulkResources?(item?title(item):s.source_id):t('已选固定来源'))} <button type="button" onClick={()=>onChange(value.filter((_,j)=>i!==j))}>{t('移除')}</button>
+    <strong>{t(sourceLabels[s.source_kind])} · {t(roles[s.role as keyof typeof roles]??s.role)}</strong> {bulkResources&&item?title(item):sourceName(s,start+i,t)} <button type="button" onClick={()=>onChange(value.filter((_,j)=>start+i!==j))}>{t('移除')}</button>
    </li>
-  })}</ul>
+  })}</ul>}</PagedList>
  </section>
 }

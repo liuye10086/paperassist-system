@@ -82,13 +82,30 @@ _SECOND_STATS_LAYOUT_ENDINGS = {
     'cab1fe9f4437242527a481fdd37602afc8fb57d18ba3964ccdadd567c746db2d': b'\n',
     'c9b215d572fd59def01ffdc4eb92423e706ebd2667bc20f8646ff8993c981509': b'\r\n',
 }
-_BEFORE_CONCISE_METHODS = {
+# Two method-text revisions used the same statistics layout and dictionary.
+# One Windows checkout had LF for just the two updated base modules.
+_MIXED_METHODS_BASE = 'efdd139fbd305de6b458a93783881f080759d8ec22d34b76f21ccaf929a29bed'
+_CONCISE_FILES = _LEGACY_ROOT.with_name('research_report_legacy_a4bd92a')
+_CONCISE_METHODS_ENDINGS = {
+    'f5ae7992eab51b7fd294e6edf7bf0cafa39ca7feb7cc8c3a2da7287b7de1500a': b'\n',
+    '4dbcbfbe6a73494bfb18cb419285c418a6602923f0f39a1495cf3abc96c4d6b2': b'\r\n',
+    _MIXED_METHODS_BASE: b'\r\n',
+}
+_THIRD_STATS_LAYOUT = _LEGACY_ROOT.with_name('research_report_legacy_statistics_layout3')
+_THIRD_STATS_LAYOUT_ENDINGS = {
     '9d1eb19ff65d7ccf67a3c2d884f3853eee05016b109b1ba37068e7200f8da804': b'\n',
     'ad08bed647e9c60768f6ef4c4c5d441e204558cff97abf26cc4764bafbe675f3': b'\r\n',
+}
+_FOURTH_STATS_LAYOUT_ENDINGS = {
+    '00319a48eb7324b5b8d1f24c4d0ba74984b2076b24b46e4901def812aef7da53': b'\n',
+    '1fd9e27c50011ff576cb3999e6d223fac617cfdc6b60789c877e8535db9e1648': b'\r\n',
 }
 _STATS_LAYOUTS = {
     **{sha: (_FIRST_STATS_LAYOUT, eol) for sha, eol in _FIRST_STATS_LAYOUT_ENDINGS.items()},
     **{sha: (_SECOND_STATS_LAYOUT, eol) for sha, eol in _SECOND_STATS_LAYOUT_ENDINGS.items()},
+    **{sha: (_THIRD_STATS_LAYOUT, eol) for sha, eol in _THIRD_STATS_LAYOUT_ENDINGS.items()},
+    **{sha: (Path(__file__).parents[1] / 'statistics_reader_reports', eol)
+       for sha, eol in _FOURTH_STATS_LAYOUT_ENDINGS.items()},
 }
 
 
@@ -112,7 +129,10 @@ def _reader_base(saved):
             and isinstance(base.get('code_digest'), str)):
         if (base['code_digest'] in _PRE_STATS_LAYOUT_ENDINGS
                 and (adapter is None or adapter in _PREVIOUS_STATS_ENDINGS
-                     or adapter in _STATS_LAYOUTS or adapter in _BEFORE_CONCISE_METHODS)):
+                     or adapter in _STATS_LAYOUTS and adapter not in _FOURTH_STATS_LAYOUT_ENDINGS)):
+            return base
+        if (base['code_digest'] in _CONCISE_METHODS_ENDINGS
+                and (adapter is None or adapter in _THIRD_STATS_LAYOUT_ENDINGS or adapter in _FOURTH_STATS_LAYOUT_ENDINGS)):
             return base
         for base_hashes, adapter_hashes in ((_READER_LINE_ENDINGS, _STATISTICS_LINE_ENDINGS),
                                              (_PREVIOUS_BASE_ENDINGS, _PREVIOUS_STATS_ENDINGS)):
@@ -132,7 +152,8 @@ def _source_bytes(path, eol):
 def _archived_renderer(saved):
     base = _reader_base(saved)
     shared_base = base is not None and base['code_digest'] in _PRE_STATS_LAYOUT_ENDINGS
-    previous = shared_base or base is not None and base['code_digest'] in _PREVIOUS_BASE_ENDINGS
+    concise = base is not None and base['code_digest'] in _CONCISE_METHODS_ENDINGS
+    previous = shared_base or concise or base is not None and base['code_digest'] in _PREVIOUS_BASE_ENDINGS
     if base is None:
         base = saved
         files, root, endings = _LEGACY_FILES, _LEGACY_ROOT, _LEGACY_LINE_ENDINGS
@@ -140,6 +161,8 @@ def _archived_renderer(saved):
         files, root, endings = _READER_FILES, _PREVIOUS_READER_ROOT, _PREVIOUS_BASE_ENDINGS
         if shared_base:
             endings = _PRE_STATS_LAYOUT_ENDINGS
+        elif concise:
+            endings = _CONCISE_METHODS_ENDINGS
     else:
         files, root, endings = _READER_FILES, _READER_ROOT, _READER_LINE_ENDINGS
     code_digest = base['code_digest']
@@ -152,10 +175,14 @@ def _archived_renderer(saved):
         sources = {}
         for name in files:
             directory = _LEGACY_ROOT if name in _SHARED_FILES else root
-            if shared_base:
+            if shared_base or concise:
                 directory = Path(__file__).parents[3]
             path = directory / name
-            if shared_base and path.name == 'research_method_text.py':
+            if (shared_base or concise) and path.name == 'research_report_docx.py':
+                path = _CONCISE_FILES / path.name
+            elif concise and path.name == 'research_method_text.py':
+                path = _CONCISE_FILES / path.name
+            elif shared_base and path.name == 'research_method_text.py':
                 path = _PRE_WORD_LAYOUT_FILES / path.name
             elif shared_base and path.name == 'research_report_render.py':
                 path = _PREVIOUS_READER_ROOT / name
@@ -167,15 +194,16 @@ def _archived_renderer(saved):
                 'research_report_docx.py', 'research_results_xlsx.py', 'research_method_text.py',
             ):
                 path = _PRE_WORD_LAYOUT_FILES / path.name
-            sources[name] = _source_bytes(path, endings[code_digest])
+            eol = endings[code_digest]
+            if code_digest == _MIXED_METHODS_BASE and path.name in ('research_report_render.py', 'research_method_text.py'):
+                eol = b'\n'
+            sources[name] = _source_bytes(path, eol)
         if hashlib.sha256(b''.join(sources.values())).hexdigest() != code_digest:
             raise invalid()
         child = 'app/adapters/research_report_child.py'
         if saved['renderer_version'] == 'statistics_reader_render_v1':
             adapter = saved['adapter_sha256']
-            if adapter in _BEFORE_CONCISE_METHODS:
-                adapter_eol = _BEFORE_CONCISE_METHODS[adapter]
-            elif adapter in _STATS_LAYOUTS:
+            if adapter in _STATS_LAYOUTS:
                 archive, adapter_eol = _STATS_LAYOUTS[adapter]
             else:
                 adapter_eol = (_PREVIOUS_STATS_ENDINGS if previous else _STATISTICS_LINE_ENDINGS)[adapter]
@@ -184,10 +212,8 @@ def _archived_renderer(saved):
                        for name in _STATISTICS_FILES}
             if adapter in _STATS_LAYOUTS:
                 wrapper[f'{_STATISTICS_DIR}/render_labels.py'] = _source_bytes(archive / 'render_labels.py', adapter_eol)
-            if adapter in _BEFORE_CONCISE_METHODS:
+            if adapter in _THIRD_STATS_LAYOUT_ENDINGS or adapter in _FOURTH_STATS_LAYOUT_ENDINGS:
                 from app.domain.statistics_reader_reports.render_labels import labels as current_labels
-                wrapper[f'{_STATISTICS_DIR}/render_labels.py'] = _source_bytes(
-                    Path(__file__).parents[1] / 'statistics_reader_reports/render_labels.py', adapter_eol)
                 mapping = current_labels()
             else:
                 mapping = json.loads((root / 'statistics_labels.json').read_bytes())

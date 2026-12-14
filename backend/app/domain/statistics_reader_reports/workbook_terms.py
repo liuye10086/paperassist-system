@@ -13,6 +13,7 @@ FIELDS = {
     'identity': ('分组标识', 'Group identifier'), 'mode': ('分析模式', 'Analysis mode'),
     'encoding_counts': ('各编码计数', 'Counts by code'), 'distribution': ('分布假设', 'Distribution assumption'),
     'before_column': ('配对前列', 'Before column'), 'after_column': ('配对后列', 'After column'),
+    'paired_direction': ('配对差值方向', 'Paired difference direction'),
     'pair_id_column': ('配对标识列', 'Pair ID column'), 'posthoc': ('事后比较', 'Post hoc comparisons'),
     'family': ('检验族', 'Test family'), 'size': ('规模', 'Size'), 'policy': ('处理规则', 'Policy'),
     'alpha': ('显著性水平', 'Significance level'), 'adjustment': ('校正方法', 'Adjustment'),
@@ -62,6 +63,7 @@ _REASONS = {
     'spearman_interval_not_implemented': ('未计算 Spearman 区间', 'No Spearman interval was calculated'),
 }
 VALUES = {
+    'paired_direction': {'after_minus_before': ('后测减前测', 'After minus before')},
     'alternative': {'two-sided': ('双侧', 'Two-sided'), 'omnibus': ('总体检验', 'Omnibus test')},
     'type': {'continuous': ('连续型', 'Continuous'), 'categorical': ('分类', 'Categorical')},
     'kind': {'text': ('文本', 'Text'), 'number': ('数值', 'Number'), 'boolean': ('布尔值', 'Boolean')},

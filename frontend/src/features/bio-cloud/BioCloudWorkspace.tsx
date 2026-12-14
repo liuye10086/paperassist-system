@@ -1,4 +1,5 @@
 import {reconcileRun} from './api'
+import PagedList from '../../shared/components/PagedList'
 import {useEffect,useEffectEvent,useRef,useState} from 'react'
 import {apiFetch,onApiSessionChanged} from '../../shared/api/client'
 import {jsonRequest,projectBase} from '../bioinformatics/api'
@@ -84,21 +85,21 @@ function ProjectCloudWorkspace({projectId,active,onSelectMatrix,registerLeaveGua
  return <section className="bio-cloud-workspace" aria-label="FASTQ 云端工作区">
   <h3>FASTQ 云端计算（AWS / STARsolo）</h3>
   <p>官方文档支持、代码接入与真实运行分别核对。真实云验证未执行；账号、地域、参考与建库适用性仍需核验。</p>
-  {!enabled&&<p role="status">未开通/未核验，当前阻塞上传和云分析。{cap?.blockers?.length?' 阻塞项：'+cap.blockers.join('、'):''}</p>}
+  {!enabled&&<p role="status">未开通/未核验，当前阻塞上传和云分析。{cap?.blockers?.length?'请联系管理员核对云账号、地域和流程配置。':''}</p>}
   {cap&&<p>提供商：{cap.provider} · 地域：{cap.region??'未配置'} · 文档支持：{cap.evidence.documentation_supported?'是':'否'} · 代码接入：{cap.evidence.code_integrated?'是':'否'}</p>}
   {(error || readError) && <p role="alert">{error || readError}</p>}
   <button type="button" disabled={!active||!valid||busy} onClick={()=>setAttempt(v=>v+1)}>刷新云状态</button>
   {unknown&&<p>存在结果待确认的请求。<button type="button" disabled={!active||!valid||busy} onClick={()=>void lookup()}>查回原请求</button></p>}
   <fieldset disabled={blocked||!enabled}><legend>FASTQ 分片上传与续传</legend>
    <label>本地 FASTQ<input type="file" accept=".fastq.gz,.fq.gz" onChange={e=>{setFile(e.target.files?.[0]??null);setProgress('')}}/></label>
-   <p>每片 16 MiB，逐片 SHA256；刷新后重新选择原文件续传，同名同大小仍须逐片校验。上传停止不会删除原件。</p>
+   <p>刷新后可重新选择原文件续传，系统会逐片校验。停止上传不会删除原件。</p>
    <button type="button" disabled={!file||!/\.(fastq|fq)\.gz$/i.test(file.name)||file.size<=0} onClick={()=>void createUpload()}>创建上传并续传</button>
    <label>续传会话<select value={uploadId} onChange={e=>setUploadId(e.target.value)}><option value="">选择已有上传</option>{uploads.map(upload=><option key={upload.id} value={upload.id}>{upload.filename} · {statusNames[upload.status]??upload.status}</option>)}</select></label>
    <button type="button" disabled={!file||!uploadId||uploads.find(u=>u.id===uploadId)?.status==='completed'} onClick={()=>{const upload=uploads.find(u=>u.id===uploadId);if(file&&upload)void action(c=>transfer(file,upload,c))}}>继续所选上传</button>
    <button type="button" disabled={!uploadId} onClick={()=>void action(async c=>{const value=await client.request<Upload>(`/uploads/${encodeURIComponent(uploadId)}/cancel`,{...jsonRequest({}),signal:c.signal});if(!c.signal.aborted)rememberUpload(value)})}>取消所选上传</button>
   </fieldset>
   {busy&&<button type="button" onClick={()=>{local.current?.abort();local.current=null;setBusy(false);setAttempt(v=>v+1)}}>停止本地传输/等待</button>}{progress&&<p role="status">{progress}</p>}
-  <ul aria-label="已登记 FASTQ">{uploads.map(upload=><li key={upload.id}>{upload.filename} · {statusNames[upload.status]??upload.status}{upload.error_code?' · 上传存在错误，请核对后续传或取消。':''}</li>)}</ul>
+  <PagedList items={uploads} pageSize={8} searchText={item=>item.filename}>{rows=><ul aria-label="已登记 FASTQ">{rows.map(upload=><li key={upload.id}>{upload.filename} · {statusNames[upload.status]??'状态待核对'}{upload.error_code?' · 上传存在错误，请核对后续传或取消。':''}</li>)}</ul>}</PagedList>
   <fieldset disabled={blocked||!enabled}><legend>单样本单文库云分析</legend><p>本批支持 L001 的一对 R1/R2；不宣称完整多 lane 支持。仅使用已核验 profile。</p>
    <label>云流程<select value={draft.profile_id} onChange={e=>setDraft(previous=>({...previous,profile_id:e.target.value,chemistry:''}))}><option value="">选择流程</option>{cap?.profiles.filter(p=>p.account_verified).map(p=><option key={p.id} value={p.id}>{p.name??p.id} · {p.species} · {p.reference_id??'参考未配置'}</option>)}</select></label>
    {profile&&<p>{profile.estimated_run_cost_usd!=null?`预计单次分析费：USD ${profile.estimated_run_cost_usd.toFixed(2)}（管理员已核实报价）`:'预计单次分析费：待核实。'}</p>}{profile&&<p>物种：{profile.species} · 引擎：{profile.engine} · 参考：{profile.reference_id}</p>}
@@ -114,8 +115,15 @@ function ProjectCloudWorkspace({projectId,active,onSelectMatrix,registerLeaveGua
    {run.status==='submission_unknown'&&<fieldset disabled={blocked}><legend>查回原云提交</legend><p>请先在云控制台核对本次请求对应的运行 ID。平台会核对任务身份、流程版本和参数摘要；此操作不会重新提交付费分析。</p><label>云运行 ID<input value={providerIds[run.id]??''} maxLength={128} onChange={e=>setProviderIds(previous=>({...previous,[run.id]:e.target.value}))}/></label><button type="button" disabled={!providerIds[run.id]?.trim()} onClick={()=>void action(async c=>{const value=await reconcileRun(client,run.id,providerIds[run.id],c.signal);if(!c.signal.aborted){setRuns(items=>items.map(item=>item.id===value.id?value:item));setProviderIds(previous=>({...previous,[run.id]:''}))}})}>按云运行 ID 核对原提交</button></fieldset>}
    {canCancel(run)&&<button type="button" disabled={blocked} onClick={()=>void action(async c=>{await client.request(`/runs/${encodeURIComponent(run.id)}/cancel`,{...jsonRequest({}),signal:c.signal})})}>请求取消云运行</button>}
    {['failed','blocked','submission_unknown','collecting'].includes(run.status)&&<button type="button" disabled={blocked} onClick={()=>void action(async c=>{await client.request(`/runs/${encodeURIComponent(run.id)}/retry`,{...jsonRequest({}),signal:c.signal})})}>重试查询/取回（不重新计算）</button>}
-   <ul>{run.outputs?.map(output=><li key={output.file_id}>{output.role} · {output.filename??output.file_id}{output.sha256&&<> · SHA256 {output.sha256}</>}<button type="button" disabled={blocked} onClick={()=>void download(output.file_id)}>下载 {output.filename??output.role}</button></li>)}</ul>
+   <PagedList items={run.outputs??[]}>{rows=><ul>{rows.map(output=><li key={output.file_id}>
+     <button type="button" disabled={blocked} onClick={()=>void download(output.file_id)}>下载 {output.filename??outputName(output.role)}</button>
+   </li>)}</ul>}</PagedList>
    {run.status==='completed'&&matrixOutputs(run.outputs)&&<button type="button" disabled={blocked} onClick={()=>{const selected=matrixOutputs(run.outputs);if(selected)onSelectMatrix(selected)}}>选择产物进入矩阵导入审核</button>}
   </article>)}
  </section>
+}
+
+function outputName(role:string) {
+ const labels:Record<string,string>={matrix:'计数矩阵',features:'特征表',barcodes:'条码表'}
+ return labels[role]??'结果文件'
 }

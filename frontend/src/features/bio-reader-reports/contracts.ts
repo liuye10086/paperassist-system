@@ -17,8 +17,8 @@ export type BioReportContext=BioReportRequest&{
  source:{source_kind:'bio_report_context';source_id:string;sha256:string;selection:BioReportSelection;
   supporting_sources?:{kind:string;facts?:{enrichments?:{kind:string;version_id:string}[]}}[]}
 }
-export type BioReportExport={id:string;task_id:string;task:ResearchTask&{project_id:string;task_type:string};members:Member[]}
-export type BioReportExportPage=Page<BioReportExport>&{export_state:'available'|'active'|'completed'}
+export type BioReportExport={id:string;task_id:string;task:ResearchTask&{project_id:string;task_type:string};members:Member[];reexport_narrative_id?:string}
+export type BioReportExportPage=Page<BioReportExport>&{export_state:'available'|'active'|'completed';can_update_expression?:boolean}
 export type FigureChoice={id:string;title:string}
 export const bioReportsBase=(projectId:string)=>projectBase(projectId)+'/bio-reader-reports'
 export const reportIdentityError='固定来源身份不匹配，请重新打开。'

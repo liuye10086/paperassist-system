@@ -7,7 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
-from uuid import UUID, uuid4
+from uuid import uuid4
 from psycopg.types.json import Jsonb
 from app.core.exceptions import StorageError
 from . import service as s
@@ -108,8 +108,14 @@ def _journal(db,root,row,stage):
 
 
 def admit_candidate(db,root,project_id,operation_key,path,max_bytes,*,task_id,source_identity,kind='figure',progress=None):
-    if type(max_bytes) is not int or not 0<max_bytes<=2**63-1 or not isinstance(source_identity,str) or not 1<=len(source_identity)<=512:raise s.invalid()
     if s.reconcile_intents(db,root,progress=progress):raise s.invalid()
+    return _admit_reconciled(db,root,project_id,operation_key,path,max_bytes,task_id=task_id,
+        source_identity=source_identity,kind=kind,progress=progress)
+
+
+def _admit_reconciled(db,root,project_id,operation_key,path,max_bytes,*,task_id,source_identity,kind='figure',progress=None):
+    """Admit after lookup or reconciliation under the same serialized writer."""
+    if type(max_bytes) is not int or not 0<max_bytes<=2**63-1 or not isinstance(source_identity,str) or not 1<=len(source_identity)<=512:raise s.invalid()
     key=s._key(root,path);s.require_publication_allowed(db,project_id,key,task_id=task_id)
     prior=db.execute('SELECT * FROM storage_reservations WHERE namespace=%s AND project_id=%s AND operation_key=%s',(s.NAMESPACE,project_id,operation_key)).fetchone()
     if prior:
@@ -224,26 +230,23 @@ def task_recovery_mode(db,root,task):
     return mode
 
 
-def _reconcile_candidates(db,root,*,progress=None):
-    directory=Path(root)/'.storage-intents';unknown=0
+def _reconcile_candidates(db,root,paths,rows,*,progress=None):
+    unknown=0
     for stage in ('allocation','capture','complete'):
-        for path in directory.glob('*.'+stage+'.json'):
+        for path in paths[stage+'.json']:
             if progress is not None:progress()
             try:
-                s._key(root,path)
-                with path.open('rb') as stream:raw=stream.read(8193)
-                if len(raw)>8192:raise s.invalid()
-                value=json.loads(raw)
-                if value['version']!=2 or value['stage']!=stage or value['namespace']!=s.NAMESPACE or path.name!=str(UUID(value['id']))+'.'+stage+'.json':raise s.invalid()
+                value=s._read_intent(root,path)
+                if value['version']!=2 or value['stage']!=stage:raise s.invalid()
                 _path(root,value['object_key'])
-                project=s._project(db,value['project_id'])
-                if project['owner_id']!=value['owner_id'] or type(value['capacity_bytes']) is not int or not 0<value['capacity_bytes']<=2**63-1:raise s.invalid()
-                row=db.execute('SELECT * FROM storage_reservations WHERE id=%s',(value['id'],)).fetchone()
+                row=rows.get(value['id'])
+                owner=row['project_owner_id'] if row else s._project(db,value['project_id'])['owner_id']
+                if owner!=value['owner_id'] or type(value['capacity_bytes']) is not int or not 0<value['capacity_bytes']<=2**63-1:raise s.invalid()
                 if not row:
-                    row={**value,'size_bytes':0,'sha256':None,'state':'unknown','candidate_json':{'source_identity':value['source_identity']}}
+                    row={**value,'project_owner_id':owner,'size_bytes':0,'sha256':None,'state':'unknown','candidate_json':{'source_identity':value['source_identity']}}
                     s._insert_reservation(db,row)
                     db.execute('UPDATE storage_reservations SET capacity_bytes=%s,candidate_json=%s WHERE id=%s',(value['capacity_bytes'],Jsonb(row['candidate_json']),value['id']))
-                row=dict(row)
+                    rows[row['id']]=row
                 if any(row[k]!=value[k] for k in ('namespace','project_id','owner_id','operation_key','object_key','kind','task_id','capacity_bytes')) or row['candidate_json']['source_identity']!=value['source_identity']:raise s.invalid()
                 if stage in ('capture','complete'):
                     if type(value['size_bytes']) is not int or not 0<=value['size_bytes']<=value['capacity_bytes'] or len(value['sha256'])!=64 or not 1<=len(value['locations'])<=4 or value['object_key'] not in value['locations']:raise s.invalid()
@@ -265,11 +268,15 @@ def _reconcile_candidates(db,root,*,progress=None):
                     if row['candidate_json'].get('descriptor_format')!=descriptor_format:raise s.invalid()
                     if stage=='complete':
                         if not descriptor:raise s.invalid()
-                        db.execute('UPDATE storage_reservations SET candidate_json=candidate_json || %s WHERE id=%s',(Jsonb({'descriptor_complete':True}),row['id']))
+                        if row['candidate_json'].get('descriptor_complete') is not True:
+                            db.execute('UPDATE storage_reservations SET candidate_json=candidate_json || %s WHERE id=%s',(Jsonb({'descriptor_complete':True}),row['id']))
+                            row['candidate_json']['descriptor_complete']=True
                     if row['state'] in s.ACTIVE:
                         found=_present(root,row)
-                        if len(found)>1:
+                        if len(found)>1 and (row['state']!='unknown' or row['candidate_json'].get('copies')!=len(found)):
                             db.execute("UPDATE storage_reservations SET state='unknown',candidate_json=candidate_json || %s WHERE id=%s",(Jsonb({'copies':len(found)}),row['id']))
+                            row['state']='unknown'
+                            row['candidate_json']['copies']=len(found)
             except (OSError,ValueError,KeyError,TypeError,StorageError):unknown+=1
     return unknown
 

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { onApiSessionChanged } from '../../shared/api/client'
 import { safeError, useI18n } from '../../shared/i18n'
+import DetailDialog from '../../shared/components/DetailDialog'
+import PagedList from '../../shared/components/PagedList'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
 import { datasetRequest } from '../datasets/datasetApi'
@@ -46,17 +48,17 @@ function Panel(props:Props) {
     <ProjectDownloadLink href={data.source.object_download_url} filename={`evidence-v${data.source.version}.json`} onHttpError={downloadRejected}>{t('下载证据对象')}</ProjectDownloadLink>
     {data.source.parent_object_download_url&&<> · <ProjectDownloadLink href={data.source.parent_object_download_url} filename="raw-parent.json" onHttpError={downloadRejected}>{t('下载词法来源原始版本')}</ProjectDownloadLink></>}
     <ul className="warning-panel">{data.uncertainties.map(code=><li key={code}>{warning(code)}</li>)}</ul>
-    {!!data.warnings.length&&<aside className="warning-panel"><h5>{t('已保存的解析警告')}</h5>{data.warnings.map((w,index)=><article key={index}>
-     <strong>{t(parserWarningLabels[w.code]??'解析器警告')}</strong> · <code>{w.code}</code>
+    {!!data.warnings.length&&<aside className="warning-panel"><h5>{t('已保存的解析警告')}</h5><PagedList items={data.warnings} pageSize={5}>{(rows,start)=>rows.map((w,index)=><article key={start+index}>
+     <strong>{t(parserWarningLabels[w.code]??'解析器警告')}</strong>
      <p>{t(w.scope==='document'?'文档范围警告':'物理页范围警告')}</p>
      <p>{t('记录数量：{count}',{count:w.count})}</p><pre>{w.message}</pre>
-     {w.location?<LocationView format={data.format} location={w.location}/>:w.pages.map(number=><p key={number}>{t('物理页 {page}',{page:number})}</p>)}
-    </article>)}</aside>}
+     {w.location?<LocationView format={data.format} location={w.location}/>:<PagedList items={w.pages}>{pages=>pages.map(number=><p key={number}>{t('物理页 {page}',{page:number})}</p>)}</PagedList>}
+    </article>)}</PagedList></aside>}
     {data.items.map(item=><article key={item.id}><h5>{t(evidenceLabels[item.kind]??item.kind)}</h5><LocationView format={data.format} location={item.location}/>
      {item.text!==null&&<pre>{item.text}</pre>}{item.value&&<ValueView value={item.value}/>}
      {item.kind==='table'&&<p>{t('表格尺寸：{rows} 行 · {columns} 列',{rows:item.rows??0,columns:item.columns??0})}</p>}
      {item.preview_url&&<ProjectDownloadLink href={item.preview_url} filename={item.image_id??'image'} onHttpError={downloadRejected}>{t('图片对象')}</ProjectDownloadLink>}
-     {item.cells.map(cell=><div key={cell.location.coordinate}><LocationView format={data.format} location={cell.location}/><ValueView value={cell.value}/></div>)}
+     <PagedList items={item.cells} pageSize={10}>{cells=>cells.map(cell=><div key={cell.location.coordinate}><LocationView format={data.format} location={cell.location}/><ValueView value={cell.value}/></div>)}</PagedList>
      {item.associations.map(a=><aside key={a.caption_id}><strong>{t('说明关联候选')}</strong><pre>{a.caption_text}</pre><p>{t('关联依据')} · {t(a.basis==='adjacent_same_container'?'同容器相邻内容，仅为候选':'同页近邻位置，仅为候选')}</p><p>{t('说明来源')}</p><LocationView format={data.format} location={a.caption_source}/><p>{t('目标来源')}</p><LocationView format={data.format} location={a.target_source}/></aside>)}
      {!!item.uncertainties.length&&<ul>{item.uncertainties.map(code=><li key={code}>{warning(code)}</li>)}</ul>}
     </article>)}
@@ -67,10 +69,23 @@ function Panel(props:Props) {
 }
 function LocationView({location:l,format}:{location:EvidenceLocation;format:Evidence['format']}) {
  const {t}=useI18n()
- return <p className="muted">{l.part} {l.path} {l.sheet_name} {l.coordinate} {l.page_number!=null&&<span>{t('物理页 {page}',{page:l.page_number})}</span>} {l.row!=null&&(l.column!=null?t('行 {row}，列 {column}',{row:l.row+(format==='docx'?1:0),column:l.column+(format==='docx'?1:0)}):t('来源行 {row}',{row:l.row+(format==='docx'?1:0)}))} {l.bbox&&`${l.coordinate_system??''} bbox ${JSON.stringify(l.bbox)}`} {l.polygon&&`${l.coordinate_system} ${JSON.stringify(l.polygon)}`}</p>
+ return <p className="muted">{l.label} {l.sheet_name} {l.coordinate} {l.page_number!=null&&<span>{t('物理页 {page}',{page:l.page_number})}</span>} {l.row!=null&&(l.column!=null?t('行 {row}，列 {column}',{row:l.row+(format==='docx'?1:0),column:l.column+(format==='docx'?1:0)}):t('来源行 {row}',{row:l.row+(format==='docx'?1:0)}))} {(l.bbox||l.polygon)&&<DetailDialog title={t('原文位置')} trigger={t('查看坐标')}>
+     {l.bbox&&<p>{t('边界框')} · {l.bbox.join(', ')}</p>}
+     {l.polygon&&<p>{t('顶点坐标')} · {l.polygon.map(point=>'('+point.join(', ')+')').join(' ')}</p>}
+   </DetailDialog>}</p>
 }
 function ValueView({value:v}:{value:EvidenceValue}) {
  const {t}=useI18n()
- const display=(value:string|boolean|null)=>value===null?t('空值'):value===''?t('空字符串'):JSON.stringify(value)
- return <div><p>{t('读取类型与原值')} · {t(evidenceLabels[v.kind]??v.kind)}</p><pre>{display(v.typed)}</pre>{v.raw_available&&<><p>{t('原始版本读取值')}</p><pre>{display(v.original_typed)}</pre></>}<p>{t('XML 词法原值')}</p><pre>{v.raw_available?display(v.raw):t('未提供词法原值')}</pre><p>{t('单位状态')} · {t(v.unit.status==='confirmed'?'单位已确认':'单位未确认')} {v.unit.value}</p>{v.formula&&<><p>{t('公式与缓存')}</p><pre>{JSON.stringify(v.formula,null,2)}</pre><p>{t('公式缓存未核验，未执行公式。')}</p></>}</div>
+ const display=(value:string|boolean|null)=>value===null?t('空值'):value===''?t('空字符串'):String(value)
+ return <div>
+   <p>{t('读取类型与原值')} · {t(evidenceLabels[v.kind]??v.kind)}</p><pre>{display(v.typed)}</pre>
+   <p>{t('单位状态')} · {t(v.unit.status==='confirmed'?'单位已确认':'单位未确认')} {v.unit.value}</p>
+   {v.formula&&<p>{t('公式缓存未核验，未执行公式。')}</p>}
+   {(v.raw_available||v.formula)&&<DetailDialog title={t('原始版本读取值')} trigger={t('核对原值')}>
+     {v.raw_available&&<><p>{t('原始版本读取值')}</p><pre>{display(v.original_typed)}</pre>
+       <p>{t('XML 词法原值')}</p><pre>{display(v.raw)}</pre></>}
+     {v.formula&&<><p>{t('公式与缓存')}</p><pre>{display(v.formula.text)}</pre><pre>{display(v.formula.cached_value)}</pre>
+       <p>{t('公式缓存未核验，未执行公式。')}</p></>}
+   </DetailDialog>}
+ </div>
 }

@@ -1,6 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import CustomerDownloadLink from './CustomerDownloadLink'
-import { useI18n } from '../../shared/i18n'
+import DetailDialog from '../../shared/components/DetailDialog'
+import PagedList from '../../shared/components/PagedList'
+import {formatFileSize} from '../files/fileSize'
+import { fileCountLabel, useI18n } from '../../shared/i18n'
 import VersionLabel from '../../shared/VersionLabel'
 import type { LeaveGuard, RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import { deliveryLabels } from '../research-intake/contracts'
@@ -60,7 +63,7 @@ export default function CustomerDeliveries({ projectId, initialDeliveryId, initi
           <ul className="customer-list">{version(current, true)}</ul>
           {older.length > 0 && <>
             <h3>{t('之前发布的版本')}</h3>
-            <ul className="customer-list">{older.map(delivery => version(delivery, false))}</ul>
+            <PagedList items={older} pageSize={3}>{rows=><ul className="customer-list">{rows.map(delivery => version(delivery, false))}</ul>}</PagedList>
             <p className="muted">{t('只列出已发布的版本，版次可能不连续。')}</p>
           </>}
         </section>
@@ -90,22 +93,19 @@ function DeliveryVersion({ projectId, delivery, current, viewRef, onOpen, target
   const { t } = useI18n()
   const href = directDownload(projectId, delivery, target)
   const name = current ? delivery.title : `${delivery.title} ${t('第 {revision} 版', { revision: delivery.revision })}`
-  const download = t('下载交付 {title}', { title: name })
   return <li className="customer-delivery-row">
     <div className="customer-delivery-info">
       {!current && <strong>{delivery.title}</strong>}
       <p>
         <VersionLabel revision={delivery.revision} savedAt={delivery.published_at} />
         {current && <span className="version-label-current">{t('当前交付')}</span>}
-        {' · '}{t('{count} 个文件', { count: delivery.member_count })}
+        {' · '}<span>{fileCountLabel(delivery.member_count)}</span>
       </p>
     </div>
     <div className="customer-actions">
       <button type="button" className="button-accent" aria-label={t('查看交付 {title}', { title: name })}
-        ref={viewRef} onClick={onOpen}>{t('查看详情')}</button>
-      {href
-        ? <CustomerDownloadLink href={href} ariaLabel={download}>{t('下载')}</CustomerDownloadLink>
-        : <button type="button" className="button-accent" aria-label={download} onClick={onOpen}>{t('下载')}</button>}
+        ref={viewRef} onClick={onOpen}>{t(href ? '查看详情' : '查看并下载')}</button>
+      {href && <CustomerDownloadLink href={href} ariaLabel={t('下载交付 {title}', { title: name })}>{t('下载')}</CustomerDownloadLink>}
     </div>
   </li>
 }
@@ -148,26 +148,37 @@ function ReleasedDelivery({ projectId, snapshotId, expectedDeliveryId, onBack, r
   }, [registerLeaveGuard])
 
   return <div className="customer-section customer-deliveries">
-    <button ref={backButton} type="button" className="button-accent" onClick={() => {
-      if (feedbackGuard.current?.(true) !== false) onBack()
-    }}>{t('返回交付列表')}</button>
-    {read.error && <div role="alert" className="error-panel">{t(read.error)}{' '}
-      <button type="button" onClick={()=>read.refresh('invalidate')}>{t('刷新交付')}</button>
-    </div>}
+    <div className="customer-section-heading">
+      <button ref={backButton} type="button" className="button-accent" onClick={() => {
+        if (feedbackGuard.current?.(true) !== false) onBack()
+      }}>{t('返回交付列表')}</button>
+      <button type="button" className="button-accent" disabled={read.loading} onClick={() => read.refresh()}>
+        {t('刷新交付')}
+      </button>
+    </div>
+    {read.error && <p role="alert" className="error-panel">{t(read.error)}</p>}
     {mismatch && <p role="alert">{t('该交付版本与链接不匹配。')}</p>}
     {!read.data && !read.error && <p className="visually-hidden" role="status">{t('正在读取交付详情……')}</p>}
     {delivery && !read.error && <>
       <div className="customer-delivery-row customer-delivery-heading">
-        <div className="customer-delivery-info"><h1 ref={heading} tabIndex={-1}>{delivery.title}</h1><p className="muted">
+        <div className="customer-delivery-info">
+          <span className="delivery-kicker">{t('交付概览')}</span>
+          <h1 ref={heading} tabIndex={-1}>{delivery.title}</h1><p className="muted">
           <VersionLabel revision={delivery.revision} savedAt={delivery.published_at} />
+          {' · '}{fileCountLabel(delivery.members.length)}
         </p></div>
         {delivery.package_url === base + '/download' && <div className="customer-actions">
           <CustomerDownloadLink href={delivery.package_url}>{t('下载交付包')}</CustomerDownloadLink>
         </div>}
       </div>
-      <DeliveryMembers base={base} members={delivery.members} label={t('交付文件')} />
-      <CustomerFeedback projectId={projectId} snapshotId={snapshotId} entries={delivery.feedback}
-        onSaved={read.refresh} registerLeaveGuard={registerFeedback} />
+      <div className="delivery-content">
+        <div className="delivery-files">
+          <h2>{t('文件清单')}</h2>
+          <DeliveryMembers base={base} members={delivery.members} label={t('交付文件')} />
+        </div>
+        <CustomerFeedback projectId={projectId} snapshotId={snapshotId} entries={delivery.feedback}
+          onSaved={read.refresh} registerLeaveGuard={registerFeedback} />
+      </div>
     </>}
   </div>
 }
@@ -190,9 +201,8 @@ export function DeliveryMembers({ base, members, label, note, onDownloaded }: {
   onDownloaded?: (member: DeliveryMember) => void
 }) {
   const { t, locale } = useI18n()
-  const [previewId, setPreviewId] = useState<string | null>(null)
-  return <ul className="customer-list customer-card-list" aria-label={label}>
-    {members.map(member => {
+  return <PagedList items={members} pageSize={12}>{rows=><ul className="customer-list customer-card-list delivered-files" aria-label={label}>
+    {rows.map(member => {
       const href = `${base}/members/${encodeURIComponent(member.id)}/download`
       const downloadable = href === member.download_url
       const format = member.format.toLowerCase()
@@ -200,21 +210,27 @@ export function DeliveryMembers({ base, members, label, note, onDownloaded }: {
       const extra = note?.(member)
       return <li key={member.id} className="customer-delivery-member">
         <div className="customer-delivery-row">
+          <span className="delivery-file-icon" data-format={format} aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+              <path d="M5 2h9l5 5v15H5ZM14 2v5h5"/>
+              <path d={['xlsx','tsv','csv'].includes(format)?'M8 11h8v7H8zM8 14.5h8M11 11v7':'M8 11h8M8 14h8M8 17h5'}/>
+            </svg>
+          </span>
           <div className="customer-delivery-info"><strong>{member.name}</strong><p className="muted">
-            {t(Object.hasOwn(formatLabels, format) ? formatLabels[format] : '文件')} · {t('{count} 字节', { count: member.size_bytes.toLocaleString(locale) })}
+            {t(Object.hasOwn(formatLabels, format) ? formatLabels[format] : '文件')} · <span title={t('{count} 字节', { count: member.size_bytes.toLocaleString(locale) })}>{formatFileSize(member.size_bytes,locale,t)}</span>
             {extra && <> · {extra}</>}
           </p></div>
           {downloadable && <div className="customer-actions">
-            {image && <button type="button" className="button-accent" aria-pressed={previewId === member.id}
-              onClick={() => setPreviewId(current => current === member.id ? null : member.id)}>{t('预览图件')}</button>}
+            {image && <DetailDialog title={member.name} trigger={t('预览图件')}>
+              <ReleasedImage key={href} href={href} name={member.name} />
+            </DetailDialog>}
             <CustomerDownloadLink href={href} filename={member.name} onDownloaded={onDownloaded && (() => onDownloaded(member))}
               ariaLabel={t('下载 {name}', { name: member.name })}>{t('下载文件')}</CustomerDownloadLink>
           </div>}
         </div>
-        {image && previewId === member.id && <ReleasedImage key={href} href={href} name={member.name} />}
       </li>
     })}
-  </ul>
+  </ul>}</PagedList>
 }
 
 function ReleasedImage({ href, name }: { href: string; name: string }) {

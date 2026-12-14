@@ -26,6 +26,40 @@ test('a successful save that returns the old revision cannot continue into its c
  expect(await screen.findByRole('alert')).toBeTruthy()
  expect(writes).toEqual(['configurations'])
 })
+test.each(['new','edited'])('a saved %s configuration waits for the refreshed version list before diagnosing a missing version',async mode=>{
+ const prior=versionEntry('v1',1,false)
+ const saved=mode==='new'?prior:versionEntry('v2',2,false)
+ const initial={...state,configurations:mode==='new'?[]:[prior]}
+ let finishCheck!:(response:Response)=>void,finishRead!:(response:Response)=>void
+ let savedOnce=false
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  if(url.endsWith('/configurations')){savedOnce=true;return Response.json(saved)}
+  if(url.endsWith('/check'))return new Promise<Response>(resolve=>{finishCheck=resolve})
+  if(savedOnce)return new Promise<Response>(resolve=>{finishRead=resolve})
+  return Response.json(initial)
+ }))
+ render(<FigureWorkbench {...props} view="figure"/>)
+ if(mode==='new')fireEvent.click(await screen.findByRole('button',{name:'新建独立图表'}))
+ else{
+  fireEvent.click(await screen.findByRole('button',{name:'打开图表 散点图'}))
+  fireEvent.click(screen.getByRole('button',{name:'编辑为新配置版本'}))
+ }
+ fireEvent.click(screen.getByRole('button',{name:'保存并检查计算'}))
+ await waitFor(()=>expect(finishCheck).toBeTypeOf('function'))
+ expect(screen.queryByRole('alert')).toBeNull()
+ finishCheck(Response.json({version_id:saved.version.id,input_sha256:'c'.repeat(64),requires_confirmation:true,check:{population_n:4,valid_n:4,excluded_n:0,missing_y_n:0,excluded:[],method:{kind:'scatter'}}}))
+ await waitFor(()=>expect(finishRead).toBeTypeOf('function'))
+ expect(screen.queryByRole('alert')).toBeNull()
+ expect(screen.getByText('正在读取图表配置……')).toBeTruthy()
+ finishRead(Response.json(mode==='new'?{...state,configurations:[saved]}:initial))
+ if(mode==='new'){
+  expect(await screen.findByRole('button',{name:'独立确认并保存计算'})).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
+ }else{
+  expect((await screen.findByRole('alert')).textContent).toContain('所选配置版本当前不可用')
+  expect(screen.queryByRole('button',{name:'检查计算与缺项'})).toBeNull()
+ }
+})
 test('save and check focuses the new version, then a single paid action checks its binding and submits once',async()=>{
  const writes:string[]=[]
  let saved=false,confirmed=false
@@ -98,6 +132,12 @@ test('projection approval and paid external approval remain separate requests',a
  const generate=await screen.findByRole('button',{name:'生成新图'})
  await waitFor(()=>expect((generate as HTMLButtonElement).disabled).toBe(false))
  expect(posts).toEqual(['check','confirm','external-preview'])
+ fireEvent.click(screen.getByRole('button',{name:'查看外发材料明细'}))
+ const materials=screen.getByRole('dialog',{name:'本次外发材料'})
+ expect(materials.querySelector('pre')).toBeNull()
+ expect(materials.textContent).toContain('Association')
+ expect(materials.textContent).not.toContain('payload_sha256')
+ fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
  expect(screen.queryByLabelText('已核对本次材料并同意外发与费用')).toBeNull()
  fireEvent.click(generate)
  await waitFor(()=>expect(posts).toEqual(['check','confirm','external-preview','generate']))

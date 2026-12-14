@@ -118,7 +118,8 @@ def context(store, project_id, file_id, run_id, *, archive=False):
     figure = state.pop('figure')
     explanation = ExplanationStore(store).saved(figure['id'],saved_explanation_version(figure)) if figure else None
     issues = []
-    if not state['is_current']:
+    from app.domain.statistics_execution.verification import archived_output
+    if not state['is_current'] and not (state['generation_compatible'] and archived_output(result, state['current_revision'])):
         issues.append('当前结果属于旧配置，请先完成当前配置的统计、图表和解释。')
     if not figure:
         issues.append('请先生成当前统计结果的图表。')

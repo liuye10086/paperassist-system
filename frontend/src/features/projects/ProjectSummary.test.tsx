@@ -19,7 +19,7 @@ test('shows only the latest confirmed target and its own independently recorded 
  expect(isProjectSummary({...fixture,journal:{...fixture.journal,progress:{...event,target_id:'other'}}},'p1','sci',1,1)).toBe(false)
  vi.stubGlobal('fetch',vi.fn(async()=>Response.json(fixture)))
  render(<ProjectSummary projectId="p1" projectType="sci"/>);const region=await screen.findByRole('region',{name:'目标期刊与实际进展'})
- expect(region.textContent).toContain('Fixed Journal');expect(region.textContent).toContain('rec1');expect(region.textContent).toContain('已投稿');expect(region.textContent).toContain('本人记录')
+ expect(region.textContent).toContain('Fixed Journal');expect(region.textContent).not.toMatch(/target1|rec1/);expect(region.querySelector('time')?.dateTime).toBe(fixture.journal.confirmed_at);expect(region.textContent).toContain('已投稿');expect(region.textContent).toContain('本人记录')
 })
 function deferred<T>() {
   let resolve!: (value: T) => void

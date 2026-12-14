@@ -84,7 +84,8 @@ it.each(['zh-CN','en'] as const)('shows the guide edition and finding details wi
  expect(current.textContent).not.toContain(issue.rules_version)
  expect(current.textContent).toContain(translate('指南来源版本')+' · '+sourceVersion)
  rerender(<JournalFormatPanel projectId={projectId} recommendations={[]} profiles={[]} guides={[]} targets={[]} checks={[saved] as never} manuscripts={[]} materials={[]} busy={false} {...callbacks}/>)
- expect(screen.getByRole('region',{name:translate('当前格式检查')}).textContent).toContain(issue.rules_version)
+ expect(screen.getByRole('region',{name:translate('当前格式检查')}).textContent).not.toContain(issue.rules_version)
+ expect(screen.getByRole('region',{name:translate('当前格式检查')}).textContent).toContain('4.2')
  expect(JSON.stringify(saved)).toBe(before)
 })
 
@@ -239,10 +240,13 @@ it('hides development notes and IDs in the customer overview and suggestion hist
  expect(folds()).toBe(0);expect(scan()).toEqual([])
 })
 
-it('keeps analyst journal pages unchanged',()=>{
+it('shows actionable analyst task links without rendering reviewer IDs or hashes',()=>{
  render(<JournalFormatPanel taskLayout projectId={projectId} recommendations={[recommendation] as never} profiles={[profile] as never} guides={[guide] as never} targets={[target] as never} checks={[check] as never} manuscripts={manuscripts} materials={[material]} busy={false} {...callbacks}/>)
- expect(screen.getByText(new RegExp(`确认人.*${target.confirmed_by}`))).toBeTruthy()
- expect(screen.getByText(/格式检查版本 1/)).toBeTruthy()
+ expect(document.body.textContent).not.toContain(target.confirmed_by)
+ expect(document.body.textContent).not.toContain(guide.requirements_version)
+ fireEvent.click(screen.getByRole('button',{name:'检查历史'}))
+ expect(screen.getByRole('link',{name:'查看格式检查公共任务'}).getAttribute('href')).toContain(encodeURIComponent(check.task.id))
+ expect(screen.getByRole('region',{name:'当前格式检查'}).textContent).toContain('稿件第 1 版')
 })
 
 it('shows the customer guide wording in English',()=>{

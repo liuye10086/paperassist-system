@@ -12,7 +12,7 @@ from app.adapters.bio_reader_narrative import MAX_NARRATIVE_FIELD_CHARS
 from app.domain.bioinformatics.contracts import digest
 from app.domain.research_results.contracts import FrozenResearchSource
 from app.domain.statistics_reader_reports.materials import assemble_statistics_material, local_reader_record
-from app.domain.statistics_reader_reports.narrative import CURRENT_CONTEXT_SCHEMA, build_reader_output
+from app.domain.statistics_reader_reports.narrative import LOCAL_DESIGN_SCHEMA, build_reader_output
 from tests.domain.test_research_reports import sample
 from tests.domain.test_research_statistics_word import word as statistics_word
 from tests.domain.test_statistics_report_findings import report_inputs
@@ -43,8 +43,51 @@ def grouped(unit=''):
 
 def summary(source, language='en', **kwargs):
     item = dict(result=source.content['result'], figure=None, explanation=None)
-    return build_reader_output(language, [source], [item], context_schema_version=CURRENT_CONTEXT_SCHEMA,
+    return build_reader_output(language, [source], [item], context_schema_version=LOCAL_DESIGN_SCHEMA,
                                summary_only=True, **kwargs)['narrative']
+
+
+def summary_report(material, language):
+    report = sample() | dict(language=language, tables=material['tables'])
+    overview = material['overview']
+    context = dict(source_kind='statistics_report_context', source_id='context', sha256=digest(overview), title='Study',
+                   provenance='research_derived', content=dict(overview, report_question=None))
+    report['finding']['content'].update(sources=[context], facts=overview['facts'], methods=overview['methods'],
+                                        gaps=[], limitations=[])
+    report['reader_report'] = local_reader_record(report, material)
+    return report
+
+
+@pytest.mark.parametrize('language,question,design,unit,lines', [
+    ('zh-CN', '随访值如何分布？', '两组配对测量。', '一行一名模拟个体，sample_id 为唯一标识。',
+     ['研究问题　随访值如何分布？', '研究设计　两组配对测量。', '观测单位　一行一名模拟个体，sample_id 为唯一标识。',
+      '观测结构（研究者声明）　配对观测']),
+    ('en', 'How did follow-up values vary?', 'Paired measurements.', 'One participant per row.',
+     ['Research question — How did follow-up values vary?', 'Study design — Paired measurements.',
+      'Observation unit — One participant per row.', 'Declared observation structure — Paired observations']),
+])
+def test_summary_design_preserves_field_punctuation_as_separate_word_paragraphs(
+        language, question, design, unit, lines, statistics_word):
+    source = grouped()
+    result = source.content['result']
+    result['analysis_context'] = dict(plan=dict(research_request=dict(
+        question=question, study_design=design, observation_unit=unit, observation_structure='paired',
+        population='PRIVATE_COHORT', output_requirements='NOT_FOR_READING', output_language=language)))
+    source = source.model_copy(update={'sha256': digest(result)})
+    before = deepcopy(source)
+    inputs = dict(title='Summary', language=language, sources=[source], summary_only=True, pngs=[],
+                  items=[dict(result=result, figure=None, explanation=None)])
+    old = assemble_statistics_material(**inputs, context_schema_version=13)
+    new = assemble_statistics_material(**inputs, context_schema_version=LOCAL_DESIGN_SCHEMA)
+    assert new['local_output']['narrative']['design_and_data'].splitlines() == lines
+    assert new['overview'] == old['overview'] and new['table_raws'] == old['table_raws']
+    assert new['local_sources'] == old['local_sources'] and new['files'] == old['files']
+    assert old == assemble_statistics_material(**inputs, context_schema_version=13)
+    report = summary_report(new, language)
+    paragraphs = [p.text for p in statistics_word(report).paragraphs]
+    first = paragraphs.index('研究设计与数据范围' if language == 'zh-CN' else 'Study design and data') + 1
+    assert paragraphs[first:first+len(lines)] == lines
+    assert report['reader_report']['provenance']['real_model_calls'] == 0 and source == before
 
 
 @pytest.mark.parametrize('language,unit', [('zh-CN', ''), ('en', 'mg/L')])
@@ -57,13 +100,9 @@ def test_word_reports_each_saved_group_and_its_units_without_refitting(language,
     inputs = dict(title='Saved study', language=language, sources=[source], summary_only=True, pngs=[],
                   items=[dict(result=source.content['result'], figure=None, explanation=None)], context_schema_version=9)
     material = assemble_statistics_material(**inputs)
-    report = sample() | dict(language=language, tables=material['tables'])
+    report = summary_report(material, language)
     overview = material['overview']
-    context = dict(source_kind='statistics_report_context', source_id='context', sha256=digest(overview), title='Study',
-                   provenance='research_derived', content=dict(overview, report_question=None))
-    report['finding']['content'].update(sources=[context], facts=overview['facts'], methods=overview['methods'],
-                                        gaps=[], limitations=[])
-    report['reader_report'] = record = local_reader_record(report, material)
+    record = report['reader_report']
     doc = statistics_word(report)
     text = '\n'.join(p.text for p in doc.paragraphs)
     rows = [p.text for p in doc.paragraphs if 'n=18' in p.text]
@@ -244,8 +283,8 @@ def test_context_rebuild_distinguishes_old_local_summaries_without_altering_deta
     monkeypatch.setattr(service, 'ResearchSourceReader', lambda _: SimpleNamespace(_read_source_in_phase=lambda *a, **kw: source))
     db = Mock()
     phase = object()
-    def make(**options):
-        return reader._build(db, 'project', request, phase=phase, context_schema_version=9, **options)
+    def make(version=9, **options):
+        return reader._build(db, 'project', request, phase=phase, context_schema_version=version, **options)
 
     current, material = make()
     old, original = make(include_saved_estimates=False)
@@ -265,6 +304,28 @@ def test_context_rebuild_distinguishes_old_local_summaries_without_altering_deta
         identifier = service.identity('project', service.KIND, digest(content))
         _, rebuilt, checked = restore(content, identifier)
         assert rebuilt == content and digest(checked['local_output']) == content['local_output_sha256']
+
+    # Unrelated summaries retain their original keys. Both layouts with a
+    # declaration must reconstruct the exact prose selected at publication.
+    assert make(LOCAL_DESIGN_SCHEMA) == make(13)
+    original_source = source
+    source = deepcopy(source)
+    result = source.content['result']
+    result['analysis_context'] = dict(plan=dict(research_request=dict(
+        question='随访值有何差异？', study_design='横断面研究', observation_unit='样本。', observation_structure='independent')))
+    source = source.model_copy(update={'sha256': digest(result)})
+    for schema in (13, LOCAL_DESIGN_SCHEMA):
+        archived, material_for_schema = make(schema)
+        assert archived['schema_version'] == schema
+        key = service.identity('project', service.KIND, digest(archived))
+        _, rebuilt, checked = restore(archived, key)
+        assert rebuilt == archived and checked['local_output'] == material_for_schema['local_output']
+        prose = checked['local_output']['narrative']['design_and_data']
+        if schema == 13:
+            assert prose == '分析 1。 问题 随访值有何差异？ · 设计 横断面研究 · 观测单位 样本。。 声明为独立观测。'
+        else:
+            assert prose.splitlines() == ['研究问题　随访值有何差异？', '研究设计　横断面研究', '观测单位　样本。', '观测结构（研究者声明）　独立观测']
+    source = original_source
 
     # A change to the summary formatter applies only to the next context.
     monkeypatch.setattr(summary_results, 'summary_findings', lambda *args: ('新版摘要', '新版结果'))

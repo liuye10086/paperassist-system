@@ -226,6 +226,39 @@ it('shows complete pairs and applies only the two unambiguous treatments on the 
     resolutions:{'unit_unconfirmed:C':'unknown','selected_missing:all':'exclude_selected_missing'}})
 })
 
+it('asks once for an identical declared unit and records both column decisions on approval', async () => {
+  const v = readyReview()
+  v.run_after_check = true
+  v.resolutions = {}
+  const data = v.check.data_check
+  data.selected_fields = ['C','D'].map((letter,i) => ({
+    ...data.selected_fields[i], letter, name:i ? 'followup' : 'baseline',
+    prepared_unit:{status:'unconfirmed',value:null}, declared_unit:{status:'label',value:'模拟分'},
+  }))
+  data.issues = ['C','D'].map(field => ({
+    ...data.issues[0], id:'unit_unconfirmed:'+field, field, allowed_resolutions:['declare_label'],
+  }))
+  const posts: RequestInit[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url:string,init?:RequestInit) => {
+    if (!url.endsWith('/decisions')) return Response.json(v)
+    posts.push(init!)
+    return Response.json({...v.task,status:'queued',display_status:'queued',revision:v.task.revision+1})
+  }))
+  render(<RequirementReview projectId={v.task.project_id} taskId={v.task.id}/>)
+  const start = await screen.findByRole('button',{name:'按上述处理开始分析'})
+  expect(start).toHaveProperty('disabled',true)
+  expect(screen.getAllByRole('combobox',{name:/处理/})).toHaveLength(1)
+  const select = screen.getByRole('combobox',{name:/C · baseline.*D · followup.*模拟分/})
+  expect(select).toHaveProperty('value','')
+  fireEvent.change(select,{target:{value:'declare_label'}})
+  expect(start).toHaveProperty('disabled',false)
+  expect(posts).toHaveLength(0)
+  fireEvent.click(start)
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(JSON.parse(String(posts[0].body))).toMatchObject({operation:'approve',run_after_publish:true,
+    resolutions:{'unit_unconfirmed:C':'declare_label','unit_unconfirmed:D':'declare_label'}})
+})
+
 it('does not presume labels, small sample acceptance, or a choice between different treatments',async()=>{
   const v=readyReview()
   v.run_after_check=true

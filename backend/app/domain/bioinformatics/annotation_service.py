@@ -11,6 +11,13 @@ from .annotation_contracts import BioAnnotationSnapshot,validate_snapshot,input_
 from .single_cell_resources import SingleCellRAnalysisLimits
 
 
+def species_status(raw):
+    taxa = [sample.get('species_taxon_id') for sample in raw.get('samples', [])]
+    if any(taxon not in (None, 9606) for taxon in [raw.get('species_taxon_id'), *taxa]):
+        return 'incompatible'
+    return 'human' if taxa and None not in taxa else 'undeclared'
+
+
 def candidate_annotations(rows):
     names=sorted({r['candidate_label'] for r in rows if r['candidate_label'] not in ('','unknown')})
     labels=[dict(id='candidate-'+digest(name)[:20],name=name,status='proposed',note='SingleR machine suggestion; requires human review.',cluster_ids=[],cell_ids=[]) for name in names]
@@ -36,19 +43,25 @@ class BioAnnotationService(BioAnnotationStore):
 
     def create(self,project,request,key):
         from .single_cell_settings import runtime_identity
-        require_key(key);sha=digest(request.model_dump(mode='json'));identifier=identity(project,'annotation-run',key)
+        require_key(key)
+        body=request.model_dump(mode='json')
+        declaration=body.get('species_declaration')
+        if declaration is None:
+            body.pop('species_declaration')  # Preserve the digest of existing requests.
+        sha=digest(body);identifier=identity(project,'annotation-run',key)
         with self.store.connection() as db:
             self.store.require_project(db,project)
             replay=db.execute('SELECT * FROM tasks WHERE id=%s AND project_id=%s',(identifier,project)).fetchone()
             if replay:
                 if replay['user_id']!=self.store.user_id or replay['input_snapshot'].get('request_digest')!=sha:raise error('task_idempotency_conflict')
                 return self.get_run(project,identifier)
-            _,manifest,_=self._parent(db,project,request.parent_processed_source)
+            _,manifest,_=self._parent(db,project,request.parent_processed_source,declaration)
         runtime=runtime_identity()
         if not runtime['available']:raise error('bio_environment_unavailable')
         reference=self._reference(request.reference_id)
         value=BioAnnotationSnapshot(schema_version=1,kind='bio_annotation',workflow_version='bio_annotation_v1',project_id=project,run_id=identifier,name=request.name,
             parent_processed_source=request.parent_processed_source,reference=reference,seed=request.seed,request_digest=sha,
+            species_declaration=request.species_declaration,
             engine_version=runtime['engine_version'],environment_digest=runtime['environment_digest'],code_digest=runtime['code_digest'],
             output_language=manifest.get('params',{}).get('output_language','en'),limits=SingleCellRAnalysisLimits()).model_dump(mode='json')
         with self.store.connection(write=True) as db:
@@ -59,7 +72,7 @@ class BioAnnotationService(BioAnnotationStore):
             if replay:
                 if replay['input_snapshot'].get('request_digest')!=sha:raise error('task_idempotency_conflict')
             else:
-                self._parent(db,project,request.parent_processed_source)
+                self._parent(db,project,request.parent_processed_source,declaration)
                 moment=now();task=dict(id=identifier,project_id=project,user_id=self.store.user_id,task_type='bio_annotation',idempotency_key='bio_annotation:'+identifier,
                     input_digest=digest(value),input_snapshot=value,workflow_version='bio_annotation_v1',status='queued',phase='compute',revision=1,current_attempt=0,
                     reason_code=None,created_at=moment,updated_at=moment)
@@ -68,13 +81,14 @@ class BioAnnotationService(BioAnnotationStore):
                 self.store.append_event(db,task,'created');self.store.enqueue(db,task)
         return self.get_run(project,identifier)
 
-    def _parent(self,db,project,parent):
+    def _parent(self,db,project,parent,declaration=None):
         if hasattr(parent,'model_dump'):parent=parent.model_dump(mode='json')
         row,manifest,members=self.processed_record(db,project,parent['processed_dataset_version_id'])
         if parent['project_id']!=project or self.processed_source(row,manifest)!=parent or manifest.get('assay')!='single_cell':raise conflict('bio_input_integrity_changed')
         _,raw,_=self.raw(db,project,parent['raw_source'])
-        samples=raw.get('samples',[])
-        if not samples or any(s.get('species_taxon_id')!=9606 for s in samples):raise error('bio_annotation_invalid',422)
+        status=species_status(raw)
+        if status=='incompatible' or (status=='undeclared' and declaration is None):
+            raise error('bio_annotation_invalid',422)
         return row,manifest,members
 
     def require_sources(self,db,task,*,runtime=True):
@@ -86,7 +100,7 @@ class BioAnnotationService(BioAnnotationStore):
             if not environment['available']:raise error('bio_environment_unavailable')
             if any(value[k]!=environment[k] for k in ('engine_version','environment_digest','code_digest')):raise conflict('bio_input_integrity_changed')
             if value['reference']!=self._reference(value['reference']['reference_id']):raise conflict('bio_input_integrity_changed')
-        _,manifest,members=self._parent(db,project,value['parent_processed_source'])
+        _,manifest,members=self._parent(db,project,value['parent_processed_source'],value.get('species_declaration'))
         _,raw,raw_members=self.raw(db,project,value['parent_processed_source']['raw_source'])
         return dict(raw=dict(manifest=raw,members={m['key']:engine_member(m,self.raw_store.objects.path(m['object_key'])) for m in raw_members}),
             processed=dict(manifest=manifest,members={m['key']:engine_member(m,self.objects.path(m['object_key'])) for m in members}),
@@ -100,15 +114,17 @@ class BioAnnotationService(BioAnnotationStore):
             if task['project_id']!=project or task['task_type']!='bio_annotation':raise error('bio_annotation_not_found',404)
             value=validate_snapshot(task);cp=latest_checkpoint(db,task);result_id=cp['state_json'].get('result_id')
         return dict(id=identifier,name=value['name'],parent_processed_source=value['parent_processed_source'],reference_id=value['reference']['reference_id'],
+            species_declaration=value.get('species_declaration'),
             task=self.store.public_task(task),result=dict(set_id=result_id,version_id=result_id) if result_id else None)
 
     def list_runs(self,project,identifier):
         with self.store.connection() as db:
-            self.processed_record(db,project,identifier)
+            row,manifest,_=self.processed_record(db,project,identifier)
+            _,raw,_=self.raw(db,project,self.processed_source(row,manifest)['raw_source'],verify=False)
             rows=db.execute("""SELECT id FROM tasks WHERE project_id=%s AND user_id=%s AND task_type='bio_annotation'
                 AND input_snapshot #>> '{parent_processed_source,processed_dataset_version_id}'=%s ORDER BY created_at DESC,id LIMIT 100""",
                 (project,self.store.user_id,identifier)).fetchall()
-        return dict(items=[self.get_run(project,r['id']) for r in rows])
+        return dict(items=[self.get_run(project,r['id']) for r in rows],species_status=species_status(raw))
 
     def request_receipt(self,project,key):
         require_key(key);identifier=identity(project,'annotation-run',key)

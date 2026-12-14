@@ -1,3 +1,4 @@
+import {sourceName} from './sourceNames'
 import {useEffect,useEffectEvent,useLayoutEffect,useRef,useState} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError,useI18n} from '../../shared/i18n'
@@ -5,6 +6,30 @@ import BulkEnrichmentSource from './BulkEnrichmentSource'
 import {ConfigField,DataDetails,Field,Toggle,type ConfigProps} from './InsightShared'
 import {text} from './state'
 import {bulkModelDefaults,newSampleContrast,readQuantitativeSamples,sampleKey,type SampleContrast,type SampleCovariate,type SampleKey,type SampleRow,type SampleScale} from './quantitative'
+
+type Exclusion=SampleKey&{reason:string}
+function SampleExclusions({sources,value,onChange}:{sources:ConfigProps['sources'];value:Exclusion[];onChange:(items:Exclusion[])=>void}){
+ const {t}=useI18n()
+ const [draft,setDraft]=useState<{id:string;text:string}|null>(null)
+ const ids=[...new Set([...sources.map(s=>s.source_id),...value.map(row=>row.processed_version_id)])]
+ return <section className="analysis-detail"><h3>{t('逐样本显式排除与原因')}</h3>
+  {ids.map((id,index)=>{
+   const source=sources.find(s=>s.source_id===id)
+   const lines=value.filter(row=>row.processed_version_id===id).map(row=>row.sample_id+'|'+row.reason)
+   return <label key={id}>{source?sourceName(source,index,t):t('来源待核对')} · {t('每行填写样本 ID 和排除原因，用竖线分隔')}
+    <textarea rows={3} value={draft?.id===id?draft.text:lines.join('\n')} onBlur={()=>setDraft(null)} onChange={event=>{
+     const input=event.target.value
+     setDraft({id,text:input})
+     const items=input.split('\n').filter(Boolean).map(line=>{
+      const [sample_id,...reason]=line.split('|')
+      return {processed_version_id:id,sample_id,reason:reason.join('|')}
+     })
+     onChange([...value.filter(row=>row.processed_version_id!==id),...items])
+    }}/>
+   </label>
+  })}
+ </section>
+}
 
 type Props=ConfigProps&{projectId:string;active?:boolean;bulkForm?:'basic'|'advanced'}
 export default function QuantitativeComparisonSetup(props:Props){
@@ -212,9 +237,9 @@ function SampleComparison({projectId,config,onChange,sources,bulkForm,active=tru
   {multiple&&!counts?<><button type="button" disabled={current.groups.length>=6} onClick={()=>{updateContrast({...current,groups:[...current.groups,{label:`Group ${current.groups.length+1}`,sample_keys:[]}]});setGroupIndex(current.groups.length)}}>{t('添加组（最多 6 组）')}</button><button type="button" disabled={current.groups.length<=3} onClick={()=>{updateContrast({...current,groups:current.groups.filter((_,i)=>i!==groupIndex)});setGroupIndex(0)}}>{t('移除当前组')}</button></>:<button type="button" onClick={()=>updateContrast({...current,groups:[...current.groups].reverse()})}>{t('交换比较方向（保存后产生新版）')}</button>}
   {sampleReader('读取完整固定样本')}{rows.length>0&&<p>{t('已读取 {count} 个固定样本。',{count:rows.length})}</p>}
   <Field label="样本分组字段" value={field} onChange={v=>{setField(v);setValue('')}}>{fields.map(f=><option key={f}>{f}</option>)}</Field><Field label="样本分组值" value={value} onChange={setValue}><option value="">{t('请选择')}</option>{values.map(v=><option key={v}>{v}</option>)}</Field><button type="button" disabled={!value||!chosen.length} onClick={()=>add(chosen)}>{t('加入当前组')}</button>
-  <section className="analysis-detail"><h3>{t('精确样本 ID 选择')}</h3><Field label="样本所属处理版本" value={processed||picks[0]?.source_id||''} onChange={setProcessed}>{picks.map(s=><option key={s.source_id} value={s.source_id}>{s.title??s.source_id}</option>)}</Field><Field label="精确样本 ID（逐行）" value={manual} onChange={setManual} type="textarea"/><button type="button" disabled={!rows.length||!manual.trim()} onClick={()=>{const ids=manual.split(/\r?\n/).map(v=>v.trim()).filter(Boolean),pid=processed||picks[0]?.source_id,picked=rows.filter(r=>r.processed_version_id===pid&&ids.includes(r.sample_id)&&r.retained!==false);if(new Set(ids).size!==ids.length||picked.length!==ids.length){setError('存在未知、重复或已排除样本，请核对完整样本表。');return}add(picked.map(({sample_id,processed_version_id})=>({sample_id,processed_version_id})))}}>{t('精确加入当前组')}</button></section>
+  <section className="analysis-detail"><h3>{t('精确样本 ID 选择')}</h3><Field label="样本所属处理版本" value={processed||picks[0]?.source_id||''} onChange={setProcessed}>{picks.map((s,i)=><option key={s.source_id} value={s.source_id}>{sourceName(s,i,t)}</option>)}</Field><Field label="精确样本 ID（逐行）" value={manual} onChange={setManual} type="textarea"/><button type="button" disabled={!rows.length||!manual.trim()} onClick={()=>{const ids=manual.split(/\r?\n/).map(v=>v.trim()).filter(Boolean),pid=processed||picks[0]?.source_id,picked=rows.filter(r=>r.processed_version_id===pid&&ids.includes(r.sample_id)&&r.retained!==false);if(new Set(ids).size!==ids.length||picked.length!==ids.length){setError('存在未知、重复或已排除样本，请核对完整样本表。');return}add(picked.map(({sample_id,processed_version_id})=>({sample_id,processed_version_id})))}}>{t('精确加入当前组')}</button></section>
   {current.groups.map((g,i)=><section key={i}><p>{g.label} · {g.sample_keys.length} {t('样本；有效数、配对与独立性以预检为准')}</p><button type="button" onClick={()=>updateContrast({...current,groups:current.groups.map((x,j)=>i===j?{...x,sample_keys:[]}:x)})}>{t('清空样本组')} {g.label}</button><DataDetails title="固定样本键" value={g.sample_keys}/></section>)}
-  <section className="analysis-detail"><h3>{t('逐样本显式排除与原因')}</h3><Field label="每行 处理版本|样本 ID|原因" type="textarea" value={(config.excluded_samples as (SampleKey&{reason:string})[]).map(s=>`${s.processed_version_id}|${s.sample_id}|${s.reason}`).join('\n')} onChange={v=>onChange({...config,excluded_samples:v.split('\n').filter(Boolean).map(line=>{const[processed_version_id,sample_id,...reason]=line.split('|');return{processed_version_id,sample_id,reason:reason.join('|')}})})}/></section>
+  <SampleExclusions sources={picks} value={config.excluded_samples as Exclusion[]} onChange={excluded_samples=>onChange({...config,excluded_samples})}/>
   <p>{t('比较族固定包含当前全部比较；新增比较需保存新版本并重新计算该族，不会改写旧 q。')} {contrasts.map(c=>c.contrast_id).join(', ')}</p>
  </section>
 }

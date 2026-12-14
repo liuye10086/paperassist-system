@@ -79,6 +79,7 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
   const inlineNotes = simpleSci || organizing
   const [noteFile, setNoteFile] = useState<string | null>(null)
   const [kind, setKind] = useState<'documents' | 'bio'>('documents')
+  const [uploading, setUploading] = useState(false)
   const [page, setPage] = useState(1)
   const [editing, setEditing] = useState<{ file: PaperFile; note?: PaperMaterialNote; targets: PaperMaterialTarget[]; prefill?: string } | null>(null)
   // The upload list filters out files that belong to batches. Only the assembly
@@ -113,7 +114,7 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
     if (groupUploads && onUploaded) recentUploads.refresh()
     if (supplementing) recent.refresh()
   }
-  const uploadProps = { projectId, embedded: true, customerView: true, registerLeaveGuard, onChanged: refreshFiles }
+  const uploadProps = { projectId, embedded: true, customerView: true, registerLeaveGuard, onChanged: refreshFiles, onBusyChange: setUploading }
   // Newest files come first, so a new upload shows on page 1. Files already there when the page opened do not count.
   const knownFiles = useRef<Set<string> | null>(null)
   const uploaded = useRef(onUploaded)
@@ -213,7 +214,7 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
       <div hidden={!!editing}>
       {view.kind === 'upload' && (!supplementing || supplementVersion != null) && <>
         {!forWriting && <div className="customer-switches" role="group" aria-label={t('资料类型')}>
-          {uploadKinds.map(([value, label]) => <button type="button" key={value} aria-pressed={kind === value}
+          {uploadKinds.map(([value, label]) => <button type="button" key={value} aria-pressed={kind === value} disabled={uploading}
             className="button-quiet" onClick={() => {
               setKind(value)
               if (!supplementing && value !== kind) setPage(1)
@@ -266,7 +267,8 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
     </div>
     {!groupUploads && filePagination}
     {view.kind === 'upload' && !supplementing && <footer className="customer-step-actions">
-      <button type="button" className="button-primary" disabled={noteFile !== null} onClick={skipFigures ? onSkipFigures : view.onContinue}>
+      {uploading && <span role="status" className="muted">{t('文件正在上传，请稍候再继续。')}</span>}
+      <button type="button" className="button-primary" disabled={uploading || noteFile !== null} onClick={skipFigures ? onSkipFigures : view.onContinue}>
         {t(skipFigures ? thesis ? '下一步 模板与资料整理' : '下一步 模板设定和资源配置'
           : thesis || simpleSci ? '下一步 图件拼版' : forWriting ? '下一步 稿件与复核' : '下一步 选择需求')}
       </button>

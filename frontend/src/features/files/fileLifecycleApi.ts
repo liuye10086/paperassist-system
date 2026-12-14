@@ -2,7 +2,7 @@ import {fileRequest} from './fileLibraryApi'
 import {statusNames,taskNames} from '../tasks/taskTypes'
 import {captureApiSession} from '../../shared/api/client'
 const originalLifecycleCounts = {parse_versions:'解析版本',structure_versions:'结构版本记录',dataset_versions:'原始数据版本记录',prepared_dataset_versions:'整理数据版本记录',ocr_review_versions:'文字核对版本',confirmed_plans:'已确认分析计划',analysis_setups:'分析配置引用',analysis_runs:'统计分析引用',figures:'图表引用',explanations:'结果解释引用',reports:'Word 报告引用',tasks:'任务引用',legacy_jobs:'历史作业',active_tasks:'在途任务',registered_candidates:'已登记候选引用',model_calls:'模型调用记录',budget_reservations:'模型费用记录',task_outbox:'任务派发记录',task_checkpoints:'任务检查点',task_events:'任务事件',task_attempts:'任务尝试',task_waits:'任务等待记录',task_resume_requests:'任务恢复申请',usage_events:'用量记录',dataset_preparation_decisions:'数据整理决策',ocr_review_decisions:'文字核对决策',analysis_plan_decisions:'分析计划决策'} as const
-export const lifecycleCounts={...originalLifecycleCounts,prepared_dataset_derivations:'质量派生与回执',figure_configurations:'图表配置',figure_config_versions:'图表配置版本',figure_projection_decisions:'投影确认决定',figure_projection_results:'投影计算结果',report_collections:'报告集合',report_collection_versions:'报告集合版本',report_collection_items:'报告集合条目',report_build_requests:'报告导出意图',collection_reports:'集合 Word 成果'} as const
+export const lifecycleCounts={...originalLifecycleCounts,research_material_refs:'需求与实验设计引用',prepared_dataset_derivations:'质量派生与回执',figure_configurations:'图表配置',figure_config_versions:'图表配置版本',figure_projection_decisions:'投影确认决定',figure_projection_results:'投影计算结果',report_collections:'报告集合',report_collection_versions:'报告集合版本',report_collection_items:'报告集合条目',report_build_requests:'报告导出意图',collection_reports:'集合 Word 成果'} as const
 export const reasonLabels = {
  bio_history_retained:'生信分析历史引用了此文件。',
  research_results_history_retained:'已有研究成果或交付记录引用了此文件。',
@@ -23,12 +23,14 @@ export type ImpactTask = {id:string;origin:'task'|'legacy';task_type:keyof typeo
 export type Page<T> = {items:T[];total:number;page:number;page_size:number}
 export type ImpactPage = Page<ImpactTask> & {counts:Counts}
 
-// A successful upload creates its own parser task and audit trail. Nothing else
-// may be attached when the initial Excel structure is generated in one click.
-const uploadAudit = new Set(['parse_versions', 'tasks', 'task_outbox', 'task_events', 'task_attempts'])
+// Intake references protect the original from deletion. Creating the first
+// structure neither replaces the original nor changes those references.
+const initialReferences = new Set(['parse_versions', 'tasks', 'task_outbox', 'task_events', 'task_attempts', 'research_material_refs'])
 export function canGenerateInitialStructure(value: Assessment, page: ImpactPage) {
  const {counts, latest_versions: latest} = value
- if (value.action !== 'reparse' || !value.can_reparse || value.deletion_status !== 'retained'
+ if (value.action !== 'reparse' || !value.can_reparse
+  || value.reasons.some(({code}) => code !== 'internal_testing_retention' && code !== 'research_material_history_retained')
+  || value.reasons.some(({code}) => code === 'research_material_history_retained') !== !!counts.research_material_refs
   || latest.structure_versions || latest.confirmed_plans || latest.dataset_versions.length
   || latest.prepared_dataset_versions.length || latest.ocr_review_versions.length) return false
  // These reads are separate. New reference categories and inconsistent snapshots
@@ -36,7 +38,7 @@ export function canGenerateInitialStructure(value: Assessment, page: ImpactPage)
  const taskCounts: Record<string, number | undefined> = page.counts
  if (page.page !== 1 || page.total !== page.items.length || page.total !== counts.tasks
   || Object.keys(taskCounts).length !== Object.keys(counts).length
-  || Object.entries(counts).some(([k,n]) => n !== taskCounts[k] || (n && !uploadAudit.has(k)))) return false
+  || Object.entries(counts).some(([k,n]) => n !== taskCounts[k] || (n && !initialReferences.has(k)))) return false
  if (!page.total) return !latest.parse_versions && Object.values(counts).every(n => n === 0)
  const task = page.items[0]
  return page.total === 1 && counts.parse_versions === 1 && latest.parse_versions === 1

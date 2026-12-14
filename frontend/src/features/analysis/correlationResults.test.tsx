@@ -7,6 +7,13 @@ import CorrelationResults from './CorrelationResults'
 import {setLocale} from '../../shared/i18n'
 import type {CorrelationResult} from './correlationResult'
 afterEach(()=>{cleanup();vi.unstubAllGlobals();setLocale('zh-CN')})
+test('shows identical unit notes only once without dropping other warnings',()=>{
+ const note='请确认单位仅为声明，不转换数值。'
+ const check={...correlationResult.check,warnings:[note,note,'另一项警告']}
+ render(<CorrelationResults result={{...correlationResult,check} as CorrelationResult}/>)
+ expect(screen.getAllByText(note)).toHaveLength(1)
+ expect(screen.getByText('另一项警告')).toBeTruthy()
+})
 test('shows a tiny Pearson p value in scientific notation while retaining the full value',()=>{
  const p=7.70982483275954e-65
  render(<CorrelationResults result={{...correlationResult,statistics:{...correlationResult.statistics,p_value:{...correlationResult.statistics.p_value,value:p}}} as CorrelationResult}/> )

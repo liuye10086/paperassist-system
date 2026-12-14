@@ -1,6 +1,6 @@
 import {BULK_TABULAR_LIMITS,newTabularDraft,prepareTabularImport} from './tabularImport'
 import {afterEach, expect, it, vi} from 'vitest'
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
+import {act,cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {apiFetch} from '../../shared/api/client'
 import BioImports from './BioImports'
 import TabularImportFields from './TabularImportFields'
@@ -169,22 +169,111 @@ async function selectMatrix(load:(id:string)=>Promise<Response>) {
  const navigation={view:'bio-datasets',fileId:'',bulkView:'data',intent:'bulk_import'} as const
  render(<BioImports projectId="p1" analysisOnly sectioned active qualityMode={false} navigation={navigation} onNavigate={vi.fn()}/>)
  const matrix=await screen.findByRole('combobox',{name:'定量矩阵原件'})
+ await within(matrix).findByRole('option',{name:'公开数据.tsv'})
  fireEvent.change(matrix,{target:{value:'counts'}})
  return {matrix,samples:screen.getByRole('textbox',{name:/样本列名/}),name:screen.getByRole('textbox',{name:'数据集名称'})}
 }
 
 it('uses a matching identifier column and the original sample order for preview and submission', async()=>{
- const load=vi.fn(async()=>Response.json({columns:['S9','feature_id','S2']}))
+ const load=vi.fn(async(id:string)=>Response.json({columns:id==='counts'?['S9','feature_id','S2']:['sample_id','condition','biological_unit_id']}))
  const {samples,name}=await selectMatrix(load)
  await waitFor(()=>expect(samples).toHaveProperty('value','S9\nS2'))
  expect(name).toHaveProperty('value','公开数据')
  fireEvent.change(screen.getByRole('combobox',{name:'样本信息原件'}),{target:{value:'samples'}})
  fireEvent.change(screen.getByRole('textbox',{name:'上游定量与处理方法'}),{target:{value:'Recorded source'}})
- fireEvent.click(screen.getByRole('button',{name:'开始定量矩阵核对'}))
+ const submit=screen.getByRole('button',{name:'开始定量矩阵核对'})
+ await waitFor(()=>expect(submit).toHaveProperty('disabled',false))
+ fireEvent.click(submit)
  await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.filter(([,i])=>i?.method==='POST')).toHaveLength(1))
  const init=vi.mocked(apiFetch).mock.calls.find(([,i])=>i?.method==='POST')![1]!
  expect(JSON.parse(String(init.body))).toMatchObject({name:'公开数据',feature_id_column:'feature_id',sample_columns:['S9','S2']})
- expect(load).toHaveBeenCalledTimes(1)
+ expect(load.mock.calls).toEqual([['counts'],['samples']])
+})
+
+it('uses the clear airway headers without inferring species, namespace or pairing decisions',async()=>{
+ const columns=['SRR1039508','SRR1039509','SRR1039512','SRR1039513','SRR1039516','SRR1039517','SRR1039520','SRR1039521']
+ const metadata=['sample_id','condition','biological_unit_id','donor','pair_id','sample_role','geo_id']
+ const {samples}=await selectMatrix(async id=>Response.json({columns:id==='counts'?['ensgene',...columns]:metadata}))
+ expect(await screen.findByRole('combobox',{name:'特征标识列名'})).toHaveProperty('value','ensgene')
+ expect(samples).toHaveProperty('value',columns.join('\n'))
+ fireEvent.change(screen.getByRole('combobox',{name:'样本信息原件'}),{target:{value:'samples'}})
+ await waitFor(()=>expect(screen.getByLabelText('pair_id（可选）')).toHaveProperty('value','pair_id'))
+ for(const field of ['donor','sample_role'])expect(screen.getByLabelText(field+'（可选）')).toHaveProperty('value',field)
+ expect(screen.getByLabelText('特征标识命名空间')).toHaveProperty('value','unknown')
+ expect(screen.getByLabelText('物种 Taxon ID（未知留空）')).toHaveProperty('value','')
+ fireEvent.change(screen.getByLabelText('上游定量与处理方法'),{target:{value:'Public counts'}})
+ fireEvent.change(screen.getByLabelText('donor（可选）'),{target:{value:''}})
+ fireEvent.click(screen.getByRole('button',{name:'开始定量矩阵核对'}))
+ await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(1))
+ const submission=vi.mocked(apiFetch).mock.calls.find(([,init])=>init?.method==='POST')![1]!
+ expect(JSON.parse(String(submission.body))).toMatchObject({
+  feature_id_column:'ensgene',sample_columns:columns,
+  scale:{namespace:'unknown',species_taxon_id:null},
+  sample_metadata_mapping:{sample_id:'sample_id',condition:'condition',biological_unit_id:'biological_unit_id',donor:null,pair_id:'pair_id',sample_role:'sample_role',batch:null},
+ })
+})
+
+it('keeps explicit mappings while loading and discards automatic mappings from a different sample table',async()=>{
+ let finish!:(response:Response)=>void
+ const core=['sample_id','condition','biological_unit_id']
+ await selectMatrix(id=>id==='samples'?new Promise(resolve=>{finish=resolve}):
+  Promise.resolve(Response.json({columns:id==='counts'?['feature_id','A','B']:[...core,'batch','person','group_label']})))
+ await screen.findByRole('combobox',{name:'特征标识列名'})
+ const metadata=screen.getByRole('combobox',{name:'样本信息原件'})
+ fireEvent.change(metadata,{target:{value:'samples'}})
+ fireEvent.change(screen.getByLabelText('上游定量与处理方法'),{target:{value:'Public counts'}})
+ expect(screen.getByRole('button',{name:'开始定量矩阵核对'})).toHaveProperty('disabled',true)
+ fireEvent.change(screen.getByLabelText('pair_id（可选）'),{target:{value:'paired_subject'}})
+ finish(Response.json({columns:[...core,'pair_id','paired_subject','donor','sample_role']}))
+ await waitFor(()=>expect(screen.getByLabelText('donor（可选）')).toHaveProperty('value','donor'))
+ expect(screen.getByLabelText('pair_id（可选）')).toHaveProperty('value','paired_subject')
+ fireEvent.change(screen.getByLabelText('pair_id（可选）'),{target:{value:'donor'}})
+ expect(screen.getByLabelText('donor（可选）')).toHaveProperty('value','')
+ fireEvent.change(metadata,{target:{value:'features'}})
+ await waitFor(()=>expect(screen.getByRole('button',{name:'开始定量矩阵核对'})).toHaveProperty('disabled',false))
+ for(const field of ['pair_id','donor','sample_role'])expect(screen.getByLabelText(field+'（可选）')).toHaveProperty('value','')
+ fireEvent.click(screen.getByRole('button',{name:'补充设置'}))
+ expect(screen.getByLabelText('batch（可选）')).toHaveProperty('value','batch')
+})
+
+it('requires manual identification when a matrix contains competing identifier headers',async()=>{
+ const {samples}=await selectMatrix(async()=>Response.json({columns:['feature_id','ensgene','S2']}))
+ const feature=await screen.findByRole('combobox',{name:'特征标识列名'})
+ expect(feature).toHaveProperty('value','')
+ expect(samples).toHaveProperty('value','')
+ fireEvent.change(feature,{target:{value:'feature_id'}})
+ expect(samples).toHaveProperty('value','ensgene\nS2')
+})
+
+it('does not infer research roles from unknown headers or a late response for the previous table',async()=>{
+ let finish!:(response:Response)=>void
+ await selectMatrix(id=>id==='samples'?new Promise(resolve=>{finish=resolve}):
+  Promise.resolve(Response.json({columns:id==='counts'?['ensgene','A','B']:['sample_id','treatment','subject','sample_role']})))
+ await screen.findByRole('combobox',{name:'特征标识列名'})
+ const metadata=screen.getByRole('combobox',{name:'样本信息原件'})
+ fireEvent.change(metadata,{target:{value:'samples'}})
+ fireEvent.change(metadata,{target:{value:'features'}})
+ await waitFor(()=>expect(screen.getByLabelText('sample_role（可选）')).toHaveProperty('value','sample_role'))
+ await act(async()=>finish(Response.json({columns:['sample_id','condition','biological_unit_id','donor']})))
+ expect(screen.getByLabelText('condition（必需）')).toHaveProperty('value','')
+ expect(screen.getByLabelText('biological_unit_id（必需）')).toHaveProperty('value','')
+ expect(screen.getByLabelText('donor（可选）')).toHaveProperty('value','')
+ fireEvent.change(screen.getByLabelText('上游定量与处理方法'),{target:{value:'Public counts'}})
+ const submit=screen.getByRole('button',{name:'开始定量矩阵核对'})
+ expect(submit).toHaveProperty('disabled',true)
+ fireEvent.change(screen.getByLabelText('condition（必需）'),{target:{value:'treatment'}})
+ fireEvent.change(screen.getByLabelText('biological_unit_id（必需）'),{target:{value:'subject'}})
+ expect(submit).toHaveProperty('disabled',false)
+})
+
+it('replaces the previous spreadsheet sample axis when switching to a new matrix',async()=>{
+ const {matrix,samples}=await selectMatrix(async()=>Response.json({columns:['ensgene','A','B']}))
+ await waitFor(()=>expect(samples).toHaveProperty('value','A\nB'))
+ fireEvent.change(matrix,{target:{value:'matrix'}})
+ fireEvent.change(screen.getByRole('textbox',{name:'特征标识列名'}),{target:{value:'feature_id'}})
+ fireEvent.change(samples,{target:{value:'Old1\nOld2'}})
+ fireEvent.change(matrix,{target:{value:'counts'}})
+ await waitFor(()=>expect(samples).toHaveProperty('value','A\nB'))
 })
 
 it('requires explicit identification for a different header and does not carry automatic samples to another matrix', async()=>{

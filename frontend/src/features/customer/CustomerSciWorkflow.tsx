@@ -81,7 +81,7 @@ export default function CustomerSciWorkflow({ project, params, headingRef, onDet
       view: resumeReview ? 'formal' : 'writing' }, true, true)
   }, [currentDraft, history, invalid, legacyTaskId, onUpdateRoute, pastOpinions, request, resumeReview, saved, search])
   const currentButton = <button type="button" className={thesis ? 'button-accent' : 'button-quiet'}
-    onClick={() => onUpdateRoute({ ...clear, view: undefined }, true)}>{t('查看当前初稿')}</button>
+    onClick={() => onUpdateRoute({ ...clear, view: thesis ? 'writing' : undefined }, true)}>{t('查看当前初稿')}</button>
 
   let content
   if (legacyTaskId) {
@@ -109,8 +109,8 @@ export default function CustomerSciWorkflow({ project, params, headingRef, onDet
     </>
   } else if (draft) {
     const props = { thesis, projectId: project.id, manuscriptId: draft.manuscript_id, revision: draft.revision, requestId: draft.request_id }
-    const adjustSources = () => onUpdateRoute({ manuscript: props.manuscriptId,
-      revision: props.revision, writingRequest: props.requestId, view: 'select' })
+    const adjustSources = (fixed: DraftRequest) => onUpdateRoute({ manuscript: fixed.manuscriptId,
+      revision: fixed.revision, writingRequest: fixed.requestId, view: 'select' })
     const openFormal = (fixed: DraftRequest) => {
       setReview({manuscript_id:fixed.manuscriptId, revision:fixed.revision, request_id:fixed.requestId})
       onUpdateRoute({...clear, view:'formal', manuscript:fixed.manuscriptId, revision:fixed.revision, writingRequest:fixed.requestId}, true)
@@ -119,8 +119,14 @@ export default function CustomerSciWorkflow({ project, params, headingRef, onDet
       content = <CustomerFormalManuscript key={props.requestId} projectId={props.projectId} manuscriptId={props.manuscriptId}
         revision={props.revision} requestId={props.requestId}
         onBack={()=>{setReview(null); show(props.manuscriptId, props.revision, props.requestId)}}/>
-    } else if (!thesis && view === 'body') {
-      content = <>{currentButton}<SciDraftReader key={props.requestId} {...props}/></>
+    } else if (view === 'body') {
+      content = <>
+        {thesis ? <div className="customer-actions">
+          <p role="status">{t('正在查看历史版本，下载对应此版。要继续修改，请返回当前初稿。')}</p>
+          {currentButton}
+        </div> : currentButton}
+        <SciDraftReader key={props.requestId} {...props}/>
+      </>
     } else {
       content = <SciDraftRevision key={props.requestId} {...props} onAdjustSources={adjustSources} onFormal={thesis?openFormal:undefined}
         onContinued={id=>show(props.manuscriptId,props.revision,id)}/>

@@ -247,6 +247,23 @@ class WorkerStackTests(unittest.TestCase):
             compose=(worker_stack.ROOT/'compose.workers.yml').read_text(encoding='utf-8')
             self.assertIn('PAPERASSIST_WRITING_LIVE_ENABLED: ${PAPERASSIST_WRITING_LIVE_ENABLED:-0}',compose)
 
+    def test_evidence_review_requires_its_own_switch_in_both_api_and_worker(self):
+        key = 'PAPERASSIST_LITERATURE_REVIEW_ENABLED'
+        with tempfile.TemporaryDirectory() as directory, patch.object(worker_stack, 'protect_directory'):
+            root = Path(directory)
+            values = dict(self.values(), PAPERASSIST_WRITING_LIVE_ENABLED='1')
+            off = worker_stack.prepare(root, values)
+            on = worker_stack.prepare(root, {**values, key:'1'})
+            self.assertEqual(off.environment[key], '0')
+            self.assertEqual(on.environment[key], '1')
+            self.assertNotEqual(off.environment['PAPERASSIST_WORKER_CONFIG_REVISION'], on.environment['PAPERASSIST_WORKER_CONFIG_REVISION'])
+            ident = 'e' * 32
+            isolated = worker_stack.prepare(root, {**values, key:'1', 'PAPERASSIST_ENV':'test',
+                'PAPERASSIST_DB_SCHEMA':'pa_test_' + ident}, test_id=ident, assets=root / 'isolated')
+            self.assertEqual(isolated.environment[key], '0')
+            compose = (worker_stack.ROOT / 'compose.workers.yml').read_text(encoding='utf-8')
+            self.assertIn(key + ': ${' + key + ':-0}', compose)
+
     def test_runtime_manifests_are_staged_and_mounted_for_linux_worker(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(worker_stack, 'protect_directory'):
             root = Path(directory)
@@ -331,6 +348,25 @@ class WorkerStackTests(unittest.TestCase):
             self.assertIn('target: /run/paperassist/bio-insights-runtime.json', compose)
             self.assertIn('target: /run/paperassist/bulk-model-runtime.json', compose)
             self.assertIn('target: /bio-insights-staging', compose)
+
+    def test_worker_revision_tracks_both_single_cell_receipts_and_numerical_image(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(worker_stack, 'protect_directory'):
+            root = Path(directory)
+            values = self.values()
+            revision = 'PAPERASSIST_WORKER_CONFIG_REVISION'
+            previous = worker_stack.prepare(root, values).environment[revision]
+            for kind in ('BIO', 'SINGLE_CELL'):
+                receipt = root / f'{kind}.json'
+                values[f'PAPERASSIST_{kind}_RUNTIME_MANIFEST'] = str(receipt)
+                for version in (1, 2):
+                    receipt.write_text(json.dumps({'version': version}), encoding='utf-8')
+                    current = worker_stack.prepare(root, values).environment[revision]
+                    self.assertNotEqual(previous, current, kind)
+                    previous = current
+            key = 'PAPERASSIST_DEV_NUMERICAL_IMAGE'
+            configured = worker_stack.prepare(root, {**values, key: 'local-sc:verified'})
+            self.assertEqual(configured.environment[key], 'local-sc:verified')
+            self.assertNotEqual(previous, configured.environment[revision])
 
     def test_worker_image_declares_the_bio_insights_runtime(self):
         dockerfile = (worker_stack.ROOT / 'infra/worker/Dockerfile').read_text(encoding='utf-8')

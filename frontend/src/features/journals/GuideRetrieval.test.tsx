@@ -1,6 +1,7 @@
 import {cleanup,render,screen} from '@testing-library/react'
 import {afterEach,expect,it} from 'vitest'
-import {setLocale} from '../../shared/i18n'
+import userEvent from '@testing-library/user-event'
+import {setLocale,translate} from '../../shared/i18n'
 import {GuideView} from './JournalFormatPanel'
 import type {Guide} from './formatContracts'
 
@@ -11,7 +12,7 @@ const retrieval={requested_url:'https://source.test/guide',final_url:'https://so
 it.each([
  {locale:'zh-CN' as const,status:'已获取，官方身份未核实',source:'实际获取来源：',time:'获取时间：',checksum:'来源正文 SHA-256：',recordOnly:'URL 仅登记：'},
  {locale:'en' as const,status:'Fetched; official identity unverified',source:'Fetched source:',time:'Fetched at:',checksum:'Source body SHA-256:',recordOnly:'Recorded URLs only:'},
-])('shows fetched provenance without claiming official verification in $locale',({locale,status,source,time,checksum,recordOnly})=>{
+])('shows fetched provenance without claiming official verification in $locale',async({locale,status,source,time,checksum,recordOnly})=>{
  setLocale(locale)
  const value={...original,verification_level:'web_fetch_unverified',retrieval};const before=JSON.stringify(value)
  render(<GuideView guide={value} expanded/>)
@@ -20,9 +21,17 @@ it.each([
  expect(screen.getByText((_,node)=>node?.tagName==='P'&&!!node.textContent?.includes(retrieval.requested_url))).toBeTruthy()
  expect(screen.getByText((_,node)=>node?.tagName==='P'&&!!node.textContent?.includes(time))).toBeTruthy()
  expect(screen.getByText(retrieval.fetched_at).getAttribute('dateTime')).toBe(retrieval.fetched_at)
- expect(screen.getByText((_,node)=>node?.tagName==='P'&&!!node.textContent?.includes(checksum+retrieval.body_sha256))).toBeTruthy()
+ const user=userEvent.setup()
+ expect(document.body.textContent).not.toContain(retrieval.body_sha256)
+ expect(document.body.textContent).not.toContain(checksum)
+ expect(document.body.textContent).not.toContain(retrieval.etag)
+ await user.click(screen.getByRole('button',{name:translate('查看来源校验记录')}))
+ await user.click(screen.getByRole('button',{name:translate('复制正文校验值')}))
+ expect(await navigator.clipboard.readText()).toBe(retrieval.body_sha256)
+ expect(document.body.textContent).not.toContain(retrieval.body_sha256)
  expect(screen.getByText(/1234/)).toBeTruthy()
- expect(screen.getByText(/fixture-etag/)).toBeTruthy()
+ await user.click(screen.getByRole('button',{name:translate('复制响应标签')}))
+ expect(await navigator.clipboard.readText()).toBe(retrieval.etag)
  expect(screen.getByText(/Tue, 27 Oct 2026/)).toBeTruthy()
  expect(screen.queryByText(new RegExp(recordOnly))).toBeNull()
  expect(JSON.stringify(value)).toBe(before)

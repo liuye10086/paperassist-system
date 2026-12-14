@@ -50,9 +50,10 @@ it('allows users to disable both methods without silently restoring defaults',as
 it('reports applied methods and the actual downstream representation',()=>{
  render(<SingleCellIntegrationResult summary={{single_cell_integration:{hvg:{status:'completed',strategy:'batch_aware_seurat',batch_key:'batch'},technical_covariates:{status:'completed',applied:true,columns:['log1p_total_counts']},harmony:{status:'completed',applied:true},design:{status:'unknown',reason:'group_missing'},downstream_representation:'X_pca_harmony',versions:{harmony:'1.2.3'}}}}/>)
  expect(screen.getByText(/邻居、UMAP 与聚类实际使用：Harmony 整合表示/)).toBeTruthy()
- expect(screen.getByText(/原始 counts、normalized 和 log1p 保留/)).toBeTruthy()
- expect(screen.getByText(/log1p_total_counts/)).toBeTruthy()
- expect(screen.getByText(/批次感知 HVG；分组字段：batch/)).toBeTruthy()
+ expect(screen.getByText(/保留原始计数、标准化和对数转换结果/)).toBeTruthy()
+ expect(screen.getByText(/对数转换后的总计数/)).toBeTruthy()
+ expect(screen.getByText(/批次感知 HVG；分组字段：批次/)).toBeTruthy()
+ expect(screen.queryByText(/log1p_total_counts|分组字段：batch/)).toBeNull()
 })
 
 it('shows blocked integration as unapplied and PCA fallback without claiming success',()=>{

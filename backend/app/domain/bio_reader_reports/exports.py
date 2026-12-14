@@ -2,8 +2,11 @@
 from typing import Literal
 
 from app.adapters.bio_analysis_store import scoped_object
+from app.adapters import research_report_render
 from app.adapters.research_objects import ResearchObjects
 from app.adapters.research_results_store import ResearchResultsStore, invalid
+from app.domain.research_results.contracts import ResearchReportRequest
+from app.domain.research_results.report_renderer import is_archived_renderer
 from app.domain.research_results.reports import ResearchReportService
 from app.domain.research_results.sources import ResearchSourceReader
 
@@ -13,6 +16,52 @@ from .service import BioReaderReportService
 MemberRole = Literal['docx', 'xlsx', 'zip']
 MEMBER_ROLES = ('docx', 'xlsx', 'zip')
 PAGE_SIZE = 20
+
+
+def _outdated_renderers(renderers):
+    """Only a known change to the native layout permits a local re-export."""
+    if not renderers:
+        return False
+    current = research_report_render.renderer_identity()
+    return all(is_archived_renderer(saved) and saved != current
+               and saved == {**current, 'code_digest': saved.get('code_digest')} for saved in renderers)
+
+
+def _standard_narrative_id(context, finding_id, narrative_id, original):
+    # Reconstruct the exact standard context request. A custom title or a
+    # revision targets a different projection and retains its normal checks.
+    if not narrative_id:
+        return None
+    request = ResearchReportRequest(title=context['title'], language=context['language'],
+        finding_version_id=finding_id, reader_narrative_id=narrative_id)
+    if original == request.model_dump(mode='json'):
+        return narrative_id
+
+
+def _can_update_expression(db, scope, parameters, content):
+    """Offer a new interpretation only when every successful version predates DE table evidence."""
+    science = content['scientific']
+    selection = content['selection']
+    if not (selection['kind'] == 'insight'
+            and science.get('study_design', {}).get('single_cell_selection')
+            and science.get('summary', {}).get('result_member_key') == 'comparison_results'
+            and any(table['key'] == 'comparison_results' and table['expected_rows'] > 0
+                    and table['source']['source_kind'] == 'bio_insight_result_member'
+                    and table['source']['result_version_id'] == selection['result_version_id']
+                    for table in content['tables'])):
+        return False
+    rows = db.execute("""SELECT r.finding_version_id, t.input_snapshot->'request' AS request,
+        r.content_json #>> '{reader_report,provenance,narrative_id}' AS narrative_id,
+        EXISTS (SELECT 1 FROM reader_report_narratives n
+            WHERE n.id=r.content_json #>> '{reader_report,provenance,narrative_id}'
+            AND n.project_id=r.project_id AND n.user_id=r.user_id
+            AND n.binding_sha256=r.content_json #>> '{reader_report,binding_sha256}'
+            AND n.result_json IS NOT NULL
+            AND jsonb_typeof(n.input_snapshot #> '{bundle,material,facts}')='object'
+            AND n.input_snapshot #> '{bundle,material,facts,table_evidence,single_cell_expression}' IS NULL
+        ) AS missing """ + scope + " AND t.status='succeeded'", parameters).fetchall()
+    return bool(rows) and all(row['missing'] and _standard_narrative_id(
+        content, row['finding_version_id'], row['narrative_id'], row['request']) for row in rows)
 
 
 class BioReaderReportExports(ResearchResultsStore):
@@ -72,20 +121,31 @@ class BioReaderReportExports(ResearchResultsStore):
             parameters = (project, self.store.user_id, context_id)
             summary = db.execute("""SELECT count(*) AS total,
                 bool_or(t.id IS NULL OR t.status NOT IN ('succeeded','failed','cancelled')) AS has_active,
-                bool_or(t.status='succeeded') AS has_completed """ + scope, parameters).fetchone()
-            export_state = 'active' if summary['has_active'] else 'completed' if summary['has_completed'] else 'available'
+                jsonb_agg(DISTINCT t.input_snapshot->'renderer_identity')
+                    FILTER (WHERE t.status='succeeded') AS renderers """ + scope, parameters).fetchone()
+            export_state = 'active' if summary['has_active'] else 'completed' if summary['renderers'] else 'available'
+            reexport = export_state == 'completed' and _outdated_renderers(summary['renderers'])
             rows = db.execute('SELECT r.* ' + scope + ' ORDER BY r.created_at DESC,r.id LIMIT %s OFFSET %s',
                               (*parameters, PAGE_SIZE, (page - 1) * PAGE_SIZE)).fetchall()
             items = []
             for report in rows:
-                _, _, _, task = self._bound_report(db, project, report, context)
+                _, content, _, task = self._bound_report(db, project, report, context)
                 members = []
                 if task['status'] == 'succeeded':
                     _, available = self._published(db, project, report, task)
                     members = [member for member in available if member['role'] in MEMBER_ROLES
                                and member['format'] == member['role']]
                 items.append(dict(id=report['id'], task_id=task['id'], task=self.store.public_task(task), members=members))
-            return dict(items=items, total=summary['total'], page=page, page_size=PAGE_SIZE, export_state=export_state)
+                if reexport and task['status'] == 'succeeded':
+                    reader = report['content_json'].get('reader_report', {})
+                    narrative_id = _standard_narrative_id(content, report['finding_version_id'],
+                        reader.get('provenance', {}).get('narrative_id'), task['input_snapshot'].get('request'))
+                    if narrative_id:
+                        items[-1]['reexport_narrative_id'] = narrative_id
+            result = dict(items=items, total=summary['total'], page=page, page_size=PAGE_SIZE, export_state=export_state)
+            if export_state == 'completed' and rows and _can_update_expression(db, scope, parameters, content):
+                result['can_update_expression'] = True
+            return result
 
     def _published(self, db, project, report, task):
         if task['status'] != 'succeeded' or not report['manifest_object_id']:

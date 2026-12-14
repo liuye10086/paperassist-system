@@ -7,6 +7,10 @@ export type SampleContrast={contrast_id:string;name:string;groups:SampleGroup[]}
 export type SampleCovariate={field:string;kind:'categorical'|'continuous';name:string;reference_level?:string|null}
 export type SampleScale={namespace?:string;reference_version?:string;species_taxon_id?:number|null}
 export const sampleKey=(s:SampleKey)=>JSON.stringify([s.processed_version_id,s.sample_id])
+export function quantitativeWarning(message:string){
+ return message==='sample_exploratory：P/q 为探索性证据，不构成确认性或因果结论。'
+  ?'样本探索结果。P/q 为探索性证据，不能据此作出确认性或因果结论。':message
+}
 export const newSampleContrast=(id:string,count=2):SampleContrast=>({contrast_id:id,name:id,groups:Array.from({length:count},(_,i)=>({label:String.fromCharCode(65+i),sample_keys:[]}))})
 export function defaultQuantitativeConfig():Config{return{kind:'comparison',schema_version:2,mode:'continuous',design:'independent',method:'welch_t',analysis_layer:'analysis',contrasts:[newSampleContrast('contrast_1')],family_contrast_ids:['contrast_1'],inference_unit:'biological',inference_goal:'exploratory',independence_confirmed:false,independence_basis:'',technical_exploration_confirmed:false,design_basis:'',data_driven_grouping:false,pairing_field:'pair_id',batch_adjustment:false,excluded_samples:[],minimum_total_counts:10,size_factor_method:'ratio',posthoc:'none',missing_policy:'complete_cases',namespace:'',reference_version:'',species_taxon_id:null,output_language:'zh-CN'}}
 export const bulkModelDefaults={bulk_model:'shared_wald_v1',covariates:[],condition_reference:null,minimum_sample_counts:1}

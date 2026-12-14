@@ -43,7 +43,7 @@ def submit_report(project_id, file_id, run_id, request, project_store, idempoten
         expected_revision=request.expected_revision, figure_id=request.figure_id, explanation_id=request.explanation_id)
     service = TaskService(project_store.owner_id)
     # Without a client key, derive the presentation-specific key from the
-    # same verified result used for submission. Never render archived sources.
+    # same verified result used for submission, including a frozen revision.
     current = None
     if key is None:
         current = reports.context(project_store, project_id, file_id, run_id, archive=True)

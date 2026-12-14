@@ -15,6 +15,57 @@ def postgres_schema():
     yield None
 
 
+def test_statistics_method_only_drops_exact_repetition_with_trailing_whitespace():
+    from app.domain.statistics_reader_reports.render_labels import _document_snapshot
+
+    source = dict(source_kind='analysis_run')
+    performed = dict(source=source, description='Two-sided paired t test. ')
+    other = dict(source=source, description='Two-sided independent t test.')
+    content = dict(sources=[{}], methods=[performed,other])
+    record = dict(origin='statistics_summary', narrative=dict(methods_summary='Analysis 1. Two-sided paired t test.'))
+    snapshot = dict(finding=dict(content=content), reader_report=record)
+    assert _document_snapshot(snapshot)['finding']['content']['methods'] == [other]
+    assert content['methods'] == [performed,other]
+
+
+@pytest.mark.parametrize('language,heading,unit', [
+    ('zh-CN', '图件与图注', '无量纲'), ('en', 'Figures and captions', 'Dimensionless'),
+])
+def test_statistics_caption_spacing_preserves_figure_and_following_notes(language, heading, unit):
+    from docx import Document
+    from docx.shared import Mm, Pt
+    from PIL import Image
+    from app.domain.statistics_reader_reports.render_labels import _statistics_word
+
+    doc = Document()
+    doc.add_paragraph('Source values')
+    doc.add_table(3,4)
+    doc.add_heading(heading,1)
+    png = BytesIO()
+    Image.new('RGB',(320,200),'white').save(png,format='PNG')
+    doc.add_picture(png,width=Mm(120))
+    doc.add_paragraph('Figure 1. Two groups')
+    doc.add_paragraph('Descriptive only.')
+    doc.add_heading('Notes',1)
+    doc.add_paragraph('Independent note')
+    buffer = BytesIO()
+    doc.save(buffer)
+    facts = [dict(locator=dict(field_path=path),comparison='pearson') for path in
+             ('statistics.p_value.value','statistics.coefficient')]
+    output = _statistics_word(buffer.getvalue(), dict(language=language), facts)
+    rendered = Document(BytesIO(output))
+    assert all(row.cells[2].text == unit for row in rendered.tables[0].rows[1:])
+    assert [p.text for p in rendered.paragraphs] == [p.text for p in doc.paragraphs]
+    assert rendered.inline_shapes[0].width == Mm(120)
+    assert rendered.paragraphs[2].paragraph_format.line_spacing == 1.0
+    for paragraph in rendered.paragraphs[3:5]:
+        assert paragraph.paragraph_format.space_after == Pt(2)
+        assert paragraph.runs[0].font.size == Pt(9)
+    assert rendered.paragraphs[-1].runs[0].font.size is None
+    with ZipFile(BytesIO(output)) as package:
+        assert package.read('word/media/image1.png') == png.getvalue()
+
+
 @pytest.mark.parametrize('version', [2, 3])
 def test_statistics_word_leads_with_the_answer_from_new_contexts(version):
     from docx import Document

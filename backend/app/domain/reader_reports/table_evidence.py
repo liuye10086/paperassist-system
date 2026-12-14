@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+from collections import Counter
 from itertools import islice
 
 
@@ -194,6 +195,85 @@ def _trajectory_location(scientific, tables, figures, figure_inputs):
     return location
 
 
+def _cell_composition(scientific, tables, entry):
+    from app.adapters.research_results_xlsx import result_cell_location
+
+    table, _ = entry
+    sheets = table['worksheets']
+    version = table['source']['result_version_id']
+    names = next((m['parameters'].get('label_names', {}) for m in scientific['methods']
+                  if m['source']['source_id'] == version), {})
+    counts = next((item for item in tables if item[0]['key'] == 'composition_counts'
+                   and item[0]['source']['result_version_id'] == version), None)
+    units = {}
+    if counts:
+        for cell in _rows(counts):
+            category = units.setdefault((cell['category'], cell['label_id']), {})
+            group = category.setdefault(cell['condition'], {})
+            group[cell['donor'] or cell['unit_id']] = (int(cell['cell_count']), int(cell['denominator_cells']))
+    categories = []
+    for index, row in enumerate(_rows(entry), 1):
+        label = row.pop('label_id')
+        if label in names:
+            row['label'] = names[label]
+        groups = units.get((row['category'], label))
+        if groups:
+            row['count_worksheets'] = counts[0]['worksheets']
+            row['cell_totals'] = {condition: dict(category_cells=sum(a for a, _ in group.values()),
+                                                  retained_cells=sum(b for _, b in group.values()))
+                                  for condition, group in groups.items()}
+            if scientific['study_design']['mode'] == 'donor_paired':
+                left, right = groups[row['numerator']], groups[row['denominator']]
+                changes = Counter()
+                for donor in left.keys() & right.keys():
+                    a, b = left[donor]
+                    c, d = right[donor]
+                    delta = a*d - b*c
+                    changes['higher' if delta > 0 else 'lower' if delta < 0 else 'equal'] += 1
+                row['paired_proportion_directions'] = changes
+        row['worksheet'], row['worksheet_row'] = result_cell_location(sheets, index)
+        categories.append(row)
+    return {'single_cell_composition': categories}
+
+
+def _cell_expression(entry):
+    from app.adapters.research_results_xlsx import result_cell_location
+
+    sheets = entry[0]['worksheets']
+    # Exclusions before testing are distinct from failures inside the test family.
+    # Keep only a few ranked observations per contrast, never the whole matrix.
+    results = {}
+    fields = ('feature_id', 'symbol', 'effect_name', 'effect_value', 'effect_unit', 'lfc_se',
+              'p_value', 'q_within_contrast', 'q_global_family', 'p_value_underflow')
+    for index, row in enumerate(_rows(entry), 1):
+        cid = row['contrast_id']
+        if cid not in results:
+            results[cid] = dict(contrast_id=cid, numerator=row['numerator'], denominator=row['denominator'],
+                                worksheets=sheets, status_counts=Counter(), reasons=Counter(),
+                                descriptive_q_within_contrast_le_0_05=Counter(), observations=[])
+        result = results[cid]
+        result['status_counts'][row['test_status']] += 1
+        if row['reason']:
+            result['reasons'][row['reason']] += 1
+        if row['test_status'] != 'tested' or not row['q_within_contrast']:
+            continue
+        effect = float(row['effect_value'])
+        if float(row['q_within_contrast']) <= 0.05:
+            direction = 'positive' if effect > 0 else 'negative' if effect < 0 else 'zero'
+            result['descriptive_q_within_contrast_le_0_05'][direction] += 1
+        top = result['observations']
+        rank = (float(row['q_within_contrast']), float(row['p_value']), index)
+        if len(top) < 8 or rank < top[-1][0]:
+            point = {field: row[field] for field in fields if row.get(field)}
+            point['worksheet'], point['worksheet_row'] = result_cell_location(sheets, index)
+            top.append((rank, point))
+            top.sort()
+            del top[8:]
+    for result in results.values():
+        result['observations'] = [point for _, point in result['observations']]
+    return {'single_cell_expression': list(results.values())}
+
+
 def project_table_evidence(snapshot, table_raws, *, trajectory_import=None, source_linked=False,
                            question='', figure_inputs=()):
     scientific = native_science(snapshot)
@@ -206,6 +286,14 @@ def project_table_evidence(snapshot, table_raws, *, trajectory_import=None, sour
         all_tables = [(dict(table, worksheets=names), raw)
                       for (table, raw), names in zip(all_tables, result_worksheet_names(snapshot['tables']), strict=True)]
     tables = [(table, raw) for table, raw in all_tables if table['source'].get('source_kind') == 'bio_insight_result_member']
+    if source_linked:
+        design = scientific.get('study_design', {})
+        key = scientific.get('summary', {}).get('result_member_key')
+        entry = next((item for item in tables if item[0]['key'] == key), None)
+        if entry and design.get('method') == 'single_cell_composition' and key == 'composition_results':
+            return _cell_composition(scientific, tables, entry)
+        if entry and design.get('single_cell_selection') and key == 'comparison_results':
+            return _cell_expression(entry)
     if scientific.get('assay') == 'bulk_rna_counts':
         version = scientific.get('summary', {}).get('comparison_version_id')
         if source_linked and version:

@@ -34,7 +34,7 @@ class RegressionResult(PlannedAnalysisSource):
     analysis_context:ModernAnalysisContext
     @model_validator(mode='after')
     def coherent(self):
-        if self.engine.id!=self.result_type+'_statistics_dataset_v1':raise ValueError('Engine type mismatch.')
+        if not self.engine.id.startswith(self.result_type + '_statistics_dataset_'):raise ValueError('Engine type mismatch.')
         if self.result_type=='regression' and self.engine.solver!=('qr' if self.selection.method=='ols' else 'newton'):raise ValueError('Solver method mismatch.')
         if self.statistics.n!=len(self.row_audit.included_rows):raise ValueError('Result audit n mismatch.')
         return self
@@ -64,13 +64,16 @@ def _observations(kind, result, plan, record, sheet):
         raise StorageError('task_source_conflict','统计记录与冻结来源的解析器版本不一致。',409)
     chosen=contracts.Selection.model_validate(plan['selection'],strict=True)
     rows,variables,audit=selected_records(sheet,chosen)
+    legacy = kind == 'survival' and result['engine']['id'] == contracts.LEGACY_ENGINE
     from app.domain.statistics_execution.verification import should_recompute
     try:
-        if should_recompute(): computed=compute_bounded(kind,rows,chosen,cache_identity=source)
+        if should_recompute():
+            selection = dict(plan['selection'], engine_id=contracts.LEGACY_ENGINE) if legacy else chosen
+            computed=compute_bounded(kind,rows,selection,cache_identity=source)
         else:
             computed=result['statistics']
     except NumericError as exc:raise StorageError('task_source_conflict',exc.message,409) from exc
-    if (result['selection']!=plan['selection'] or result['check']!=plan_selection_check(plan) or result['analysis_context']!=result_context(plan) or not statistics_match(result['statistics'],computed) or result['variables']!=variables or result['row_audit']!=audit or result['engine'].get('id')!=contracts.ENGINE or result['filename']!=record['filename'] or result['source_sha256']!=source['source_sha256']):raise StorageError('task_source_conflict','统计结果与冻结数据不一致。',409)
+    if (result['selection']!=plan['selection'] or result['check']!=plan_selection_check(plan) or result['analysis_context']!=result_context(plan) or not statistics_match(result['statistics'],computed) or result['variables']!=variables or result['row_audit']!=audit or result['filename']!=record['filename'] or result['source_sha256']!=source['source_sha256']):raise StorageError('task_source_conflict','统计结果与冻结数据不一致。',409)
     return dict(rows=rows,variables=variables,statistics=deepcopy(result['statistics']))
 
 def load_input(kind, assets, project_id, file_id, result):

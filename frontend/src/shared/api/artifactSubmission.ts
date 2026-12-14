@@ -31,6 +31,10 @@ export function isExplicitRejection(cause: unknown) {
   return cause instanceof ArtifactRequestError && cause.status >= 400 && cause.status < 500 && cause.status !== 408
 }
 
+export function isEarlierRevision(state: {is_current:boolean; current_revision:number|null; generation_compatible?:boolean} | null, revision: number) {
+  return !!state && !state.is_current && state.current_revision !== null && state.current_revision > revision && state.generation_compatible !== false
+}
+
 export function isArtifactState(value: unknown, artifact: 'figure' | 'explanation'): boolean {
   if (!value || typeof value !== 'object') return false
   const state = value as Record<string, unknown>

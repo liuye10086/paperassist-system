@@ -1,5 +1,6 @@
 import {visibleMembers} from './visibleMembers'
 import ReportFacts from './ReportFacts'
+import PagedList from '../../shared/components/PagedList'
 import {statisticsView,methodTitle} from './statisticsHandoff'
 import {hasPendingReportNarrative,hasPendingResult,pendingNewReportScope,savedNewReportScope,useResultSelection} from './resultPending'
 import {hasPdfPackageMembers} from '../../shared/pdfDelivery'
@@ -52,7 +53,7 @@ export default function ResearchReport({projectId,active,selectedId:incomingId,o
  const finding=current?.content.finding.content
  const statistics=finding&&statisticsView(projectId,finding.sources,finding.facts,locale)
  const notices=finding&&<><Notices title="来源缺口" items={finding.gaps}/>{!statistics&&<Notices title="解释限制" items={finding.limitations}/>}
-  <Notices title="研究主张（需人工核实）" items={finding.claims.map(c=>`${c.strength} · ${c.statement}`)}/></>
+  <Notices title="研究主张（需人工核实）" items={finding.claims.map(c=>`${t(({exploratory:'探索性假设',descriptive:'描述性结果',supported:'有依据支持',unresolved:'未解决'} as const)[c.strength])} · ${c.statement}`)}/></>
  const editing=!native&&canCreate&&!!selectedId&&editingId===selectedId&&!!current,creating=canCreate&&!selectedId&&editingId.startsWith('new'),listing=!selectedId&&!creating
  return <section hidden={!active} className="research-panel result-module">{(!current||editing)&&<header className="result-panel-heading"><h2>{t('分析报告与成果包')}</h2><div>{listing?<><button type="button" onClick={()=>{list.refresh();detail.refresh()}}>{t('刷新报告版本')}</button>{canCreate&&<button type="button" className="button-primary" onClick={()=>setEditingId(savedNewReportScope(projectId)??'new')}>{t('新建研究报告')}</button>}</>:<button type="button" disabled={editorBlocked} onClick={()=>{onSelect('');setEditingId('')}}>{t('返回报告版本列表')}</button>}</div></header>}
  {listing&&<div className="result-module-body">{list.error&&<p role="alert">{t(list.error)}</p>}{list.loading&&<p role="status">{t(RESEARCH_LOADING_MESSAGE)}</p>}{list.data&&!list.data.items.length&&<p className="summary-empty">{t('暂无研究报告，可从已保存的研究发现创建。')}</p>}<ul className="research-version-list">{list.data?.items.map(r=><li key={r.id}><button type="button" onClick={()=>{onSelect(r.id);setEditingId('');setDetailPanel('preview')}}>{r.content.title}{readerView&&r.task.updated_at&&' · '+new Date(r.task.updated_at).toLocaleString(locale)} · {t(({queued:'待执行',running:'运行中',succeeded:'已完成',failed:'执行失败'} as Record<string,string>)[r.task.status]??r.task.status)}</button></li>)}</ul>{list.data&&<Paging page={page} total={list.data.total} size={20} onPage={setPage}/>}</div>}
@@ -61,9 +62,30 @@ export default function ResearchReport({projectId,active,selectedId:incomingId,o
  <nav className="result-view-tabs" aria-label={t('研究报告详情视图')}>{[['preview','内容预览'],['downloads','下载文件'],['sources','来源与方法'],['activity','处理记录']].map(([key,label])=><button type="button" key={key} aria-pressed={detailPanel===key} onClick={()=>setDetailPanel(key)}>{t(label)}</button>)}</nav>
  <div className="result-module-body" hidden={detailPanel!=='preview'}>
  {detailPanel==='preview'&&word.length>0&&<Members items={word} report={{project:projectId,id:current.id}} title={readerView?current.content.title||t('分析报告'):undefined} showDetails={false}/>}
- {current.content.reader_report&&<ReportNarrativeView result={current.content.reader_report} draft={false}/>} {!native&&<><section><h5>{t('结果')}</h5><ReportFacts facts={current.content.finding.content.facts} statistics={statistics} sourceLimitations={statistics?finding?.limitations:undefined}/><h5>{t('材料与方法')}</h5>{current.content.finding.content.methods.map(m=><p key={m.id}>{methodTitle(m,statistics)} · {m.description}</p>)}</section>{notices}</>}</div>
+ {current.content.reader_report&&<ReportNarrativeView result={current.content.reader_report} draft={false}/>} {!native&&<><section><h5>{t('结果')}</h5><ReportFacts facts={current.content.finding.content.facts} statistics={statistics} sourceLimitations={statistics?finding?.limitations:undefined}/><h5>{t('材料与方法')}</h5><PagedList items={current.content.finding.content.methods} pageSize={6}>{rows=>rows.map(m=><p key={m.id}>{methodTitle(m,statistics)} · {m.description}</p>)}</PagedList></section>{notices}</>}</div>
  <div className="result-module-body" hidden={detailPanel!=='downloads'}><h4>{t('报告成员')}</h4>{!current.members.length&&<p>{t('任务成功后显示真实成员与下载。')}</p>}<Members items={current.members} report={{project:projectId,id:current.id}} title={readerView?current.content.title||t("分析报告"):undefined} showDetails={false} containsPdf={!!current.content.included_pdf||hasPdfPackageMembers((current.manifest?.package_manifest as {members?:unknown}|undefined)?.members)}/></div>
- <div className="result-module-body" hidden={detailPanel!=='sources'}><ResearchSourceChanges readerView={readerView} key={current.id} projectId={projectId} sources={[{source_kind:'research_report_version',source_id:current.id,locator:{kind:'object'}}]}/>{native&&<><h4>{t('结果')}</h4><ReportFacts facts={current.content.finding.content.facts}/>{notices}</>}{statistics?<ReportFacts facts={current.content.finding.content.facts} statistics={statistics} sourceLimitations={finding?.limitations} showLocations/>:current.content.finding.content.facts.map(f=><section className="research-detail-block" key={f.id}><p>{f.display_value} {f.unit}</p><ReadableDetails value={f.locator} readerView={readerView}/></section>)}{current.content.finding.content.methods.map(m=><section className="research-detail-block" key={m.id}><h4>{t(readerView?'分析方法与设置':'完整方法参数与追溯信息')}</h4><p>{methodTitle(m,statistics)}</p>{native&&<ReadableDetails value={methodDetails(m.description)} readerView={readerView}/>}<ReadableDetails value={m.parameters} readerView={readerView}/></section>)}<h4>{t('原始结果表与行数')}</h4><ul>{current.content.tables.map((v,i)=><li key={i}>{t('结果表 {number}',{number:i+1})} · {String(v.expected_rows??'—')} {t('行')}</li>)}</ul>{visibleMembers(current.members,!!current.content.included_pdf||hasPdfPackageMembers((current.manifest?.package_manifest as {members?:unknown}|undefined)?.members)).filter(m=>m.properties||m.properties_json).map(m=><section key={m.id} className="research-detail-block"><h4>{readerView?t("文件信息")+" · "+m.format.toUpperCase():m.key+"."+m.format}</h4><ReadableDetails value={m.properties??m.properties_json} readerView={readerView}/></section>)}</div><div className="result-module-body result-processing-records" hidden={detailPanel!=='activity'}>{legacyStatistics?<a href={statisticsReportTaskHref(projectId,current.task.id,'events')}>{t('查看任务事件')}</a>:<TaskCheckpointProgress projectId={projectId} taskId={current.task.id} taskType="research_report" active={active&&detailPanel==='activity'}/>}</div></article>}
+ {detailPanel==='sources'&&<div className="result-module-body">
+  <ResearchSourceChanges readerView={readerView} key={current.id} projectId={projectId} sources={[{source_kind:'research_report_version',source_id:current.id,locator:{kind:'object'}}]}/>
+  {native&&notices}
+  <h4>{t('原始结果表与行数')}</h4>
+  <PagedList items={current.content.tables} pageSize={12}>{(rows,start)=><ul>{rows.map((v,i)=><li key={start+i}>
+   {t('结果表 {number}',{number:start+i+1})} · {String(v.expected_rows??'—')} {t('行')}
+  </li>)}</ul>}</PagedList>
+  <PagedList items={current.content.finding.content.methods} pageSize={3}>{rows=>rows.map(m=><section className="research-detail-block" key={m.id}>
+   <h4>{t(readerView?'分析方法与设置':'完整方法参数与追溯信息')}</h4><p>{methodTitle(m,statistics)}</p>
+   {native&&<ReadableDetails value={methodDetails(m.description)} readerView/>}
+   <ReadableDetails value={m.parameters} readerView/>
+  </section>)}</PagedList>
+  <h4>{t('结果')}</h4>
+  <ReportFacts facts={current.content.finding.content.facts} statistics={statistics} sourceLimitations={statistics?finding?.limitations:undefined} showLocations/>
+  <PagedList items={visibleMembers(current.members,!!current.content.included_pdf||hasPdfPackageMembers((current.manifest?.package_manifest as {members?:unknown}|undefined)?.members)).filter(m=>m.properties||m.properties_json)} pageSize={4}>
+   {rows=>rows.map(m=><section key={m.id} className="research-detail-block">
+    <h4>{t('文件信息')} · {m.format.toUpperCase()}</h4>
+    <ReadableDetails value={m.properties??m.properties_json} readerView/>
+   </section>)}
+  </PagedList>
+ </div>}
+ <div className="result-module-body result-processing-records" hidden={detailPanel!=='activity'}>{legacyStatistics?<a href={statisticsReportTaskHref(projectId,current.task.id,'events')}>{t('查看任务事件')}</a>:<TaskCheckpointProgress projectId={projectId} taskId={current.task.id} taskType="research_report" active={active&&detailPanel==='activity'}/>}</div></article>}
  {(creating||editing&&current)&&<ReportEditor onBlockedChange={setEditorBlocked} scope={editing?current!.id:editingId} initialFinding={!editing&&editingId===`new:${initialFinding?.id}`?initialFinding:undefined} key={editing?current!.id:editingId} existing={editing?current:null} projectId={projectId} active={active} onSaved={id=>{list.refresh();onSelect(id);setEditingId('');setDetailPanel('preview')}} registerLeaveGuard={registerLeaveGuard}/>}</section>
 }
 

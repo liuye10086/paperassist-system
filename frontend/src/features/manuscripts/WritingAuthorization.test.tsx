@@ -1,3 +1,4 @@
+import {expectCopiedRecord} from './writingRecordTestSupport'
 import {webcrypto} from 'node:crypto'
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
@@ -38,7 +39,17 @@ it('shows the effective length frozen for this preview even on an old manuscript
 })
 it('displays and downloads the complete exact wire, prices and hash, refusing a changed SHA',async()=>{
  const bundle=bundleFixture();const onVerified=vi.fn(),blobs:Blob[]=[];URL.createObjectURL=vi.fn((blob:Blob|MediaSource)=>{blobs.push(blob as Blob);return 'blob:test'});URL.revokeObjectURL=vi.fn();vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
- const view=render(<WritingBundlePreview bundle={bundle} onVerified={onVerified}/>);await screen.findByText('完整 wire 字节与 SHA 已核对。');expect(screen.getByText(bundle.wire_json)).toBeTruthy();expect(screen.getByText(/US\$2.500000 \/ US\$0.250000 \/ US\$15.000000/)).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'下载完整 wire'}));expect(blobs[0].size).toBe(bundle.wire_bytes);expect(onVerified).toHaveBeenCalledWith(bundle.bundle_sha256)
+ const view=render(<WritingBundlePreview bundle={bundle} onVerified={onVerified}/>);await screen.findByText('完整 wire 字节与 SHA 已核对。');expect(screen.queryByText(bundle.wire_json)).toBeNull()
+ expect(screen.queryByText(bundle.bundle_sha256)).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'核对预览版本'}))
+ expect(screen.queryByText(bundle.bundle_sha256)).toBeNull()
+ expect(screen.queryByText(bundle.id)).toBeNull()
+ await expectCopiedRecord(bundle.id+'\n'+bundle.bundle_sha256,1)
+ fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
+ fireEvent.click(screen.getByRole('button',{name:'完整 wire（无截断）'}))
+ expect(screen.queryByText(bundle.wire_json)).toBeNull()
+ await expectCopiedRecord(bundle.wire_json,0,'复制完整请求原文')
+ fireEvent.click(screen.getByRole('button',{name:'关闭详情'}));expect(screen.getByText(/US\$2.500000 \/ US\$0.250000 \/ US\$15.000000/)).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'下载完整 wire'}));expect(blobs[0].size).toBe(bundle.wire_bytes);expect(onVerified).toHaveBeenCalledWith(bundle.bundle_sha256)
  view.rerender(<WritingBundlePreview key="changed" bundle={{...bundle,wire_json:bundle.wire_json+' '}} onVerified={onVerified}/>);await screen.findByRole('alert');expect(screen.getByRole('button',{name:'下载完整 wire'}).matches(':disabled')).toBe(true)
 })
 it('shows the customer the frozen outgoing passages, report, sources and illustration cells before authorization',async()=>{
@@ -64,7 +75,8 @@ it('shows the customer the frozen outgoing passages, report, sources and illustr
  fireEvent.click(screen.getByRole('button',{name:'未外发材料清单'}))
  expect(screen.getByText('文件附件')).toBeTruthy()
  fireEvent.click(screen.getByRole('button',{name:'完整请求原文'}))
- expect(screen.getByText(wire)).toBeTruthy()
+ expect(screen.queryByText(wire)).toBeNull()
+ await expectCopiedRecord(wire,0,'复制完整请求原文')
  expect(onVerified).toHaveBeenCalledWith(bundle.bundle_sha256)
 })
 it.each([
@@ -88,8 +100,16 @@ it.each([
 it('combines four distinct cross-manuscript tasks and known correction bundles on a single explicit batch action, then closes authorization',async()=>{
  const bundles=[bundleFixture('b1','m1'),bundleFixture('b2','m2'),bundleFixture('b3','m1'),bundleFixture('b4','m2'),bundleFixture('b5','m1')],authorization=authFixture(bundles.slice(0,4)),onSelect=vi.fn()
  const fetcher=vi.fn(async(url:string,init?:RequestInit)=>Response.json(url.endsWith('/manuscripts')?{items:[manuscriptFixture,{...manuscriptFixture,id:'m2',title:'Second manuscript',versions:manuscriptFixture.versions.map(v=>({...v,exports:[]}))}]}:url.endsWith('/writing-previews')?{items:bundles.filter(b=>url.includes('/'+b.manuscript_id+'/'))}:url.endsWith('/close')?{...authorization,status:'closed'}:init?.method==='POST'?authorization:{items:[]}));vi.stubGlobal('fetch',fetcher);render(<WritingAuthorization projectId="p1" onSelect={onSelect}/>)
- fireEvent.click(screen.getByRole('button',{name:'读取同项目稿件与授权'}));await screen.findByRole('option',{name:/Second manuscript/});await waitFor(()=>expect(screen.getByLabelText('读取其他稿件的冻结预览').matches(':disabled')).toBe(false));fireEvent.change(screen.getByLabelText('读取其他稿件的冻结预览'),{target:{value:'m1'}});await screen.findAllByRole('button',{name:'核对完整材料 b1'});await waitFor(()=>expect(screen.getByLabelText('读取其他稿件的冻结预览').matches(':disabled')).toBe(false));fireEvent.change(screen.getByLabelText('读取其他稿件的冻结预览'),{target:{value:'m2'}});await screen.findAllByRole('button',{name:'核对完整材料 b2'});await waitFor(()=>expect(screen.getByLabelText('读取其他稿件的冻结预览').matches(':disabled')).toBe(false))
- const groups=screen.getAllByRole('group',{name:/^逻辑任务 \d$/});for(let i=0;i<4;i++)fireEvent.click(within(groups[i]).getByRole('checkbox',{name:new RegExp(`b${i+1}$`)}));fireEvent.click(within(groups[0]).getByRole('checkbox',{name:/b5$/}));expect(within(groups[1]).getByRole('checkbox',{name:/b1$/}).matches(':disabled')).toBe(true);expect(screen.getByRole('button',{name:'明确创建批次授权'}).matches(':disabled')).toBe(false);expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
+ fireEvent.click(screen.getByRole('button',{name:'读取同项目稿件与授权'}));await screen.findByRole('option',{name:/Second manuscript/});await waitFor(()=>expect(screen.getByLabelText('读取其他稿件的冻结预览').matches(':disabled')).toBe(false));fireEvent.change(screen.getByLabelText('读取其他稿件的冻结预览'),{target:{value:'m1'}});await screen.findAllByRole('button',{name:'核对完整材料 · 写作预览 1'});await waitFor(()=>expect(screen.getByLabelText('读取其他稿件的冻结预览').matches(':disabled')).toBe(false));fireEvent.change(screen.getByLabelText('读取其他稿件的冻结预览'),{target:{value:'m2'}});await screen.findAllByRole('button',{name:'核对完整材料 · 写作预览 4'});await waitFor(()=>expect(screen.getByLabelText('读取其他稿件的冻结预览').matches(':disabled')).toBe(false))
+ const groups=screen.getAllByRole('group',{name:/^逻辑任务 \d$/});const preview=(group:number,id:number)=>{
+  const position=[1,4,2,5,3][id-1]
+  const box=within(groups[group]).getByRole('checkbox',{name:new RegExp('写作预览 '+position+'$')})
+  expect(box).toHaveProperty('value','b'+id)
+  return box
+ }
+ for(let i=0;i<4;i++)fireEvent.click(preview(i,i+1))
+ fireEvent.click(preview(0,5))
+ expect(preview(1,1).matches(':disabled')).toBe(true);expect(screen.getByRole('button',{name:'明确创建批次授权'}).matches(':disabled')).toBe(false);expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
  expect(screen.queryByLabelText(/我已核对四个逻辑任务/)).toBeNull();fireEvent.click(screen.getByRole('button',{name:'明确创建批次授权'}));await screen.findByRole('button',{name:'关闭此授权'});const post=fetcher.mock.calls.find(([,init])=>init?.method==='POST')!;const body=JSON.parse(String(post[1]?.body));expect(body.tasks).toHaveLength(4);expect(body.tasks[0].bundles).toHaveLength(2);expect(new Set(body.tasks.flatMap((g:{bundles:{bundle_id:string}[]})=>g.bundles.map(b=>b.bundle_id))).size).toBe(5);expect(onSelect).toHaveBeenLastCalledWith(null)
  fireEvent.change(screen.getByLabelText('明确选择已有授权'),{target:{value:'auth1'}});expect(onSelect).toHaveBeenLastCalledWith(authorization);fireEvent.click(screen.getByRole('button',{name:'关闭此授权'}));await waitFor(()=>expect(onSelect).toHaveBeenLastCalledWith(null));expect(screen.getByRole('button',{name:'关闭此授权'}).matches(':disabled')).toBe(true)
 })
@@ -106,8 +126,8 @@ it('ignores a late preview after the manuscript scope unmounts',async()=>{
 it('invalidates a previously selected grant when rereading current authorization status',async()=>{
  const auth=authFixture([bundleFixture(),bundleFixture('b2'),bundleFixture('b3'),bundleFixture('b4')]),onSelect=vi.fn();let loads=0
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('/manuscripts')?{items:[manuscriptFixture]}:{items:[{...auth,status:loads++?'revoked':'active'}]})))
- render(<WritingAuthorization projectId="p1" onSelect={onSelect}/>);fireEvent.click(screen.getByRole('button',{name:'读取同项目稿件与授权'}));await screen.findByRole('option',{name:'auth1 · 有效'});fireEvent.change(screen.getByLabelText('明确选择已有授权'),{target:{value:'auth1'}});expect(onSelect).toHaveBeenLastCalledWith(auth)
- fireEvent.click(screen.getByRole('button',{name:'读取同项目稿件与授权'}));await screen.findByRole('option',{name:'auth1 · 已撤销'});expect(onSelect).toHaveBeenLastCalledWith(null);expect((screen.getByLabelText('明确选择已有授权') as HTMLSelectElement).value).toBe('')
+ render(<WritingAuthorization projectId="p1" onSelect={onSelect}/>);fireEvent.click(screen.getByRole('button',{name:'读取同项目稿件与授权'}));expect(await screen.findByRole('option',{name:'授权 1 · 有效'})).toHaveProperty('value','auth1');fireEvent.change(screen.getByLabelText('明确选择已有授权'),{target:{value:'auth1'}});expect(onSelect).toHaveBeenLastCalledWith(auth)
+ fireEvent.click(screen.getByRole('button',{name:'读取同项目稿件与授权'}));expect(await screen.findByRole('option',{name:'授权 1 · 已撤销'})).toHaveProperty('value','auth1');expect(onSelect).toHaveBeenLastCalledWith(null);expect((screen.getByLabelText('明确选择已有授权') as HTMLSelectElement).value).toBe('')
 })
 it('allows an explicit new grant with the same materials after a successful creation',async()=>{
  const fixture=bundleFixture()
@@ -127,11 +147,13 @@ it('allows an explicit new grant with the same materials after a successful crea
  await waitFor(()=>expect(screen.getByLabelText('读取其他稿件的冻结预览').matches(':disabled')).toBe(false))
  fireEvent.change(screen.getByLabelText('读取其他稿件的冻结预览'),{target:{value:'m1'}})
  const group=within(screen.getByRole('group',{name:'逻辑任务 1'}))
- fireEvent.click(await group.findByRole('checkbox',{name:/b1$/}))
+ const first=await group.findByRole('checkbox',{name:/写作预览 1$/})
+ expect(first).toHaveProperty('value','b1')
+ fireEvent.click(first)
  for(const number of [1,2]){
   expect(screen.queryByLabelText(/我已核对所选逻辑任务/)).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'明确创建批次授权'}))
-  await screen.findByRole('option',{name:'grant'+number+' · 有效'})
+  await waitFor(()=>expect(screen.getByRole('option',{name:'授权 1 · 有效'})).toHaveProperty('value','grant'+number))
  }
  expect(requests[1].body).toBe(requests[0].body)
  expect(new Headers(requests[1].headers).get('Idempotency-Key')).not.toBe(new Headers(requests[0].headers).get('Idempotency-Key'))

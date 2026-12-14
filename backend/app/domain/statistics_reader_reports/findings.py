@@ -4,7 +4,7 @@ import re
 from app.adapters.bio_reader_narrative import MAX_NARRATIVE_FIELD_CHARS
 from app.domain.comparison.measurements import long_pair
 
-from .narrative import clean, localized, method_name, number
+from .narrative import LOCAL_DESIGN_SCHEMA, clean, localized, method_name, number, study_declaration
 from .tables import result_sheet_name
 
 
@@ -575,10 +575,14 @@ def report_findings(results, items, language, report_question, *, context_schema
             line += _coefficient(result, adjusted[result['id']], variables, language)
         else:
             line = _answer(result, language, focus, pair, scoped_reporting=scoped_reporting, document_links=document_links)
-        declaration = result.get('analysis_context', {}).get('plan', {}).get('research_request', {})
-        unit = clean(declaration.get('observation_unit'))
+        unit = clean(study_declaration(result).get('observation_unit'))
         if unit and len(unit) <= 160:
-            line += localized(language, f' 观测单位为“{unit}”。', f' The recorded observation unit was “{unit}”.')
+            if context_schema_version >= LOCAL_DESIGN_SCHEMA and report_question is not None:
+                line += localized(language, f'观测单位为“{unit}”', f' The recorded observation unit was “{unit}”')
+                if not unit.endswith(('。', '.', '？', '?', '！', '!', '…')):
+                    line += localized(language, '。', '.')
+            else:
+                line += localized(language, f' 观测单位为“{unit}”。', f' The recorded observation unit was “{unit}”.')
         lines.append(line + ' ' + reference)
         summary = (_group_result(result, language, pair, part='summary')
                    if scoped_reporting and _kind(result) == 'group_comparison' else line)

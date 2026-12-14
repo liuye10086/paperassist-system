@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import StatisticsResults from './StatisticsResults'
 import { reviewFixture } from '../analysisPlan/analysisPlanFixtures'
@@ -23,5 +23,8 @@ test('quality result separates preparation exclusions from analysis exclusions a
  await screen.findByRole('table', { name: '描述统计结果' })
  expect(screen.getByText('当前整理保留 43 行 − 本分析排除 39 行 = 本分析有效 4 行。')).toBeTruthy()
  expect(document.body.textContent).not.toContain('未去重、未剔除离群值')
+ fireEvent.click(screen.getByRole('button', {name: '查看质量处理记录'}))
+ const dialog = screen.getByRole('dialog', {name: '质量处理记录'})
+ expect(await within(dialog).findByText('原始区域 45 行 − 累计整理排除 2 行 = 当前整理保留 43 行。')).toBeTruthy()
  expect(await screen.findAllByText('原始区域 45 行 − 累计整理排除 2 行 = 当前整理保留 43 行。')).toHaveLength(2)
 })

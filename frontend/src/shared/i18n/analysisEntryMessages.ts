@@ -4,6 +4,8 @@ export const analysisEntryMessages:Record<string,string>={
  '首次交付 {name}':'First delivery of {name}',
  '已保留交付草稿，请手动选择要追加的文件。':'Your delivery draft has been kept. Select any files to add.',
  '已有交付版本，请核对后准备修订交付。':'A delivery already exists. Review it before preparing a revision.',
+ '已关联客户最新需求，未沿用旧需求的文件和说明。':'The latest customer request is linked. Files and notes from the previous request were left out.',
+ '正在准备修订交付，已发布的文件保持不变。':'Preparing a revision. Previously published files are unchanged.',
  '需求或报告已变化，请从交付候选中重新选择。':'The request or report has changed. Select the files from the available candidates.',
  '正在核对交付内容……':'Checking delivery contents…',
  '发布后将保存本次交付版本，客户可立即下载清单中的文件。':'Publishing saves this version and gives the customer immediate access to the listed files.',

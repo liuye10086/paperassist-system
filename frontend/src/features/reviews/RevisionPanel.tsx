@@ -144,7 +144,7 @@ function GroundedPlans({context,round,label,customer,evidenceNames}:GroundedProp
    <p>{text}</p>
    {customer
     ? <p>{customerChangeText(plan.existing_content,t)}</p>
-    : <p>{typeof plan.existing_content==='string'?plan.existing_content:JSON.stringify(plan.existing_content)}</p>}
+    : <FixedChangeValue value={plan.existing_content}/>}
    {plan.evidence.map(evidence=><FixedEvidenceDetails key={evidence.id} evidence={evidence} customer={customer} names={evidenceNames}/>)}
    {plan.missing.map((message,index)=><p key={index} className="warning-panel">{message}</p>)}
   </article>
@@ -158,14 +158,12 @@ function ChangeList({changes,label,customer,evidenceNames,locations}:{
 }) {
  const {t}=useI18n()
  return <div className="review-change-list">{changes.map((change,index)=><article key={index}>
-  <h4>{label(change.item_id)} · {customer
-   ? customerReviewLocation(change.location,t)
-   : [change.location.section_title,change.location.kind].join(' · ')}</h4>
+  <h4>{label(change.item_id)} · {customerReviewLocation(change.location,t)}</h4>
   <dl>
    <dt>{t('修改前')}</dt>
-   <dd>{customer?customerChangeText(change.before,t,change.kind,change.before,locations):<FixedChangeValue value={change.before}/>}</dd>
+   <dd><FixedChangeValue customer={customer} kind={change.kind} value={change.before} before={change.before} locations={locations}/></dd>
    <dt>{t('修改后')}</dt>
-   <dd>{customer?customerChangeText(change.after,t,change.kind,change.before,locations):<FixedChangeValue value={change.after}/>}</dd>
+   <dd><FixedChangeValue customer={customer} kind={change.kind} value={change.after} before={change.before} locations={locations}/></dd>
    <dt>{t('修改依据')}</dt>
    <dd>{change.reason}{change.evidence.map(evidence=><FixedEvidenceDetails key={evidence.id} evidence={evidence} customer={customer} names={evidenceNames}/>)}</dd>
   </dl>

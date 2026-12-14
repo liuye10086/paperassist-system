@@ -13,7 +13,7 @@ type Preview = {
   reserved_micro_usd?: number | null
   fact_count: number
   facts?: ReportDisclosureMaterial
-  figures: {number: number; title: string; source_caption?: string; caption_facts?: ReportDisclosureFact[]}[]
+  figures: {number: number; title: string; source_caption?: string; caption_facts?: (ReportDisclosureFact | ReportDisclosureMaterial)[]}[]
   real_calls_enabled: boolean
   cached?: boolean
   reusable?: {id: string; task_id: string; bundle_sha256: string} | null

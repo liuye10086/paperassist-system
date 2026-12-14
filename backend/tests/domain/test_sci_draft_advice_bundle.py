@@ -168,7 +168,7 @@ def test_new_scoped_preview_restores_its_stream_flag_under_a_configuration_bindi
         version=lambda *_: dict(id='v1', task_id='base-task', snapshot_json=snapshot['base_snapshot']))
     service.writing = SimpleNamespace(row=lambda *_: (parent, {'status': 'succeeded'}))
     monkeypatch.setattr(authorization, 'resolve_document_context', lambda *_, **__: {'document_kind': 'sci'})
-    monkeypatch.setattr(authorization, 'changes', lambda *_: [])
+    monkeypatch.setattr('app.domain.manuscripts.sources.writing_changes', lambda *_: [])
     monkeypatch.setattr(authorization, 'resolve', lambda *_, **__: configuration)
     monkeypatch.setattr(authorization, 'bind', lambda *_, **__: None)
 

@@ -57,6 +57,18 @@ it('checks both impact reads on explicit first generation and posts once without
  fireEvent.click(screen.getByRole('button',{name:'取消'}))
  expect(posts).toHaveLength(1)
 })
+it('starts the first structure for verified customer and analyst references without authorizing deletion',async()=>{
+ const {posts,impact}=firstStructure({research_material_refs:2})
+ impact.reasons.push({code:'research_material_history_retained'})
+ impact.deletion_status='blocked'
+ render(<StructureVersions projectId="p1" fileId="f1" filename="data.xlsx" active onUnavailable={()=>{}}/>)
+ await screen.findByText('尚未生成结构版本。')
+ fireEvent.click(screen.getByRole('button',{name:'生成结构版本'}))
+ await screen.findByText('结构生成任务已建立。')
+ expect(screen.queryByRole('dialog')).toBeNull()
+ expect(posts).toHaveLength(1)
+ expect(JSON.parse(String(posts[0].body))).toEqual({expected_latest_version:0,expected_assessment_revision:impact.assessment_revision})
+})
 it('uses the frozen initial submission for an explicit retry when the first response is lost',async()=>{
  const {posts,fetch}=firstStructure()
  const normal=fetch.getMockImplementation()!
@@ -169,7 +181,8 @@ it('reads rows 21 through 31 and displays shared follower evidence without inven
     await screen.findByRole('button', { name: '查看单元格 A21 来源' });
     fireEvent.click(await screen.findByRole('button', { name: '查看单元格 C31 来源' }));
     expect(screen.getByText('无独立公式文本')).toBeTruthy();
-    expect(screen.getByText('{"t":"shared","si":"0"}')).toBeTruthy();
+    expect(screen.getByText('共享公式')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('{"t":"shared","si":"0"}');
     expect(screen.getAllByText('"31"')).toHaveLength(2);
     expect(screen.getByText('公式缓存有效性未确认，未执行公式。')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();

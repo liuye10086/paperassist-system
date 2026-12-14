@@ -48,8 +48,103 @@ it.each([undefined, 'thesis'] as const)('localizes customer file selection for %
 })
 it('keeps the original registration key after an unknown response and uses session CSRF',async()=>{
  setApiSession('real-token');let keys:string[]=[];let calls=0
- vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{if(init.method==='POST'&&url.endsWith('file-batches')){keys.push(new Headers(init.headers).get('Idempotency-Key')!);expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('real-token');calls++;if(calls===1)throw new Error('lost');return Response.json(batch([item('i1','rejected')]))}return page()}))
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{if(init.method==='POST'&&url.endsWith('file-batches')){keys.push(new Headers(init.headers).get('Idempotency-Key')!);expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('real-token');calls++;if(calls===1)throw new Error('lost');return Response.json(batch([item(JSON.parse(String(init.body)).items[0].client_id,'rejected')]))}return page()}))
  render(<BatchUpload {...props}/>);select([new File(['a'],'same.xlsx')]);fireEvent.click(screen.getByText('开始上传'));await screen.findByText('登记结果待确认，请使用原选择重试。');fireEvent.click(screen.getByText('开始上传'));await screen.findByText(/上传被拒绝/);expect(keys[0]).toBe(keys[1])
+})
+it('recovers a lost registration by exact server item IDs and only sends the remaining original file once', async () => {
+ const files=[new File(['a'],'same.xlsx'),new File(['b'],'same.xlsx')]
+ let snapshot:ReturnType<typeof batch>|undefined
+ let registered=0
+ const posts:{url:string;file:FormDataEntryValue|null}[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
+   if(init.method==='POST'&&url.endsWith('/file-batches')){
+     registered++
+     const [a,b]=JSON.parse(String(init.body)).items
+     snapshot=batch([{...item(a.client_id,'queued'),file_id:'accepted'},{...item(b.client_id),ordinal:1}],2)
+     throw new TypeError('lost registration receipt')
+   }
+   if(url.includes('/items/')){
+     posts.push({url,file:(init.body as FormData).get('file')})
+     snapshot!.items[1]={...snapshot!.items[1],status:'parsed',file_id:'f2'}
+     snapshot!.revision++
+     return Response.json(snapshot!.items[1])
+   }
+   if(url.endsWith('/b1'))return Response.json(snapshot)
+   return page(snapshot?[{...batch(),id:'other'},snapshot]:[])
+ }))
+ render(<BatchUpload {...props}/>);select(files)
+ fireEvent.click(screen.getByText('开始上传'))
+ await screen.findByText(/解析完成/)
+ expect(registered).toBe(1)
+ expect(posts).toHaveLength(1)
+ expect(posts[0].url).toBe('/api/v1/projects/p1/file-batches/b1/items/'+snapshot!.items[1].id)
+ expect(posts[0].file).toBe(files[1])
+ expect(screen.queryByText(/登记结果待确认/)).toBeNull()
+})
+it('never uses a similarly named or partially matching batch to upload bytes', async () => {
+ let rows:ReturnType<typeof batch>[]=[]
+ const writes:string[]=[]
+ vi.stubGlobal('fetch', vi.fn(async(url:string,init:RequestInit)=>{
+   if(init.method!=='POST')return page(rows)
+   writes.push(url)
+   const [a,b]=JSON.parse(String(init.body)).items
+   const own=item(a.client_id)
+   const second={...item(b.client_id),ordinal:1}
+   rows=[batch([own]),{...batch([own,{...second,size_bytes:10}]),id:'changed-size'},
+     {...batch([own,{...second,id:'other-id'}]),id:'other-selection'}]
+   throw new TypeError('interrupted')
+ }))
+ render(<BatchUpload {...props}/>);select([new File(['a'],'same.xlsx'),new File(['b'],'same.xlsx')])
+ fireEvent.click(screen.getByText('开始上传'))
+ await screen.findByText(/登记结果待确认/)
+ expect(writes).toEqual(['/api/v1/projects/p1/file-batches'])
+})
+it.each([false,true])('handles delayed registration without resending uncertain bytes or using a replacement file (replaced=%s)', async replaced => {
+ vi.useFakeTimers()
+ let receipt=batch(), committed=false
+ const writes:string[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
+   if(init.method==='POST'){
+     writes.push(url)
+     if(url.endsWith('/file-batches'))receipt=batch([item(JSON.parse(String(init.body)).items[0].client_id)])
+     throw new TypeError('connection interrupted')
+   }
+   if(url.endsWith('/b1'))throw new TypeError('item outcome still unknown')
+   return page(committed?[receipt]:[])
+ }))
+ render(<BatchUpload {...props}/>)
+ await act(async()=>{})
+ select([new File(['a'],'same.xlsx')])
+ await act(async()=>{fireEvent.click(screen.getByText('开始上传'))})
+ expect(screen.getByText(/登记结果待确认/)).toBeTruthy()
+ if(replaced)select([new File(['b'],'same.xlsx')])
+ committed=true
+ await act(async()=>{await vi.advanceTimersByTimeAsync(5000)})
+ await act(async()=>{await vi.advanceTimersByTimeAsync(15000)})
+ const base='/api/v1/projects/p1/file-batches'
+ expect(writes).toEqual(replaced?[base]:[base,base+'/b1/items/'+receipt.items[0].id])
+ expect(screen.queryByText(/登记结果待确认/)).toBeNull()
+ if(!replaced)expect(screen.getByText(/接收结果待确认/)).toBeTruthy()
+})
+it('does not abort slow registration at the read deadline and abandons unsent files on logout', async () => {
+ vi.useFakeTimers()
+ let writeSignal:AbortSignal|undefined
+ let finish!:()=>void
+ const writes:string[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
+   if(init.method!=='POST')return page()
+   writes.push(url)
+   const [a]=JSON.parse(String(init.body)).items
+   writeSignal=init.signal!
+   return new Promise<Response>(resolve=>{finish=()=>resolve(Response.json(batch([item(a.client_id)])))})
+ }))
+ render(<BatchUpload {...props}/>);select([new File(['a'],'same.xlsx')])
+ fireEvent.click(screen.getByText('开始上传'))
+ await act(async()=>{await vi.advanceTimersByTimeAsync(16000)})
+ expect(writeSignal?.aborted).toBe(false)
+ await act(async()=>{clearApiSession();finish()})
+ expect(writeSignal?.aborted).toBe(true)
+ expect(writes).toEqual(['/api/v1/projects/p1/file-batches'])
 })
 it('queries uncertain upload before offering a retry and never duplicates a saved item',async()=>{
  let posts=0, reads=0;let saved=false

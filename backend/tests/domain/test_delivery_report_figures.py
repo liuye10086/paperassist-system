@@ -13,6 +13,24 @@ def postgres_schema():
     yield None
 
 
+def test_statistics_delivery_distinguishes_methods_and_reuses_the_same_stem_for_word_and_table():
+    from app.domain.delivery_packages.reader_files import analysis_member_filenames, summary_title
+
+    def member(method, revision, fmt):
+        return dict(id=f'{revision}-{fmt}', format=fmt,
+                    selection=dict(kind='research_report_member', version_id=f'report-{revision}'),
+                    source_metadata=dict(statistics_summary_title=summary_title('统计结果摘要', method, revision)))
+
+    members = [member('Welch 双样本 t 检验', 2, 'docx'), member('配对 t 检验', 4, 'docx'),
+               member('配对 t 检验', 4, 'xlsx')]
+    assert analysis_member_filenames(None, 'project', members) == {
+        '2-docx': '统计结果摘要 - Welch 双样本 t 检验 - v2.docx',
+        '4-docx': '统计结果摘要 - 配对 t 检验 - v4.docx',
+        '4-xlsx': '统计结果摘要 - 配对 t 检验 - v4.xlsx',
+    }
+    assert summary_title('Other report', None, None) == 'Other report'
+
+
 @pytest.mark.parametrize('archived_platform', [0, 3])
 def test_reader_download_preserves_snapshot_zip_platform(archived_platform):
     from app.domain.delivery_packages.reader_files import reader_zip

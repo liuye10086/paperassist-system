@@ -9,6 +9,26 @@ import type {Config,Source} from './contracts'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner',onApiSessionChanged:()=>()=>{}}))
 afterEach(()=>{cleanup();vi.clearAllMocks()})
 const sources:Source[]=[{source_kind:'bio_processed_dataset_version',source_id:'p1',role:'processed',sha256:'a'.repeat(64),locator:{kind:'object'}}]
+it('binds batch exclusions to each processed version without manual identifiers',()=>{
+ const fixed=['11111111','22222222'].map((prefix,index)=>({...sources[0],title:'Study / processed '+prefix,source_id:prefix+'-0000-42af-b123-000000000000',sha256:String(index+1).repeat(64)}))
+ let current:Config=defaultQuantitativeConfig()
+ function Harness(){
+  const [config,set]=useState(current)
+  return <ComparisonSetup projectId="proj" config={config} sources={fixed} onChange={next=>{current=next;set(next)}}/>
+ }
+ render(<Harness/>)
+ const [first,second]=screen.getAllByLabelText(/每行填写样本 ID 和排除原因/)
+ fireEvent.change(first,{target:{value:'T1|failed QC\nT2|duplicate|repeat'}})
+ fireEvent.blur(first)
+ fireEvent.change(second,{target:{value:'T1|not eligible'}})
+ expect(current.excluded_samples).toEqual([
+  {processed_version_id:fixed[0].source_id,sample_id:'T1',reason:'failed QC'},
+  {processed_version_id:fixed[0].source_id,sample_id:'T2',reason:'duplicate|repeat'},
+  {processed_version_id:fixed[1].source_id,sample_id:'T1',reason:'not eligible'},
+ ])
+ expect(document.body.textContent).not.toMatch(/processed 11111111|processed 22222222/)
+ expect(first).toHaveProperty('value','T1|failed QC\nT2|duplicate|repeat')
+})
 it('freezes exact sample IDs and leaves biological independence unconfirmed',async()=>{
  vi.mocked(apiFetch).mockResolvedValue(Response.json({items:[{sample_id:'T1',condition:'treated',retained:true},{sample_id:'T2',condition:'treated',retained:false},{sample_id:'C1',condition:'control',retained:true}],total:3,observation_level:'sample'}))
  let current:Config=defaultQuantitativeConfig();function Harness(){const[c,set]=useState(current);return <ComparisonSetup projectId="proj" config={c} sources={sources} onChange={next=>{current=next;set(next)}}/>}

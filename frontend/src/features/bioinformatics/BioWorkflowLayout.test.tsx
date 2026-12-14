@@ -17,7 +17,7 @@ it('switches dataset modules and retains the loaded bounded matrix preview',asyn
  await screen.findByRole('region',{name:'数据概况'})
  expect(screen.queryByRole('region',{name:'矩阵预览'})).toBeNull()
  fireEvent.click(screen.getByRole('button',{name:'矩阵预览'}))
- fireEvent.click(screen.getByRole('button',{name:'读取有界矩阵预览'}))
+ fireEvent.click(screen.getByRole('button',{name:'预览原始矩阵'}))
  await screen.findByText('gene1')
  fireEvent.click(screen.getByRole('button',{name:'数据概况'}))
  fireEvent.click(screen.getByRole('button',{name:'矩阵预览'}))

@@ -1,4 +1,6 @@
 """Explicit start binds the chosen worksheet, checks the plan and queues one run."""
+import pytest
+
 from app.db.database import database_connection
 from tests.api.test_analysis import client, selection
 from tests.helpers.analysis_plan import run_plan, review_plan, decide_plan, prepared_sample
@@ -58,6 +60,61 @@ def test_clean_start_has_one_audited_plan_and_one_bound_run(client):
     with database_connection() as db:
         assert db.execute("SELECT count(*) AS n FROM tasks WHERE task_type='statistics_compute'").fetchone()['n'] == 1
         assert db.execute("SELECT count(*) AS n FROM analysis_plan_decisions WHERE operation='approve'").fetchone()['n'] == 1
+
+
+def unlabelled_sheet(client, extra_rows=()):
+    rows = [['读数', '分组'], [1, 'A'], [2, 'A'], [3, 'B'], [4, 'B'], *extra_rows]
+    base, file, _, _, task = create_preparation(client, rows=rows)
+    assert run(task)['status'] == 'waiting_confirmation'
+    approved = decide(client, task, decision(review(client, task)))
+    assert run(approved.json())['status'] == 'succeeded'
+    return base, file, review(client, task)['result']
+
+
+def test_start_preserves_unknown_units_in_the_approval_and_queues_once(client):
+    sample = unlabelled_sheet(client)
+    task, body = start(client, sample, selection=selection(unit=''))
+    checked = run_plan(task)
+    assert checked['status'] == 'queued', checked
+    assert run_plan(checked)['status'] == 'succeeded'
+    view = review_plan(client, task)
+    expected = {'unit_unconfirmed:A': 'unknown', 'unit_unconfirmed:B': 'unknown'}
+    assert view['result']['resolutions'] == expected
+    assert view['result']['selection'] == body['selection']
+    assert view['statistics_task']['input_version']['analysis_plan_id'] == view['result']['id']
+    with database_connection() as db:
+        approvals = db.execute("SELECT request_json FROM analysis_plan_decisions WHERE task_id=%s AND operation='approve'",
+                               (task['id'],)).fetchall()
+        assert [row['request_json']['resolutions'] for row in approvals] == [expected]
+        assert db.execute("SELECT count(*) AS n FROM tasks WHERE task_type='statistics_compute'").fetchone()['n'] == 1
+
+
+@pytest.mark.parametrize('execute,unit,extra_rows,expected', [
+    (False, '', [], 'unknown'),
+    (True, 'mg/L', [], 'declare_label'),
+    (True, '', [[100, 'B']], 'retain'),
+    (True, '', [[None, 'B']], 'exclude_selected_missing'),
+])
+def test_unknown_units_do_not_authorize_other_choices_or_save_only(client, execute, unit, extra_rows, expected):
+    sample = unlabelled_sheet(client, extra_rows)
+    task, _ = start(client, sample, selection=selection(unit=unit), run_after_check=execute, bind_selected_source=True)
+    assert run_plan(task)['status'] == 'waiting_confirmation'
+    view = review_plan(client, task)
+    issues = view['check']['data_check']['issues']
+    assert any(i['code'] == 'unit_unconfirmed' and i['allowed_resolutions'] == ['unknown'] for i in issues)
+    assert any(i['allowed_resolutions'] == [expected] for i in issues)
+    assert not view['resolutions'] and not view['result'] and not view['statistics_task']
+    assert client.get(sample[0]+'/analysis-setup').json() is None
+
+
+def test_start_cannot_treat_a_conflicting_prepared_unit_as_unknown(client):
+    sample = clean_sheet(client)
+    task, _ = start(client, sample, selection=selection(group_column=None, unit=''))
+    assert run_plan(task)['status'] == 'waiting_confirmation'
+    view = review_plan(client, task)
+    assert any(i['code'] == 'unit_conflict' and i['severity'] == 'blocking'
+               for i in view['check']['data_check']['issues'])
+    assert not view['resolutions'] and not view['result'] and not view['statistics_task']
 
 
 def test_start_keeps_scientific_choices_and_runs_after_resolution(client):

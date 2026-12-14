@@ -1,9 +1,14 @@
 """Independent machine candidates on one immutable processed cell axis."""
-from typing import Literal
-from pydantic import ConfigDict,Field
+from typing import Annotated, Literal
+from pydantic import ConfigDict,Field,StringConstraints
 from .analysis_contracts import StrictModel,BioProcessedDatasetSourceV1,ENGINE_VERSION,Hash
 from .contracts import digest,conflict
 from .single_cell_resources import SingleCellRAnalysisLimits
+
+
+class SpeciesDeclaration(StrictModel):
+    species_taxon_id: Literal[9606]
+    basis: Annotated[str, StringConstraints(strip_whitespace=True,min_length=1,max_length=500)]
 
 
 class BioAnnotationRunRequest(StrictModel):
@@ -11,6 +16,7 @@ class BioAnnotationRunRequest(StrictModel):
     parent_processed_source: BioProcessedDatasetSourceV1
     reference_id: str = Field(min_length=1,max_length=100,pattern=r'^[A-Za-z0-9_.-]+$')
     seed: int = Field(default=0,ge=0,le=2147483647)
+    species_declaration: SpeciesDeclaration | None = None
 
 
 class BioAnnotationInputVersion(StrictModel):
@@ -35,6 +41,7 @@ class BioAnnotationSnapshot(StrictModel):
     name: str = Field(min_length=1,max_length=200)
     parent_processed_source: BioProcessedDatasetSourceV1
     reference: dict
+    species_declaration: SpeciesDeclaration | None = None
     seed: int = Field(ge=0,le=2147483647)
     request_digest: Hash
     engine_version: Literal['visium_explore_v1.0.0']

@@ -92,6 +92,45 @@ async function chooseFile(user: ReturnType<typeof userEvent.setup>) {
   await screen.findByLabelText('数值列')
 }
 
+test('statistics reads the only eligible workbook and its saved result without navigating or submitting', async () => {
+  const mock = api({ existing: true, existingResult: true })
+  const onFileChange = vi.fn()
+  const user = userEvent.setup()
+  render(<AnalysisSetup projectId="p1" stage="statistics" fileId="" onFileChange={onFileChange}
+    files={[files[0], { ...files[1], parse_status: 'failed' }]} />)
+  const picker = screen.getByLabelText<HTMLSelectElement>('用于分析的文件')
+  expect(picker.value).toBe('f1')
+  expect(await screen.findByRole('table', { name: '描述统计结果' })).toBeTruthy()
+  expect(mock.mock.calls.filter(([url]) => url.endsWith('/f1/analysis-setup'))).toHaveLength(1)
+  expect(mock.mock.calls.every(([, init]) => !init?.method)).toBe(true)
+  expect(onFileChange).not.toHaveBeenCalled()
+  await user.selectOptions(picker, '')
+  expect(onFileChange).toHaveBeenCalledWith('')
+  expect(picker.value).toBe('')
+  expect(screen.queryByRole('table', { name: '描述统计结果' })).toBeNull()
+})
+
+test('automatic workbook selection waits for an active, unambiguous list and respects explicit file routes', async () => {
+  const mock = api({ existing: true })
+  const single = { projectId: 'p1', files: [files[0]] }
+  const view = render(<AnalysisSetup {...single} active={false} />)
+  view.rerender(<AnalysisSetup {...single} filesLoading />)
+  view.rerender(<AnalysisSetup {...single} filesError="文件列表读取失败" />)
+  view.rerender(<AnalysisSetup {...single} fileId="f2" />)
+  view.rerender(<AnalysisSetup {...single} files={files} />)
+  expect(mock).not.toHaveBeenCalled()
+  view.rerender(<AnalysisSetup {...single} />)
+  const unit = await screen.findByLabelText<HTMLInputElement>('数值单位（可选）')
+  await userEvent.setup().type(unit, ' draft')
+  view.rerender(<AnalysisSetup {...single} files={files} />)
+  expect(screen.getByLabelText('数值单位（可选）')).toBe(unit)
+  expect(unit.value).toBe('mg/L draft')
+  view.rerender(<AnalysisSetup {...single} files={files} fileId="f2" />)
+  expect(screen.getByLabelText<HTMLSelectElement>('用于分析的文件').value).toBe('f2')
+  await screen.findByLabelText('数值单位（可选）')
+  expect(mock.mock.calls.every(([, init]) => !init?.method)).toBe(true)
+})
+
 test('file list reload failure preserves selected analysis and unsaved fields', async () => {
   api({ existing: true })
   const user = userEvent.setup()

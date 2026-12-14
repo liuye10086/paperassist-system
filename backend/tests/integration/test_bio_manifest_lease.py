@@ -46,8 +46,8 @@ def test_publication_renews_at_transaction_boundaries_while_checking_all_history
     def observe(db, sql, parameters=()):
         if 'UPDATE task_attempts a SET heartbeat_at' in sql:
             updates[db] += 1
-        if 'SELECT * FROM storage_reservations WHERE id=%s' in sql:
-            checked.add(str(parameters[0]))
+        if 'FROM storage_reservations r JOIN projects p' in sql and 'r.id=ANY(%s)' in sql:
+            checked.update(parameters[0])
         return execute(db, sql, parameters)
 
     monkeypatch.setattr('app.adapters.task_execution_store.monotonic', lambda: 0.0)

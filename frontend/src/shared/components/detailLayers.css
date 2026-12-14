@@ -1,0 +1,50 @@
+body:has(.detail-layer[open]) { overflow: hidden }
+button.detail-trigger {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:6px 10px;
+  border:1px solid #cdddc7; border-radius:9px; background:var(--card); color:var(--primary);
+  min-height:34px; font-size:13px; font-weight:600; max-width:100%; white-space:normal;
+}
+button.detail-trigger:hover, .detail-heading button:hover { background:var(--accent-surface); color:var(--primary-hover) }
+.detail-trigger svg { flex:none }
+dialog.detail-layer {
+  width:min(820px, 94vw); max-width:none; max-height:90dvh; padding:0; margin:auto;
+  background:var(--card); color:var(--foreground); border:0; border-radius:18px;
+  box-shadow:0 18px 80px #14281e40, 0 4px 16px #14281e17; overflow:hidden;
+}
+.detail-layer[open] { display:flex; flex-direction:column }
+.detail-layer::backdrop { background:rgb(19 36 27 / 42%) }
+.detail-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:20px 24px 16px; border-bottom:1px solid var(--border) }
+.detail-heading h2 { margin:3px 0; line-height:1.4; font-size:19px; overflow-wrap:anywhere }
+.detail-heading p { margin:6px 0 0; font-size:13px; color:var(--muted-foreground) }
+.detail-heading button.detail-close { display:grid; place-items:center; flex:none; padding:0; width:34px; height:34px; min-height:34px; color:var(--foreground); background:var(--secondary); border:0; border-radius:50% }
+.detail-body { padding:20px 24px 24px; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere }
+.detail-body :is(ul,ol) { padding-inline-start:1.4em }
+.detail-body :is(ul,ol,dl,p):first-child { margin-top:0 }
+.detail-body :is(ul,ol,dl,p):last-child { margin-bottom:0 }
+.detail-body dl { margin:0 }
+.detail-body dl > div { display:grid; grid-template-columns:minmax(100px, 25%) minmax(0, 1fr); padding:9px 0; gap:12px; border-bottom:1px solid var(--border) }
+.detail-body dl > div:last-child { border-bottom:0 }
+.detail-body dt { color:var(--muted-foreground) }
+.detail-body dd { margin:0; min-width:0 }
+.detail-body dd dl > div { display:block; padding:4px 0 }
+.detail-body li { padding-block:3px }
+.detail-body .field-table-scroll { max-height:none; overflow-x:auto; margin-block:10px }
+.detail-body .field-table th { white-space:nowrap }
+.detail-body .field-table tbody tr:nth-child(even) { background:#f7f9f6 }
+.detail-body .field-table tbody tr:hover { background:var(--accent-surface) }
+.record-pages, .record-pages > div { display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-variant-numeric:tabular-nums }
+nav.record-pages { justify-content:space-between; gap:6px 12px; margin:6px 0 10px; padding:8px 10px; border-radius:10px; background:var(--secondary); color:var(--secondary-foreground); font-size:13px }
+.record-pages > div > button, .record-pages > div > input {
+  box-sizing:border-box; min-height:32px; height:32px; min-width:0; padding:0; margin:0;
+  border:1px solid var(--border); border-radius:7px; background:var(--card); color:var(--primary); width:32px; font:600 18px/1 var(--sans);
+}
+.record-pages > div > input { width:6ch; text-align:center; appearance:textfield; font-size:13px }
+.record-pages input::-webkit-inner-spin-button { appearance:none }
+.record-pages > div > button:hover:enabled { background:var(--primary); color:white }
+.record-pages small { font-size:13px; margin-right:4px }
+.record-pages > input[type="search"] { min-width:0; max-width:100%; flex:1 1 9rem; padding:5px 9px; min-height:32px; margin:0; font-size:13px; background:var(--card); border:1px solid #bdcab9; border-radius:7px }
+@media(max-width:600px) {
+  .detail-heading, .detail-body { padding:16px }
+  .detail-body dl > div { display:block }
+  .record-pages > div { gap:4px }
+}

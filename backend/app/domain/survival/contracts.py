@@ -3,8 +3,15 @@ from pydantic import Field,model_validator
 from app.domain.correlation.contracts import StrictModel,ColumnId
 from app.domain.comparison.contracts import GroupIdentity
 from app.domain.regression.contracts import Assumptions
-ENGINE='survival_statistics_dataset_v1'
 from app.domain.statistics_roles import RoleSelection
+
+LEGACY_ENGINE = 'survival_statistics_dataset_v1'
+ENGINE = 'survival_statistics_dataset_v2'
+
+
+def median_time(points):
+    return next((p.time for p in points if p.survival <= .5), None)
+
 
 class SurvivalSelection(RoleSelection, StrictModel):
     task_type:Literal['survival']
@@ -71,7 +78,7 @@ class SurvivalGroup(StrictModel):
             previous_risk-=point.n_event+point.n_censored;previous_survival=point.survival;previous_time=point.time;event_sum+=point.n_event;censor_sum+=point.n_censored
         if event_sum!=self.event_n or censor_sum!=self.censored_n:raise ValueError('Event totals mismatch.')
         if any(r.n_at_risk<0 or r.events_before<0 or r.censored_before<0 or r.n_at_risk+r.events_before+r.censored_before!=self.n for r in self.risk_table):raise ValueError('Risk table identity mismatch.')
-        median=next((p.time for p in self.points if p.survival<=.5),None)
+        median=median_time(self.points)
         if self.median!=median or (self.median is None)!=(self.median_reason=='not_reached'):raise ValueError('Median semantics mismatch.')
         return self
 

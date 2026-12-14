@@ -3,7 +3,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 from openpyxl.utils.cell import get_column_letter
 from app.core.exceptions import StorageError
-from app.domain.comparison.contracts import canonical_number, selected_columns
+from app.domain.comparison.contracts import canonical_number, measurement_columns, selected_columns
 from app.domain.dataset_analysis import binary64
 from app.domain.dataset_profile.scan import missing
 from app.domain.analysis_plan.profile import PlanProfileScan as ProfileScan
@@ -67,7 +67,7 @@ def selected_records(sheet, selection):
     if any(c not in fields for c in columns):
         raise StorageError('invalid_column','所选比较字段不存在。',422)
     long=selection.data_roles is not None and selection.data_roles.structure=='paired_long'
-    numeric=[selection.numeric_column] if long else [selection.before_column,selection.after_column] if selection.design=='paired' else [selection.numeric_column]
+    numeric=measurement_columns(selection)
     for letter in numeric:
         unit=fields[letter].unit
         if unit.status=='confirmed' and unit.value!=selection.unit:
@@ -132,10 +132,10 @@ def build_comparison_check(sheet, selection, research):
         issues.append(dict(id=f'{code}:{field or "all"}',code=code,field=field,count=count,
             severity='warning' if resolution else 'blocking',message=message,coordinates=list(coordinates)[:5],
             allowed_resolutions=[resolution] if resolution else []))
-    profile=ProfileScan(sheet,selected_columns=selected_columns(selection));lookup={f['letter']:f for f in profile.fields}
-    long=selection.data_roles is not None and selection.data_roles.structure=='paired_long'
-    numeric=[selection.numeric_column] if long else [selection.before_column,selection.after_column] if selection.design=='paired' else [selection.numeric_column]
-    for letter in selected_columns(selection):
+    columns=selected_columns(selection)
+    profile=ProfileScan(sheet,selected_columns=columns);lookup={f['letter']:f for f in profile.fields}
+    numeric=measurement_columns(selection)
+    for letter in columns:
         field=lookup.get(letter)
         if field is None:continue
         metrics=field['numeric'] or {};unit=field['unit'];label=selection.unit if letter in numeric else unit['value'] or ''
@@ -171,5 +171,5 @@ def build_comparison_check(sheet, selection, research):
         selected_fields=selected,selection_check=check,issues=issues,research_missing=missing_fields,
         limitations=['研究设计及分布前提由用户确认，程序检查不能证明独立性、正态性或差值对称性。',
             ('统计阶段采用当前整理保留行的完整记录或完整对，不新增插补、去重或自动剔除。' if getattr(sheet,'active_source_rows',None) is not None else '完整记录或完整对；不插补、不去重、不自动剔除异常候选。'),
-            '差值方向为第一组减第二组；配对为前测减后测。',
+            '配对差值为后测减前测。' if selection.paired_direction == 'after_minus_before' else '差值方向为第一组减第二组；配对为前测减后测。',
             '两两95%区间是普通区间，未作同时校正；全部预声明组对采用Holm校正。']).model_dump(mode='json')

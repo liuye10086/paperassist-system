@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import StatisticsResults from './StatisticsResults'
 import AnalysisPlanLauncher from '../analysisPlan/AnalysisPlanLauncher'
 import { isResearchRequest, type ResearchRequest } from '../analysisPlan/researchRequest'
+import PagedList from '../../shared/components/PagedList'
 import { OnFirstVisit } from '../../shared/components/OnFirstVisit'
 import { WorkflowProvider, WorkflowStage, WorkflowNavigation, WorkflowEmptyResults } from './AnalysisWorkflow'
 import { useWorkflowNavigation, type AnalysisStage, type TableQualityOptions } from './analysisWorkflowContext'
@@ -210,15 +211,15 @@ function SheetAnalysis({ base, projectId, fileId, sheetName, dataset, structure,
     <p className="muted">{t(expectedSource?.kind === 'prepared_dataset_version' ? '使用已确认的数据区域。单位是可编辑的分析标签，不会转换数值。' : "使用完整工作表。空单元格、空字符串和纯空白字符串视为缺失；NA 等文本保持原义。")}</p>
     {profile.row_count === 0 && <p className="warning-panel">{t("当前工作表没有数据行，请选择其他工作表。")}</p>}
     {profile.warnings.length > 0 && <ul className="warning-panel">{profile.warnings.map(note => <li key={note}>{workflowNotice(note, t)}</li>)}</ul>}
-    {profile.columns.length > 0 && <div className="field-table-scroll" tabIndex={0} role="region" aria-label={t("字段概况，可横向滚动")}>
+    {profile.columns.length > 0 && <PagedList items={profile.columns}>{columns => <div className="field-table-scroll" tabIndex={0} role="region" aria-label={t("字段概况，可横向滚动")}>
       <table className="field-table"><caption>{t("字段概况（Excel 列字母用于区分同名字段）")}</caption>
         <thead><tr><th scope="col">{t("列")}</th><th scope="col">{t("字段名称")}</th><th scope="col">{t("类型")}</th><th scope="col">{t("非缺失")}</th><th scope="col">{t("缺失")}</th><th scope="col">{t("实际数值")}</th></tr></thead>
-        <tbody>{profile.columns.map(column => <tr key={column.id}>
+        <tbody>{columns.map(column => <tr key={column.id}>
           <th scope="row">{column.id}</th><td>{column.name}</td><td>{typeNames[column.type] ? t(typeNames[column.type]) : column.type}</td>
           <td>{column.non_missing_count}</td><td>{column.missing_count}</td><td>{column.numeric_count}</td>
         </tr>)}</tbody>
       </table>
-    </div>}
+    </div>}</PagedList>}
     <OnFirstVisit active={!navigation || navigation.stage === 'profile'}>
     {(expectedSource || structureSource) && <DatasetProfile base={base} projectId={projectId} binding={{
       kind: expectedSource?.kind ?? 'dataset_version', dataset_id: dataset.id, structure_id: dataset.structure_id,
@@ -255,7 +256,6 @@ function FileAnalysisContent({ setupHeading, active: viewActive, projectId, file
   const base = `/api/v1/projects/${projectId}/files/${fileId}`
   const [saved, setSaved] = useState<Saved | null>(null)
   const [ready, setReady] = useState(false)
-  const [initialized,setInitialized]=useState(false)
   const [list, setList] = useState<StructurePage | null>(null)
   const [selected, setSelected] = useState<StructureVersion | null>(null)
   const [datasetId, setDatasetId] = useState('')
@@ -357,7 +357,7 @@ function FileAnalysisContent({ setupHeading, active: viewActive, projectId, file
       }
       if (!active || controller.signal.aborted) return
       restore.current = null
-      setSaved(value); setSelected(bound); setPrepared(boundPrepared); setSourceKind(boundPrepared || requireQuality && !value ? 'prepared' : 'raw'); setDatasetId(value?.source?.dataset_id ?? ''); setReady(true); setInitialized(true)
+      setSaved(value); setSelected(bound); setPrepared(boundPrepared); setSourceKind(boundPrepared || requireQuality && !value ? 'prepared' : 'raw'); setDatasetId(value?.source?.dataset_id ?? ''); setReady(true)
     }).catch(cause => { if (active) setError(errorMessage(cause, controller.signal.aborted)) })
       .finally(() => window.clearTimeout(timeout))
     return () => { active = false; controller.abort(); window.clearTimeout(timeout) }
@@ -532,8 +532,9 @@ function FileAnalysisContent({ setupHeading, active: viewActive, projectId, file
       }} />}
     <AnalysisActivity onCanLeave={guard => { resultCanLeave.current = guard }}>
       <OnFirstVisit active={!navigation || viewActive && ['statistics', 'figure', 'explanation', 'report'].includes(navigation.stage)}>
-      {initialized && <StatisticsResults key={`${base}:${saved?.revision ?? 0}`} base={base} savedRevision={saved?.revision ?? null} savedSelection={saved?.selection} savedSource={saved?.source} savedPlan={saved?.analysis_plan}
-      qualityBlocked={qualityBlocked} fieldsMatch={ready && fieldsStatus==='saved' && !!saved?.source} planChanged={fieldsStatus==='needs_plan'} sourceChange={sourceChange} allowLegacySavedReport={allowLegacySavedReport} disabled={busy || !ready} onBusyChange={setRunning} onReloadSetup={()=>{if(canLeave())reload()}} />}
+      {ready && <StatisticsResults key={`${base}:${saved?.revision ?? 0}`} base={base} savedRevision={saved?.revision ?? null} savedSelection={saved?.selection} savedSource={saved?.source} savedPlan={saved?.analysis_plan}
+      active={viewActive} selectedSource={sourceKind==='prepared'?prepared?.source:undefined}
+      qualityBlocked={qualityBlocked} fieldsMatch={fieldsStatus==='saved' && !!saved?.source} planChanged={fieldsStatus==='needs_plan'} sourceChange={sourceChange} allowLegacySavedReport={allowLegacySavedReport} disabled={busy} onBusyChange={setRunning} onReloadSetup={()=>{if(canLeave())reload()}} />}
       </OnFirstVisit>
     </AnalysisActivity>
   </>
@@ -556,9 +557,14 @@ function AnalysisSetupContent({ active = true, projectId, files, onOpenFiles, an
     }
     onRequestedSourceConsumed?.()
   }, [navigation?.stage, onRequestedSourceConsumed])
-  const [localId, setLocalId] = useState('')
-  const selectedId = fileId ?? localId
+  // An empty string records a deliberate clear. Only an untouched picker can default locally.
+  const [localId, setLocalId] = useState<string>()
   const available = files.filter(isAnalysisWorkbook)
+  if (fileId && localId) setLocalId(undefined)
+  if (active && !fileId && localId === undefined && !requestedSource && !filesLoading && !filesError && available.length === 1) {
+    setLocalId(available[0].id)
+  }
+  const selectedId = fileId || localId || ''
   const selected = available.find(file => file.id === selectedId)
   const [readiness,setReadiness]=useState<Record<string,FileReadiness>>({})
   const onReadiness=useCallback((id:string,value:FileReadiness)=>setReadiness(previous=>previous[id]?.source===value.source&&previous[id]?.configured===value.configured?previous:{...previous,[id]:value}),[])
@@ -567,7 +573,11 @@ function AnalysisSetupContent({ active = true, projectId, files, onOpenFiles, an
   return <section className="analysis-setup" aria-label={t('数据分析')}>
     <WorkflowNavigation onOpenFiles={onOpenFiles} readiness={readiness[selectedId]??{source:false,configured:false}} />
     <div className="analysis-source-toolbar">
-      <label>{t("用于分析的文件")}<select value={selected?.id ?? ''} onChange={event => { if (fileId === undefined) setLocalId(event.target.value); onFileChange?.(event.target.value) }}>
+      <label>{t("用于分析的文件")}<select value={selected?.id ?? ''} onChange={event => {
+        const id = event.target.value
+        if (fileId === undefined || !id) setLocalId(id)
+        onFileChange?.(id)
+      }}>
         <option value="">{t("请选择已保存文件")}</option>
         {available.map(file => <option key={file.id} value={file.id}>{file.filename} · {new Date(file.uploaded_at).toLocaleString(locale)}</option>)}
       </select></label>

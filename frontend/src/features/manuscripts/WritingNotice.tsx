@@ -3,11 +3,9 @@ import type {ReactNode} from 'react'
 import {useI18n} from '../../shared/i18n'
 import {estimatedWritingCost} from './writingLiveTypes'
 
-type Action = 'draft' | 'revision' | 'advice' | 'evidence' | 'rules' | 'continuation'
+type Action = 'draft' | 'evidence' | 'rules' | 'continuation'
 const scopes: Record<Action, string> = {
   draft: '写作材料、所选文献摘录和适用图件',
-  advice: '评审问题、原稿、相关资料和适用图件',
-  revision: '修改意见、原稿、相关资料和适用图件',
   evidence: '所选原句和文献摘录',
   rules: '所选规范说明和相关格式属性',
   continuation: '原写作材料和已完成的章节',

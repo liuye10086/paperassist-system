@@ -1,0 +1,18 @@
+.bio-preview-caption { margin: 10px 0; color: var(--muted-foreground); font-size: 14px; }
+.bio-table-scroll.bio-raw-matrix {
+  max-height: min(360px, 38dvh);
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.bio-raw-matrix table { border-collapse: separate; border-spacing: 0; }
+.bio-raw-matrix :is(td,th) { padding: 6px 12px; white-space: nowrap; }
+.bio-raw-matrix th { position: sticky; background: var(--card); font-size: 13px; }
+.bio-raw-matrix th:first-child { left: 0; border-right: 1px solid var(--border); }
+.bio-raw-matrix thead th { top: 0; background: var(--secondary); z-index: 1; }
+.bio-raw-matrix thead th:first-child { z-index: 2; }
+.bio-raw-matrix tbody tr:hover > * { background: var(--accent-bg); }
+@media(max-width:600px) {
+  .bio-raw-matrix th:first-child { max-width: 36vw; white-space: normal; overflow-wrap: anywhere; }
+}

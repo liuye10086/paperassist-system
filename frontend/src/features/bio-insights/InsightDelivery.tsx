@@ -9,6 +9,7 @@ import {useBioReportContext} from '../bio-reader-reports/useBioReportContext'
 import {projectBase} from './api'
 import {useInsightRead} from './hooks'
 import {isBulkEnrichmentResult,isReviewedBulkComparison} from './bulk'
+import {isCellComposition} from './singleCellComparison'
 import {ReadState} from './InsightShared'
 import type {Result} from './contracts'
 import {figureName} from '../bioinformatics/bioPresentation'
@@ -32,6 +33,7 @@ export default function InsightDelivery({projectId,result,active=true,location,d
  const displayFigure=(figure:FigureChoice)=>figure.title&&figure.title!==figure.figure_type?figure.title:figureName(figure.figure_type,t)
  const title=comparison||enrichment?'Bulk RNA-seq 分析报告'
   :topic?({slingshot:'单细胞轨迹分析报告',genie3:'基因调控网络分析报告',cellchat:'细胞通讯分析报告'}[String(result.summary.topic_method)]??'单细胞专题报告')
+  :isCellComposition(result)?'单细胞组成分析报告'
   :external?'外部差异结果报告':result.kind==='comparison'?'差异表达分析报告':'功能富集分析报告'
  const restored=fixed.data??undefined
  return <section className="analysis-detail"><h3>{t('成果下载与复现')}</h3>

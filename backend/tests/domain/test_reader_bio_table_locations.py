@@ -27,6 +27,60 @@ def figure(key, source):
     return {'document_image': {'key': key}, 'native_source': source}
 
 
+def cell_report(key, design, raw):
+    science = dict(assay='donor_paired', study_design=design, summary={'result_member_key': key},
+                   methods=[dict(source={'source_id': version}, parameters={'label_names': {'abc': label}})
+                            for version, label in [('other', 'wrong label'), ('data', 'Cell type A')]])
+    lines = raw.decode().splitlines()
+    table = dict(key=key, format='tsv', columns=lines[0].split('\t'), expected_rows=len(lines)-1,
+                 source=dict(source_kind='bio_insight_result_member', result_version_id='data'))
+    return report(science, [table], [])
+
+
+def test_composition_evidence_preserves_nulls_and_resolves_exact_source_label():
+    raw = (b'category\tlabel_id\tproportion_difference\tp_adjust\tinference_status\n'
+           b'label\tabc\t0.125\t0.012\ttested\nunknown\t\t-0.125\t\tdescriptive\n')
+    snapshot = cell_report('composition_results', {'method': 'single_cell_composition'}, raw)
+    evidence = project_table_evidence(snapshot, [raw], source_linked=True)
+    label, other = evidence['single_cell_composition']
+    assert label == dict(category='label', label='Cell type A', proportion_difference='0.125',
+                         p_adjust='0.012', inference_status='tested', worksheet='composition_results', worksheet_row=2)
+    assert other['worksheet_row'] == 3 and other['p_adjust'] == '' and 'label_id' not in other
+    assert project_table_evidence(snapshot, [raw]) == {}
+
+
+def test_cell_expression_uses_each_contrast_and_original_sheet_rows_not_ranks():
+    raw = (b'contrast_id\tnumerator\tdenominator\tfeature_id\ttest_status\treason\teffect_value\tp_value\tq_within_contrast\n'
+           b'c1\tA\tB\tX\texcluded\tminimum_total_counts\t\t\t\n'
+           b'c1\tA\tB\tY\tnot_computable\tconstant_gene\t\t\t\n'
+           b'c1\tA\tB\tF\ttested\t\t-0.5\t0.04\t0.05\n'
+           b'c2\tB\tC\tF\ttested\t\t0.4\t0.4\t0.7\n'
+           b'c1\tA\tB\tG\ttested\t\t1.5\t0.001\t0.02\n')
+    snapshot = cell_report('comparison_results', {'single_cell_selection': {'labels_confirmed': True}}, raw)
+    first, second = project_table_evidence(snapshot, [raw], source_linked=True)['single_cell_expression']
+    assert first['status_counts'] == {'excluded': 1, 'not_computable': 1, 'tested': 2}
+    assert first['reasons'] == {'constant_gene': 1, 'minimum_total_counts': 1}
+    assert first['descriptive_q_within_contrast_le_0_05'] == {'positive': 1, 'negative': 1}
+    assert [(x['feature_id'], x['worksheet_row']) for x in first['observations']] == [('G', 6), ('F', 4)]
+    assert second['descriptive_q_within_contrast_le_0_05'] == {}
+    assert second['observations'][0]['worksheet_row'] == 5
+    assert project_table_evidence(cell_report('comparison_results', {}, raw), [raw], source_linked=True) == {}
+
+
+def test_paired_composition_counts_are_matched_by_donor_and_compare_proportions():
+    raw = b'category\tlabel_id\tnumerator\tdenominator\nlabel\tabc\tA\tB\n'
+    counts = (b'category\tlabel_id\tdonor\tcondition\tcell_count\tdenominator_cells\n'
+              b'label\tabc\t1\tB\t5\t10\nlabel\tabc\t2\tA\t3\t4\n'
+              b'label\tabc\t2\tB\t5\t10\nlabel\tabc\t1\tA\t6\t20\n')
+    design = {'method': 'single_cell_composition', 'mode': 'donor_paired'}
+    snapshot = cell_report('composition_results', design, raw)
+    snapshot['tables'].extend(cell_report('composition_counts', design, counts)['tables'])
+    cell, = project_table_evidence(snapshot, [raw, counts], source_linked=True)['single_cell_composition']
+    assert cell['paired_proportion_directions'] == {'higher': 1, 'lower': 1}
+    assert cell['cell_totals']['A'] == {'category_cells': 9, 'retained_cells': 24}
+    assert cell['count_worksheets'] == ['composition_counts']
+
+
 def test_spatial_summary_matches_saved_table_and_only_the_selected_spatial_figure():
     counts = [379, 56, 237, 170, 162, 158]
     source = {'source_kind': 'bio_analysis_artifact', 'processed_version_id': 'retained'}

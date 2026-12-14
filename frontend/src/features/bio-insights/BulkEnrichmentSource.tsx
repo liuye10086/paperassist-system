@@ -1,4 +1,5 @@
 import {useI18n} from '../../shared/i18n'
+import {tabularLabel} from '../bioinformatics/tabularLabels'
 
 export default function BulkEnrichmentSource({namespace,reference_version,species_taxon_id}:{
   namespace?:string|null;reference_version?:string|null;species_taxon_id?:number|null
@@ -7,8 +8,8 @@ export default function BulkEnrichmentSource({namespace,reference_version,specie
   const unknown=!namespace||namespace.trim().toLowerCase()==='unknown'
   return <>
     <dl>
-      <dt>{t('来源命名空间')}</dt><dd>{namespace??t('未登记')}</dd>
-      <dt>{t('来源参考版本')}</dt><dd>{reference_version??t('未登记')}</dd>
+      <dt>{t('来源命名空间')}</dt><dd>{namespace?tabularLabel(namespace,t):t('未登记')}</dd>
+      <dt>{t('来源参考版本')}</dt><dd>{reference_version?tabularLabel(reference_version,t):t('未登记')}</dd>
       <dt>{t('来源物种 taxonomy ID')}</dt><dd>{species_taxon_id??t('未登记')}</dd>
     </dl>
     <p className={unknown?'warning-panel':'muted'}>{t(unknown

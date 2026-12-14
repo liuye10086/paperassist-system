@@ -1,3 +1,4 @@
+import PagedList from '../../shared/components/PagedList'
 import { useI18n } from '../../shared/i18n'
 import type { QualityRecipe, QualitySummary as Summary } from './qualityApi'
 import { columnLetter } from './preparationApi'
@@ -6,8 +7,8 @@ export const independentPlanMessage = '质量确认不替代分析计划确认�
 export function QualityPolicyView({ recipe }: { recipe: QualityRecipe }) {
  const { t } = useI18n()
  return <div><h5>{t('已选择的质量策略')}</h5><p>{t('缺失值：不填补；分析仅按所选变量的完整记录或完整对规则处理。')}</p><p>{t('异常值：IQR 仅提示候选；默认保留，仅排除你明确选定且填写理由的源行。')}</p><p>{t(recipe.duplicate_policy === 'exact' ? '重复值：全部字段类型敏感整行精确去重，保留本轮手选排除后仍有效的最小源行。' : '重复值：保留全部记录。')}</p>
- <table><caption>{t('本轮字段处理')}</caption><thead><tr><th>{t('列')}</th><th>{t('去除首尾空白')}</th><th>{t('缺失标记')}</th></tr></thead><tbody>{recipe.fields.map(field => <tr key={field.column}><th>{columnLetter(field.column)}</th><td>{t(field.trim_text ? '开启' : '关闭')}</td><td>{field.missing_markers.length ? <pre>{JSON.stringify(field.missing_markers)}</pre> : t('关闭')}</td></tr>)}</tbody></table>
- {recipe.manual_exclusions.length > 0 && <ul>{recipe.manual_exclusions.map(item => <li key={item.row}>{t('源行 {row}（用户声明）', { row: item.row })}：{item.reason}</li>)}</ul>}</div>
+ <PagedList items={recipe.fields}>{fields => <table><caption>{t('本轮字段处理')}</caption><thead><tr><th>{t('列')}</th><th>{t('去除首尾空白')}</th><th>{t('缺失标记')}</th></tr></thead><tbody>{fields.map(field => <tr key={field.column}><th>{columnLetter(field.column)}</th><td>{t(field.trim_text ? '开启' : '关闭')}</td><td>{field.missing_markers.length ? <pre>{JSON.stringify(field.missing_markers)}</pre> : t('关闭')}</td></tr>)}</tbody></table>}</PagedList>
+ {recipe.manual_exclusions.length > 0 && <PagedList items={recipe.manual_exclusions}>{items => <ul>{items.map(item => <li key={item.row}>{t('源行 {row}（用户声明）', { row: item.row })}：{item.reason}</li>)}</ul>}</PagedList>}</div>
 }
 const metrics = { record_count: '记录数', missing_cell_count: '缺失单元格数', missing_row_count: '含缺失的行数', blank_row_count: '全空行数', duplicate_group_count: '重复组数', duplicate_member_count: '重复组成员数', duplicate_extra_row_count: '重复额外行数', outlier_candidate_count: '异常候选数' } as const
 export default function QualitySummary({ summary: s, baseVersion }: { summary: Summary; baseVersion?: number }) {

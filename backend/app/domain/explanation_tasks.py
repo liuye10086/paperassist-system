@@ -167,6 +167,17 @@ def retry_explanation_task(store, task_id, expected_revision):
     return retry_original_task(store, task_id, expected_revision, expected_type='explanation')
 
 
+def check_retry_sources(store, db, task):
+    original = task['input_snapshot']
+    request = TaskCreateRequest(task_type='explanation', file_id=original['file']['id'],
+        analysis_run_id=original['result']['id'], expected_revision=original['result']['setup_revision'],
+        figure_id=original['figure']['id'])
+    current = store.source_snapshot(db, store.require_project(db, task['project_id']), request,
+                                    recheck_task_id=task['id'])
+    if not snapshots_match(current, original, explanation=False):
+        raise source_conflict()
+
+
 def retry_explanation_in_transaction(store, db, task, expected_revision):
     task_id = task["id"]
     if task['revision'] != expected_revision:
@@ -178,12 +189,7 @@ def retry_explanation_in_transaction(store, db, task, expected_revision):
     if call and not call.get('provider_response_id') and call['status'] in ('submitting', 'submission_unknown'):
         raise StorageError('task_transition_invalid', '提交结果未知，不能自动再次调用。', 409)
     original = task['input_snapshot']
-    request = TaskCreateRequest(task_type='explanation', file_id=original['file']['id'],
-        analysis_run_id=original['result']['id'], expected_revision=original['result']['setup_revision'],
-        figure_id=original['figure']['id'])
-    current = store.source_snapshot(db, store.require_project(db, task['project_id']), request)
-    if not snapshots_match(current, original, explanation=False):
-        raise source_conflict()
+    check_retry_sources(store, db, task)
     if 'explanation_policy' not in original:
         # A generic task may have been accepted before local policy existed.
         # Only an entirely unsubmitted task can acquire its first policy now.

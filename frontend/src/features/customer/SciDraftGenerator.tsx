@@ -245,7 +245,8 @@ function Generator({project, settings, requirements, searchView, initialSearchId
   const selectionChanged = selectionLoaded && count <= maxPapers && !shortlist.error &&
     (needsSecondPage && secondPage.data?.total !== count || chosenPapers.length !== count ||
       new Set(chosenPapers.map(item => item.id)).size !== count)
-  const ready = !!materials && !!history.data && selectionLoaded && !selectionChanged && !missing
+  const loadingMaterials = !materials || !history.data || !selectionLoaded
+  const ready = !loadingMaterials && !selectionChanged && !missing
   const failed = current?.versions.find(version => version.revision === current.current_revision && version.status === 'failed')
   const savedPapers = new Set(failed?.snapshot.references.map(ref => ref.project_reference_id))
   const samePapers = carryCitation && canonicalJson(citation) === canonicalJson(failed?.input.citation_draft) ||
@@ -487,6 +488,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
       {!school && lengthTarget && <p>{t('本次稿件篇幅要求')} · <SciLengthTarget target={lengthTarget}/></p>}
       {issueNotice}
       {busy && <p role="status">{t(busy)}</p>}
+      {loadingMaterials && !ticket && !busy && !issue && !missing && <p role="status">{t('正在读取稿件资料……')}</p>}
       {school && !ticket && <div>
         <p>{t('可以先用题目和现有资料生成工作稿。学校模板、结果表、图件和文献可随后补充，缺项会标在工作稿里。')}</p>
         {needsThesisResources && <p>{t('有图件尚未配置入稿章节或图注，本次暂不使用这些配置。')}{' '}

@@ -1,7 +1,9 @@
 import {bulkEnrichmentReason} from './bulkEnrichment'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
+import PagedList from '../../shared/components/PagedList'
 import {apiError,useI18n} from '../../shared/i18n'
 import type {NativeDeliveryTarget} from '../analyst/NativeDeliveryArtifact'
+import {stepLabels} from '../bioinformatics/bioPresentation'
 import {bulkWorkflowViews, type AnalysisNavigation, type BulkWorkflowView} from '../projects/analysisViews'
 import type {ProjectFile} from '../files/fileLibraryApi'
 import useResearchDraft from '../research-results/useResearchDraft'
@@ -33,10 +35,17 @@ export function BulkWorkflowNav({view,nested,onNavigate}:{
   view:BulkWorkflowView; nested:boolean; onNavigate:(navigation:AnalysisNavigation)=>void
 }) {
   const {t}=useI18n()
+  if(nested)return <nav className="bulk-step-switch" aria-label={t('Bulk RNA-seq 工作流')}>
+    <select aria-label={t('切换分析步骤')} value={view} onChange={event=>onNavigate(bulkRoute(event.target.value as BulkWorkflowView))}>
+      {bulkWorkflowViews.map(key=><option key={key} value={key}>{t(bulkWorkflowLabels[key])}</option>)}
+    </select>
+    <button type="button" className="button-quiet" onClick={()=>onNavigate(bulkRoute(view))}>{t('返回步骤概览')}</button>
+  </nav>
   return <nav className="analysis-page-tabs bulk-workflow-nav" aria-label={t('Bulk RNA-seq 工作流')}>
-    {bulkWorkflowViews.map(key=><button key={key} type="button" aria-current={key===view?'page':undefined}
-      aria-pressed={key===view} onClick={()=>onNavigate(bulkRoute(key))}>{t(bulkWorkflowLabels[key])}</button>)}
-    {nested&&<button className="bulk-workflow-return" type="button" onClick={()=>onNavigate(bulkRoute(view))}>{t('返回步骤概览')}</button>}
+    {bulkWorkflowViews.map((key,index)=><button key={key} type="button" aria-current={key===view?'page':undefined}
+      aria-pressed={key===view} onClick={()=>onNavigate(bulkRoute(key))}>
+      <span aria-hidden="true">{index+1}</span>{t(bulkWorkflowLabels[key])}
+    </button>)}
   </nav>
 }
 
@@ -110,8 +119,19 @@ const staleLabels:Record<string,string>={dataset_version:'数据集版本已变�
   observation_map_version:'样本对应版本已变更',recipe_version:'质控设置已变更',plan_version:'分析计划版本已变更',resource_version:'功能资源版本已变更'}
 const workflowItemLabels:Record<string,string>={...kindLabels,design:'研究设计',import:'导入与检查',observation_map:'样本对应表',
   analysis:'质控运行',recipe:'质控设置',resource:'功能与注释资源'}
+const workflowStepLabels:Record<string,string>={...stepLabels,filter:'样本与特征过滤'}
+const workflowStepLabel=(key:string)=>workflowStepLabels[key]??(/[\u4e00-\u9fff]/.test(key)?key:'其他处理步骤')
+const qcReasons:Record<string,string>={
+  insufficient_complete_nonconstant_features_or_samples:'样本不足，或没有足够的非恒定完整特征。',
+  insufficient_complete_features:'完整特征数量不足',
+  insufficient_samples:'可用样本数量不足',
+}
+function workflowReason(reason:string){
+  const label=qcReasons[reason]??bulkEnrichmentReason(reason)
+  return /^[a-z][a-z0-9_]+$/i.test(label)?'请在任务详情中核对原因。':label
+}
 const statusLabel=(item:{status:string;operation?:'save'|'confirm'}) => item.operation==='save'?'已保存':
-  item.operation==='confirm'?'已确认':bulkWorkflowStatuses[item.status]??item.status
+  item.operation==='confirm'?'已确认':bulkWorkflowStatuses[item.status]??'待核对'
 
 function StageVersions({projectId,view,stage,onNavigate}:{
   projectId:string;view:BulkWorkflowView;stage:BulkWorkflowOverview['stages'][number];onNavigate:Props['onNavigate']
@@ -121,8 +141,8 @@ function StageVersions({projectId,view,stage,onNavigate}:{
   const current=stage.items.find(item=>currentId&&versionKey(item.refs)===currentId)
   const history=stage.items.filter(item=>item!==current)
   return <section className="analysis-detail bulk-stage-summary" aria-label={t('当前流程状态')}>
-    <h3>{t('当前流程状态')} · {t(statusLabel(stage))}</h3>
-    <ModuleViews label={t('步骤状态视图')}>
+    <h3>{t('当前流程状态')} <span data-state={stage.status}>{t(statusLabel(stage))}</span></h3>
+    <ModuleViews key={view} lazy label={t('步骤状态视图')}>
       <ModuleView id="current" title={t('当前版本')}>
         <VersionFreshness stale={stage.stale} reasons={stage.stale_reasons}/>
         {current?.label&&<p>{current.label}</p>}
@@ -138,19 +158,19 @@ function StageVersions({projectId,view,stage,onNavigate}:{
         </>}
       </ModuleView>
       {!!current?.steps?.length&&<ModuleView id="steps" title={t('实际步骤状态和缺口')}>
-        <ul>{current.steps.map(step=><li key={step.key}>{t(step.key)} · {t(bulkWorkflowStatuses[step.status]??step.status)}
-          {step.reason&&<> · {t(step.reason)}</>}
-        </li>)}</ul>
+        <PagedList items={current.steps}>{rows=><ul>{rows.map(step=><li key={step.key}>{t(workflowStepLabel(step.key))} · {t(bulkWorkflowStatuses[step.status]??'待核对')}
+          {step.reason&&<> · {t(workflowReason(step.reason))}</>}
+        </li>)}</ul>}</PagedList>
       </ModuleView>}
       {history.length>0&&<ModuleView id="history" title={`${t('固定版本与历史记录')} · ${history.length}`}>
-        <ul className="bulk-history-list">{history.map((item,index)=><li key={`${item.kind}:${versionKey(item.refs)??index}`}>
-          <strong>{item.label||t(workflowItemLabels[item.kind]??item.kind)}</strong>
+        <PagedList items={history} pageSize={6}>{(rows,start)=><ul className="bulk-history-list">{rows.map((item,index)=><li key={`${item.kind}:${versionKey(item.refs)??start+index}`}>
+          <strong>{item.label||t(workflowItemLabels[item.kind]??'历史记录')}</strong>
           {' · '}{t(statusLabel(item))}
           {item.created_at&&<> · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString(locale)}</time></>}
           <VersionFreshness stale={item.stale} reasons={item.stale_reasons} historical/>
           <Outcome reason={item.reason} errorCode={item.error_code}/>
           <VersionActions {...{projectId,view,onNavigate}} refs={item.refs}/>
-        </li>)}</ul>
+        </li>)}</ul>}</PagedList>
       </ModuleView>}
     </ModuleViews>
   </section>
@@ -159,7 +179,7 @@ function StageVersions({projectId,view,stage,onNavigate}:{
 function Outcome({reason,errorCode}:{reason?:string|null;errorCode?:string|null}) {
   const {t}=useI18n()
   if(errorCode) return <p role="status">{t(apiError({code:errorCode},'执行失败'))}</p>
-  return reason?<p>{t(bulkEnrichmentReason(reason))}</p>:null
+  return reason?<p>{t(workflowReason(reason))}</p>:null
 }
 
 function VersionFreshness({stale,reasons,historical=false}:{stale:boolean;reasons:BulkWorkflowItem['stale_reasons'];historical?:boolean}) {

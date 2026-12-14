@@ -32,5 +32,5 @@ export const modelingMessages:Record<string,string>={
 "本地统计进程异常退出，未发布结果。":"The local statistics process exited unexpectedly; no result was published.",
 '残差自由度':'Residual degrees of freedom','参数数（含截距）':'Parameters (including intercept)','Logistic 杠杆值和 Cook 距离未计算；空值不代表无影响观察。':'Logistic leverage and Cook’s distance were not computed; missing values do not establish absence of influential observations.',
 '分组':'Group','95% 置信区间':'95% confidence interval',
-'评分与评估独立关系':'Score and evaluation independence',
+'已说明评分形成过程与评估样本的关系':'Relationship between score development and evaluation sample declared',
 }

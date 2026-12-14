@@ -1,11 +1,48 @@
 import {afterEach,expect,it,vi} from 'vitest'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {apiFetch} from '../../shared/api/client'
+import useProjectSelection from '../projects/useProjectSelection'
 import BioAnalysisSetup from './BioAnalysisSetup'
 import BioSpatialWorkspace from './BioSpatialWorkspace'
 import {capabilitiesFixture,rawFixture,recipeFixture,setupFixture} from './spatialFixtures'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:()=>()=>{}}))
-afterEach(()=>{cleanup();vi.clearAllMocks();sessionStorage.clear()})
+afterEach(()=>{cleanup();vi.restoreAllMocks();vi.clearAllMocks();sessionStorage.clear();window.history.replaceState(null,'','/')})
+function GuardedSetup(){
+ const selection=useProjectSelection(()=>{},()=>{})
+ return <BioAnalysisSetup projectId="p1" setupId="setup1" onNavigate={selection.selectAnalysis} registerLeaveGuard={selection.registerLeaveGuard}/>
+}
+it('allows an edited single-cell setup to open its run before the saved design refresh completes',async()=>{
+ window.history.replaceState(null,'','/#project=p1&section=analysis&view=bio-analysis-setup&setup=setup1')
+ vi.spyOn(window,'confirm').mockReturnValue(false)
+ vi.spyOn(window,'alert').mockImplementation(()=>{})
+ const source={...rawFixture,parser_version:'single_cell_import_v1'}
+ const initial={...recipeFixture,raw_source:source,recipe_code:'single_cell_explore_v1'}
+ const saved={...initial,id:'recipe2',design_version_id:'design2',revision:2}
+ let release!:()=>void,refreshing=false
+ const delay=new Promise<void>(resolve=>{release=resolve})
+ vi.mocked(apiFetch).mockImplementation(async(url,init)=>{
+  if(init?.method==='POST'){
+   if(String(url).endsWith('/recipes')){refreshing=true;return Response.json(saved)}
+   return Response.json({id:'run2'})
+  }
+  if(String(url).endsWith('/p1'))return Response.json({id:'p1',name:'Research',research_topic:'T',project_type:'research',file_count:0,created_at:'x',updated_at:'x'})
+  if(String(url).includes('capabilities'))return Response.json({...capabilitiesFixture,raw_source:source})
+  if(String(url).includes('research-designs'))return Response.json({items:[{id:'design2',operation:'confirm',created_at:'2026-12-01T00:00:00Z'}],total:1})
+  if(refreshing)await delay
+  const current=refreshing?saved:initial
+  return Response.json({...setupFixture,raw_source:source,current_recipe:current,current_recipe_version_id:current.id,revision:current.revision})
+ })
+ render(<GuardedSetup/>)
+ fireEvent.click(await screen.findByRole('button',{name:'观测映射'}))
+ await screen.findByRole('option',{name:/已确认/})
+ fireEvent.change(screen.getByLabelText('关联实验设计'),{target:{value:'design2'}})
+ fireEvent.click(screen.getByRole('button',{name:'开始分析'}))
+ await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(2))
+ await waitFor(()=>expect(window.location.hash).toContain('view=bio-analysis&run=run2'))
+ expect(window.confirm).not.toHaveBeenCalled()
+ expect(window.alert).not.toHaveBeenCalled()
+ await act(async()=>release())
+})
 function open(allowNewAnalysis=true){return render(<BioSpatialWorkspace projectId="p1" navigation={{view:'bio-analysis-setup',fileId:'',setupId:'setup1'}} onNavigate={()=>{}} allowNewAnalysis={allowNewAnalysis}/>)}
 function response(url:unknown){return Response.json(String(url).includes('capabilities')?capabilitiesFixture:setupFixture)}
 it('starts an unchanged recipe directly without an extra recipe POST',async()=>{

@@ -45,6 +45,7 @@ export default function CustomerFormalManuscript({onBack, ...fixed}: DraftReques
             customerThesis autoStart/>
           <ManuscriptPreview snapshot={version.snapshot} customerView presentation="body" label="已保存稿件"/>
         </> : <p role="status">{t('正在读取已采用稿件……')}</p>
+      : draft.data.revision_blocker === 'thesis_template_changed' ? <p role="status">{t('学校模板已更换。此稿仍可阅读和下载。要继续评审或修改，请按当前模板生成新稿。')}</p>
       : !draft.data.can_review ? <p role="status">{t('这版暂不能采用为正式稿。请返回稿件查看当前状态。')}</p>
       : badCandidate ? <p role="alert">{t(badCandidate)} <button onClick={request.refresh}>{t('重试')}</button></p>
       : candidate ? <WritingScienceReview projectId={projectId} manuscriptId={manuscriptId} request={candidate}

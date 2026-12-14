@@ -98,8 +98,8 @@ function Recovery({projectId, requestId, refresh}: {projectId: string; requestId
     onChanged={() => { recovery.refresh(); refresh() }}/>
 }
 
-export function SciDraftProgress({projectId, requestId, read, thesis, reply = false, sections = [], onReveal}: Pick<DraftRequest,'projectId' | 'requestId'> & {
-  read: DraftRead; thesis?: boolean; reply?: boolean; sections?: Pick<Section, 'id' | 'heading'>[]; onReveal?: () => void
+export function SciDraftProgress({projectId, requestId, read, reply = false, sections = [], onReveal}: Pick<DraftRequest,'projectId' | 'requestId'> & {
+  read: DraftRead; reply?: boolean; sections?: Pick<Section, 'id' | 'heading'>[]; onReveal?: () => void
 }) {
   const { t } = useI18n()
   const { data: detail, error, refresh } = read
@@ -116,7 +116,6 @@ export function SciDraftProgress({projectId, requestId, read, thesis, reply = fa
       : detail.status === 'queued' ? '初稿已排队，完成后将自动显示。' : '正在生成正文，完成后将自动显示。'
   const partials = reply ? detail.partial_reply ?? [] : []
   return <section className={reply ? 'sci-revision-reply sci-revision-progress' : 'manuscript-panel'}>
-    {thesis && <p className="muted">{t('写作任务编号 {id}', {id:detail.request_id})}</p>}
     {detail.chapter_progress && <p>{t('已保存 {completed}/{total} 步',{
       completed:detail.chapter_progress.completed,total:detail.chapter_progress.total})}
       {!!detail.chapter_progress.reused && <> · {t('沿用上次完成的 {count} 步',{count:detail.chapter_progress.reused})}</>}
@@ -146,14 +145,14 @@ function AdoptedWord({projectId, manuscriptId, revision}: Omit<DraftRequest, 're
   </CustomerDownloadLink>
 }
 
-export function SciDraftWordDownload({read, thesis, workingDraft}: {read: DraftRead; thesis?: boolean; workingDraft?: boolean}) {
+export function SciDraftWordDownload({read, thesis, workingDraft, revisionRound}: {read: DraftRead; thesis?: boolean; workingDraft?: boolean; revisionRound?: number}) {
   const { t } = useI18n()
   const detail = read.data
   if (detail?.status !== 'succeeded' || !detail.draft) return null
   const title = detail.draft.title.slice(0, 80).replace(/[\\/]/g, '-').trimEnd()
   const work = workingDraft || !!detail.draft.thesis_work_draft
   const revision = !thesis && detail.previous_request_id
-    ? ` - ${t('修订稿')} ${detail.request_id.slice(0, 8)}` : ''
+    ? ' - ' + (revisionRound ? t('第 {number} 次修订', {number: revisionRound}) : t('修订稿')) : ''
   const adopted = thesis && detail.published_revision === detail.revision + 1
   const Download = adopted ? ProjectDownloadLink : CustomerDownloadLink
   const suffix = work ? ' - ' + t('工作稿') : adopted ? ' - ' + t('初稿') : revision
@@ -190,7 +189,7 @@ export function SciDraftView({ projectId, manuscriptId, revision, requestId, the
 }) {
   const { t } = useI18n()
   const { base, data: detail } = read
-  if (detail?.status !== 'succeeded' || !detail.draft) return <SciDraftProgress projectId={projectId} requestId={requestId} read={read} thesis={thesis}/>
+  if (detail?.status !== 'succeeded' || !detail.draft) return <SciDraftProgress projectId={projectId} requestId={requestId} read={read}/>
   const draft = detail.draft
   const work = draft.thesis_work_draft
   const length = draft.length_summary
@@ -208,10 +207,10 @@ export function SciDraftView({ projectId, manuscriptId, revision, requestId, the
     {thesis && !bodyOnly && detail.previous_request_id && <details className="sci-draft-changes">
       <summary>{t('查看修改处')}</summary>
       <SciDraftChanges changes={detail.changes}/>
-      <a href={'#' + new URLSearchParams({'customer-project': projectId, step:'manuscripts', view:'writing',
+      <a href={'#' + new URLSearchParams({'customer-project': projectId, step:'manuscripts', view:'body',
         manuscript: manuscriptId, revision: String(revision), writingRequest: detail.previous_request_id})}>{t('阅读修改前的全文')}</a>
     </details>}
-    {!bodyOnly && length && <details className="sci-draft-length">
+    {length && <details className="sci-draft-length">
       <summary>{t('正文 {body}，摘要 {abstract}（{unit}）', {body:length.body, abstract:length.abstract,
         unit:t(length.unit === 'words' ? '英文词数' : '中文汉字数')})}
         {length.status && <> · {t({within:'符合范围', below:'低于下限', above:'高于上限'}[length.status])}</>}</summary>

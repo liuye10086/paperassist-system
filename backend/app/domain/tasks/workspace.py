@@ -502,6 +502,16 @@ class TaskWorkspaceService:
             source = self.source(db, task)
             from app.domain.tasks.local_cancel import can_cancel
             actions = ['cancel'] if can_cancel(task) else allowed_recovery_actions(db, task) if source['is_current'] else []
+            if (not source['is_current'] and task['task_type'] == 'explanation'
+                    and task.get('error_code') == 'explanation_invalid'):
+                from app.domain.explanation_tasks import check_retry_sources
+                try:
+                    check_retry_sources(self.store, db, task)
+                except StorageError as exc:
+                    if exc.code != 'task_source_conflict':
+                        raise
+                else:
+                    actions = allowed_recovery_actions(db, task)
             if customer and task['task_type'] not in PAPER_RECOVERY_TASK_TYPES:
                 actions = []
             return {'task': self.store.public_task(task), 'source': source, 'wait': get_open_wait(db, task),

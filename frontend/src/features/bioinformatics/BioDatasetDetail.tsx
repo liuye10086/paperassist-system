@@ -15,6 +15,7 @@ import {BioChecks,BioCounts,BioMembers} from './BioDetails'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
 import useResearchDraft from '../research-results/useResearchDraft'
 import './bioLayout.css'
+import './bioRawMatrix.css'
 export default function BioDatasetDetail({sampleDesignId,mappingFiles,allowNewAnalysis=true,projectId,datasetId,versionId,onNavigate,registerLeaveGuard}:{sampleDesignId?:string;mappingFiles?:{id:string;filename:string}[];allowNewAnalysis?:boolean;projectId:string;datasetId:string;versionId:string;onNavigate?:(n:AnalysisNavigation)=>void;registerLeaveGuard?:RegisterLeaveGuard}){
  const {t}=useI18n();const [data,setData]=useState<BioVersion|null>(null);const [error,setError]=useState('');const [attempt,setAttempt]=useState(0);const [valid,setValid]=useState(true);const [image,setImage]=useState('');const [matrix,setMatrix]=useState<Record<string,unknown>|null>(null)
  const [panel,setPanel]=useResearchDraft<string>(projectId,`bio-dataset-panel:${datasetId}:${versionId}`,()=> 'overview')
@@ -32,10 +33,13 @@ export default function BioDatasetDetail({sampleDesignId,mappingFiles,allowNewAn
   {error&&<p className="error-panel" role="alert">{t(error)}</p>}
   {data&&<ModuleViews lazy={guided} label={t('数据集模块')} value={panel} onChange={setPanel}>
    <ModuleView id="overview" title={t('数据概况')}><BioCounts summary={data.shape}/></ModuleView>
-   <ModuleView id="checks" title={t('结构检查')}><BioChecks checks={data.checks} singleCell={singleCell}/>{!tabular&&!singleCell&&<BioRepresentation summary={data.summary} checks={data.checks}/>}</ModuleView>
+   <ModuleView id="checks" title={t('结构检查')}><BioChecks checks={data.checks} singleCell={singleCell} hideNotApplicable/>{!tabular&&!singleCell&&<BioRepresentation summary={data.summary} checks={data.checks}/>}</ModuleView>
    <ModuleView id="files" title={t('数据文件')}><BioMembers projectId={projectId} members={data.members}/></ModuleView>
    {(!tabular&&!singleCell||image)&&<ModuleView id="coordinates" title={t('坐标与图像')}>{!tabular&&!singleCell&&<BioCoordinates projectId={projectId} datasetId={datasetId} versionId={versionId} members={data.members}/>}{image&&<figure><img className="bio-coordinate-preview" src={image} alt={t('组织原图核对')}/><figcaption>{t('原组织图，用于配套核对；不表示空间表达或细胞类型。')}</figcaption></figure>}</ModuleView>}
-   <ModuleView id="matrix" title={t('矩阵预览')}><button type="button" disabled={!valid} onClick={()=>void preview()}>{t('读取有界矩阵预览')}</button>{matrix&&<MatrixPreview value={matrix}/>}</ModuleView>
+   <ModuleView id="matrix" title={t('矩阵预览')}>
+    <button type="button" disabled={!valid} onClick={()=>void preview()}>{t(matrix?'刷新预览':'预览原始矩阵')}</button>
+    {matrix&&<MatrixPreview value={matrix}/>}
+   </ModuleView>
    {guided&&isRawBioSource(data.source,projectId)&&<ModuleView id="mapping" title={t('关联细胞分组表')}>
      <BioObservationMapping sampleDesignId={sampleDesignId} tableFiles={mappingFiles} disabled={!allowNewAnalysis} projectId={projectId} source={data.source} designVersionId={null}
        currentVersionId={mapping?.id??null} currentSetId={mapping?.setId} registerLeaveGuard={registerLeaveGuard}
@@ -46,4 +50,29 @@ export default function BioDatasetDetail({sampleDesignId,mappingFiles,allowNewAn
   {data&&onNavigate&&isRawBioSource(data.source,projectId)&&panel!=='analysis'&&(!guided||panel!=='mapping')&&<footer className="bio-confirmation-actions"><p>{t(guided&&!mapping&&mappingFiles?.length?'矩阵已就绪。关联分组表后，运行时可使用每个细胞的样本和供者信息。':'矩阵已就绪，下一步选择参数并检查分析设置。')}</p><button type="button" className="button-primary" onClick={()=>setPanel(guided&&!mapping&&mappingFiles?.length?'mapping':'analysis')}>{t(guided&&!mapping&&mappingFiles?.length?'下一步：关联分组表':'下一步：配置分析')}</button></footer>}
  </section>
 }
-function MatrixPreview({value}:{value:Record<string,unknown>}){const {t}=useI18n();const features=(value.features??[]) as unknown[];const observations=(value.observations??[]) as unknown[];const values=(value.values??value.matrix??[]) as unknown[][];const label=(v:unknown)=>typeof v==='object'&&v?String((v as Record<string,unknown>).id??(v as Record<string,unknown>).sample_id??(v as Record<string,unknown>).barcode??(v as Record<string,unknown>).feature_id??''):String(v);const symbol=(v:unknown)=>v&&typeof v==='object'&&typeof (v as Record<string,unknown>).symbol==='string'?String((v as Record<string,unknown>).symbol):'';return <div className="bio-table-scroll"><table><caption>{t('少量原始矩阵值；保留稳定标识，未标准化或筛选。')}</caption><thead><tr><th>{t('观测 / 特征')}</th>{features.slice(0,40).map((f,i)=><th key={i} scope="col"><span>{label(f)}</span>{symbol(f)&&<><br/><span>{symbol(f)}</span></>}</th>)}</tr></thead><tbody>{observations.slice(0,20).map((o,i)=><tr key={i}><th>{label(o)}</th>{features.slice(0,40).map((_,j)=><td key={j}>{typeof values[i]?.[j]==='number'?String(values[i][j]):'—'}</td>)}</tr>)}</tbody></table></div>}
+function MatrixPreview({value}:{value:Record<string,unknown>}){
+ const {t}=useI18n()
+ const features=((value.features??[]) as unknown[]).slice(0,40)
+ const observations=((value.observations??[]) as unknown[]).slice(0,20)
+ const values=(value.values??value.matrix??[]) as unknown[][]
+ function label(v:unknown){
+  if(!v||typeof v!=='object')return String(v)
+  const item=v as Record<string,unknown>
+  return String(item.id??item.sample_id??item.barcode??item.feature_id??'')
+ }
+ return <>
+  <p className="bio-preview-caption">{t('预览 {rows} 行、{columns} 列原始值，未标准化或筛选。',{rows:observations.length,columns:features.length})}</p>
+  <div className="bio-table-scroll bio-raw-matrix" tabIndex={0} role="region" aria-label={t('原始矩阵预览')}>
+   <table aria-label={t('原始矩阵')}>
+    <thead><tr><th scope="col">{t('观测 / 特征')}</th>{features.map((feature,i)=>{
+     const symbol=feature&&typeof feature==='object'&&'symbol' in feature?feature.symbol:null
+     return <th key={i} scope="col"><span>{label(feature)}</span>{typeof symbol==='string'&&symbol&&<><br/><span>{symbol}</span></>}</th>
+    })}</tr></thead>
+    <tbody>{observations.map((observation,i)=><tr key={i}>
+     <th scope="row">{label(observation)}</th>
+     {features.map((_,j)=><td key={j}>{typeof values[i]?.[j]==='number'?String(values[i][j]):'—'}</td>)}
+    </tr>)}</tbody>
+   </table>
+  </div>
+ </>
+}

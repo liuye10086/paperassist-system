@@ -65,6 +65,7 @@ function RunMaterials({project,request,disabled}:{project:string;request:Request
   const restored=useResearchRead<Context>(saved?base+'/'+encodeURIComponent(saved):'',!!saved&&!prepare.value&&!disabled)
   const context=prepare.value??restored.data
   const valid=context&&context.id===saved&&matches(context,request)
+  const restoringSummary=summary&&!!saved&&!context&&!restored.error
   const locked=disabled||!prepare.valid||prepare.busy||prepare.unknown||restored.loading
   const heading=summary?'统计结果摘要':'仅用统计结果生成报告'
   async function submit(complete=false){
@@ -78,7 +79,7 @@ function RunMaterials({project,request,disabled}:{project:string;request:Request
       '使用当前统计结果与研究问题，无需先生成图表。')}</p>
     <div className="intake-actions">
     {!summary&&!valid&&<CompleteReportButton statistics disabled={locked} onClick={()=>void submit(true)}/>}
-    {(!summary||!valid)&&<button type="button" disabled={locked} onClick={()=>void submit()}>
+    {(!summary||!valid&&!restoringSummary)&&<button type="button" disabled={locked} onClick={()=>void submit()}>
       {t(summary?'生成统计摘要 Word':context?'按当前需求重新准备':'查看报告材料与费用')}
     </button>}
     </div>

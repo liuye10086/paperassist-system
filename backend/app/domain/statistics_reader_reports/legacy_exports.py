@@ -10,7 +10,8 @@ from app.domain.bioinformatics.service import append_checkpoint
 from app.domain.research_results.reports import ResearchReportService, OUTPUT_POLICY, narrative_required
 from app.domain.research_results.contracts import ResearchReportRequest
 from app.domain.source_byte_verification import VerificationPhase
-from .narrative import ADAPTER_VERSION, CURRENT_CONTEXT_SCHEMA, ORIGIN, STANDARD_CONTEXT_SCHEMA, paired_presentation
+from .narrative import (ADAPTER_VERSION, CURRENT_CONTEXT_SCHEMA, LOCAL_DESIGN_SCHEMA, ORIGIN, STANDARD_CONTEXT_SCHEMA,
+                        paired_presentation, study_declaration)
 
 POLICY = 'statistics_reader_export_v1'
 RENDERER = 'statistics_reader_report_v1'
@@ -33,7 +34,10 @@ def bind_request(db, task, key, request_sha):
 def word_request_key(explanation_id, revision, question, result=None):
     # Existing receipts and report IDs remain immutable. A new presentation of
     # the same explanation must not resolve to a prior generation's Word file.
-    schema = CURRENT_CONTEXT_SCHEMA if result and paired_presentation(result) else STANDARD_CONTEXT_SCHEMA
+    if result and study_declaration(result):
+        schema = LOCAL_DESIGN_SCHEMA
+    else:
+        schema = CURRENT_CONTEXT_SCHEMA if result and paired_presentation(result) else STANDARD_CONTEXT_SCHEMA
     return 'word-report-v3:' + digest([explanation_id, revision, question, schema])
 
 
@@ -106,7 +110,8 @@ class StatisticsLegacyReportService(ResearchReportService):
         # Collections can wait for figure dependencies after the export is requested.
         brief = {'report_question': snapshot.get('report_question')} if selection['kind'] == 'collection' else {}
         prepared, _ = StatisticsReaderReportService(self.assets).prepare_in_transaction(db, task['project_id'],
-            dict(title=title, language=snapshot['output_language'], selection=selection), 'legacy:' + task['id'], **brief)
+            dict(title=title, language=snapshot['output_language'], selection=selection), 'legacy:' + task['id'],
+            local_word=True, **brief)
         request = ResearchReportRequest.model_validate(prepared['report'])
         content, bindings, _ = self.freeze(db, task['project_id'], request)
         if content.get('reader_report', {}).get('origin') != ORIGIN:

@@ -80,7 +80,7 @@ it('shows the required analyses with the customer requirement labels and the res
   expect(table.getByText('已补交，等待核对')).toBeTruthy()
 })
 
-it('confirms an assignment in place and moves focus to the next row', async () => {
+it('removes assigned rows from pending, shows a receipt and focuses the next row without refetching', async () => {
   mount()
   await screen.findByText('第一项目')
   const [first] = screen.getAllByRole('button', { name: '分配分析员' })
@@ -92,8 +92,10 @@ it('confirms an assignment in place and moves focus to the next row', async () =
   fireEvent.click(dialog.getByRole('button', { name: '确认分配' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   const table = within(screen.getByRole('table'))
-  expect(table.getByText('第一项目')).toBeTruthy()
-  expect(table.getByText('analyst-a@example.test')).toBeTruthy()
+  expect(table.queryByText('第一项目')).toBeNull()
+  expect(table.queryByRole('button', { name: '更换分析员' })).toBeNull()
+  expect(screen.getByRole('status').textContent).toBe('已将「第一项目」分配给 analyst-a@example.test。')
+  expect(screen.getByText('第 1 页，共 1 条')).toBeTruthy()
   const next = within(screen.getByText('第二项目').closest('tr')!).getByRole('button', { name: '分配分析员' })
   expect(document.activeElement).toBe(next)
   expect(listUrls()).toHaveLength(listReads)
@@ -105,6 +107,38 @@ it('confirms an assignment in place and moves focus to the next row', async () =
   fireEvent.click(await second.findByRole('radio', { name: 'analyst-a@example.test' }))
   fireEvent.click(second.getByRole('button', { name: '确认分配' }))
   expect(await screen.findByText('待分配项目已处理完。')).toBeTruthy()
+  expect(table.queryByText('第二项目')).toBeNull()
+  expect(screen.getByText('第 1 页，共 0 条')).toBeTruthy()
+  expect(screen.queryByText('没有符合筛选条件的记录。')).toBeNull()
+  expect(listUrls()).toHaveLength(listReads)
+})
+
+it('limits the completion message to the applied search and clears the receipt on refresh', async () => {
+  mount()
+  await screen.findByText('第二项目')
+  rows = rows.slice(0, 1)
+  fireEvent.change(screen.getByLabelText('搜索项目或客户'), { target: { value: '第一项目' } })
+  fireEvent.click(screen.getByRole('button', { name: '搜索项目' }))
+  fireEvent.click(await screen.findByRole('button', { name: '分配分析员' }))
+  fireEvent.click(await screen.findByRole('radio', { name: analyst.email }))
+  fireEvent.click(screen.getByRole('button', { name: '确认分配' }))
+  expect(await screen.findByText('符合搜索条件的待分配项目已处理完。')).toBeTruthy()
+  expect(screen.queryByText('待分配项目已处理完。')).toBeNull()
+  expect(screen.getByText('第 1 页，共 0 条')).toBeTruthy()
+  rows = []
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+  expect(await screen.findByText('没有符合筛选条件的记录。')).toBeTruthy()
+  expect(screen.queryByText(/已处理完|已将/)).toBeNull()
+})
+
+it('explains why the current analyst cannot be replaced when there is no alternative', async () => {
+  rows = [row('p1', '第一项目', { analyst_id: analyst.id, analyst_email: analyst.email, revision: 1, progress_status: 'assigned' })]
+  mount()
+  fireEvent.click(screen.getByRole('button', { name: '处理中' }))
+  fireEvent.click(await screen.findByRole('button', { name: '更换分析员' }))
+  expect(await screen.findByRole('radio', { name: analyst.email })).toHaveProperty('disabled', true)
+  expect(screen.getByText('暂无其他可用分析员。可在账号管理中启用其他分析员。')).toBeTruthy()
+  expect(screen.getByRole('button', { name: '确认分配' })).toHaveProperty('disabled', true)
 })
 
 it('labels the revoke field as the revoke reason', async () => {

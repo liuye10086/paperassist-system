@@ -1,3 +1,4 @@
+import PagedList from '../../shared/components/PagedList'
 import {useState} from 'react'
 import {useI18n} from '../../shared/i18n'
 import {queueResearchSource} from '../bio-insights/researchHandoff'
@@ -42,7 +43,7 @@ function ContinueRun({result,projectId,fileId,disabled}:{result:Result;projectId
    {opened&&<BoxplotFigure base={base} runId={result.id} revision={result.setup_revision} source={result.source}
      filename={result.filename} legacyFallbackAllowed={result.schema_version===2&&language==='en'}
      artifactVersion={modeling?4:undefined} figureKind={kind} outputLanguage={language}
-     comparison={result.result_type==='group_comparison'} planSha={result.analysis_context?.plan.sha256}
+     comparison={result.result_type==='group_comparison'?result.selection:undefined} planSha={result.analysis_context?.plan.sha256}
      modern={result.schema_version===5||result.schema_version===4||result.schema_version===3||result.schema_version===2&&language==='en'}
      canGenerate={!disabled} disabled={disabled} onBusyChange={setBusy}/>}
  </section>
@@ -56,7 +57,7 @@ function SavedResult({result}:{result:Result}){
  if(result.result_type!==undefined)return null
  return <article aria-label={t('此任务的统计结果')}><h4>{t('描述统计结果')}</h4>
   <p>{result.filename} · {result.selection.sheet_name} · {new Date(result.completed_at).toLocaleString(locale)}</p>
-  <div className="field-table-scroll"><table className="field-table"><thead><tr>{['范围 / 分组','样本数 n','均值','样本标准差','中位数'].map(label=><th key={label} scope="col">{t(label)}</th>)}</tr></thead>
-  <tbody>{[{label:t('总体（完整记录）'),statistics:result.overall},...result.groups].map((group,index)=><tr key={index}><th scope="row">{group.label}</th><td>{group.statistics.n}</td>{(['mean','std','median'] as const).map(key=><td key={key}>{group.statistics[key]===null?'—':new Intl.NumberFormat(locale,{maximumSignificantDigits:6}).format(group.statistics[key]!)}</td>)}</tr>)}</tbody></table></div>
+  <PagedList items={result.groups}>{groups => <div className="field-table-scroll"><table className="field-table"><thead><tr>{['范围 / 分组','样本数 n','均值','样本标准差','中位数'].map(label=><th key={label} scope="col">{t(label)}</th>)}</tr></thead>
+  <tbody>{[{label:t('总体（完整记录）'),statistics:result.overall},...groups].map((group,index)=><tr key={index}><th scope="row">{group.label}</th><td>{group.statistics.n}</td>{(['mean','std','median'] as const).map(key=><td key={key}>{group.statistics[key]===null?'—':new Intl.NumberFormat(locale,{maximumSignificantDigits:6}).format(group.statistics[key]!)}</td>)}</tr>)}</tbody></table></div>}</PagedList>
  </article>
 }

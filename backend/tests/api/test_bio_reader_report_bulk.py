@@ -41,7 +41,7 @@ def test_bulk_preparation_uses_native_delivery_digest_and_shortcut(client, monke
     assert all('generated' not in blob for blob in content['table_blobs'])
 
     from app.domain.bio_insights import bulk_delivery
-    from app.domain.delivery_packages.report_sources import reader_report_analysis_digest
+    from app.domain.delivery_packages.report_sources import reader_report_analysis
 
     chinese_delivery = dict(delivery, language='zh')
     chinese_facts = BulkDeliveryService(svc.assets).facts(project, **chinese_delivery)
@@ -52,10 +52,10 @@ def test_bulk_preparation_uses_native_delivery_digest_and_shortcut(client, monke
     monkeypatch.setitem(bulk_delivery._LIMITS, 'en', ('Updated English presentation text.',))
     with svc.store.connection() as db:
         owner = svc.store.user_id
-        en_key = reader_report_analysis_digest(db, project, owner, view['report']['finding_version_id'])
-        zh_key = reader_report_analysis_digest(db, project, owner, chinese['report']['finding_version_id'])
+        en_key = reader_report_analysis(db, project, owner, view['report']['finding_version_id']).digest
+        zh_key = reader_report_analysis(db, project, owner, chinese['report']['finding_version_id']).digest
         assert en_key and en_key == zh_key
-        assert en_key != reader_report_analysis_digest(db, project, owner, shortcut['report']['finding_version_id'])
+        assert en_key != reader_report_analysis(db, project, owner, shortcut['report']['finding_version_id']).digest
 
 
 def test_bulk_preparation_keeps_report_tables_when_full_workbook_exceeds_budget(client, monkeypatch, tmp_path):

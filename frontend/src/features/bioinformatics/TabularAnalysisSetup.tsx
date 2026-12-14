@@ -1,6 +1,8 @@
 import {useRef,useState} from 'react'
 import {useStartPermission,useRecipeHead} from './useRecipeHead'
+import {tabularLabel} from './tabularLabels'
 import {useI18n} from '../../shared/i18n'
+import {savedContent} from '../../shared/savedContent'
 import {bioConditionLabel} from './bioPresentation'
 import type {AnalysisNavigation} from '../projects/analysisViews'
 import useDraftLeaveGuard,{type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
@@ -50,10 +52,13 @@ export default function TabularAnalysisSetup({
   return recipe.recipe_code==='tabular_quantitative_v1'&&!!recipe.setup_id&&matches(recipe.raw_source)
    &&(!setupId||recipe.setup_id===setupId)
  }
- function saved(recipeId:string,id:string){
+ function acceptSaved(id:string){
   setDraft(null)
   setDesign(null)
   if(!setupId)remember?.(id)
+ }
+ function saved(recipeId:string,id:string){
+  acceptSaved(id)
   return reconcile(recipeId,id)
  }
  const writer=useBioWrite<TabularRecipe>(projectId,'recipe',value=>{
@@ -62,7 +67,7 @@ export default function TabularAnalysisSetup({
  },value=>saved(value.id,value.root_id!))
  const openRun=(id:string)=>onNavigate({view:'bio-analysis',fileId:'',runId:id})
  const run=useBioWrite<BioRun>(projectId,'run',value=>openRun(value.id),value=>openRun(value.id))
- const dirty=JSON.stringify(params)!==JSON.stringify(original)||designVersion!==originalDesign
+ const dirty=designVersion!==originalDesign||!!draft&&!!original&&savedContent(draft)!==savedContent(original)
  useDraftLeaveGuard(registerLeaveGuard,dirty&&!writer.completed,preparing||writer.busy||writer.unknown||run.busy||run.unknown)
  const mismatch=!isRawBioSource(source,projectId)||info&&!matches(info.raw_source)
   ||data&&(data.id!==setupId||!matches(data.raw_source)||!data.current_recipe||!validRecipe(data.current_recipe)
@@ -103,7 +108,7 @@ export default function TabularAnalysisSetup({
      if(!latest||latest.id!==data.id||latest.current_recipe.id!==value.id||latest.revision!==value.revision)return
     }else{
      // The run endpoint checks expected_setup_revision in the same transaction that queues the task.
-     remember?.(value.setup_id)
+     acceptSaved(value.setup_id)
     }
    }
    if(!allowed.current)return
@@ -117,7 +122,7 @@ export default function TabularAnalysisSetup({
   <ModuleView id="parameters" title={t('分析参数')}>
   <fieldset disabled={blocked||!current}><legend>{t('不可变分析配方')}</legend>
    <label>{t('标准化处理')}<select value={params.normalization} onChange={e=>{const normalization=e.target.value as TabularParams['normalization'];setDraft({...params,normalization,transform:normalization==='vst'?'none':params.transform})}}><option value="none">{t('保持输入尺度，不归一化')}</option><option value="already_normalized">{t('上游已归一化（见尺度记录）')}</option>{!logged&&info?.assay!=='bulk_rna_counts'&&<option value="median">{t('正值矩阵中位数校正')}</option>}{info?.assay==='bulk_rna_counts'&&<><option value="display_library_size">{t('按文库大小归一化显示层')}</option><option value="vst">{t('VST 变换（独立展示层）')}</option></>}</select></label>
-   <label>{t('数值变换')}<select value={params.transform} disabled={logged} onChange={e=>update('transform',e.target.value as TabularParams['transform'])}>{['none','log2','ln','log10',...(info?.assay==='bulk_rna_counts'?['log1p']:[])].map(v=><option value={v} key={v}>{v}</option>)}</select></label>
+   <label>{t('数值变换')}<select value={params.transform} disabled={logged} onChange={e=>update('transform',e.target.value as TabularParams['transform'])}>{['none','log2','ln','log10',...(info?.assay==='bulk_rna_counts'?['log1p']:[])].map(v=><option value={v} key={v}>{tabularLabel(v,t)}</option>)}</select></label>
    {params.transform==='log1p'&&<p>{t('显式 counts 展示变换 ln(1+x)，固定偏移 1；原始 counts 和差异模型输入不变。')}</p>}{params.normalization==='vst'&&<p>{t('VST 只生成独立展示层；原始 counts、过滤后 counts 和差异模型输入保持可追溯。')}</p>}{logged&&<p>{t('输入已为对数尺度，保持原尺度，不再次取对数。')}</p>}
    <label>{t('缩放处理')}<select value={params.scaling} onChange={e=>update('scaling',e.target.value as TabularParams['scaling'])}><option value="none">{t('不缩放')}</option><option value="unit_variance">{t('按特征单位方差缩放')}</option></select></label>
    <label>{t('排除样本 ID（每行一个）')}<textarea value={params.exclude_samples.join('\n')} onChange={e=>update('exclude_samples',lines(e.target.value))}/></label>

@@ -18,9 +18,11 @@ it('prepares the chosen replot order and preserves separate original and per-fig
   {items:[plot('first','通讯图甲'),plot('second','通讯图乙'),plot('other','异源图','other')]}:
   String(url).endsWith('/prepare')?fixedContext(JSON.parse(String(init?.body))):fixedExports()))
  render(<InsightDelivery projectId="p1" result={result}/>)
+ fireEvent.click(await screen.findByRole('button',{name:'选择报告图件'}))
  fireEvent.click(await screen.findByLabelText('通讯图乙'))
  fireEvent.click(screen.getByLabelText('通讯图甲'))
  expect(screen.queryByLabelText('异源图')).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
  fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
  const word=await screen.findByRole('link',{name:/下载.*docx/})
  expect(word.getAttribute('href')).toBe(base+'/bio-reader-reports/context1/reports/formal1/members/docx/download')

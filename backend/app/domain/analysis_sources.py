@@ -119,7 +119,10 @@ def statistics_engine(value):
     if selection is not None and selection.get('task_type')=='group_comparison':
         from app.domain.comparison.contracts import ENGINE as COMPARISON_ENGINE
         return COMPARISON_ENGINE
-    if selection is not None and selection.get('task_type') in ('regression','roc','survival'):
+    if selection is not None and selection.get('task_type') == 'survival':
+        from app.domain.survival.contracts import ENGINE as KM_ENGINE, LEGACY_ENGINE
+        return LEGACY_ENGINE if own.get('engine', {}).get('id') == LEGACY_ENGINE else KM_ENGINE
+    if selection is not None and selection.get('task_type') in ('regression','roc'):
         from importlib import import_module
         return import_module('app.domain.'+selection['task_type']+'.contracts').ENGINE
     if selection is not None and selection.get('task_type')!='descriptive_boxplot':

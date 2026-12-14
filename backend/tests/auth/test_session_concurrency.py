@@ -16,6 +16,26 @@ def session():
     return token, identity
 
 
+def test_development_session_survives_long_form_review(monkeypatch):
+    from app.auth import config
+
+    monkeypatch.setattr(config, 'local_config', lambda: {'PAPERASSIST_ENV': 'development'})
+    token, identity = session()
+    with database_connection(write=True) as db:
+        db.execute('UPDATE sessions SET last_seen_at = %s WHERE token_hash = %s',
+                   (time.time() - 3600, digest(token)))
+    assert resolve_session(token) == identity
+    with database_connection(write=True) as db:
+        seen = db.execute('SELECT last_seen_at FROM sessions WHERE token_hash = %s', (digest(token),)).fetchone()
+        assert seen['last_seen_at'] >= time.time() - 60
+        db.execute('UPDATE sessions SET last_seen_at = %s WHERE token_hash = %s',
+                   (time.time() - 8 * 3600, digest(token)))
+    assert resolve_session(token) is None
+    with database_connection() as db:
+        reason = db.execute('SELECT reason FROM session_revocations WHERE token_hash = %s', (digest(token),)).fetchone()
+        assert reason['reason'] == 'idle_expired'
+
+
 def wait_for_blocker(waiter, blocker):
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:

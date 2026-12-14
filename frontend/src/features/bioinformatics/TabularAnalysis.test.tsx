@@ -6,11 +6,26 @@ import BioAnalysisSetup from './BioAnalysisSetup'
 import BioAnalysisResult from './BioAnalysisResult'
 import BioDatasetDetail from './BioDatasetDetail'
 import BioFigureDetail from './BioFigureDetail'
+import {BioSpatialMembers} from './BioSpatialShared'
 import {rawFixture} from './spatialFixtures'
 import type {TabularCapabilities,TabularProcessed,TabularSetup} from './tabularContracts'
 
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:()=>()=>{},captureApiSession:()=>()=>{}}))
 afterEach(()=>{cleanup();vi.clearAllMocks();sessionStorage.clear()})
+
+it('labels figure downloads by plot and format and searches all pages without exposing keys',()=>{
+ const files=['qc_missing','correlation_heatmap','distance_heatmap','expression_distribution','sample_clustering']
+  .flatMap(plot=>['png','svg','tiff'].map(format=>({
+   key:plot+'_'+format,format,id:plot+'-'+format,size_bytes:16,sha256:'a'.repeat(64),
+   download_url:'/api/v1/projects/p1/figures/'+plot+'/'+format,
+  })))
+ render(<BioSpatialMembers projectId="p1" members={files}/>)
+ expect(screen.getAllByRole('link')).toHaveLength(12)
+ expect(screen.getByRole('link',{name:'样本距离热图.svg'}).getAttribute('href')).toBe('/api/v1/projects/p1/figures/distance_heatmap/svg')
+ fireEvent.change(screen.getByRole('searchbox'),{target:{value:'样本聚类图.tiff'}})
+ expect(screen.getByRole('link',{name:'样本聚类图.tiff'}).getAttribute('href')).toBe('/api/v1/projects/p1/figures/sample_clustering/tiff')
+ expect(document.body.textContent).not.toMatch(/sample_clustering|分析成果\./)
+})
 it('keeps quantitative QC results in the pre-analysis flow',async()=>{
  vi.mocked(apiFetch).mockImplementation(async(url)=>Response.json(String(url).includes('/tables/')?{key:'sample_qc',columns:[],items:[],total:0,page:1,page_size:50}:processed))
  render(<BioAnalysisResult projectId="p1" processedId="processed1" tab="qc" qualityMode onNavigate={()=>{}}/>)
@@ -46,13 +61,13 @@ it('preserves a frozen log scale while allowing final start to save a changed re
  await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.some(c=>c[1]?.method==='POST')).toBe(true))
  const body=JSON.parse(String(vi.mocked(apiFetch).mock.calls.find(c=>c[1]?.method==='POST')?.[1]?.body))
  expect(body).toMatchObject({recipe_code:'tabular_quantitative_v1',expected_revision:1,params:{exclude_samples:['sample-outlier'],transform:'none'}})
- expect(screen.queryByText('spot 或组织片段不代表独立供体；marker 仅为探索性区域或 cluster 关联。')).toBeNull()
+ expect(screen.queryByText('空间位点和组织片段不能作为独立供者。标记基因仅提示与区域或聚类的探索性关联。')).toBeNull()
 })
 it('offers an explicit counts-only ln(1+x) display transform and saves its fixed offset',async()=>{
  const counts={...capability,assay:'bulk_rna_counts',scale:{...capability.scale,kind:'raw_counts'},default_params:{...capability.default_params,normalization:'display_library_size',log1p_offset:1}}
  const initial={...setup,current_recipe:{...setup.current_recipe,params:counts.default_params}}
  vi.mocked(apiFetch).mockImplementation(async(url,init)=>Response.json(init?.method==='POST'?{...initial.current_recipe,id:'recipe2'}:String(url).includes('/bio-analysis-capabilities')?counts:initial))
- render(<BioAnalysisSetup projectId="p1" setupId="setup1" onNavigate={()=>{}}/>);await screen.findByRole('option',{name:'log1p'})
+ render(<BioAnalysisSetup projectId="p1" setupId="setup1" onNavigate={()=>{}}/>);expect(await screen.findByRole('option',{name:'ln(1+x)'})).toHaveProperty('value','log1p')
  fireEvent.change(screen.getByLabelText('数值变换'),{target:{value:'log1p'}});expect(screen.getByText(/显式 counts 展示变换 ln/)).toBeTruthy()
  fireEvent.click(screen.getByText('保存新配方版本'));await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.some(c=>c[1]?.method==='POST')).toBe(true))
  const body=JSON.parse(String(vi.mocked(apiFetch).mock.calls.find(c=>c[1]?.method==='POST')?.[1]?.body));expect(body.params).toMatchObject({transform:'log1p',log1p_offset:1,normalization:'display_library_size'})
@@ -61,9 +76,12 @@ it('shows sample QC, unavailable PCA and the actual quantitative layers without 
  vi.mocked(apiFetch).mockImplementation(async(url)=>Response.json(String(url).includes('/tables/')?{key:'sample_qc',columns:['sample_id','missing_count'],items:[{sample_id:'S1',missing_count:1}],total:1,page:1,page_size:50}:processed))
  render(<BioAnalysisResult projectId="p1" processedId="processed1" tab="qc" onNavigate={()=>{}}/>)
  await screen.findByText('定量分析处理结果')
+ expect(screen.queryByText('S1')).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'结果表'}))
  expect(await screen.findByText('S1')).toBeTruthy()
  expect(screen.getAllByText('完整特征数量不足').length).toBeGreaterThan(0)
- const options=Array.from((screen.getByLabelText('有界矩阵数据层') as HTMLSelectElement).options).map(o=>o.value)
+ fireEvent.click(screen.getByRole('button',{name:'矩阵预览'}))
+ const options=Array.from((screen.getByLabelText('矩阵数据层') as HTMLSelectElement).options).map(o=>o.value)
  expect(options).toEqual(['analysis','display'])
  expect(screen.queryByText('空间与人工注释')).toBeNull()
  expect(screen.queryByText('探索性 marker')).toBeNull()
@@ -89,9 +107,13 @@ it('shows B03 QC metrics, explicit normalized/VST layers, heatmap outputs and ma
  expect(screen.getAllByText('检测特征数').length).toBe(2)
  expect(screen.getAllByText('零比例').length).toBe(2)
  expect(screen.getByText('表达分布')).toBeTruthy()
+ expect(screen.queryByText('样本表达分布图')).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'图表预览'}))
  expect(screen.getByText('样本表达分布图')).toBeTruthy()
- expect(within(screen.getByRole('region',{name:'矩阵层语义'})).getByText('VST')).toBeTruthy()
+ expect(screen.getAllByRole('button',{name:'打开固定单图版本'})).toHaveLength(1)
  expect(screen.getByText('样本相关性热图')).toBeTruthy()
+ fireEvent.click(screen.getByRole('button',{name:'QC 概况'}))
+ expect(within(screen.getByRole('region',{name:'矩阵层语义'})).getByText('VST')).toBeTruthy()
  expect(screen.getByText('疑似异常样本')).toBeTruthy()
  fireEvent.click(screen.getByRole('button',{name:'进入人工排除'}))
  expect(nav).toHaveBeenCalledWith({view:'bio-analysis-setup',fileId:'',setupId:'setup1'})
@@ -108,6 +130,8 @@ it('opens the paginated sample QC table for a result with a compact Bulk summary
   ?{key:'sample_qc',columns:['sample_id','total_counts'],items:[{sample_id:'S1',total_counts:123}],total:1,page:1,page_size:50}:bulk))
  render(<BioAnalysisResult projectId="p1" processedId="processed1" tab="qc" onNavigate={()=>{}}/>)
  expect(await screen.findByText('可在结果表中分页查看样本质控明细。')).toBeTruthy()
+ expect(vi.mocked(apiFetch).mock.calls.some(call=>String(call[0]).includes('/tables/sample_qc?'))).toBe(false)
+ fireEvent.click(screen.getByRole('button',{name:'结果表'}))
  expect(await screen.findByText('123')).toBeTruthy()
  expect(vi.mocked(apiFetch).mock.calls.some(call=>String(call[0]).includes('/tables/sample_qc?'))).toBe(true)
  expect(screen.queryByRole('button',{name:'查看固定 QC/PCA 预览'})).toBeNull()
@@ -126,8 +150,10 @@ it.each([
  vi.mocked(apiFetch).mockImplementation(async(url)=>Response.json(String(url).includes(`/tables/${key}?`)
   ?{key,columns:['sample_id'],items:[{sample_id:'S1'}],total:1,page:1,page_size:50}:bulk))
  render(<BioAnalysisResult projectId="p1" processedId="processed1" tab={tab} onNavigate={()=>{}}/>)
+ if(tab==='qc')fireEvent.click(await screen.findByRole('button',{name:'结果表'}))
  const table=await screen.findByRole('table',{name:title})
  expect(within(table).getByText('S1')).toBeTruthy()
+ fireEvent.click(screen.getByRole('button',{name:'结果文件'}))
  expect(screen.getByRole('link',{name:filename}).getAttribute('href')).toBe(path)
  expect(screen.queryByRole('link',{name:'分析记录.json'})).toBeNull()
  expect(screen.queryByRole('button',{name:'查看固定 QC/PCA 预览'})).toBeNull()
@@ -187,6 +213,7 @@ it('navigates from a quantitative result figure to its fixed detail page',async(
  const result={...processed,figures:[{id:'qc-figure',config:{kind:'qc_missing',title:'Missing values'},members:[]}]}
  vi.mocked(apiFetch).mockImplementation(async(url)=>Response.json(String(url).includes('/tables/')?{key:'sample_qc',columns:[],items:[],total:0,page:1,page_size:50}:result))
  const nav=vi.fn();render(<BioAnalysisResult projectId="p1" processedId="processed1" tab="qc" onNavigate={nav}/>)
+ fireEvent.click(await screen.findByRole('button',{name:'图表预览'}))
  fireEvent.click(await screen.findByText('打开固定单图版本'))
  expect(nav).toHaveBeenCalledWith({view:'bio-figure',fileId:'',figureId:'qc-figure'})
 })

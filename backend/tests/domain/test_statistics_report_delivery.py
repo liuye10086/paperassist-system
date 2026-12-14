@@ -9,6 +9,7 @@ from docx import Document
 from app.domain.statistics_reader_reports.narrative import build_reader_output
 from tests.domain.test_modeling_artifacts import roc_result
 from tests.domain.test_research_reports import sample
+from tests.domain.test_research_statistics_word import word as statistics_word
 
 
 @pytest.fixture(autouse=True)
@@ -135,6 +136,48 @@ def test_word_cache_key_selects_the_new_layout_but_preserves_request_identity():
     assert current == word_request_key('exp', 2, question, {'selection': {'method': 'ols'}})
     for selection in (dict(method='paired_t'), dict(method='wilcoxon', design='paired', data_roles={'structure':'paired_long'})):
         assert current != word_request_key('exp', 2, question, {'selection': selection})
+    for method, schema in [('ols', 13), ('paired_t', 15)]:
+        result = dict(selection=dict(method=method))
+        assert word_request_key('exp', 2, question, result) == 'word-report-v3:' + digest(['exp', 2, question, schema])
+        result['analysis_context'] = dict(plan=dict(research_request=dict(study_design='Survey.')))
+        assert word_request_key('exp', 2, question, result) == 'word-report-v3:' + digest(['exp', 2, question, 16])
+
+
+@pytest.mark.parametrize('language,question,design,unit,fields', [
+    ('zh-CN', '随访值如何分布？', '合成示例。', '一行一名模拟个体，sample_id 为唯一标识。',
+     ['研究问题　随访值如何分布？', '研究设计　合成示例。', '观测单位　一行一名模拟个体，sample_id 为唯一标识。',
+      '观测结构（研究者声明）　独立观测']),
+    ('en', 'How did follow-up values vary?', 'Synthetic example.', 'One participant per row.',
+     ['Research question — How did follow-up values vary?', 'Study design — Synthetic example.',
+      'Observation unit — One participant per row.', 'Declared observation structure — Independent observations']),
+])
+def test_detailed_word_preserves_declaration_punctuation_and_original_report(
+        language, question, design, unit, fields, statistics_word):
+    sources, items = inputs()
+    declaration = items[0]['result']['analysis_context']['plan']['research_request']
+    declaration.update(question=question, study_design=design, observation_unit=unit)
+    frozen = deepcopy(items)
+    brief = dict(source='project_goal', question='ROC?')
+
+    def read(version):
+        return build_reader_output(language, sources, items, context_schema_version=version, report_question=brief)
+
+    old, new = read(13), read(16)
+    end = '。' if language == 'zh-CN' else '.'
+    assert unit + end in old['narrative']['design_and_data']
+    assert f'“{unit}”{end}' in old['narrative']['abstract']
+    assert new['figures'] == old['figures'] and items == frozen
+    assert read(13) == old
+    snapshot = sample() | dict(language=language, reader_report=new)
+    snapshot['finding']['content']['sources'][0].update(source_kind='statistics_report_context',
+        content=dict(report_question=brief, source_linked_tables=True))
+    paragraphs = [p.text for p in statistics_word(snapshot).paragraphs]
+    first = paragraphs.index(fields[0])
+    assert paragraphs[first:first + len(fields)] == fields
+    assert f'“{unit}”' in new['narrative']['abstract']
+    assert f'“{unit}”{end}' not in '\n'.join(paragraphs)
+    brief['question'] = question
+    assert read(16)['narrative']['design_and_data'].count(question) == 1
 
 
 @pytest.mark.parametrize('lang,label', [('zh-CN', '图 1. '), ('en', 'Figure 1. ')])

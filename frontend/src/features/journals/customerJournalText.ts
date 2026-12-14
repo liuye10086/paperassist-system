@@ -1,10 +1,19 @@
-// Customer wording for journal records (B03 task 9): raw keys, section IDs, rule keys, article types and
-// locations become business labels; internal IDs, hashes and version keys are left out.
+// Display labels only. Snapshot identifiers and source versions remain unchanged in requests.
 import {translate} from '../../shared/i18n'
 import {sectionLabels,type SectionId} from '../manuscripts/manuscriptTypes'
 import {articleTypes} from '../customer/sciProjectSettings'
 import {record} from './contracts'
 import {ruleLabels} from './formatContracts'
+import {protocolLabel, sourceKinds} from '../../shared/i18n/protocolLabels'
+import type {MaterialCandidate} from './contracts'
+
+export function journalSourceVersion(version:string, date?:string) {
+ if (!/^(?:(?:web-)?sha256:)?[0-9a-f]{64}$|^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(version)) return version
+ return date ? translate('来源存档（{date}）',{date}) : translate('来源存档')
+}
+export function journalMaterialLabel(material:MaterialCandidate) {
+ return [material.label,protocolLabel(sourceKinds,material.kind,'研究资料'),material.version==null?'':translate('版本 {number}',{number:material.version})].filter(Boolean).join(' · ')
+}
 
 const technical=/^[0-9a-f]{8}-[0-9a-f-]{27}$|^[0-9a-f]{12,}$|[a-z0-9]_[a-z0-9]|^[\w-]+:[\w:.-]+$/i
 const hiddenKeys=new Set(['id','source_id','source_version','rules_version','requirements_version','preserved_ids','selected_id','count_method','origin','note','severity','category','status'])
@@ -16,10 +25,16 @@ export function customerArticleType(value:string|null|undefined){
  if(value==='review')return translate('综述')
  return value
 }
-export function customerSection(value:string){return Object.hasOwn(sectionLabels,value)?translate(sectionLabels[value as SectionId]):value}
+export function customerSection(value:string){return Object.hasOwn(sectionLabels,value)?translate(sectionLabels[value as SectionId]):technical.test(value)?translate('章节'):value}
 export function customerRule(value:string){return Object.hasOwn(ruleLabels,value)?translate(ruleLabels[value as keyof typeof ruleLabels]):translate('其他要求')}
 export function customerLocation(value:unknown):string{
- if(typeof value==='string'){const line=/^line:(\d+)$/.exec(value);if(line)return translate('原文第 {line} 行',{line:line[1]});return technical.test(value)?translate('来源材料中的对应条目'):value}
+ if(typeof value==='string'){
+  const line=/^line:(\d+)$/.exec(value)
+  if(line)return translate('原文第 {line} 行',{line:line[1]})
+  const paragraph=/^paragraph:([^:]+)$/.exec(value)
+  if(paragraph&&!technical.test(paragraph[1]))return translate('原文段落 {position}',{position:paragraph[1]})
+  return technical.test(value)?translate('来源材料中的对应条目'):value
+ }
  return customerValue(value)
 }
 export function customerValue(value:unknown):string{

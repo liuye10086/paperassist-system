@@ -1,6 +1,14 @@
-import {test,expect} from 'vitest'
-import {validStatisticsContext} from './statisticsContext'
-import {modelingRocFixture} from './modelFixtures'
-test('accepts strict frozen ROC result and rejects unknown future result version',()=>{expect(validStatisticsContext(modelingRocFixture as never,'/api/v1/projects/p1/files/f1')).toBe(true);expect(validStatisticsContext({...modelingRocFixture,schema_version:6} as never,'/api/v1/projects/p1/files/f1')).toBe(false)})
-test('rejects changed decision resolutions and malformed audit provenance',()=>{expect(validStatisticsContext({...modelingRocFixture,analysis_plan:{...modelingRocFixture.analysis_plan,resolutions:{other:'retain'}}} as never,'/api/v1/projects/p1/files/f1')).toBe(false);expect(validStatisticsContext({...modelingRocFixture,row_audit:{...modelingRocFixture.row_audit,included_rows:[2,2]}} as never,'/api/v1/projects/p1/files/f1')).toBe(false)})
-test('unknown ROC evaluation remains valid empirical result while independent validation needs confirmation',()=>{const r=structuredClone(modelingRocFixture);for(const s of [r.selection,r.analysis_context.plan.selection,r.analysis_context.method.parameters]){(s as {evaluation_role:string}).evaluation_role='unknown'};(r.statistics as {evaluation_role:string}).evaluation_role='unknown';r.statistics.confidence_interval.reason='evaluation_role_not_independent';expect(validStatisticsContext(r as never,'/api/v1/projects/p1/files/f1')).toBe(true);for(const s of [r.selection,r.analysis_context.plan.selection,r.analysis_context.method.parameters]){(s as {evaluation_role:string}).evaluation_role='external_validation'};(r.statistics as {evaluation_role:string}).evaluation_role='external_validation';expect(validStatisticsContext(r as never,'/api/v1/projects/p1/files/f1')).toBe(false)})
+import {readFileSync} from 'node:fs'
+import {expect, test} from 'vitest'
+import {isModelResult} from './modelResult'
+
+test('Kaplan–Meier accepts archived and exact-product results only for the survival engine', () => {
+  const fixture = '../backend/tests/fixtures/figure_b07/source-bundles/828b02fb-ec71-41ed-a75f-cab93b092529.json'
+  const {bundle: {result}} = JSON.parse(readFileSync(fixture, 'utf8'))
+  const base = `/api/v1/projects/${result.analysis_context.plan.project_id}/files/${result.file_id}`
+  expect(isModelResult(result, base)).toBe(true)
+  const withEngine = (id: string) => ({...result, engine: {...result.engine, id}})
+  expect(isModelResult(withEngine('survival_statistics_dataset_v2'), base)).toBe(true)
+  expect(isModelResult(withEngine('survival_statistics_dataset_v3'), base)).toBe(false)
+  expect(isModelResult(withEngine('regression_statistics_dataset_v1'), base)).toBe(false)
+})

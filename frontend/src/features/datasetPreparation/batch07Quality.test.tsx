@@ -1,9 +1,13 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { setLocale } from '../../shared/i18n'
 import PreparedHistory from './PreparedHistory'
 import PreparationReview from './PreparationReview'
+import QualityEditor from './QualityEditor'
+import { QualityPolicyView } from './QualitySummary'
+import type { QualityRecipe } from './qualityApi'
 import { baseVersion, impacts, qualityCounts, qualityRecipe, qualityReview, qualityTask, qualityVersion } from './batch07Fixtures'
 import backendFixture from './batch07BackendFixture.json'
 
@@ -21,6 +25,37 @@ function mockApi(review: unknown = qualityReview) {
   throw new Error(url)
  }); vi.stubGlobal('fetch', fetch); return fetch
 }
+function recipeWithReasons(count: number): QualityRecipe {
+ return {...qualityRecipe, fields:[{column:1, trim_text:false, missing_markers:[]}],
+  manual_exclusions:Array.from({length:count}, (_,i) => ({row:i+2,reason:'理由 '+(i+2)}))}
+}
+test('the twenty-first exclusion opens on its own editable page and keeps earlier reasons', async () => {
+ const fetch = mockApi()
+ const user = userEvent.setup()
+ function Editor() {
+  const [recipe, setRecipe] = useState(() => recipeWithReasons(20))
+  return <QualityEditor projectId="p1" source={baseVersion.source} recipe={recipe} onChange={setRecipe}/>
+ }
+ render(<Editor/>)
+ await user.click(await screen.findByRole('button',{name:'下一页可选源行'}))
+ await user.click(await screen.findByLabelText('排除源行 22'))
+ const label='源行 22 的排除理由（用户声明）'
+ await user.type(screen.getByLabelText(label),'核对后排除')
+ expect(screen.getAllByRole('textbox')).toHaveLength(1)
+ await user.click(screen.getByRole('button',{name:'上一页'}))
+ expect(screen.getAllByRole('textbox')).toHaveLength(20)
+ expect(screen.getByLabelText<HTMLTextAreaElement>('源行 2 的排除理由（用户声明）').value).toBe('理由 2')
+ await user.click(screen.getByRole('button',{name:'下一页'}))
+ expect(screen.getByLabelText<HTMLTextAreaElement>(label).value).toBe('核对后排除')
+ expect(fetch.mock.calls.every(([,init]) => !init?.method)).toBe(true)
+})
+test('a saved quality strategy pages all user-stated exclusion reasons', async () => {
+ render(<QualityPolicyView recipe={recipeWithReasons(10000)}/>)
+ expect(screen.getAllByRole('listitem')).toHaveLength(20)
+ expect(screen.queryByText(/理由 10001/)).toBeNull()
+ await userEvent.click(screen.getByRole('button',{name:'最后一页'}))
+ expect(screen.getByText(/源行 10001（用户声明）.*理由 10001/)).toBeTruthy()
+})
 test('quality processing starts from the selected parent, requires reasons, and keeps selections across pages and languages', async () => {
  const fetch = mockApi(); const user = userEvent.setup(); render(<PreparedHistory projectId="p1" fileId="f1" />)
  await user.click(await screen.findByRole('button', { name: '按此版本处理质量问题' }))

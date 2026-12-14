@@ -6,11 +6,57 @@ afterEach(()=>{cleanup();vi.unstubAllGlobals()})
 const row={item_id:'i1',source_id:'s1',source_label:'Reviewer 1',number:1,original_number:'1.',original_text:'Add an experiment.',translation:null,status:'waiting_material',reason:'实验未完成',actual_changes:[],evidence:[],locations:[],text:'The requested experiment remains pending.'}
 const doc={id:'d1',project_id:'p1',revision_id:'rev1',round_id:'r1',kind:'reply',version:1,language:'en',confirmed_at:null,created_at:'2026-10-23T00:00:00Z',latest_version:1,snapshot:{title:'Reply',project_type:'sci',synthetic:true,language:'en',kind:'reply',revision_id:'rev1',result_sha256:'a'.repeat(64),output:{manuscript_id:'m1',version_id:'v2',revision:2},items:[row],location_notice:'固定位置，无可核验PDF页码'}}
 const revision={id:'rev1',round_id:'r1',output_status:'published'} as never
+it('keeps history pageable and inspectable while locking edits, and resets pages without losing drafts',async()=>{
+ const evidence={id:'e1',kind:'document_version',sha256:'b'.repeat(64),content:{filename:'evidence.docx',excerpt:'Prior evidence.'}}
+ const items=Array.from({length:6},(_,index)=>({...row,item_id:'i'+(index+1),number:index+1,original_number:(index+1)+'.',
+  original_text:'Request '+(index+1),evidence:index===5?[evidence]:[]}))
+ const old={...doc,latest_version:2,snapshot:{...doc.snapshot,items}}
+ const latest={...old,id:'d2',version:2}
+ const requests=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==='POST')throw new Error('No edits expected')
+  return Response.json(url.endsWith('/documents')?{items:[latest,old]}:{items:[]})
+ })
+ vi.stubGlobal('fetch',requests)
+ render(<ReviewDocuments projectId="p1" revision={revision} projectType="sci" outputLanguage="en" active onOpenTask={vi.fn()}/>)
+ await screen.findByText('Request 1')
+ const choose=(value:string)=>fireEvent.change(screen.getByLabelText('选择固定成果版本'),{target:{value}})
+ const next=()=>screen.getByRole('button',{name:'下一页'})
+ fireEvent.change(screen.getByLabelText('逐条回复或说明 1'),{target:{value:'Keep this draft'}})
+ fireEvent.click(next())
+ expect(screen.getByText('Request 6')).toBeTruthy()
+ choose(old.id)
+ expect(next().matches(':disabled')).toBe(false)
+ expect(screen.getByText('Request 1')).toBeTruthy()
+ fireEvent.click(next())
+ expect(screen.getByText('Request 6')).toBeTruthy()
+ for(const label of ['逐条回复或说明 6','此版本回复语言'])expect(screen.getByLabelText(label).matches(':disabled')).toBe(true)
+ for(const name of ['保存为新成果版本','确认此回复版本'])expect(screen.getByRole('button',{name}).matches(':disabled')).toBe(true)
+ const details=screen.getByRole('button',{name:'evidence.docx'})
+ expect(details.matches(':disabled')).toBe(false)
+ fireEvent.click(details)
+ expect(screen.getByRole('dialog').textContent).toContain('Prior evidence.')
+ fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
+ expect(document.activeElement).toBe(details)
+ choose(latest.id)
+ expect(screen.getByLabelText('逐条回复或说明 1')).toHaveProperty('value','Keep this draft')
+ expect(screen.getByRole('button',{name:'保存为新成果版本'}).matches(':disabled')).toBe(false)
+ expect(requests.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
+})
+it('uses original paragraph positions to review reordered content without exposing frozen keys',async()=>{
+ const change={kind:'reorder_paragraphs',before:['paragraph_a','paragraph_b'],after:['paragraph_b','paragraph_a']}
+ const fixed={...doc,snapshot:{...doc.snapshot,items:[{...row,actual_changes:[change]}]}}
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json({items:url.endsWith('/documents')?[fixed]:[]})))
+ render(<ReviewDocuments projectId="p1" revision={revision} projectType="sci" outputLanguage="en" active onOpenTask={vi.fn()}/>)
+ expect(await screen.findByText('段落 1 → 段落 2')).toBeTruthy()
+ expect(screen.getByText('段落 2 → 段落 1')).toBeTruthy()
+ expect(document.body.textContent).not.toMatch(/paragraph_[ab]/)
+})
 it('keeps independent review DOCX downloadable without mounting PDF history',async()=>{
  const saved={id:'export1',project_id:'p1',size_bytes:100,created_at:doc.created_at,task:{...taskFixture,id:'task1',task_type:'review_document_export',status:'succeeded',display_status:'succeeded',phase:'export',input_version:{kind:'review_document_export',document_id:'d1',revision_id:'rev1',round_id:'r1',export_id:'export1',document_sha256:'a'.repeat(64),workflow_version:'review_document_export_v1'}},document_id:'d1',status:'succeeded',task_id:'task1',sha256:'b'.repeat(64),filename:'reply.docx',download_url:'/api/v1/projects/p1/reviews/document-exports/export1/download'}
  const fetch=vi.fn(async(url:string)=>Response.json(url.endsWith('/documents')?{items:[doc]}:url.includes('/pdf-exports')?{items:[]}:{items:[saved]}));vi.stubGlobal('fetch',fetch)
  render(<ReviewDocuments projectId="p1" revision={revision} projectType="sci" outputLanguage="en" active onOpenTask={vi.fn()}/>);
  expect(await screen.findByRole('link',{name:'下载此版本 DOCX'})).toBeTruthy();expect(fetch.mock.calls.some(([url])=>url.includes('/pdf-exports'))).toBe(false);expect(screen.queryByRole('region',{name:/PDF/})).toBeNull()
+ expect(document.body.textContent).not.toMatch(/SHA256|[a-f0-9]{64}/)
 })
 it('saves independent reply language and exact text version before whole-document confirmation',async()=>{
  const posts:{url:string;body:Record<string,unknown>}[]=[];vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{const body=init?.body?JSON.parse(String(init.body)):{};if(init?.method==='POST')posts.push({url,body});return Response.json(url.endsWith('/versions')?{...doc,id:'d2',version:2,latest_version:2,snapshot:{...doc.snapshot,items:[{...row,text:'Experiment remains pending; data are unavailable.'}]}}:url.endsWith('/confirm')?{...doc,id:'d2',version:2,latest_version:2,confirmed_at:doc.created_at}:url.endsWith('/documents')?{items:[doc]}:{items:[]})}))
@@ -31,7 +77,19 @@ it('shows thesis comparison actions and notes without reply or version terminolo
  expect(screen.getByLabelText('查看已保存文档')).toHaveProperty('value', comparison.id)
  expect(container.textContent).not.toMatch(/回复|版本/)
 })
-it('collapses full evidence and structured binding diffs while keeping actual prose and output actions readable',async()=>{const e={id:'e1',kind:'document_version',sha256:'b'.repeat(64),content:{filename:'fixed-evidence.docx',internal_marker:'Complete source detail '.repeat(100),url:'https://example.invalid/source',optional:null}},binding=[{project_reference_id:'fixed-reference',review_id:'verified-review'}],change={item_id:'i1',kind:'bind_citation',location:{kind:'paragraph',id:'target'},before:[],after:binding,reason:'Same verified claim',evidence:[e]},fixed={...doc,snapshot:{...doc.snapshot,items:[{...row,evidence:[e],actual_changes:[change]}]}},before=JSON.stringify(fixed);vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('/documents')?{items:[fixed]}:{items:[]})));render(<ReviewDocuments projectId="p1" revision={revision} projectType="sci" outputLanguage="en" active onOpenTask={vi.fn()}/>);await screen.findByText('Add an experiment.');for(const pattern of [/internal_marker/,/project_reference_id/]){const raw=screen.getByText(pattern),details=raw.closest('details');expect(details).not.toBeNull();expect(details?.open).toBe(false)}expect(screen.getByRole('button',{name:'确认回复并生成 Word'})).toHaveProperty('disabled',false);expect(screen.getByLabelText('逐条回复或说明 1')).toHaveProperty('value',row.text);expect(JSON.stringify(fixed)).toBe(before)})
+it('collapses full evidence and structured binding diffs while keeping actual prose and output actions readable',async()=>{const e={id:'e1',kind:'document_version',sha256:'b'.repeat(64),content:{filename:'fixed-evidence.docx',internal_marker:'Complete source detail '.repeat(100),url:'https://example.invalid/source',optional:null}},binding=[{project_reference_id:'fixed-reference',review_id:'verified-review'}],change={item_id:'i1',kind:'bind_citation',location:{kind:'paragraph',id:'target'},before:[],after:binding,reason:'Same verified claim',evidence:[e]},fixed={...doc,snapshot:{...doc.snapshot,items:[{...row,evidence:[e],actual_changes:[change]}]}},before=JSON.stringify(fixed);vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('/documents')?{items:[fixed]}:{items:[]})));render(<ReviewDocuments projectId="p1" revision={revision} projectType="sci" outputLanguage="en" active onOpenTask={vi.fn()}/>);await screen.findByText('Add an experiment.');
+ expect(screen.queryByRole('dialog')).toBeNull()
+ expect(document.body.textContent).not.toMatch(/internal_marker|project_reference_id|fixed-reference|verified-review|Complete source detail|SHA256/)
+ fireEvent.click(screen.getByRole('button',{name:'fixed-evidence.docx'}))
+ const details=screen.getByRole('dialog')
+ expect(details.textContent).toContain(e.content.internal_marker)
+ expect(details.textContent).not.toContain(e.sha256)
+ fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
+ fireEvent.click(screen.getByRole('button',{name:/已关联核验引用/}))
+ expect(screen.getByRole('dialog').textContent).toContain('已关联核验引用')
+ expect(screen.getByRole('dialog').textContent).not.toMatch(/project_reference_id|fixed-reference|verified-review/)
+ fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
+ expect(screen.getByRole('button',{name:'确认回复并生成 Word'})).toHaveProperty('disabled',false);expect(screen.getByLabelText('逐条回复或说明 1')).toHaveProperty('value',row.text);expect(JSON.stringify(fixed)).toBe(before)})
 it.each(['text','language'])('confirms the unchanged document after a %s edit is manually restored',async field=>{const posts:{url:string;body:unknown}[]=[];vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{if(init?.method==='POST'){posts.push({url,body:JSON.parse(String(init.body))});return Response.json({...doc,confirmed_at:doc.created_at})}return Response.json(url.endsWith('/documents')?{items:[doc]}:{items:[]})}));render(<ReviewDocuments projectId="p1" revision={revision} projectType="sci" outputLanguage="en" active onOpenTask={vi.fn()}/>);await screen.findByText('Add an experiment.');const input=screen.getByLabelText(field==='text'?'逐条回复或说明 1':'此版本回复语言');fireEvent.change(input,{target:{value:field==='text'?'An unsaved edit.':'zh-CN'}});expect(screen.getByRole('button',{name:'确认此回复版本'})).toHaveProperty('disabled',true);fireEvent.change(input,{target:{value:field==='text'?row.text:'en'}});expect(screen.getByRole('button',{name:'保存为新成果版本'})).toHaveProperty('disabled',true);expect(screen.getByRole('button',{name:'确认此回复版本'})).toHaveProperty('disabled',false);fireEvent.click(screen.getByRole('button',{name:'确认此回复版本'}));await waitFor(()=>expect(posts).toHaveLength(1));expect(posts[0]).toEqual({url:'/api/v1/projects/p1/reviews/documents/d1/confirm',body:{expected_version:1}})})
 it('shows final paragraph anchors with source role and never invents PDF page numbers',async()=>{vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('/documents')?{items:[{...doc,snapshot:{...doc.snapshot,items:[{...row,source_role:'reviewer',locations:[{kind:'paragraph',id:'opaque-id',section_title:'Methods',paragraph_number:2}]}]}}]}:{items:[]})));render(<ReviewDocuments projectId="p1" revision={revision} projectType="sci" outputLanguage="en" active onOpenTask={vi.fn()}/>);expect(await screen.findByText('Methods · 段落 2')).toBeTruthy();expect(screen.queryByText('PDF 第 2 页')).toBeNull()})
 

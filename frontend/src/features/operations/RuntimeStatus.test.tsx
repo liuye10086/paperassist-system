@@ -84,13 +84,13 @@ it('integrates the admin runtime tab with active polling and immediate role revo
  fireEvent.change(draft,{target:{value:'edited draft'}})
  expect(mock.mock.calls.some(([url])=>url==='/api/v1/admin/runtime/status')).toBe(false)
  fireEvent.click(screen.getByRole('button',{name:'管理员'}));fireEvent.click(screen.getByRole('button',{name:'运营工具'}));fireEvent.click(screen.getByRole('button',{name:'运行状态'}));await flush()
- expect(screen.getByText('desired-config')).toBeTruthy()
+ expect(screen.getByText('等待显式重启')).toBeTruthy();expect(screen.queryByText('desired-config')).toBeNull()
  fireEvent.click(screen.getByRole('button',{name:'项目工作区'}));const count=mock.mock.calls.filter(([url])=>url==='/api/v1/admin/runtime/status').length
  await act(async()=>vi.advanceTimersByTime(16_000));expect(mock.mock.calls.filter(([url])=>url==='/api/v1/admin/runtime/status')).toHaveLength(count)
  expect(screen.getByLabelText('Retained project draft')).toBe(draft)
  expect(draft).toHaveProperty('value','edited draft')
  denied=true;role='user';fireEvent.click(screen.getByRole('button',{name:'管理员'}));await flush()
- expect(screen.queryByRole('button',{name:'管理员'})).toBeNull();expect(screen.queryByText('desired-config')).toBeNull()
+ expect(screen.queryByRole('button',{name:'管理员'})).toBeNull();expect(screen.queryByText('等待显式重启')).toBeNull();expect(screen.queryByText('desired-config')).toBeNull()
 })
 it('translates maintenance admission errors from fixed codes without trusting server prose',()=>{
  for(const locale of ['zh-CN','en'] as const){
@@ -106,7 +106,8 @@ it('shows observed zero separately from unknown, coverage, identities and desire
  expect(screen.getByText('仅统计窗口内最后更新的终态任务；历史缺失不代表零。')).toBeTruthy()
  expect(screen.queryByRole('region',{name:'用户预算观测'})).toBeNull()
  expect(screen.getByText('仅数据所在文件系统。')).toBeTruthy()
- expect(screen.getByText('desired-config')).toBeTruthy();expect(screen.getByText('startup-config')).toBeTruthy()
+ expect(document.body.textContent).not.toMatch(/desired-config|startup-config|a{64}|b{64}/)
+ expect(screen.getByText('期望并发数')).toBeTruthy();expect(screen.getByText('已证实实际并发数')).toBeTruthy()
  expect(screen.getByText('等待显式重启')).toBeTruthy();expect(screen.queryByRole('button',{name:/重启/})).toBeNull()
  expect(mock.mock.calls[0][0]).toBe('/api/v1/admin/runtime/status')
 })

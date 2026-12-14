@@ -4,10 +4,11 @@ import SourceSummary from '../analysis/SourceSummary'
 import { validAnalysisTaskSource, validOptionalSource, type DatasetAnalysisSource } from '../analysis/datasetSource'
 import { useI18n, apiError, safeError } from '../../shared/i18n'
 import { apiFetch, onApiSessionChanged } from '../../shared/api/client'
-import { ArtifactRequestError as RequestError, createArtifactSubmission, isArtifactState, isExplicitRejection, type ArtifactSubmission } from '../../shared/api/artifactSubmission'
+import { ArtifactRequestError as RequestError, createArtifactSubmission, isArtifactState, isEarlierRevision, isExplicitRejection, type ArtifactSubmission } from '../../shared/api/artifactSubmission'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ExternalSendReview from '../../shared/components/ExternalSendReview'
 import ArtifactCost, {type ArtifactModel as Config} from '../figures/ArtifactCost'
+import type { ComparisonSelection } from '../analysis/analysisSelection'
 import { artifactConfirmation, isArtifactDisclosure, type ArtifactReviewDraft, type ExternalProcessingConfirmation } from '../../shared/api/artifactDisclosure'
 import { WorkflowStage, WorkflowReadStatus } from '../analysis/AnalysisWorkflow'
 import '../figures/artifactPanels.css'
@@ -24,7 +25,7 @@ type Task = { id: string; project_id?: string; status: 'queued' | 'running' | 'w
   revision: number; reason_code: string | null; error_code: string | null; result_explanation_id?: string | null }
 type State = {generation_compatible?:boolean; current_revision: number | null; is_current: boolean; figure_id: string | null; explanation: Explanation | null; task?: Task | null
   job: { id: string; status: 'submitting' | 'running' | 'failed' | 'uncertain' | 'completed'; message: string; message_code?: string; message_params?: Record<string, string | number>; response_id: string | null; created_at: string } | null }
-type Props = {artifactVersion?:4;planSha?:string;figureSha?:string;comparison?:boolean;outputLanguage?:'zh-CN'|'en';modern?:boolean; source?: DatasetAnalysisSource; filename?: string; base: string; runId: string; revision: number; figureId: string; canGenerate: boolean; canExportSavedReport?: boolean; disabled: boolean
+type Props = {artifactVersion?:4;planSha?:string;figureSha?:string;comparison?:ComparisonSelection;outputLanguage?:'zh-CN'|'en';modern?:boolean; source?: DatasetAnalysisSource; filename?: string; base: string; runId: string; revision: number; figureId: string; canGenerate: boolean; canExportSavedReport?: boolean; disabled: boolean
   onBusyChange: (busy: boolean) => void; configuration?: Config | null; configurationError?: string; onReloadConfiguration?: () => void }
 async function rawRequest<T>(url: string, controller: AbortController, init?: RequestInit): Promise<T> {
   let timer = 0
@@ -42,7 +43,7 @@ function message(cause: unknown) {
   return cause instanceof TypeError ? '无法连接后端，请确认服务正常后重新读取解释。' : safeError(cause, '解释请求失败，请重新读取解释。')
 }
 export default function AnalysisExplanation(props: Props) {
-  return <ExplanationPanel key={`${props.base}:${props.runId}:${props.figureId}:${props.revision}:${props.outputLanguage}:${props.modern}:${props.comparison}:${props.planSha}:${props.figureSha}`} {...props} />
+  return <ExplanationPanel key={`${props.base}:${props.runId}:${props.figureId}:${props.revision}:${props.outputLanguage}:${props.modern}:${!!props.comparison}:${props.planSha}:${props.figureSha}`} {...props} />
 }
 const outputFailures = new Set(['explanation_invalid', 'explanation_invalid_json', 'explanation_refused', 'explanation_output_limit', 'explanation_incomplete'])
 function needsPoll(value: State) {
@@ -50,7 +51,7 @@ function needsPoll(value: State) {
   return value.task ? ['queued', 'running'].includes(value.task.status) || (value.task.status === 'succeeded' && !value.explanation)
     : value.job?.status === 'submitting' || value.job?.status === 'running'
 }
-function ExplanationPanel({ base, runId, revision, figureId, canGenerate, canExportSavedReport=canGenerate, disabled, onBusyChange, source, filename, outputLanguage='zh-CN', modern=false,comparison=false,artifactVersion,planSha,figureSha }: Props) {
+function ExplanationPanel({ base, runId, revision, figureId, canGenerate, canExportSavedReport=canGenerate, disabled, onBusyChange, source, filename, outputLanguage='zh-CN', modern=false,comparison,artifactVersion,planSha,figureSha }: Props) {
   const { t } = useI18n()
   const request = useCallback(async <T,>(url: string, controller: AbortController, init?: RequestInit): Promise<T> => {
     const value = await rawRequest<T>(url, controller, init)
@@ -92,9 +93,13 @@ function ExplanationPanel({ base, runId, revision, figureId, canGenerate, canExp
   const canRecheck = retry && task?.error_code === 'explanation_invalid'
   const busy = submitting || previewing
   const explanation = state?.explanation
-  const current = !!state?.is_current && state.current_revision === revision && state.figure_id === figureId
+  const matches = state?.figure_id === figureId
     && (!explanation || (explanation.setup_revision === revision && explanation.figure_id === figureId && explanation.analysis_run_id === runId))
-  const ready = sessionValid && current && canGenerate && !disabled && !loading && !busy && !reportBusy && !error
+  const current = matches && state.is_current && state.current_revision === revision
+  const archived = matches && canExportSavedReport && isEarlierRevision(state, revision)
+  const idle = sessionValid && !disabled && !loading && !busy && !reportBusy && !error
+  const ready = idle && current && canGenerate
+  const retryReady = (ready || (idle && archived && canRecheck)) && !unknown && !unconfirmed && !review
   const allowed = !!config?.configured && ready && !running && !unknown && !resume && !unavailable
     && !unconfirmed && (!task || task.status === 'failed' || task.status === 'succeeded')
 
@@ -159,7 +164,7 @@ function ExplanationPanel({ base, runId, revision, figureId, canGenerate, canExp
     try {
       const value = await request<unknown>(`${endpoint}/disclosure`, controller)
       if (!active.current || controller.signal.aborted || preview.current !== controller) return
-      if (!isArtifactDisclosure(value, 'explanation') || (source ? (modern?value.version!==(artifactVersion===4?6:comparison?5:4)||value.summary.output_language!==outputLanguage:![2,3].includes(value.version)) || value.source?.sheet_name !== source.sheet_name || value.source.dataset_version !== source.dataset_version || !!filename && value.source.filename !== filename : value.version !== 1)) throw new Error('解释请求失败，请重新读取解释。')
+      if (!isArtifactDisclosure(value, 'explanation',comparison) || (source ? (modern?value.version!==(artifactVersion===4?6:comparison?5:4)||value.summary.output_language!==outputLanguage:![2,3].includes(value.version)) || value.source?.sheet_name !== source.sheet_name || value.source.dataset_version !== source.dataset_version || !!filename && value.source.filename !== filename : value.version !== 1)) throw new Error('解释请求失败，请重新读取解释。')
       if (value.has_saved_result) { reload(); return }
       return { disclosure: value, body }
     } catch (cause) { if (active.current && preview.current === controller) {
@@ -173,7 +178,7 @@ function ExplanationPanel({ base, runId, revision, figureId, canGenerate, canExp
   }
   async function generate(confirmation?: ExternalProcessingConfirmation, reuseTask = resume) {
     const confirming = unconfirmed && submission.current !== null
-    if (!(confirming ? ready : reuseTask ? ready && !unknown && !unconfirmed && !review : allowed) || action.current || preview.current) return
+    if (!(confirming ? ready : reuseTask ? retryReady : allowed) || action.current || preview.current) return
     let draft = review
     if (!confirming && !reuseTask && !confirmation) {
       const fresh = await readDisclosure()
@@ -232,20 +237,21 @@ function ExplanationPanel({ base, runId, revision, figureId, canGenerate, canExp
     {config && !config.configured && <p className="warning-panel">{t(apiError({ code: config.message_code ?? 'openai_not_configured', params: config.message_params }, '请联系管理员配置 OpenAI API。'))}</p>}
     {configError && <p role="alert" className="error-panel">{t(configError)}</p>}
     {(!config?.configured || configError) && <button type="button" onClick={reloadConfig}>{t("重新读取解释 OpenAI 配置")}</button>}
-    {!canGenerate && <p className="warning-panel">{t("请保存当前字段并完成对应配置的描述统计和图表后，再生成解释。")}</p>}
-    {explanation && (!current) && <p className="warning-panel">{t('以下解释对应旧配置或旧图表，仅供查看，请使用当前结果重新生成。')}</p>}
-    {retry && !unconfirmed && <p className="warning-panel">{t("上次解释生成失败。")}{t("再次调用 API 可能产生额外费用，请确认后点击重试。")}</p>}
+    {!canGenerate && !archived && <p className="warning-panel">{t("请保存当前字段并完成对应配置的描述统计和图表后，再生成解释。")}</p>}
+    {explanation && !current && !archived && <p className="warning-panel">{t('以下解释对应旧配置或旧图表，仅供查看，请使用当前结果重新生成。')}</p>}
+    {archived && <p className="muted">{t('历史分析版本。可核验原响应或导出已保存的成果，不会重新调用模型。')}</p>}
+    {retry && !archived && !unconfirmed && <p className="warning-panel">{t("上次解释生成失败。")}{t("再次调用 API 可能产生额外费用，请确认后点击重试。")}</p>}
     {canRecheck && task.project_id && <a href={`#project=${encodeURIComponent(task.project_id)}&section=tasks&task=${encodeURIComponent(task.id)}`}>{t('查看任务进度与恢复')}</a>}
     {unknown && !unconfirmed && <p className="warning-panel">{t('提交结果尚未核实，已停止再次调用。请联系管理员核对。')}</p>}
     {unavailable && <p className="warning-panel">{t('已提交的解释无法恢复，请联系管理员核对。')}</p>}
     {unconfirmed && <p className="warning-panel">{t('上次提交尚未确认。请先重新读取，再确认上次提交；确认不会另建一次生成。')}</p>}
     <div className="analysis-actions">
       {unconfirmed && <button type="button" disabled={!ready} onClick={() => void generate()}>{t('确认上次提交')}</button>}
-      {canRecheck && <button type="button" disabled={!ready || !!review || unconfirmed}
+      {canRecheck && <button type="button" disabled={!retryReady}
         onClick={() => void generate(undefined, true)}>{t('重新核验原解释（不重新生成）')}</button>}
-      {resume ? <button type="button" disabled={!ready || unknown || unconfirmed} onClick={() => void generate()}>{t('继续解释任务')}</button>
-        : <button type="button" disabled={!allowed || !!review} onClick={() => void generate()}>{retry ? t("重试生成解释（再次调用 API）") : t("使用 OpenAI 生成解释")}</button>}
-      {!explanation && !resume && !review &&
+      {!archived && (resume ? <button type="button" disabled={!ready || unknown || unconfirmed} onClick={() => void generate()}>{t('继续解释任务')}</button>
+        : <button type="button" disabled={!allowed || !!review} onClick={() => void generate()}>{retry ? t("重试生成解释（再次调用 API）") : t("使用 OpenAI 生成解释")}</button>)}
+      {!archived && !explanation && !resume && !review &&
         <button type="button" disabled={!allowed} onClick={() => void openReview()}>{t('查看或修改外发名称')}</button>}
       <button type="button" disabled={loading || submitting || reportBusy} onClick={reload}>{t("重新读取解释")}</button>
     </div>
@@ -272,8 +278,8 @@ function ExplanationPanel({ base, runId, revision, figureId, canGenerate, canExp
     </>}
     {state && !explanation && !state.job && !task && <p>{t("尚未生成此图表的分析解释。")}</p>}
   </section></WorkflowStage>
-    {explanation ? <WordReport key={explanation.id} base={base} runId={runId} revision={revision} figureId={figureId} explanationId={explanation.id} source={explanation.source} filename={filename} outputLanguage={explanation.language} comparison={comparison} artifactVersion={artifactVersion} figureSha={figureSha} modern={['analysis_explanation_v2','analysis_explanation_v3','analysis_explanation_v4'].includes(explanation.engine?.id)}
-      canGenerate={canExportSavedReport && current} disabled={disabled || loading || busy || !!error} onBusyChange={setReportBusy} />
+    {explanation ? <WordReport key={explanation.id} base={base} runId={runId} revision={revision} figureId={figureId} explanationId={explanation.id} source={explanation.source} filename={filename} outputLanguage={explanation.language} comparison={!!comparison} artifactVersion={artifactVersion} figureSha={figureSha} modern={['analysis_explanation_v2','analysis_explanation_v3','analysis_explanation_v4'].includes(explanation.engine?.id)}
+      canGenerate={canExportSavedReport && (current || archived)} disabled={disabled || loading || busy || !!error} onBusyChange={setReportBusy} />
       : !loading && !error && <IllustratedReportStep next="explanation"/>}
   </>
 }

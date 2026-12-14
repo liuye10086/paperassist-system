@@ -5,6 +5,7 @@ import {initialComparison, initialCorrelation} from '../analysis/analysisSelecti
 import {reviewFixture} from './analysisPlanFixtures'
 import type {PreparedDatasetAnalysisSource} from '../analysis/datasetSource'
 import {WorkflowProvider} from '../analysis/AnalysisWorkflow'
+import {AnalysisActivity} from '../analysis/AnalysisActivity'
 import {emptyResearchRequest} from './researchRequest'
 import type {AnalysisSelection} from '../analysis/analysisSelection'
 
@@ -228,4 +229,70 @@ it('keeps an already chosen paired method and direction for the same goal and ve
   expect(screen.getByLabelText('配对 ID 列')).toHaveProperty('value','A')
   expect(screen.getByLabelText('前测量列')).toHaveProperty('value','B')
   expect(screen.getByLabelText('后测量列')).toHaveProperty('value','C')
+})
+
+it('keeps unpublished research and selections with their Excel goal on the same worksheet',()=>{
+  const fetch=vi.fn()
+  vi.stubGlobal('fetch',fetch)
+  const open=(key?:string)=><WorkflowProvider stage="setup" tableScope={key && 'customer.analysis.excel_statistics.'+key}>
+    <AnalysisPlanLauncher projectId="p1" fileId={source.file_id} source={source} setupRevision={3}
+      initialSelection={baseline} savedStudy={{source,research:{...saved,study_design:'Longitudinal'}}}
+      defaults={{question:'Project topic',output_language:'zh-CN'}}
+      fields={['A','B','C'].map(column=>({column,name:column,numeric:true}))}
+      selection={baseline} disabled={false} onPublished={vi.fn()}/>
+  </WorkflowProvider>
+  const editor=render(open('paired'))
+  const fill=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}})
+  method('paired_t')
+  fill('研究问题','Follow-up minus baseline')
+  fill('观察结构','paired')
+  fill('配对或重复测量关系','Two visits')
+  fill('配对 ID 列','A')
+  fill('输出要求（可选）','Paired differences')
+  editor.rerender(open())
+  editor.rerender(open('correlation'))
+  expect(screen.getByLabelText('研究问题')).toHaveProperty('value','Project topic')
+  expect(screen.getByLabelText('计划方法')).toHaveProperty('value','')
+  expect(screen.getByLabelText('研究人群')).toHaveProperty('value','Adults')
+  expect(screen.getByLabelText('研究设计')).toHaveProperty('value','Longitudinal')
+  expect(screen.getByLabelText('观察结构')).toHaveProperty('value','unknown')
+  expect(screen.queryByLabelText('配对或重复测量关系')).toBeNull()
+  expect(screen.getByLabelText('输出要求（可选）')).toHaveProperty('value','')
+  method('pearson')
+  fill('研究问题','Correlation across participants')
+  editor.rerender(open('paired'))
+  expect(screen.getByLabelText('研究问题')).toHaveProperty('value','Follow-up minus baseline')
+  expect(screen.getByLabelText('计划方法')).toHaveProperty('value','paired_t')
+  expect(screen.getByLabelText('配对 ID 列')).toHaveProperty('value','A')
+  expect(screen.getByLabelText('配对或重复测量关系')).toHaveProperty('value','Two visits')
+  editor.rerender(open('correlation'))
+  expect(screen.getByLabelText('计划方法')).toHaveProperty('value','pearson')
+  expect(screen.getByLabelText('研究问题')).toHaveProperty('value','Correlation across participants')
+  editor.rerender(open('descriptive'))
+  expect(screen.getByLabelText('研究问题')).toHaveProperty('value',saved.question)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('guards a hidden draft and never uses the saved question as a different goal without a project topic',()=>{
+  const confirm=vi.fn(()=>false)
+  vi.stubGlobal('confirm',confirm)
+  let canLeave=()=>true
+  const open=(key:string)=><AnalysisActivity onCanLeave={check=>{canLeave=check}}>
+    <WorkflowProvider stage="setup" tableScope={'customer.analysis.excel_statistics.'+key}>
+      <AnalysisPlanLauncher projectId="p1" fileId={source.file_id} source={source} setupRevision={3}
+        initialSelection={baseline} savedStudy={{source,research:saved}}
+        selection={baseline} disabled={false} onPublished={vi.fn()}/>
+    </WorkflowProvider>
+  </AnalysisActivity>
+  const editor=render(open('paired'))
+  expect(screen.getByLabelText('研究问题')).toHaveProperty('value','')
+  expect(canLeave()).toBe(true)
+  fireEvent.change(screen.getByLabelText('研究问题'),{target:{value:'Paired study'}})
+  editor.rerender(open('descriptive'))
+  expect(screen.getByLabelText('研究问题')).toHaveProperty('value',saved.question)
+  expect(canLeave()).toBe(false)
+  expect(confirm).toHaveBeenCalledTimes(1)
+  editor.rerender(open('paired'))
+  fireEvent.change(screen.getByLabelText('研究问题'),{target:{value:''}})
+  expect(canLeave()).toBe(true)
 })

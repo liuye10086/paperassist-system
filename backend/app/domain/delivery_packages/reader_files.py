@@ -42,6 +42,13 @@ def research_member_filename(kind, fmt, title=None):
     return safe_filename(f'{title or label}.{fmt}', f'{label}.{fmt}')
 
 
+def summary_title(title, method, revision):
+    """Use the frozen method and setup, never the current worksheet selection."""
+    if not method or not revision:
+        return title
+    return f'{title} - {method} - v{revision}'
+
+
 def analysis_member_filenames(db, project, members):
     files = [m['selection']['file_id'] for m in members if m['selection']['kind'] == 'file'
              and not m['source_metadata'].get('analysis_artifact')]
@@ -50,7 +57,8 @@ def analysis_member_filenames(db, project, members):
     )} if files else {}
     titles = {}
     for family, column in (('figure', 'config_json'), ('report', 'content_json')):
-        ids = [m['selection']['version_id'] for m in members if m['selection']['kind'] == f'research_{family}_member']
+        ids = [m['selection']['version_id'] for m in members if m['selection']['kind'] == f'research_{family}_member'
+               and 'statistics_summary_title' not in m['source_metadata']]
         if ids:
             titles.update({row['id']: row['title'] for row in db.execute(
                 f"SELECT id,{column}->>'title' AS title FROM research_{family}_versions WHERE project_id=%s AND id=ANY(%s)",
@@ -69,7 +77,8 @@ def analysis_member_filenames(db, project, members):
         elif kind == 'file':
             name = filenames.get(member['selection']['file_id'], '交付附件.' + fmt)
         else:
-            name = research_member_filename(kind, fmt, titles.get(member['selection'].get('version_id')))
+            title = member['source_metadata'].get('statistics_summary_title') or titles.get(member['selection'].get('version_id'))
+            name = research_member_filename(kind, fmt, title)
         path = PurePosixPath(safe_filename(name, '分析成果.' + fmt))
         name = path.name
         number = 2

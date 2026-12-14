@@ -2,12 +2,13 @@ import {afterEach,expect,test,vi} from 'vitest'
 import {cleanup,render,screen} from '@testing-library/react'
 import AnalysisExplanation from '../explanations/AnalysisExplanation'
 import ExternalSendReview from '../../shared/components/ExternalSendReview'
+import {initialComparison} from '../analysis/analysisSelection'
 import {comparisonResult} from '../analysis/comparisonFixtures'
 import {setLocale} from '../../shared/i18n'
 afterEach(()=>{cleanup();vi.unstubAllGlobals();setLocale('zh-CN')})
 test('comparison explanation uses a general causality caution in English',()=>{
  setLocale('en');vi.stubGlobal('fetch',vi.fn(async()=>Response.json({current_revision:2,is_current:true,figure_id:'fig4',explanation:null,job:null,task:null})))
- render(<AnalysisExplanation base="/api/v1/projects/p1/files/f1" runId="run4" revision={2} figureId="fig4" source={comparisonResult.source as never} outputLanguage="en" modern comparison canGenerate={false} disabled={false} onBusyChange={()=>{}} configuration={{configured:false,model:null,message:''}}/>)
+ render(<AnalysisExplanation base="/api/v1/projects/p1/files/f1" runId="run4" revision={2} figureId="fig4" source={comparisonResult.source as never} outputLanguage="en" modern comparison={initialComparison('Sheet1')} canGenerate={false} disabled={false} onBusyChange={()=>{}} configuration={{configured:false,model:null,message:''}}/>)
  expect(screen.getByText('AI draft—review it before use. The explanation uses verified statistical facts, the figure and the approved external summary. Results do not establish causality.')).toBeTruthy()
  expect(document.body.textContent).not.toContain('Correlation does not imply causation')
 })

@@ -4,10 +4,11 @@ import SourceSummary from '../analysis/SourceSummary'
 import { validAnalysisTaskSource, validOptionalSource, type DatasetAnalysisSource } from '../analysis/datasetSource'
 import { useI18n, apiError, safeError } from '../../shared/i18n'
 import { apiFetch, onApiSessionChanged } from '../../shared/api/client'
-import { ArtifactRequestError as RequestError, artifactErrorCode, createArtifactSubmission, isArtifactSourceConflict, isArtifactState, isExplicitRejection, type ArtifactSubmission } from '../../shared/api/artifactSubmission'
+import { ArtifactRequestError as RequestError, artifactErrorCode, createArtifactSubmission, isArtifactSourceConflict, isArtifactState, isEarlierRevision, isExplicitRejection, type ArtifactSubmission } from '../../shared/api/artifactSubmission'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ExternalSendReview from '../../shared/components/ExternalSendReview'
 import ArtifactCost, {type ArtifactModel as Config} from '../figures/ArtifactCost'
+import type { ComparisonSelection } from '../analysis/analysisSelection'
 import { artifactConfirmation, isArtifactDisclosure, type ArtifactReviewDraft, type ExternalProcessingConfirmation } from '../../shared/api/artifactDisclosure'
 import { WorkflowStage, WorkflowReadStatus } from '../analysis/AnalysisWorkflow'
 import './artifactPanels.css'
@@ -21,7 +22,7 @@ type Job = { recovery_mode?:'local_candidate'|'original_response'|'blocked'|null
 type Task = { id: string; status: 'queued' | 'running' | 'waiting_input' | 'waiting_confirmation' | 'succeeded' | 'failed'
   revision: number; reason_code: string | null; error_code: string | null; result_figure_id?: string | null }
 type State = {generation_compatible?:boolean; current_revision: number | null; is_current: boolean; figure: Figure | null; job: Job | null; task?: Task | null }
-type Props = {artifactVersion?:4;planSha?:string;comparison?:boolean;legacyFallbackAllowed?:boolean; figureKind?:'boxplot'|'scatter'|'correlation_heatmap'|'group_boxplot'|'paired_connected'|'forest'|'roc_curve'|'kaplan_meier';outputLanguage?:'zh-CN'|'en';modern?:boolean; source?: DatasetAnalysisSource; filename?: string; base: string; runId: string; revision: number; canGenerate: boolean; canExportSavedReport?: boolean; disabled: boolean; onBusyChange: (busy: boolean) => void }
+type Props = {artifactVersion?:4;planSha?:string;comparison?:ComparisonSelection;legacyFallbackAllowed?:boolean; figureKind?:'boxplot'|'scatter'|'correlation_heatmap'|'group_boxplot'|'paired_connected'|'forest'|'roc_curve'|'kaplan_meier';outputLanguage?:'zh-CN'|'en';modern?:boolean; source?: DatasetAnalysisSource; filename?: string; base: string; runId: string; revision: number; canGenerate: boolean; canExportSavedReport?: boolean; disabled: boolean; onBusyChange: (busy: boolean) => void }
 async function rawRequest<T>(url: string, controller: AbortController, init?: RequestInit): Promise<T> {
   let timer = 0
   try {
@@ -39,7 +40,7 @@ function message(cause: unknown) {
 }
 
 export default function BoxplotFigure(props: Props) {
-  return <FigurePanel key={`${props.base}:${props.runId}:${props.revision}:${props.figureKind}:${props.outputLanguage}:${props.modern}:${props.artifactVersion}:${props.comparison}:${props.planSha}`} {...props} />
+  return <FigurePanel key={`${props.base}:${props.runId}:${props.revision}:${props.figureKind}:${props.outputLanguage}:${props.modern}:${props.artifactVersion}:${!!props.comparison}:${props.planSha}`} {...props} />
 }
 const outputFailures = new Set(['plot_result_mismatch', 'plot_invalid_result', 'plot_invalid_image', 'plot_no_execution',
   'plot_files_missing', 'plot_output_limit', 'openai_incomplete', 'plot_container_expired', 'plot_input_limit'])
@@ -48,7 +49,7 @@ function needsPoll(value: State) {
   return value.task ? ['queued', 'running'].includes(value.task.status) || value.task.status === 'succeeded'
     : value.job?.status === 'submitting' || value.job?.status === 'running'
 }
-function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=canGenerate, disabled, onBusyChange, source, filename, figureKind='boxplot', outputLanguage='zh-CN', modern=false,comparison=false,artifactVersion,planSha,legacyFallbackAllowed=false }: Props) {
+function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=canGenerate, disabled, onBusyChange, source, filename, figureKind='boxplot', outputLanguage='zh-CN', modern=false,comparison,artifactVersion,planSha,legacyFallbackAllowed=false }: Props) {
   const { t } = useI18n()
   const figureLabel=figureKind==='paired_connected'?'配对连接图':figureKind==='group_boxplot'?'组间箱线图':figureKind==='forest'?'效应森林图':figureKind==='roc_curve'?'ROC 曲线':figureKind==='kaplan_meier'?'Kaplan–Meier 生存曲线':figureKind==='scatter'?'散点图':figureKind==='correlation_heatmap'?'相关热力图':'箱线图'
   const request = useCallback(async <T,>(url: string, controller: AbortController, init?: RequestInit): Promise<T> => {
@@ -93,7 +94,9 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
   const originalRecovery=legacyRecover||!!(storageFailure&&storageRetry)
   const running = !!state && needsPoll(state)
   const hasCurrentFigure=!!state?.figure&&state.generation_compatible!==false
-  const currentFigure = hasCurrentFigure && !!state?.is_current && state.current_revision === revision && state.figure?.setup_revision === revision
+  const matchingFigure = hasCurrentFigure && state.figure?.setup_revision === revision && state.figure.analysis_run_id === runId
+  const currentFigure = matchingFigure && state.is_current && state.current_revision === revision
+  const savedFigure = matchingFigure && (currentFigure || isEarlierRevision(state, revision))
   const unknown = !hasCurrentFigure && (task ? task.reason_code === 'submission_unknown' : state?.job?.status === 'uncertain')
   const unavailable = !hasCurrentFigure && task?.error_code === 'model_response_not_found'
   const expired = !hasCurrentFigure && task?.error_code === 'plot_container_expired'
@@ -184,7 +187,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
     try {
       const value = await request<unknown>(`${endpoint}/disclosure`, controller)
       if (!active.current || controller.signal.aborted || preview.current !== controller) return
-      if (!isArtifactDisclosure(value, 'boxplot') || (source ? (modern ? value.version!==(artifactVersion===4?6:comparison?5:4)||value.summary.figure_kind!==figureKind||value.summary.output_language!==outputLanguage : ![2,3].includes(value.version)) || value.source?.sheet_name !== source.sheet_name || value.source.dataset_version !== source.dataset_version || !!filename && value.source.filename !== filename : value.version !== 1)) throw new Error('图表请求失败，请重新读取图表。')
+      if (!isArtifactDisclosure(value, 'boxplot',comparison) || (source ? (modern ? value.version!==(artifactVersion===4?6:comparison?5:4)||value.summary.figure_kind!==figureKind||value.summary.output_language!==outputLanguage : ![2,3].includes(value.version)) || value.source?.sheet_name !== source.sheet_name || value.source.dataset_version !== source.dataset_version || !!filename && value.source.filename !== filename : value.version !== 1)) throw new Error('图表请求失败，请重新读取图表。')
       if (value.has_saved_result) { reload(); return }
       return { disclosure: value, body }
     } catch (cause) { if (active.current && preview.current === controller) {
@@ -252,7 +255,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
     {config && !config.configured && <p className="warning-panel">{t(apiError({ code: config.message_code ?? 'openai_not_configured', params: config.message_params }, '请联系管理员配置 OpenAI API。'))}</p>}
     {configError && <p role="alert" className="error-panel">{t(configError)}</p>}
     {(!config?.configured || configError) && <button type="button" onClick={() => { setConfig(null); setConfigError(''); setConfigAttempt(value => value + 1) }}>{t("重试读取 OpenAI 配置")}</button>}
-    {!canGenerate && !originalRecovery && <p className="warning-panel">{t("请保存当前字段并执行对应配置的描述统计后，再生成图表。")}</p>}
+    {!canGenerate && !originalRecovery && !savedFigure && <p className="warning-panel">{t("请保存当前字段并执行对应配置的描述统计后，再生成图表。")}</p>}
     {state?.generation_compatible===false&&<p className="warning-panel">{t('已保存的旧中文成果仍可查看和下载；生成新成果将使用已确认的英文任务语言。')}</p>}
     {figure && (!state.is_current || state.current_revision !== revision) && <p className="warning-panel">{t('以下图表对应旧配置，仍可查看和下载。')}</p>}
     {staleRevision!==null && <p className="warning-panel">{t(figureKind==='boxplot'
@@ -301,7 +304,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
   </section></WorkflowStage>
     {figure ? <AnalysisExplanation base={base} runId={runId} revision={revision} figureId={figure.id} source={figure.source} filename={filename} outputLanguage={figure.language??'zh-CN'} comparison={comparison} artifactVersion={artifactVersion} planSha={planSha} figureSha={figure.sha256} modern={['openai_analysis_plot_v2','openai_comparison_plot_v3','openai_modeling_plot_v4'].includes(figure.engine?.id)}
       canGenerate={canGenerate && currentFigure}
-      canExportSavedReport={canExportSavedReport && currentFigure && figure.analysis_run_id===runId}
+      canExportSavedReport={canExportSavedReport && savedFigure}
       disabled={disabled || loading || busy || !!error} onBusyChange={setExplanationBusy} />
       : !loading && !error && <>
         <WorkflowStage stage="explanation"><section className="analysis-explanation artifact-panel">

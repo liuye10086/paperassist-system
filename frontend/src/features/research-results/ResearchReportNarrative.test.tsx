@@ -120,7 +120,10 @@ it('shows actual model scope and only exports Word after displaying a matching i
   expect(exportButton).toHaveProperty('disabled', true)
   await confirmNarrative()
   expect(await screen.findByText(record.result.narrative.abstract)).toBeTruthy()
+  expect(screen.queryByText(record.result.figures[0].observations)).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'查看逐图解读（1 张）'}))
   expect(screen.getByText(record.result.figures[0].observations)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
   expect(exportButton).toHaveProperty('disabled', false)
   fireEvent.click(exportButton)
   await waitFor(() => expect(onSelect).toHaveBeenCalledWith('saved-report'))
@@ -142,10 +145,13 @@ it('discloses the caption and bound facts of each outgoing image in report order
   fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
   const review = await screen.findByRole('region',{name:'外发材料与费用'})
   expect(within(review).getByText('结果摘要包含 0 项内容，图片 2 张。')).toBeTruthy()
+  expect(within(review).queryByText('空间切片图注原文')).toBeNull()
+  fireEvent.click(within(review).getByRole('button',{name:'查看外发材料明细'}))
   expect(review.querySelector('details, summary')).toBeNull()
-  expect(within(review).getByRole('button',{name:'将发送的图片与图注'}).getAttribute('aria-pressed')).toBe('true')
-  const first = within(review).getByText('Second plot').closest('li')!
-  const second = within(review).getByText('Spatial panel').closest('li')!
+  const details=screen.getByRole('dialog',{name:'外发材料视图'})
+  expect(within(details).getByRole('button',{name:'将发送的图片与图注'}).getAttribute('aria-pressed')).toBe('true')
+  const first = within(details).getByText('Second plot').closest('li')!
+  const second = within(details).getByText('Spatial panel').closest('li')!
   expect(first.nextElementSibling).toBe(second)
   expect(within(first).getByText('空间切片图注原文')).toBeTruthy()
   expect(within(first).getByRole('rowheader',{name:'原始空间点数'})).toBeTruthy()
@@ -157,7 +163,55 @@ it('discloses the caption and bound facts of each outgoing image in report order
   expect(within(first).getAllByText(/^图件绑定证据 /)).toHaveLength(16)
   expect(within(second).getByText('空间分组图注原文')).toBeTruthy()
   expect(review.textContent).not.toMatch(/private-fact|data:image|raw value|display value|public_reanalysis|summary\.raw_observations/)
+  expect(details.textContent).not.toMatch(/private-fact|data:image|raw value|display value|public_reanalysis|summary\.raw_observations/)
   expect(fetch.mock.calls.filter(([url])=>url===endpoint)).toHaveLength(0)
+})
+
+it('shows nested single-cell annotation evidence instead of inventing a missing scalar for each caption', async () => {
+  const annotation = {name:'示例注释', origin:'manual', labels:[{name:'示例标签',status:'proposed',selected_cell_count:413}],
+    assignment_counts:[{status:'proposed',count:412}],evidence:[{note:'来自标签对照表'}]}
+  const fetch = mockServer({previewExtra:{figures:[{number:1,title:'UMAP',caption_facts:[
+    {observation_level:'cell',summary:{computed_cells:705,annotation},params:{seed:0},methods:{executed:false},source_id:'private-source'},
+  ]}]}})
+  render(<ResearchReport {...props} onSelect={vi.fn()}/>)
+  fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
+  fireEvent.click(await screen.findByRole('button',{name:'查看外发材料明细'}))
+  const figure = (await screen.findByText('UMAP')).closest('li')!
+  expect(figure.textContent).not.toMatch(/结果 1|未提供|private-source|研究者已确认|已确认/)
+  for (const text of ['细胞层级','已计算细胞数','705','示例注释','示例标签','选中细胞数','413','分配统计','412','来自标签对照表','0','否']) {
+    expect(within(figure).getByText(text)).toBeTruthy()
+  }
+  expect(within(figure).getAllByText('候选')).toHaveLength(2)
+  expect(within(figure).queryByRole('table')).toBeNull()
+  try {
+    act(()=>setLocale('en'))
+    expect(within(figure).getByText('Selected cell count')).toBeTruthy()
+    expect(within(figure).getByText('Assignment counts')).toBeTruthy()
+    expect(within(figure).getByText('Cell level')).toBeTruthy()
+  } finally {
+    act(()=>setLocale('zh-CN'))
+  }
+  expect(fetch.mock.calls.filter(([url])=>url===endpoint)).toHaveLength(0)
+})
+
+it('retains bulk and spatial evidence alongside scalar caption facts and handles empty material', async () => {
+  mockServer({previewExtra:{figures:[
+    {number:1,title:'Bulk panel',caption_facts:[{figure_type:'bulk_expression'},{contrasts:[{label:'A vs B'}],design:{method:'paired'}},{paired_expression:{gene_id:'GENE1'}}]},
+    {number:2,title:'Spatial overview',caption_facts:[{label:'记录数',value:0},{label:'通过',value:false},{spatial_plot:{n_spots:56}}]},
+    {number:3,title:'No bindings',caption_facts:[{}]},
+  ]}})
+  render(<ResearchReport {...props} onSelect={vi.fn()}/>)
+  fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
+  fireEvent.click(await screen.findByRole('button',{name:'查看外发材料明细'}))
+  const bulk = (await screen.findByText('Bulk panel')).closest('li')!
+  for(const text of ['bulk_expression','A vs B','paired','GENE1'])expect(within(bulk).getByText(text)).toBeTruthy()
+  const spatial = screen.getByText('Spatial overview').closest('li')!
+  expect(within(spatial).getByRole('rowheader',{name:'记录数'})).toBeTruthy()
+  expect(within(spatial).getByRole('cell',{name:'0'})).toBeTruthy()
+  expect(within(spatial).getByRole('cell',{name:'否'})).toBeTruthy()
+  expect(within(spatial).getByText('56')).toBeTruthy()
+  expect(screen.getByText('无其他可显示的内容')).toBeTruthy()
+  expect(screen.getByRole('region',{name:'外发材料与费用'}).textContent).not.toMatch(/结果 \d|未提供/)
 })
 
 it('keeps readable metric names in the main outgoing facts and their inherited findings', async () => {
@@ -167,7 +221,8 @@ it('keeps readable metric names in the main outgoing facts and their inherited f
   fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
   const review = await screen.findByRole('region',{name:'外发材料与费用'})
   expect(review.querySelector('details, summary')).toBeNull()
-  fireEvent.click(within(review).getByRole('button',{name:'将发送的结果摘要'}))
+  fireEvent.click(within(review).getByRole('button',{name:'查看外发材料明细'}))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'将发送的结果摘要'}))
   expect(screen.getByRole('rowheader',{name:'原始特征数'})).toBeTruthy()
   expect(screen.getByText('58735')).toBeTruthy()
   expect(screen.getByText('公开空间结果')).toBeTruthy()

@@ -1,10 +1,13 @@
 import {sensitivityCompatible} from './bulkSelection'
-import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
+import {setLocale} from '../../shared/i18n'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {apiFetch} from '../../shared/api/client'
 import type {ProjectFile} from '../files/fileLibraryApi'
 import {bulkWorkflowViews,type BulkWorkflowView} from '../projects/analysisViews'
 import {fixedContext,fixedExports} from '../bio-reader-reports/testFixtures'
+import {ReportDeliveryContext} from '../analyst/reportDelivery'
+import {parseNavigation} from '../projects/projectNavigation'
 import BulkWorkflowWorkspace,{BulkWorkflowNav} from './BulkWorkflowWorkspace'
 import {bulkRoute,type BulkWorkflowComparison,type BulkWorkflowDescendant,type BulkWorkflowOverview} from './bulkWorkflow'
 
@@ -79,7 +82,7 @@ beforeEach(()=>{
   })
 })
 afterEach(()=>{
-  cleanup();sessionStorage.clear();vi.restoreAllMocks();mockFetch.mockReset()
+  cleanup();setLocale('zh-CN');sessionStorage.clear();vi.restoreAllMocks();mockFetch.mockReset()
   if(originalCreate)Object.defineProperty(URL,'createObjectURL',originalCreate);else Reflect.deleteProperty(URL,'createObjectURL')
   if(originalRevoke)Object.defineProperty(URL,'revokeObjectURL',originalRevoke);else Reflect.deleteProperty(URL,'revokeObjectURL')
 })
@@ -114,6 +117,21 @@ it('reopens the fixed Bulk attachments and language with the separate edited dra
  expect(screen.getByRole('checkbox',{name:/ora-v2/})).toHaveProperty('checked',false)
  expect(screen.getByLabelText('报告语言')).toHaveProperty('value','zh')
  expect(bodyFor('/bio-reader-reports/prepare')).toHaveLength(0)
+})
+
+it('opens delivery with the exact report pair and current requirement, without a second generic entry',async()=>{
+ render(<ReportDeliveryContext.Provider value={{project:'p1',requirement:'r2'}}>
+  <BulkWorkflowWorkspace projectId="p1" navigation={bulkRoute('delivery','de-v2')} active allowNewAnalysis files={files}
+   onNavigate={vi.fn()} onUpload={vi.fn()} deliveryTarget={{assignmentRevision:4,onDeliveries:vi.fn()}}/>
+ </ReportDeliveryContext.Provider>)
+ fireEvent.click(await screen.findByRole('button',{name:'预览报告事实'}))
+ fireEvent.click(await screen.findByRole('button',{name:'查看报告材料与费用'}))
+ const link=await screen.findByRole('link',{name:'打开分析交付'})
+ expect(parseNavigation(link.getAttribute('href')!)?.reportDelivery).toEqual({
+  report:'formal1',word:'member-docx',sheet:'member-xlsx',forRequirement:'r2',
+ })
+ expect(screen.queryByRole('button',{name:'打开分析交付'})).toBeNull()
+ expect(screen.queryByRole('link',{name:'交付 Word 和配套表格'})).toBeNull()
 })
 
 it('opens the existing delivery candidates without rendering or publishing another Word',async()=>{
@@ -162,6 +180,19 @@ it('recovers the original Bulk report preparation key and selection after reload
   expect(mockFetch.mock.calls.some(([url])=>String(url).endsWith('/bio-reader-reports/requests/'+key))).toBe(true)
 })
 
+it('keeps every step and direct return available from a compact result header',()=>{
+  const navigate=vi.fn()
+  render(<BulkWorkflowNav view="qc" nested onNavigate={navigate}/>)
+  const nav=within(screen.getByRole('navigation',{name:'Bulk RNA-seq 工作流'}))
+  const steps=nav.getByRole('combobox',{name:'切换分析步骤'})
+  expect(steps).toHaveProperty('value','qc')
+  expect(nav.getAllByRole('option')).toHaveLength(6)
+  fireEvent.click(nav.getByRole('button',{name:'返回步骤概览'}))
+  expect(navigate).toHaveBeenLastCalledWith(bulkRoute('qc'))
+  fireEvent.change(steps,{target:{value:'delivery'}})
+  expect(navigate).toHaveBeenLastCalledWith(bulkRoute('delivery'))
+})
+
 it('links every main view and preserves fixed history alongside live task navigation',async()=>{
   const navigate=vi.fn()
   render(<><BulkWorkflowNav view="differential" nested={false} onNavigate={navigate}/>{workspace('differential',undefined,navigate)}</>)
@@ -188,6 +219,10 @@ it('links every main view and preserves fixed history alongside live task naviga
 it('reviews two fixed sensitivity modes and restores the selected alternative after reopening',async()=>{
   const element=workspace('differential')
   const mounted=render(element)
+  const open=await screen.findByRole('button',{name:'稳健性与样本处理前后对照'})
+  expect(open.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByLabelText('基线固定比较版本')).toBeNull()
+  fireEvent.click(open)
   fireEvent.change(await screen.findByLabelText('基线固定比较版本'),{target:{value:'de-v2'}})
   fireEvent.change(within(screen.getByRole('group',{name:'基线筛选'})).getByLabelText('固定比较方向'),{target:{value:'treated-control'}})
   fireEvent.change(within(screen.getByRole('group',{name:'变体筛选'})).getByLabelText('q 阈值'),{target:{value:'0.02'}})
@@ -199,10 +234,20 @@ it('reviews two fixed sensitivity modes and restores the selected alternative af
   fireEvent.change(screen.getByLabelText('另一个固定比较版本'),{target:{value:'de-v1'}})
   fireEvent.change(within(screen.getByRole('group',{name:'变体筛选'})).getByLabelText('固定比较方向'),{target:{value:'variant-treated-control'}})
   fireEvent.click(screen.getByRole('button',{name:'核对并比较固定结果'}))
-  expect(await screen.findByText('变体移除样本 · S6')).toBeTruthy()
+  const removed=await screen.findByRole('button',{name:'变体移除样本 · 1'})
+  expect(screen.queryByText('S6')).toBeNull()
+  fireEvent.click(removed)
+  expect(within(screen.getByRole('dialog',{name:'变体移除样本 · 1'})).getByText('S6')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
+  expect(screen.getByText('科学参数差异 · 最低总计数')).toBeTruthy()
+  fireEvent.click(open)
+  expect(screen.queryByRole('table',{name:'基因稳健性对照结果'})).toBeNull()
+  fireEvent.click(open)
+  expect(screen.getByRole('table',{name:'基因稳健性对照结果'})).toBeTruthy()
   expect(bodyFor('/sensitivity')[1]).toMatchObject({baseline_version_id:'de-v2',scenario_version_id:'de-v1'})
   mounted.unmount()
   const reopened=render(element)
+  fireEvent.click(await screen.findByRole('button',{name:'稳健性与样本处理前后对照'}))
   expect((await screen.findByLabelText('另一个固定比较版本') as HTMLSelectElement).value).toBe('de-v1')
   expect(bodyFor('/sensitivity')).toHaveLength(2)
   reopened.unmount()
@@ -316,7 +361,11 @@ it('previews only settled selections and distinguishes retained samples from mod
  const facts=await screen.findByRole('region',{name:'固定报告事实预览'})
  expect(within(facts).getByText(/最终纳入样本.*4/)).toBeTruthy()
  expect(within(facts).getByText(/control \(2\), treated \(2\)/)).toBeTruthy()
- expect(within(facts).getByText(/S5.*未纳入任何指定比较/)).toBeTruthy()
+ expect(within(facts).queryByText('S5')).toBeNull()
+ fireEvent.click(within(facts).getByRole('button',{name:'排除样本及原因 · 1'}))
+ const exclusions=within(screen.getByRole('dialog',{name:'排除样本及原因'}))
+ expect(exclusions.getByText('S5').nextElementSibling?.textContent).toBe('未纳入任何指定比较')
+ fireEvent.click(exclusions.getByRole('button',{name:'关闭详情'}))
  expect(within(facts).getByText('样本表达分布图')).toBeTruthy()
  expect(facts.querySelector('details,summary')).toBeNull()
  expect(bodyFor('/delivery/preview')).toHaveLength(1)
@@ -382,5 +431,79 @@ it('retains exact version identities but keeps full internal UUIDs out of compar
  expect(source.selectedOptions[0].textContent).toContain('treated vs control')
  expect(source.selectedOptions[0].textContent).toContain('2026')
  expect(source.selectedOptions[0].textContent).not.toContain(uuid)
+ expect(source.selectedOptions[0].textContent).not.toContain(uuid.slice(0,8))
+ expect(source.selectedOptions[0].textContent).not.toContain('treated-control')
  expect(screen.getAllByText(/Frozen result/)).toHaveLength(1)
+})
+
+it('keeps matching comparison versions and directions distinct without rendering technical identifiers',async()=>{
+ const fetch=mockFetch.getMockImplementation()!
+ const first={...comparison('50e8efd2-ca28-4401-b846-a7d3a5e07031','contrast_1'),label:'Airway',created_at:'2026-06-12T09:16:27Z'}
+ first.contrasts.push({...first.contrasts[0],contrast_id:'contrast_2'})
+ const second={...first,refs:{result_version_id:'06397cd1-9d84-47c4-a3df-ea5977a3e004'}}
+ mockFetch.mockImplementation(async(url,init)=>String(url).endsWith('/bulk-workflow')
+  ?Response.json({...overview,comparisons:[first,second]}):fetch(url,init))
+ render(workspace('differential',second.refs.result_version_id))
+ const select=await screen.findByLabelText('基线固定比较版本') as HTMLSelectElement
+ expect(select.value).toBe(second.refs.result_version_id)
+ expect(select.options[1].text).toMatch(/Airway.*2026.*\(1\/2\)$/)
+ expect(select.options[2].text).toMatch(/Airway.*2026.*\(2\/2\)$/)
+ expect(select.textContent).not.toMatch(/50e8efd2|06397cd1|contrast_[12]/)
+ const fixed=screen.getByLabelText('固定比较方向')
+ expect(within(fixed).getByRole('option',{name:'treated vs control (1/2)'})).toHaveProperty('value','contrast_1')
+ expect(within(fixed).getByRole('option',{name:'treated vs control (2/2)'})).toHaveProperty('value','contrast_2')
+ expect(bodyFor('/sensitivity')).toHaveLength(0)
+})
+
+it('localizes the QC steps used by the Bulk workflow and hides unmapped codes',async()=>{
+ const fetch=mockFetch.getMockImplementation()!
+ const refs={processed_version_id:'qc-v2'}
+ const steps=['qc','filter','transform','pca','sample_clustering','unknown_step'].map(key=>({key,status:'succeeded'}))
+ const skipped={key:'sample_distance',status:'not_applicable',reason:'insufficient_complete_nonconstant_features_or_samples'}
+ const stages=[{...empty,key:'qc',refs,items:[{...empty,kind:'analysis',refs,steps:[...steps,skipped]}]}]
+ mockFetch.mockImplementation(async(url,init)=>String(url).endsWith('/bulk-workflow')
+   ?Response.json({...overview,stages}):fetch(url,init))
+ render(workspace('qc'))
+ fireEvent.click(await screen.findByRole('button',{name:'实际步骤状态和缺口'}))
+ const region=screen.getByRole('region',{name:'实际步骤状态和缺口'})
+ for(const label of ['质量控制','样本与特征过滤','数值变换','PCA','样本聚类','其他处理步骤']){
+   expect(within(region).getByText(label+' · 已完成')).toBeTruthy()
+ }
+ expect(region.textContent).not.toMatch(/_step|sample_clustering|insufficient_complete/)
+ expect(region.textContent).toContain('样本不足，或没有足够的非恒定完整特征。')
+ act(()=>setLocale('en'))
+ for(const label of ['Quality control','Sample and feature filtering','Numerical transformation','PCA','Sample clustering']){
+   expect(region.textContent).toContain(label)
+ }
+})
+
+it('loads excluded samples and changed samples on demand with cross-page search and translated parameters',async()=>{
+ const fetch=mockFetch.getMockImplementation()!
+ const samples=Array.from({length:10001},(_,index)=>'specimen-'+(index+1))
+ mockFetch.mockImplementation(async(url,init)=>{
+   const response=await fetch(url,init)
+   if(!String(url).endsWith('/delivery/preview'))return response
+   const facts=await response.json()
+   const side={...baseline.contrasts[0],selection}
+   facts.design.exclusions=samples.map(sample_id=>({sample_id,processed_version_id:'qc-v2',reason:'not_retained'}))
+   facts.sensitivity={comparison_type:'alternate_run',baseline:side,scenario:side,counts:{},parameter_changes:['environment_digest','code_digest'],
+     sample_changes:{added:[],removed:[],shared:6,reassigned:samples}}
+   return Response.json(facts)
+ })
+ render(workspace('delivery','de-v2'))
+ fireEvent.click(await screen.findByRole('button',{name:'预览报告事实'}))
+ const facts=await screen.findByRole('region',{name:'固定报告事实预览'})
+ expect(facts.textContent).not.toMatch(/specimen-|environment_digest|code_digest|q_within_contrast|treated-control/)
+ expect(within(facts).getByText('科学参数差异 · 运行环境, 程序版本')).toBeTruthy()
+ for(const name of ['排除样本及原因 · 10001','样本分配变化 · 10001']){
+   fireEvent.click(within(facts).getByRole('button',{name}))
+   const dialog=within(screen.getByRole('dialog'))
+   expect(dialog.getByText('specimen-20')).toBeTruthy()
+   expect(dialog.queryByText('specimen-21')).toBeNull()
+   fireEvent.change(dialog.getByRole('searchbox'),{target:{value:'specimen-10001'}})
+   expect(dialog.getByText('specimen-10001')).toBeTruthy()
+   if(name.startsWith('排除'))expect(dialog.getByText('未通过保留条件')).toBeTruthy()
+   fireEvent.click(dialog.getByRole('button',{name:'关闭详情'}))
+ }
+ expect(bodyFor('/delivery/preview')).toHaveLength(1)
 })

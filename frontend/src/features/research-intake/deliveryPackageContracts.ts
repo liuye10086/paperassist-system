@@ -9,6 +9,13 @@ export type DeliveryCandidates={items:Candidate[];requirements:{id:string;versio
 export type DeliveryMember={id:string;selection:DeliverySelection;name:string;display_name?:string;format:string;size_bytes:number;sha256:string;download_url?:string;language?:string;review_mode?:string;presentation?:unknown;image?:Record<string,unknown>;source_metadata:Record<string,unknown>}
 // Read type: historical snapshots may still be `mode:'blind'`.
 export type DeliveryPreview=DeliverySnapshot & {preview_sha256?:string}
+
+export function singleDeliveryTitle(members:Pick<DeliveryMember,'selection'|'display_name'>[]) {
+ const first=members[0]
+ const version=first?.selection.version_id
+ if(members.length>1 && (!version || members.some(m=>m.selection.version_id!==version)))return
+ return first?.display_name?.replace(/\.[^.]+$/,'')
+}
 export type DeliverySnapshot=Omit<SnapshotWrite,'members'|'mode'>&{manual_quality_items?:string[];mode:'complete'|'blind'|(string&{});id:string;sha256:string;revision:number;created_at:string;members:DeliveryMember[];completeness:'complete'|'missing_required'|'quality_unresolved';gaps:string[];quality_items:string[];changes:{added:string[];removed:string[];replaced:unknown[];reason:string};source_notices?:unknown[];opinion_round_binding?:Record<string,unknown>}
 export type AcceptanceWrite={snapshot_sha256:string;kind:'accept'|'correction';scope:string;reservations:string;comment:string;customer_reply:string|null;corrects_event_id:string|null}
 export type AcceptanceEvent=AcceptanceWrite&{id:string;snapshot_id:string;actor_id:string;actor_kind:'current_user';created_at:string}

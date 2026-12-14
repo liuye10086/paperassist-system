@@ -1,5 +1,7 @@
+import PagedList from '../../shared/components/PagedList'
+import DetailDialog from '../../shared/components/DetailDialog'
 import {bulkEnrichmentReason} from './bulkEnrichment'
-import {newBulkSelectionDraft,toBulkSelection,type BulkSelectionDraft,bulkComparisonOption} from './bulkSelection'
+import {newBulkSelectionDraft,toBulkSelection,type BulkSelectionDraft,bulkComparisonOptions} from './bulkSelection'
 import {useEffect,useEffectEvent,useRef,useState} from 'react'
 import {figureName} from '../bioinformatics/bioPresentation'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
@@ -46,6 +48,7 @@ export default function BulkDelivery({projectId,comparisons,initialId,onNavigate
   const current=comparisons.filter(item=>!item.stale&&item.status==='succeeded'&&item.refs.result_version_id)
   const selectedId=initialId??savedId??(current.length===1?current[0].refs.result_version_id:'')??''
   const selected=comparisons.find(item=>item.refs.result_version_id===selectedId)
+  const labels=bulkComparisonOptions(comparisons,locale)
   const fixed=useBioReportContext(projectId,reportContextId,true,context=>
     context.selection.kind==='bulk'&&context.selection.delivery.comparison_version_id===selectedId)
   const restored=fixed.data??undefined
@@ -60,7 +63,7 @@ export default function BulkDelivery({projectId,comparisons,initialId,onNavigate
       <option value="">{t('请选择')}</option>
       {selectedId&&!selected&&<option value={selectedId}>{t('原选比较当前不可用')}</option>}
       {comparisons.map(item=><option key={item.refs.result_version_id!} value={item.refs.result_version_id!}>
-        {bulkComparisonOption(item,locale)}{item.stale?` · ${t('历史固定版本')}`:''}
+        {labels.get(item)}{item.stale?` · ${t('历史固定版本')}`:''}
       </option>)}
     </Field>}
     {selectedId&&!selected&&<p role="alert">{t('所选主比较固定版本当前不可用。')}</p>}
@@ -156,25 +159,30 @@ function SelectedBulkDelivery({projectId,selected,descendants,files,outputLangua
         </Field>
         {(compatible.length>0||missing.length>0)&&<fieldset><legend>{t('附入兼容固定结果')}</legend>
           <p>{t('只列出同一主比较或其质控来源的可交付图件、候选与功能结果。')}</p>
-          {compatible.map(item=>{
+          <PagedList items={compatible} pageSize={8} searchText={item=>item.label||t(kindLabels[item.kind as keyof typeof kindLabels]??'分析结果')}>
+          {rows=>rows.map(item=>{
             const versionId=item.refs.result_version_id!
             const included=draft.attachments.includes(versionId)
             return <label className="intake-check" key={versionId}>
               <input type="checkbox" checked={included} disabled={!included&&draft.attachments.length>=20}
                 onChange={event=>toggleAttachment(versionId,event.target.checked)}/>
-              <span>{item.label||t(kindLabels[item.kind as keyof typeof kindLabels]??item.kind)}
-                {' · '}{t(bulkWorkflowStatuses[item.status]??item.status)}{item.stale&&<> · {t('历史固定版本')}</>}</span>
+              <span>{item.label||t(kindLabels[item.kind as keyof typeof kindLabels]??'分析结果')}
+                {' · '}{t(bulkWorkflowStatuses[item.status]??'待核对')}{item.stale&&<> · {t('历史固定版本')}</>}
+                {item.created_at&&<> · <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString(locale)}</time></>}</span>
             </label>
           })}
+          </PagedList>
           {missing.map(versionId=><p role="status" key={versionId}>{t('固定版本当前不可用')}{' '}
             <button type="button" onClick={()=>toggleAttachment(versionId,false)}>{t('移除')}</button></p>)}
         </fieldset>}
         <fieldset><legend>{t('报告筛选口径')}</legend>
           {!draft.filters.length&&<p>{t('使用固定比较的默认筛选口径。')}</p>}
-          {draft.filters.map(value=><p key={value.contrast_id}><code>{value.contrast_id}</code> · <BulkSelectionSummary value={value}/>{' '}
+          {draft.filters.map(value=>{
+            const contrast=selected.contrasts.find(item=>item.contrast_id===value.contrast_id)
+            return <p key={value.contrast_id}><strong>{contrast?bulkComparisonLabel(contrast,selected.contrasts):t('原选比较当前不可用')}</strong> · <BulkSelectionSummary value={value}/>{' '}
             <button type="button" onClick={()=>update({...draft,editingFilter:{...value,q_threshold:String(value.q_threshold),minimum_absolute_effect:String(value.minimum_absolute_effect)}})}>{t('编辑')}</button>{' '}
             <button type="button" onClick={()=>update({...draft,filters:draft.filters.filter(item=>item.contrast_id!==value.contrast_id)})}>{t('移除')}</button>
-          </p>)}
+          </p>})}
           {!editing&&<button type="button" disabled={draft.filters.length>=Math.min(10,selected.contrasts.length)}
             onClick={()=>update({...draft,editingFilter:newBulkSelectionDraft(selected.contrasts.length===1?selected.contrasts[0].contrast_id:'')})}>{t('自定义比较筛选')}</button>}
           {editing&&<>
@@ -271,22 +279,24 @@ function BulkFactsPreview({facts}:{facts:BulkDeliveryFacts}) {
       {facts.design.samples&&<p><strong>{t('最终纳入样本')} · {facts.design.samples.length}</strong>
         {facts.design.group_sizes&&<> · {Object.entries(facts.design.group_sizes).map(([group,n])=>group+' ('+n+')').join(', ')}</>}
       </p>}
-      {!!facts.design.exclusions?.length&&<>
-        <h5>{t('排除样本及原因')} · {facts.design.exclusions.length}</h5>
-        <ul className="bulk-exclusions">{facts.design.exclusions.map(item=><li key={item.processed_version_id+':'+item.sample_id}>
-          {item.sample_id} · {t(sampleExclusionLabel(item.reason))}
-        </li>)}</ul>
-      </>}
+      {!!facts.design.exclusions?.length&&<DetailDialog title={t('排除样本及原因')}
+        trigger={`${t('排除样本及原因')} · ${facts.design.exclusions.length}`}>
+        <PagedList items={facts.design.exclusions} searchText={item=>item.sample_id+' '+t(sampleExclusionLabel(item.reason))}>
+          {rows=><dl>{rows.map(item=><div key={item.processed_version_id+':'+item.sample_id}>
+            <dt>{item.sample_id}</dt><dd>{t(sampleExclusionLabel(item.reason))}</dd>
+          </div>)}</dl>}
+        </PagedList>
+      </DetailDialog>}
       <p>{facts.design.formula&&<code>{facts.design.formula}</code>} · {t('设计秩')} {facts.design.rank??'—'} · {t('残差自由度')} {facts.design.residual_df??'—'}</p>
       <p>{t('物种分类号')} {facts.design.species_taxon_id??'—'} · {t('标识体系')} {facts.design.namespace??'—'} · {t('参考版本')} {facts.design.reference_version??'—'}</p>
       {confirmation&&<p>{t('方案确认时间')} · <time dateTime={confirmation.confirmed_at}>
         {new Date(confirmation.confirmed_at).toLocaleString(locale)}</time></p>}
-      {!!facts.qc.input_files?.length&&<p>{t('固定输入文件')} · {facts.qc.input_files.map(item=>item.filename).join(' · ')}</p>}
+      {!!facts.qc.input_files?.length&&<PagedList items={facts.qc.input_files}>{page=><p>{t('固定输入文件')} · {page.map(item=>item.filename).join(' · ')}</p>}</PagedList>}
       <h5>{t('固定比较与统计口径')}</h5>
       {facts.contrasts.map(contrast=><section key={contrast.contrast_id}>
-        <p><strong>{bulkComparisonLabel(contrast)}</strong> · <BulkSelectionSummary value={contrast.selection}/></p>
+        <p><strong>{bulkComparisonLabel(contrast,facts.contrasts)}</strong> · <BulkSelectionSummary value={contrast.selection}/></p>
         <dl className="bulk-workflow-metrics">{Object.entries(contrast.counts).map(([key,value])=><div key={key}>
-          <dt>{t(countLabels[key]??key)}</dt><dd>{value}</dd>
+          <dt>{t(countLabels[key]??'其他统计量')}</dt><dd>{value}</dd>
         </div>)}</dl>
       </section>)}
       {facts.figures.length>0&&<><h5>{t('固定图件与来源')}</h5><ul>{facts.figures.map(item=><li key={`${item.version_id}:${item.figure_type}:${item.panel??''}`}>
@@ -302,7 +312,7 @@ function BulkFactsPreview({facts}:{facts:BulkDeliveryFacts}) {
         {item.verification_status==='saved_execution_verified'&&<> · {t('已核对固定计算记录')}</>}
         {item.verification_status==='attachment_integrity_verified'&&<> · {t('已核对原件完整性')}</>}
         {item.independence_status==='unverified'&&<> · {t('样本独立性尚未核对')}</>}
-        {!!item.shared_processed_source_ids?.length&&<> · {t('共享固定处理来源')} {item.shared_processed_source_ids.join(', ')}</>}
+        {!!item.shared_processed_source_ids?.length&&<> · {t('共享固定处理来源')} {item.shared_processed_source_ids.length}</>}
         {item.note&&<> · {item.note}</>}
       </li>)}</ul></>}
       <h5>{t('方法局限与使用范围')}</h5><ul>{facts.limitations.map((item,index)=><li key={index}>{item}</li>)}</ul>

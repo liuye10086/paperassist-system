@@ -135,6 +135,7 @@ def test_feedback_pdf_reads_text_and_rejects_partial_extraction(monkeypatch):
     from app.adapters.pdf_parser import parse_pdf
     from tests.helpers.pdf_samples import TEXT, pdf_bytes
 
+    monkeypatch.setenv('PAPERASSIST_ENV', 'test')
     monkeypatch.setattr(draft_feedback, 'parse_pdf_isolated', parse_pdf)
     assert draft_feedback.read_feedback('review.pdf', pdf_bytes([TEXT])) == '001.20 kg'
     with pytest.raises(StorageError):

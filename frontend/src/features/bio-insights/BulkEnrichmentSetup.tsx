@@ -107,8 +107,8 @@ export function BulkEnrichmentCompatibility({value}:{value:EnrichmentCompatibili
   </dl>}
   {resources.length>0&&<div className="field-table-scroll"><table className="field-table" aria-label={t('固定资源兼容性')}>
    <thead><tr>{['固定资源版本','资源物种 taxonomy ID','资源命名空间','资源 release','参考版本','参考兼容性','ID 映射'].map(label=><th key={label}>{t(label)}</th>)}</tr></thead>
-   <tbody>{resources.map(resource=><tr key={resource.resource_id}>
-    <th scope="row">{resource.title??resource.resource_id}</th>
+   <tbody>{resources.map((resource,index)=><tr key={resource.resource_id}>
+    <th scope="row">{resource.title??t('本地参考')+' '+(index+1)}</th>
     <td>{resource.species_taxon_id??t('未登记')}</td><td>{resource.namespace??t('未登记')}</td>
     <td>{resource.release}</td><td>{resource.reference_version??t('未登记')}</td>
     <td>{resource.reference_status?t(referenceStatuses[resource.reference_status]??resource.reference_status):'—'}</td>
@@ -125,7 +125,7 @@ export function BulkEnrichmentFigureSetup({config,onChange}:ConfigProps) {
  return <section>
   <h3>{t(curve?'固定 GSEA 曲线':'固定富集图')}</h3>
   <p>{t('固定比较')} <code>{text(config.contrast_id)}</code></p>
-  {curve?<p>{t('GSEA 稳定条目行')} <code>{text(config.term_row_key)}</code></p>
+  {curve?<p>{t('GSEA 稳定条目行')} · {t(config.term_row_key?'已选择':'尚未选择')}</p>
    :<ConfigField {...{config,onChange}} name="enrichment_style" label="富集图样式" options={{dot:'富集点图',bar:'富集条图'}}/>}
   <p>{t('图件使用已发布的富集表或 GSEA 曲线数据。调整外观会保存新的图件版本。')}</p>
   <FigurePresentation {...{config,onChange}} topLabel={curve?undefined:'富集条目 Top N'}/>

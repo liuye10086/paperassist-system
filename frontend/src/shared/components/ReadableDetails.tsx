@@ -1,13 +1,23 @@
 import type {ReactNode} from 'react'
 import {useI18n} from '../i18n'
+import PagedList from './PagedList'
 // Only the display projection is filtered. API identities and downloaded originals remain intact.
 const identity=/(?:(?:^|_)(?:sha(?:_?256)?|hash|digest)(?:_|$)|(?:^|_)(?:id|ids|path|paths)$|^(?:schema_version|download_url|field_path|row_key|workflow_version|path|script|code)$)/i
 const scientificIds=new Set(['row_key','field_path','object_id','feature_id','feature_ids','gene_id','gene_ids','sample_id','sample_ids','species_taxon_id','taxon_id','donor_id','donor_ids','section_id','biological_replicate_id','contrast_id','variant_id','disease_id','term_id','protein_id','metabolite_id'])
 const freeTextFields=new Set(['title','name','label','dataset_name','heading','text','notes','description','caption'])
-function isCustomerField(key:string){return scientificIds.has(key)||!identity.test(key)}
+function isCustomerField(key:string){
+ const normalized=key.replace(/([a-z])([A-Z])/g,'$1_$2').toLowerCase()
+ return scientificIds.has(normalized)||!identity.test(normalized)&&!/(?:^|_)(?:checksums?|hashes|fingerprint|md5|uuid|trace_key|request_key|storage_key|sha_?512)(?:_|$)/.test(normalized)&&!isToken(key)
+}
 const technicalField=/(?:^|_)(?:versions?|revision|digest|hashes?|sha(?:_?256)?|workflow|renderer|parser)(?:_|$)|^(?:object_id|field_path|row_key|manifest|engine|worker|path|key|code|source_identity|notice_path|member_key|storage_backend)$/i
-const internalToken=/\b(?:[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}|[a-f\d]{24,64})\b/gi
+const internalToken=/\b(?:[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}|[a-f\d]{32,128})\b/i
+function isToken(value:unknown){
+ return typeof value==='string'&&internalToken.exec(value)?.[0]===value.trim()
+}
 const readerLabels:Record<string,string>={
+ annotation:'注释',labels:'标签',algorithm:'算法',evidence:'证据',note:'说明',overlap_policy:'重叠处理方式',
+ selected_cell_count:'选中细胞数',assignment_counts:'分配统计',samples:'样本信息',
+ figure_type:'图件类型',contrasts:'比较',design:'研究设计',paired_expression:'配对表达',spatial_plot:'空间图',n_spots:'空间点数',
  hvg:'高变基因数',nnz:'非零表达值数',clusters:'聚类数',filter_stages:'过滤统计',final_spots:'保留空间位点数',
  input_cells:'输入细胞数',computed_cells:'已计算细胞数',libraries:'文库数',layer:'表达层',retained_spots:'保留空间位点数',
  sample_count:'样本数',n_samples:'样本数',n_features:'特征数',neighbor_representation:'近邻图使用的数据',
@@ -49,6 +59,8 @@ const terms:Record<string,string>={
  user_provided:'用户提供',sample_inference:'样本设计推断',sample_exploratory:'样本探索',spot_exploratory:'区域探索',
  donor_inference:'供体设计推断',external_result:'外部结果',
 }
+const readerStatuses:Record<string,string>={proposed:'候选',uncertain:'不确定',assigned:'已分配',ambiguous:'存在歧义'}
+const observationLevels:Record<string,string>={cell:'细胞层级',spot:'空间点层级',sample:'样本层级',donor:'供体层级',region:'区域层级',dataset:'数据集层级'}
 type Translate=ReturnType<typeof useI18n>['t']
 
 function knownLabel(messages:Record<string,string>,key:string){
@@ -66,8 +78,7 @@ function valueText(value:unknown,t:Translate,readerView=false,literal=false):str
   const label=(readerView?knownLabel(readerValues,value):undefined)??knownLabel(terms,value)??knownLabel(statuses,value)
   if(label)return t(label)
  }
- const display=value.replace(/\b[a-f0-9]{64}\b/gi,()=>t('（校验信息已保留）'))
- return readerView?display.replace(internalToken,()=>t('（内部记录）')):display
+ return value.replace(new RegExp(internalToken,'gi'),()=>t('（内部记录）'))
 }
 
 function fieldLabel(key:string,t:Translate,readerView:boolean){
@@ -75,27 +86,31 @@ function fieldLabel(key:string,t:Translate,readerView:boolean){
  return label?t(label):key.replace(/_/g,' ').replace(/([a-z])([A-Z])/g,'$1 $2')
 }
 
-function detailContent(value:unknown,t:Translate,readerView:boolean,literal=false):ReactNode{
+function detailContent(value:unknown,t:Translate,readerView:boolean,literal=false,fieldLabels?:Record<string,string>):ReactNode{
  if(Array.isArray(value)){
-  return value.length?<ul>{value.map((item,index)=><li key={index}>{detailContent(item,t,readerView,literal)}</li>)}</ul>:<span>{t('无记录')}</span>
+  const items=value.filter(item=>!isToken(item))
+  const searchable=items.length>20 && items.every(item=>typeof item==='string'||typeof item==='number')
+  return items.length?<PagedList items={items} searchText={searchable?String:undefined}>{(rows,start)=><ul>{rows.map((item,index)=><li key={start+index}>{detailContent(item,t,readerView,literal,fieldLabels)}</li>)}</ul>}</PagedList>:<span>{t('无记录')}</span>
  }
  if(value&&typeof value==='object'){
-  const entries=Object.entries(value).filter(([key])=>isCustomerField(key)&&(!readerView||!technicalField.test(key)||key==='reference_version'))
+  const entries=Object.entries(value).filter(([key,item])=>isCustomerField(key)&&!isToken(item)&&(!readerView||!technicalField.test(key)||key==='reference_version'))
   if(!entries.length)return <span>{t(readerView?'无其他可显示的内容':'详细记录请下载完整文件查看')}</span>
-  return <dl>{entries.map(([key,item])=>{
+  return <PagedList items={entries} pageSize={40}>{rows=><dl>{rows.map(([key,item])=>{
    const scientificId=scientificIds.has(key)
    const isStatus=!literal&&(key==='status'||key.endsWith('_status'))
-   const status=isStatus?knownLabel(statuses,String(item)):undefined
-   const content=isStatus
+   const status=isStatus?(readerView&&knownLabel(readerStatuses,String(item)))||knownLabel(statuses,String(item)):undefined
+   const level=readerView&&key==='observation_level'&&knownLabel(observationLevels,String(item))
+   const content=level?t(level):isStatus
     ? status?t(status):readerView?t('待核对'):t('{status}（待核对）',{status:valueText(item,t)})
-    : detailContent(item,t,readerView&&!scientificId,literal||scientificId||freeTextFields.has(key))
-   return <div key={key}><dt>{fieldLabel(key,t,readerView)}</dt><dd>{content}</dd></div>
-  })}</dl>
+    : detailContent(item,t,readerView&&!scientificId,literal||scientificId||freeTextFields.has(key),fieldLabels)
+   const label=fieldLabels&&knownLabel(fieldLabels,key)
+   return <div key={key}><dt>{label?t(label):fieldLabel(key,t,readerView)}</dt><dd>{content}</dd></div>
+  })}</dl>}</PagedList>
  }
  return <span>{valueText(value,t,readerView,literal)}</span>
 }
 
-export default function ReadableDetails({value,readerView=false}:{value:unknown;readerView?:boolean}):ReactNode{
+export default function ReadableDetails({value,readerView=false,fieldLabels}:{value:unknown;readerView?:boolean;fieldLabels?:Record<string,string>}):ReactNode{
  const {t}=useI18n()
- return detailContent(value,t,readerView)
+ return detailContent(value,t,readerView,false,fieldLabels)
 }

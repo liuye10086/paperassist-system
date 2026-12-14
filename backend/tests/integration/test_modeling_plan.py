@@ -39,12 +39,48 @@ def test_modeling_confirm_execute_cache_and_read(client,method,monkeypatch):
         assert [c['beta'] for c in stats['coefficients']]==pytest.approx([1,2])
         assert stats['residual_sd']==pytest.approx(math.sqrt(3.5/12))
     if method=='logistic':assert stats['coefficients'][1]['or_value']==pytest.approx(9.0)
-    if method=='kaplan_meier':assert stats['groups'][0]['points'][-1]['survival']==pytest.approx(0.3)
+    if method=='kaplan_meier':
+        assert stats['groups'][0]['points'][-1]['survival']==pytest.approx(0.3)
+        assert result['engine']['id'] == 'survival_statistics_dataset_v2'
     assert statistics_post(client, base+'/analysis-runs',json={'expected_revision':1}).json()==result
     assert client.get(base+'/analysis-result').json()['result']==result
     from app.maintenance.database_audit import audit_database
     from app.db.database import database_connection
-    with database_connection() as db:assert audit_database(db)['ok']
+    with database_connection() as db:
+        assert audit_database(db)['ok']
+        if method == 'kaplan_meier':
+            snapshot = db.execute("SELECT input_snapshot FROM tasks WHERE task_type='statistics_compute' AND result_analysis_run_id=%s",
+                                  (result['id'],)).fetchone()['input_snapshot']
+            assert snapshot['engine_id'] == result['engine']['id']
+
+
+def test_new_survival_start_does_not_reuse_pre_upgrade_statistics(client):
+    from psycopg.types.json import Jsonb
+    from app.db.database import database_connection
+    from app.domain.statistics_execution.service import digest
+    from tests.integration.test_analysis_start import start
+
+    dataset = prepared_modeling(client, 'kaplan_meier')
+    base, _, prepared = dataset
+    task, body = start(client, dataset, selection=selection('kaplan_meier', prepared['source']['sheet_name']))
+    checked = run_plan(task)
+    assert checked['status'] == 'queued', checked
+    assert run_plan(checked)['status'] == 'succeeded'
+    revision = dict(body, expected_setup_revision=1)
+    repeated = client.post(base + '/analysis-plans', json=revision, headers={'Idempotency-Key': 'same-version'})
+    assert repeated.json()['id'] == task['id']
+
+    # Recreate the pre-upgrade queued task, which carried no engine discriminator.
+    with database_connection(write=True) as db:
+        row = db.execute("SELECT id, input_snapshot FROM tasks WHERE task_type='statistics_compute'").fetchone()
+        old = row['input_snapshot']
+        assert old.pop('engine_id') == 'survival_statistics_dataset_v2'
+        db.execute('UPDATE tasks SET input_snapshot=%s, input_digest=%s WHERE id=%s',
+                   (Jsonb(old), digest(old), row['id']))
+    new = client.post(base + '/analysis-plans', json=revision, headers={'Idempotency-Key': 'after-upgrade'})
+    assert new.status_code == 202 and new.json()['id'] != task['id']
+    direct = client.post(base + '/analysis-runs', json={'expected_revision': 1, 'idempotency_key': 'direct-upgrade'})
+    assert direct.status_code == 202 and direct.json()['id'] != row['id']
 
 
 def test_missing_role_waits_for_revision_then_separate_confirmation(client):

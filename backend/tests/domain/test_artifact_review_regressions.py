@@ -40,6 +40,10 @@ def test_modern_numeric_fact_tokens_render_their_own_metric_label_and_value():
     '并非不支持因果或治疗效果结论。','并非不能证明因果。','不是不能推断因果。',
     '干预导致指标下降。','不支持因果或治疗效果结论，但该治疗引起了指标上升。',
     '并非不能证明干预导致指标下降。',
+    '存在总体差异或因果关系。','并非不能据此认定存在总体差异或因果关系。',
+    '不能据此认定存在总体差异或因果关系成立。','不能据此认定存在总体差异，因果关系成立。',
+    '不能据此认定存在总体差异或因果关系，但疗效显著。',
+    '不能据此认定存在总体差异或因果关系。差异为两倍。',
     'The observation is the billionth sample.','There are quadrillion samples.',
     'There are dozens of observations.','There are hundreds of observations.',
     'The population contains millions of observations.', 'There are tens of observations.',
@@ -59,6 +63,8 @@ def test_rereview_chinese_significance_and_large_english_number_words_rejected(t
     '这些结果仅描述当前模拟数据，不支持总体推断、因果判断或治疗效果判断。',
     '仅描述当前观测，不支持因果或治疗效果结论。','该研究不支持疗效和因果判断。',
     '不能据此认定干预导致指标下降。','没有证据表明该治疗引起了指标上升。',
+    '这些结果仅用于描述当前记录，未进行统计推断，不能据此认定存在总体差异或因果关系。',
+    '无法推断存在因果关系或总体差异。',
     'Correlation does not establish causation.','These data cannot prove treatment effectiveness.'])
 def test_rereview_scoped_cautious_negations_remain_usable(text):
     from app.domain.explanation_content import build_payload,render_explanation

@@ -386,6 +386,23 @@ it('restores both drafts after a failed materials submission and retries only th
   expect(state.note).toBe('失败后重试补料。')
 })
 
+it('links the assigned analyst’s only published snapshot to a local revision without submitting',async()=>{
+  const {fetcher,state}=server({report:true})
+  state.frozen=true
+  state.published=true
+  open(reportLink)
+  await screen.findByRole('button',{name:'第 5 步：分析交付'})
+  await act(()=>vi.dynamicImportSettled())
+  const picks=within(await screen.findByRole('region',{name:'交付候选'}))
+  const next=await picks.findByRole('button',{name:'下一步：核对交付内容'})
+  expect(picks.getByLabelText('已选择成员数').textContent).toBe('2')
+  fireEvent.click(next)
+  expect(screen.getByLabelText('交付阶段')).toHaveProperty('value','revision')
+  expect(screen.getByLabelText('本次修改说明')).toHaveProperty('value','')
+  expect(screen.queryByRole('button',{name:'采用最近的交付（保留选择）'})).toBeNull()
+  expect(fetcher.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0)
+})
+
 it('previews only the chosen report pair, then releases with one explicit publication', async()=>{
   const {fetcher,state}=server({report:true})
   open(reportLink)

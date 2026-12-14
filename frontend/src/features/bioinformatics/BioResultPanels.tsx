@@ -3,35 +3,32 @@ import {useI18n} from '../../shared/i18n'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
 import NativeDeliveryArtifact,{type NativeDeliveryTarget} from '../analyst/NativeDeliveryArtifact'
 import type {AnalysisNavigation} from '../projects/analysisViews'
-import {BioMemberImage} from './BioSpatialShared'
+import type {TabularProcessed} from './tabularContracts'
+import {BioMemberImage,BioSpatialMembers} from './BioSpatialShared'
 import {orderMarkerPngMembers} from './markerFigureOrder'
 import {projectBase} from './api'
 import type {BioFigure,BioProcessed,SpatialMember} from './spatialContracts'
-import {figureConfigName,isTechnicalResultFile,resultFileName} from './bioPresentation'
-
-const stepLabels:Record<string,string>={
- import:'数据导入',parse:'数据解析',qc:'质量控制',raw_qc:'原始数据质控',filter:'观测与基因过滤',normalize:'标准化',
- log1p:'对数转换',hvg:'高变基因',embedding:'降维',pca:'PCA',neighbors:'构建近邻图',umap:'UMAP',leiden:'Leiden 聚类',
- integration:'批次整合',cluster:'聚类',h5ad_roundtrip:'H5AD 读写核对',markers:'marker 分析',
- annotation:'细胞注释',report:'报告生成',doublet:'双细胞检测',decontx:'环境 RNA 校正',
- cell_sample_donor_aggregation:'细胞、样本与供体汇总',
- sample_qc:'样本质量控制',feature_qc:'特征质量控制',value_transform:'数值变换',clustering:'样本聚类',
- sample_clustering:'样本聚类',sample_distance:'样本间距离',sample_correlation:'样本相关性',
-}
+import {figureConfigName,isTechnicalResultFile,resultFileName,stepLabels} from './bioPresentation'
 const stepStatuses={
  completed:{label:'已完成',tone:'success'},partial:{label:'部分完成',tone:'warning'},failed:{label:'失败',tone:'error'},
  not_computable:{label:'不可计算',tone:'warning'},not_requested:{label:'未请求',tone:'neutral'},
 }
 const stepReasons:Record<string,string>={
  single_cluster:'仅有一个聚类，无法进行组间比较',independent_donor_design_not_confirmed:'尚未确认独立供体设计',
+ insufficient_complete_nonconstant_features_or_samples:'可用样本或完整的非恒定特征数量不足',
  insufficient_complete_features:'完整特征数量不足',insufficient_samples:'可用样本数量不足',
+ inherited_parent_qc:'沿用原分析的质控结果',explicit_parent_cell_selection:'仅纳入选中的细胞，沿用原分析的基因筛选结果',
+ cell_sample_donor_mapping_incomplete:'细胞与样本、供者的对应关系不完整',sample_donor_assignment_conflict:'同一样本的供者或分组不一致',
+ disabled:'未启用',qc_candidate_only:'当前仅进行质控',batch_values_missing:'缺少完整批次信息',
+ batch_group_completely_confounded:'批次与研究组完全混杂，未应用整合',group_missing_confounding_unassessed:'研究组信息不完整，无法排除混杂',
+ covariate_missing_or_nonfinite:'协变量存在缺失或无效数值',covariate_design_rank_deficient:'协变量共线或剩余自由度不足',
 }
 
 export function BioResultSteps({steps}:{steps:BioProcessed['steps']}){
  const {t}=useI18n()
  return <section className="bio-result-block">
   <h3>{t('实际步骤状态和缺口')}</h3>
-  <div className="bio-table-scroll bio-check-table"><table aria-label={t('实际步骤状态和缺口')}>
+  <div className="bio-table-scroll bio-check-table bio-step-table" tabIndex={0}><table aria-label={t('实际步骤状态和缺口')}>
    <thead><tr>{['处理步骤','状态','说明'].map(label=><th key={label} scope="col">{t(label)}</th>)}</tr></thead>
    <tbody>{steps.map(step=>{
     const {label,tone}=stepStatuses[step.status]
@@ -43,7 +40,7 @@ export function BioResultSteps({steps}:{steps:BioProcessed['steps']}){
  </section>
 }
 
-export function BioResultFigures({projectId,figures,onNavigate}:{projectId:string;figures:BioFigure[];onNavigate:(n:AnalysisNavigation)=>void}){
+export function BioResultFigures({projectId,figures,onNavigate,showFiles}:{projectId:string;figures:(BioFigure|TabularProcessed['figures'][number])[];onNavigate:(n:AnalysisNavigation)=>void;showFiles?:boolean}){
  const {t,locale}=useI18n(),[selected,setSelected]=useState(''),[memberId,setMemberId]=useState('')
  const figure=figures.find(f=>f.id===selected)??figures[0]
  if(!figure)return <p className="bio-result-note">{t('当前板块暂无可预览的图。')}</p>
@@ -52,13 +49,14 @@ export function BioResultFigures({projectId,figures,onNavigate}:{projectId:strin
  return <section className="bio-result-block">
   <div className="bio-result-toolbar">
    <label>{t('图表')}<select value={figure.id} onChange={e=>{setSelected(e.target.value);setMemberId('')}}>
-    {figures.map(f=><option key={f.id} value={f.id}>{figureConfigName(f.config,t)}{f.task?.updated_at&&' · '+new Date(f.task.updated_at).toLocaleString(locale)}</option>)}
+    {figures.map(f=><option key={f.id} value={f.id}>{figureConfigName(f.config,t)}{'task' in f&&f.task?.updated_at&&' · '+new Date(f.task.updated_at).toLocaleString(locale)}</option>)}
    </select></label>
    {images.length>1&&<label>{t('图版')}<select value={image.id} onChange={e=>setMemberId(e.target.value)}>
     {images.map((m,index)=><option key={m.id} value={m.id}>{t('第 {page} / {pages} 页',{page:index+1,pages:images.length})}</option>)}
    </select></label>}
    <button type="button" onClick={()=>onNavigate({view:'bio-figure',fileId:'',figureId:figure.id})}>{t('打开固定单图版本')}</button>
   </div>
+  {showFiles&&figure.members.length>0&&<BioSpatialMembers projectId={projectId} members={figure.members}/>}
   {image&&<div className="bio-result-image"><BioMemberImage key={image.id} projectId={projectId} member={image} label={figureConfigName(figure.config,t)}/></div>}
  </section>
 }

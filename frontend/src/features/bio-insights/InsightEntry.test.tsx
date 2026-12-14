@@ -24,6 +24,7 @@ it('starts scoped single-cell differential expression with the existing donor-ba
  fireEvent.click(screen.getByRole('button',{name:'加入固定来源'}))
  fireEvent.click(screen.getByRole('button',{name:'配置分析'}))
  expect(screen.getByLabelText('比较数据类型')).toHaveProperty('value','single_cell_de')
+ expect(screen.getByLabelText('固定单细胞处理版本')).toHaveProperty('value','cell')
  expect(screen.getByLabelText('固定人工注释版本')).toBeTruthy()
  expect(fetch.mock.calls.every(([,init])=>!init?.method||init.method==='GET')).toBe(true)
 })

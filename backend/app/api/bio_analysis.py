@@ -6,6 +6,7 @@ from pydantic import BeforeValidator
 from app.api.bio_datasets import Store,Key,Page
 from app.api.bio_reader_reports import ReportVersion, fixed_legacy_word
 from app.api.tasks import decimal_query_integer
+from app.core.exceptions import StorageError
 from app.adapters.bio_analysis_store import BioAnalysisStore
 from app.adapters.bio_annotation_store import BioAnnotationStore
 from app.adapters.bio_figure_store import BioFigureStore
@@ -103,7 +104,12 @@ def single_cell_references(project_id:str,store:Store):
 @router.post('/{project_id}/bio-single-cell-annotation-runs',status_code=202)
 def start_cell_annotation(project_id:str,request:BioAnnotationRunRequest,store:Store,idempotency_key:Key):
     from app.domain.bioinformatics.annotation_service import BioAnnotationService
-    return BioAnnotationService(store).create(project_id,request,idempotency_key)
+    try:
+        return BioAnnotationService(store).create(project_id,request,idempotency_key)
+    except StorageError as exc:
+        if exc.code != 'bio_annotation_invalid':
+            raise
+        raise StorageError('bio_annotation_species_invalid','请核对所有样本的物种和来源依据。',422) from exc
 @router.get('/{project_id}/bio-single-cell-annotation-runs/{run_id}')
 def cell_annotation_run(project_id:str,run_id:str,store:Store):
     from app.domain.bioinformatics.annotation_service import BioAnnotationService

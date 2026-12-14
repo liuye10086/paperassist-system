@@ -6,6 +6,28 @@ import BioObservationMapping,{type MappingPreparation} from './BioObservationMap
 import {rawFixture} from './spatialFixtures'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:()=>()=>{}}))
 afterEach(()=>{cleanup();vi.clearAllMocks();sessionStorage.clear()})
+it('requires an explicit sample link again if the registered design version changes',async()=>{
+ const counts={mapped:1,unmapped:0,total:1}
+ vi.mocked(apiFetch).mockImplementation(async(_url,init)=>{
+  const {mapping}=JSON.parse(String(init?.body))
+  return Response.json({table_source:{file_id:'csv',mapping},total:1,valid:1,counts,errors:[]})
+ })
+ const editor=(version:string)=><BioObservationMapping projectId="p1" source={rawFixture} designVersionId={null}
+  tableFiles={[{id:'csv',filename:'cell_mapping.csv'}]} sampleDesignId={version} currentVersionId={null} onSaved={()=>{}}/>
+ const {rerender}=render(editor('v1'))
+ fireEvent.click(screen.getByLabelText('关联实验设计中已登记的样本编号'))
+ fireEvent.click(screen.getByRole('button',{name:'检查条码是否匹配'}))
+ await screen.findByRole('button',{name:'使用这份分组表，继续分析'})
+ rerender(editor('v2'))
+ expect(screen.getByLabelText('关联实验设计中已登记的样本编号')).toHaveProperty('checked',false)
+ expect(screen.queryByLabelText('样本列')).toBeNull()
+ expect(screen.getByRole('button',{name:'使用这份分组表，继续分析'})).toHaveProperty('disabled',true)
+ fireEvent.click(screen.getByRole('button',{name:'检查条码是否匹配'}))
+ await waitFor(()=>expect(apiFetch).toHaveBeenCalledTimes(2))
+ const request=JSON.parse(String(vi.mocked(apiFetch).mock.calls[1][1]?.body))
+ expect(request.design_version_id).toBeNull()
+ expect(request.mapping).toEqual({barcode:'barcode',donor:'donor',group:'group'})
+})
 it('saves explicit pending donor fields rather than inferring independent donors',async()=>{vi.mocked(apiFetch).mockResolvedValue(Response.json({id:'mapv1',set_id:'map1',version:1,revision:1,rows:[],counts:{mapped:1,unmapped:9,total:10}}));render(<BioObservationMapping projectId="p1" source={rawFixture} designVersionId={null} currentVersionId={null} onSaved={()=>{}}/>);fireEvent.click(screen.getByText('添加条码对应'));fireEvent.change(screen.getByLabelText('条码 1'),{target:{value:'AA-1'}});fireEvent.click(screen.getByText('保存映射'));await waitFor(()=>expect(apiFetch).toHaveBeenCalled());const call=vi.mocked(apiFetch).mock.calls.find(c=>c[1]?.method==='POST');expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({rows:[{barcode:'AA-1',donor:{status:'pending',value:null},section:{status:'pending',value:null}}]})})
 it('applies the complete frozen table identity instead of saving the 20-row preview as a full map',async()=>{const table_source={file_id:'mappingfile',sha256:'f'.repeat(64),sheet:0,mapping:{barcode:'barcode'}};vi.mocked(apiFetch).mockImplementation(async(url)=>String(url).endsWith('/files')?Response.json([{id:'mappingfile',filename:'mapping.xlsx'}]):String(url).endsWith('table-previews')?Response.json({source:{file_id:'mappingfile',sha256:'f'.repeat(64)},table_source,headers:['barcode'],preview_rows:[{barcode:'AA-1'}],total:1000,valid:true,errors:[],counts:{mapped:1000,unmapped:0,total:1000}}):Response.json({id:'mapv1',set_id:'map1',version:1,revision:1,rows:[],total:1000,counts:{mapped:1000,unmapped:0,total:1000}}));render(<BioObservationMapping projectId="p1" source={rawFixture} designVersionId={null} currentVersionId={null} onSaved={()=>{}}/>);fireEvent.click(screen.getByRole('button',{name:'读取映射来源文件'}));await screen.findByText('mapping.xlsx');fireEvent.change(screen.getByLabelText('映射来源文件'),{target:{value:'mappingfile'}});fireEvent.click(screen.getByText('只读验证表格映射'));fireEvent.click(await screen.findByText('明确应用已验证映射到草稿'));fireEvent.click(screen.getByText('保存映射'));await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.some(c=>String(c[0]).endsWith('/bio-observation-maps'))).toBe(true));const call=vi.mocked(apiFetch).mock.calls.find(c=>String(c[0]).endsWith('/bio-observation-maps'));expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({table_source,rows:[]})})
 

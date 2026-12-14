@@ -35,7 +35,8 @@ def admit(db,root,task,lease,operation,request,source_kind,*,progress=None):
                 raise s.invalid()
             return row,(raw,dict(object_key=key,sha256=row['sha256'],size_bytes=row['size_bytes'],
                 attempted_at=datetime.fromisoformat(value['attempted_at']),_storage_id=row['id']))
-    row=s.admit_candidate(db,root,task['project_id'],op,Path(root)/key,CAPACITY,
+    # lookup already reconciled the storage journals under this writer lock.
+    row=c._admit_reconciled(db,root,task['project_id'],op,Path(root)/key,CAPACITY,
         task_id=task['id'],source_identity=source,kind='literature',progress=progress)
     return row,None
 

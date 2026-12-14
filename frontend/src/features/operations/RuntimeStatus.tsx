@@ -41,9 +41,7 @@ export default function RuntimeStatus({onForbidden,active=true}:{onForbidden:()=
    <section aria-label={t('Worker 并发与配置')}><h3>{t('Worker 并发与配置')}</h3><dl className="runtime-facts">
     {fact('期望并发数',value(n?.desired))}{fact('已证实实际并发数',value(effective))}{fact('部署并发上限',value(n?.deployment_ceiling))}
     {fact('重启状态',effective==null||n?.pending_restart==null?unknown:t(n.pending_restart?'等待显式重启':'与启动配置一致'))}
-    {fact('期望配置标识',n?.desired_configuration_id??unknown)}{fact('期望配置 SHA256',n?.desired_configuration_sha256??unknown)}
-    {fact('实际启动配置标识',effective!=null?n?.effective_configuration_id??t('默认启动配置'):unknown)}{fact('实际启动配置 SHA256',effective!=null?n?.effective_configuration_sha256??t('默认启动配置'):unknown)}
-   </dl>{n&&n.desired>n.deployment_ceiling&&<p>{t('期望值超过部署许可上限；仅重启不能提高并发。')}</p>}<p>{t('保存或启用仅改变期望配置；实际并发须在维护窗口显式重启后核对运行状态。')}</p><p>{t('启动配置标识不改变既有任务的冻结配置与授权。')}</p></section>
+   </dl>{n&&n.desired>n.deployment_ceiling&&<p>{t('期望值超过部署许可上限；仅重启不能提高并发。')}</p>}<p>{t('保存或启用仅改变期望配置；实际并发须在维护窗口显式重启后核对运行状态。')}</p></section>
   </>}
  </section>
 }
