@@ -10,9 +10,9 @@ from app.db.database import database_connection
 from tests.api.test_analysis import client  # noqa: F401
 from tests.domain.test_correlation_plan_contracts import research
 from tests.helpers.analysis_plan import decide_plan, plan_decision, review_plan
-from tests.integration.test_comparison_plan import approve, independent_rows, make_plan, selection
+from tests.integration.test_comparison_plan import independent_rows, make_plan, selection
 from tests.integration.test_correlation_plan import prepared_correlations
-from tests.queue.test_analysis_plan_queue import bootstrap
+from tests.queue.test_analysis_plan_queue import bootstrap, run_saved_statistics, revalidate_in_worker
 from tests.queue.test_correlation_plan_queue import wait_status
 from tests.queue.test_dataset_queue import wait_task
 from tests.queue.test_real_worker import isolated_worker_stack, worker_stack  # noqa: F401
@@ -58,7 +58,7 @@ def test_comparison_wait_releases_worker_and_restart_publishes_once(client, isol
     assert accepted.status_code == 202, accepted.text
     assert wait_task(client, first['id'])['status'] == 'succeeded'
     assert decide_plan(client, first, approval, 'comparison-confirm').json() == accepted.json()
-    result = statistics_post(client, base + '/analysis-runs', json={'expected_revision': 1})
+    result = statistics_post(client, base + '/analysis-runs', wait_for_task=wait_task, json={'expected_revision': 1})
     assert result.status_code == 200, result.text
     assert result.json()['statistics']['sample_sizes'] == [5, 5, 5]
     assert len(result.json()['statistics']['pairwise']) == 3
@@ -79,6 +79,7 @@ def test_six_windows_saved_methods_revalidate_in_real_linux_worker(client, isola
     external_confirmations = {}
     examples = [(method, 0) for method in ('welch_t', 'mann_whitney_u', 'paired_t', 'wilcoxon', 'welch_anova', 'kruskal_wallis')]
     examples += [(method, 10_000_000_000.) for method in ('welch_t', 'paired_t', 'welch_anova')]
+    prepared_cases = []
     for method, offset in examples:
         paired = method in ('paired_t', 'wilcoxon')
         rows = [['ID', 'Before', 'After']] + [[f'synthetic-{i}', a, b] for i, (a, b) in enumerate(zip(
@@ -95,11 +96,12 @@ def test_six_windows_saved_methods_revalidate_in_real_linux_worker(client, isola
         declaration = research()
         if paired:
             declaration.update(observation_structure='paired', relationship_description='Same synthetic unit at two visits')
-        task, _ = make_plan(client, base, prepared, chosen, declaration)
-        approve(client, task)
-        response = statistics_post(client, base + '/analysis-runs', json={'expected_revision': 1})
-        assert response.status_code == 200, response.text
-        result = response.json()
+        prepared_cases.append((base, prepared, chosen, declaration))
+    # The serial queue cannot claim a later worksheet behind a not-yet-started plan.
+    plans = [(base, make_plan(client, base, prepared, chosen, declaration)[0])
+             for base, prepared, chosen, declaration in prepared_cases]
+    stack = isolated_worker_stack
+    for base, task, result in run_saved_statistics(client, stack, tmp_path, plans):
         preview = client.get(base + '/analysis-runs/' + result['id'] + '/boxplot/disclosure')
         assert preview.status_code == 200, preview.text
         disclosed = preview.json()
@@ -113,41 +115,34 @@ def test_six_windows_saved_methods_revalidate_in_real_linux_worker(client, isola
             snapshot=store.source_snapshot(db,store.require_project(db,task['project_id']),request)
         # Use the same confirmation normalizer as task creation without queuing a paid node.
         external_confirmations[result['id']] = freeze_confirmation(snapshot,'boxplot',owner,confirmation)
-    stack = isolated_worker_stack
-    bootstrap(stack, tmp_path)
-    code = """import json
-from app.workers.config import load_secrets
-load_secrets()
-from app.db.database import database_connection
-from app.core.config import get_data_dir
-from app.adapters.storage import ProjectStore
-from app.domain.comparison.service import load_comparison_input
+    code = """from app.domain.comparison.service import load_comparison_input
 from app.domain.comparison_material import build_material
 # WINDOWS_EXTERNAL_CONFIRMATIONS
 with database_connection() as db:
     rows=db.execute('SELECT a.*,f.project_id,p.owner_id FROM analysis_runs a JOIN files f ON f.id=a.file_id JOIN projects p ON p.id=f.project_id').fetchall()
 assert len(rows)==9
 for row in rows:
-    frozen=json.loads(row['result_json'])
-    assets=ProjectStore(get_data_dir(),owner_id=row['owner_id'])
-    actual=assets.analysis_result_by_id(row['project_id'],row['file_id'],row['id'])
-    assert actual['statistics']==frozen['statistics']
-    assert actual['groups']==frozen['groups']
-    assert actual['row_audit']==frozen['row_audit']
-    data=load_comparison_input(assets,row['project_id'],row['file_id'],actual)
-    payload,expected=build_material(actual,data['groups'],external=external_confirmations[frozen['id']])
-    assert payload['schema_version']==3 and expected['statistics']['sample_sizes']==frozen['statistics']['sample_sizes']
-    metrics=('n','mean','std','min','q1','median','q3','max','iqr')
-    assert expected['groups']==[{'label':group['label'],'statistics':{key:group['statistics'][key] for key in metrics}} for group in frozen['groups']]
-    if frozen['selection']['design']=='paired':
-        assert expected['paired_summary']['n_pairs']==frozen['check']['valid_count']
-    print('COMPARISON_MATERIAL_OK:'+frozen['statistics']['method'])
-    print('COMPARISON_PLATFORM_OK:'+frozen['statistics']['method'])
+    with numeric_execution_scope(timeout_seconds=60), verification_scope():
+        frozen=json.loads(row['result_json'])
+        assets=ProjectStore(get_data_dir(),owner_id=row['owner_id'])
+        actual=assets.analysis_result_by_id(row['project_id'],row['file_id'],row['id'])
+        assert actual['statistics']==frozen['statistics']
+        assert actual['groups']==frozen['groups']
+        assert actual['row_audit']==frozen['row_audit']
+        data=load_comparison_input(assets,row['project_id'],row['file_id'],actual)
+        payload,expected=build_material(actual,data['groups'],external=external_confirmations[frozen['id']])
+        assert payload['schema_version']==3 and expected['statistics']['sample_sizes']==frozen['statistics']['sample_sizes']
+        metrics=('n','mean','std','min','q1','median','q3','max','iqr')
+        assert expected['groups']==[{'label':group['label'],'statistics':{key:group['statistics'][key] for key in metrics}} for group in frozen['groups']]
+        if frozen['selection']['design']=='paired':
+            assert expected['paired_summary']['n_pairs']==frozen['check']['valid_count']
+        print('COMPARISON_MATERIAL_OK:'+frozen['statistics']['method'])
+        print('COMPARISON_PLATFORM_OK:'+frozen['statistics']['method'])
 print('WINDOWS_TO_LINUX_COMPARISON_OK:9')
 """
     code=code.replace('# WINDOWS_EXTERNAL_CONFIRMATIONS','external_confirmations=json.loads('+repr(json.dumps(external_confirmations,ensure_ascii=True))+')')
-    code = "try:\n" + ''.join('    ' + line + '\n' for line in code.splitlines()) + "except Exception as exc:\n    print('REVALIDATION_FAILED:'+type(exc).__name__+':'+str(getattr(exc,'code','')))\n"
-    output = worker_stack.compose(stack, ['exec', '-T', 'worker', 'python', '-c', code], timeout=60)
+    # The Docker command covers nine independent checks. Keep the 60 s numeric guard per check.
+    output = revalidate_in_worker(stack, code, timeout=180)
     assert 'WINDOWS_TO_LINUX_COMPARISON_OK:9' in output, output
     with database_connection() as db:
         assert db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n'] == 0

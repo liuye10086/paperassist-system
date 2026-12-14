@@ -124,8 +124,8 @@ class DraftAdviceOutput(Strict):
     @field_validator('advice')
     @classmethod
     def nonblank_advice(cls, value):
-        if not value.strip():
-            raise ValueError('Editorial advice must be nonempty')
+        if not value.strip() or '\x00' in value:
+            raise ValueError('Invalid editorial advice')
         return value
 
 

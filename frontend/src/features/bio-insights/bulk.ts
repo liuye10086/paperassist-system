@@ -37,6 +37,9 @@ export type BulkComparisonPage = Page<Record<string, unknown>> & {
   sha256:string
   feature_matches:Record<string, unknown>[]
 }
+export const sampleExclusionLabel=(reason:string)=>reason==='unassigned_to_any_contrast'
+  ? '未纳入任何指定比较' : reason==='not_retained' ? '未通过保留条件' : reason
+
 export const bulkFigureLabels = {
   bulk_volcano:'Bulk 火山图',
   bulk_ma:'Bulk MA 图',

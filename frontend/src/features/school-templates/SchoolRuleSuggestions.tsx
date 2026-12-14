@@ -1,6 +1,8 @@
+import WritingNotice from '../manuscripts/WritingNotice'
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {apiFetch} from '../../shared/api/client'
 import {apiError,safeError,useI18n} from '../../shared/i18n'
+import {TaskRequestError} from '../tasks/taskApi'
 import {useDocumentVisible} from '../tasks/useDocumentVisible'
 import useDraftLeaveGuard,{type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import {readable,type Template} from './contracts'
@@ -42,7 +44,7 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,custom
    const response=await apiFetch(path,{...init,signal:local.signal});const value=await response.json().catch(()=>null)
    if(parent.signal.aborted)throw new DOMException('Aborted','AbortError')
    if([401,403].includes(response.status)||response.status===404&&value?.detail?.code==='project_not_found'){onUnavailable();throw new DOMException('Unavailable','AbortError')}
-   if(!response.ok)throw new Error(apiError(value,'学校规范建议请求失败，请重试。'))
+   if(!response.ok)throw new TaskRequestError(apiError(value,'学校规范建议请求失败，请重试。'),response.status,value?.detail?.code)
    return value
   }finally{window.clearTimeout(timer);parent.signal.removeEventListener('abort',cancel)}
  },[onUnavailable])
@@ -77,30 +79,46 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,custom
   // The serialized payload avoids invalidating a complete selection on unrelated renders.
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[JSON.stringify(selection),frozen,selectedId,onSelection,onPendingChange])
- function invalidate(){onSelection(null);setPreview(null);replay.current=null;setUnknown(false)}
+ function invalidate(){onSelection(null);setPreview(null);setSubmitted(false);setQuoteError('');replay.current=null;setUnknown(false)}
  function selectArtifact(id:string){onSelection(null);onPendingChange(!!id);setSelectedId(id);setSelectedView(null);setDecisions({})}
  function editDecision(id:string,change:Partial<{action:string;reason:string}>){onSelection(null);onPendingChange(true);setDecisions(old=>({...old,[id]:{action:old[id]?.action??'',reason:old[id]?.reason??'',...change}}))}
  async function run(action:()=>Promise<void>){if(lock.current||busy)return;lock.current=true;setPending(true);setError('');try{await action()}catch(cause){if(!life.current.signal.aborted)setError(safeError(cause,'学校规范建议请求失败，请重试。'))}finally{lock.current=false;if(!life.current.signal.aborted)setPending(false)}}
- async function loadPreview(){
-  const ids=noteIds.filter(eligible);setPreview(null)
-  const value=await request(`${templateBase}/rule-suggestion-preview`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({analysis_sha256:analysisSha,note_ids:ids})})
-  if(!isSuggestionPreview(value,item.id,analysisSha,ids))throw new Error('学校规范建议响应不完整，请刷新核对。')
-  setPreview(value)
- }
+ const [quoteAttempt,setQuoteAttempt]=useState(0)
+ const [quoteError,setQuoteError]=useState('')
+ const [submitted,setSubmitted]=useState(false)
+ const eligibleSelection=!!eligibleIds&&noteIds.length>0&&noteIds.every(eligible)
+ useEffect(()=>{
+  if(!active||!visible||frozen||!analysisSha||!eligibleSelection||unknown||preview)return
+  let current=true
+  const body=JSON.stringify({analysis_sha256:analysisSha,note_ids:noteIds})
+  void request(templateBase+'/rule-suggestion-preview',{method:'POST',headers:{'Content-Type':'application/json'},body})
+   .then(value=>{
+    if(!current)return
+    if(!isSuggestionPreview(value,item.id,analysisSha,noteIds))throw new Error('学校规范建议响应不完整，请刷新核对。')
+    setPreview(value);setQuoteError('')
+   }).catch(cause=>{if(current)setQuoteError(safeError(cause,'学校规范建议请求失败，请重试。'))})
+  return()=>{current=false}
+ },[active,visible,frozen,analysisSha,eligibleSelection,unknown,preview,noteIds,request,templateBase,item.id,quoteAttempt])
  async function create(){
-  if(!preview?.real_calls_enabled||noteIds.some(id=>!eligible(id)))return
+  if(!preview?.real_calls_enabled||!eligibleSelection||!isSuggestionPreview(preview,item.id,analysisSha,noteIds))return
   const body=JSON.stringify({analysis_sha256:analysisSha,note_ids:noteIds,bundle_sha256:preview.bundle_sha256,confirmed:true})
   if(replay.current?.body!==body)replay.current={body,key:crypto.randomUUID()}
   try{
    const value=await request(`${templateBase}/rule-suggestions`,{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':replay.current.key},body})
    if(!isSuggestionView(value,item.id,analysisSha)||value.bundle_sha256!==preview.bundle_sha256)throw new Error('学校规范建议响应不完整，请刷新核对。')
-   setViews(old=>[value,...old.filter(view=>view.id!==value.id)]);setUnknown(false);setRefresh(n=>n+1)
-  }catch(cause){setUnknown(true);throw cause}
+   setViews(old=>[value,...old.filter(view=>view.id!==value.id)]);setSubmitted(true);setUnknown(false);setRefresh(n=>n+1)
+  }catch(cause){
+   const rejected=cause instanceof TaskRequestError&&cause.status>=400&&cause.status<500&&cause.status!==408&&
+    (cause.status!==409||cause.code==='task_source_conflict'||cause.code==='task_revision_conflict')
+   setUnknown(!rejected)
+   if(rejected){replay.current=null;setPreview(null)}
+   throw cause
+  }
  }
  async function refreshList(){
   const value=await request(`${templateBase}/rule-suggestions`)
   if(!isSuggestionList(value,item.id,analysisSha))throw new Error('学校规范建议响应不完整，请刷新核对。')
-  setViews(value.items);if(preview&&value.items.some(view=>view.bundle_sha256===preview.bundle_sha256))setUnknown(false)
+  setViews(value.items);if(unknown&&preview&&value.items.some(view=>view.bundle_sha256===preview.bundle_sha256)){setUnknown(false);setSubmitted(true)}
   setRefresh(n=>n+1)
  }
  if(customerView&&frozen&&!saved)return null
@@ -120,14 +138,19 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,custom
     return <div key={id??index}>{id?<label><input type="checkbox" disabled={!eligible(id)} checked={eligible(id)&&noteIds.includes(id)} onChange={event=>{invalidate();setNoteIds(old=>event.target.checked?[...old,id]:old.filter(value=>value!==id))}}/>{text}</label>:<><p>{text}</p><small>{t('此条说明缺少稳定标识，暂不能发送。')}</small></>}{id&&!eligible(id)&&<p>{t('此条含已识别的身份字段来源，不能外发；如同段混有格式规则，请单独补充规范文字。')}</p>}{typeof note!=='string'&&note.source&&<details><summary>{t('查看说明完整原文和位置')}</summary><p className="template-text">{note.source.text}</p><small>{customerView?sourceLabel(note.source):[note.source.part,note.source.path].join(' · ')}</small></details>}</div>
    })}
    {!item.analysis?.notes.length&&<p>{t('没有可选的内嵌说明。')}</p>}
-   <button type="button" disabled={!noteIds.some(eligible)||!analysisSha} onClick={()=>void run(loadPreview)}>{t('预览建议发送内容')}</button>
   </fieldset>}
-  {!frozen&&preview&&<div><h5>{t('发送预览')}</h5><p>{t('模型')}：{preview.policy.model} · {t('输入 token 上限')}：{preview.input_token_allowance} · {t('预计费用（micro USD）')}：{preview.reserved_micro_usd??t('待核对')}</p>{!customerView&&<><details><summary>{t('查看模型政策与价格')}</summary><pre className="template-text">{JSON.stringify(preview.policy,null,2)}</pre></details><p>{t('发送内容 SHA-256')}：{preview.bundle_sha256}</p></>}
+  {!frozen&&eligibleSelection&&!preview&&(quoteError?<p role="alert">{t(quoteError)} <button type="button"
+    onClick={()=>{setQuoteError('');setQuoteAttempt(n=>n+1)}}>{t('重试')}</button></p>:<p role="status">{t('正在估算费用……')}</p>)}
+  {!frozen&&preview&&<WritingNotice action="rules" estimate={preview.reserved_micro_usd}>
+   <p>{t('模型')} {preview.policy.model} · {t('输入 token 上限')} {preview.input_token_allowance}</p>
+   {!customerView&&<><details><summary>{t('查看模型政策与价格')}</summary><pre className="template-text">{JSON.stringify(preview.policy,null,2)}</pre></details><p>{t('发送内容 SHA-256')} {preview.bundle_sha256}</p></>}
    {preview.notes.map(note=><article key={note.id}><strong>{customerView?sourceLabel(note.source):note.alias}</strong><p className="template-text">{note.text}</p>{!customerView&&<><p>{note.source.path}</p><small>{note.source.part} · {note.sha256}</small></>}</article>)}
    {!customerView&&<details><summary>{t('查看可建议的能力与原属性')}</summary><ul>{preview.material.capabilities.map(capability=><li key={capability.id}>{capability.id} · {capability.kind} · {readable(capability.current_value)}</li>)}</ul></details>}
-   {!preview.real_calls_enabled&&<p role="status">{t('真实模型调用已关闭')}</p>}
-   <button type="button" disabled={busy||pending||frozen||!preview.real_calls_enabled||unknown} onClick={()=>void run(create)}>{t('确认发送并生成建议')}</button>
-  </div>}
+  </WritingNotice>}
+  {!frozen&&preview&&!preview.real_calls_enabled&&<p role="status">{t('真实模型调用已关闭')}</p>}
+  {!frozen&&<button type="button" disabled={busy||pending||!eligibleSelection||!preview?.real_calls_enabled||unknown||submitted}
+    onClick={()=>void run(create)}>{t('生成规范建议')}</button>}
+  {!frozen&&submitted&&<p role="status">{t('已提交规范建议，请在下方查看进度。')}</p>}
   {!frozen&&unknown&&<><p role="status">{t('建议请求结果尚未确认；请刷新建议列表核对，勿重复创建。')}</p><button type="button" disabled={busy||pending} onClick={()=>void run(create)}>{t('重试同一建议请求')}</button></>}
   {needsList&&<><button type="button" disabled={busy||pending} onClick={()=>void run(refreshList)}>{t('刷新建议列表')}</button>
   <ul>{views.map((view,index)=><li key={view.id}>{suggestionName(view,index)} · {t(statuses[view.task.status]??'状态未知')}{!customerView&&view.model_calls.map(call=><p key={call.id}>{call.model} · {call.status} · {t(call.provider_provenance?provenance[call.provider_provenance]:'调用来源未记录')} · {call.estimated_cost_micro_usd??'—'} micro USD</p>)}</li>)}</ul>

@@ -186,7 +186,10 @@ def test_unpublished_and_foreign_delivery_routes_are_closed(monkeypatch, tmp_pat
         assert customer.get(project + f'/files/{file_id}/download').content == content
 
         publish_delivery(snapshot)
-        visible = customer.get(workspace + '/deliveries').json()['items']
+        listing = customer.get(workspace + '/deliveries').json()
+        visible = listing['items']
+        direct = {snapshot['id']: {'delivery_id': snapshot['delivery_id'], 'kind': 'member', 'member_id': member_id}}
+        assert listing['downloads'] == direct
         assert len(visible) == 1
         summary = visible[0]
         assert summary == {'id': snapshot['id'], 'delivery_id': snapshot['delivery_id'], 'title': 'Synthetic analysis', 'kind': 'analysis',
@@ -209,10 +212,27 @@ def test_unpublished_and_foreign_delivery_routes_are_closed(monkeypatch, tmp_pat
         queued, status = service.package(snapshot['project_id'], snapshot['delivery_id'], snapshot['id'], 'customer-package')
         assert status == 201
         assert customer.get(path).json()['package_url'] is None
+        assert customer.get(workspace+'/deliveries').json()['downloads'] == direct
+        retained = []
+        original = DeliveryService.require_snapshot_sources
+
+        def trace_sources(self, *args, **kwargs):
+            raws = original(self, *args, **kwargs)
+            retained.append(sum(map(len, raws)))
+            return raws
+
+        monkeypatch.setattr(DeliveryService, 'require_snapshot_sources', trace_sources)
         result = run_delivery_package_task(queued['task_id'], queued['task']['revision'], staging_directory=tmp_path / 'staging')
         assert result['status'] == 'succeeded', result
         assert customer.get(path).json()['package_url'] == path + '/download'
+        assert customer.get(workspace+'/deliveries').json()['downloads'] == {
+            snapshot['id']: {'delivery_id': snapshot['delivery_id'], 'kind': 'package'}
+        }
+        # Only ZIP rendering needs all member bytes. Prepare and publish still verify the sources.
+        assert len(retained) >= 3 and retained[0] == len(content) and not any(retained[1:]), retained
+        retained.clear()
         archive = customer.get(path + '/download')
+        assert retained and not any(retained)
         assert archive.status_code == 200, archive.text
         assert archive.headers['x-content-sha256'] == sha256(archive.content).hexdigest()
         with ZipFile(BytesIO(archive.content)) as package:

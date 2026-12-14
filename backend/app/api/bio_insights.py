@@ -46,8 +46,9 @@ def recover_resource_file(project_id:str,request_key:str,store:Store):
 
 
 @router.get('/{project_id}/bio-insights/sources')
-def source_catalog(project_id:str,source_kind:SourceKind,store:Store,page:Page=1,page_size:PageSize=20):
-    return InsightSourceReader(store).catalog(project_id,source_kind,page,page_size)
+def source_catalog(project_id: str, source_kind: SourceKind, store: Store, page: Page = 1,
+                   page_size: PageSize = 20, source_id: str | None = None):
+    return InsightSourceReader(store).catalog(project_id, source_kind, page, page_size, source_id=source_id)
 
 
 @router.get('/{project_id}/bio-insights/sources/{source_kind}/{source_id}/observations')

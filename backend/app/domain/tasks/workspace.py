@@ -239,9 +239,10 @@ class TaskWorkspaceService:
         except (KeyError, TypeError, ValueError) as exc:
             raise source_conflict() from exc
 
-    def list(self, project_id, *, page=1, page_size=10, status=None, task_type=None):
+    def list(self, project_id, *, page=1, page_size=10, status=None, task_type=None, dataset_id=None):
         if (type(page) is not int or not 1 <= page <= 1_000_000
                 or type(page_size) is not int or not 1 <= page_size <= 50
+                or (dataset_id is not None and task_type != 'analysis_recommendation')
                 or status not in (None, 'cancelled', 'queued', 'running', 'waiting_input', 'waiting_confirmation', 'succeeded', 'failed')
                 or task_type not in (None, 'bio_cloud_run', 'boxplot', 'explanation', 'word_report', 'parse_file', 'extract_dataset', 'prepare_dataset', 'review_ocr', 'analysis_plan', 'analysis_recommendation', 'figure_projection', 'figure_workbench', 'figure_explanation', 'collection_word_report', 'statistics_compute', 'literature_search', 'literature_assistance', 'manuscript_draft', 'manuscript_docx', 'pdf_export', 'layout_docx', 'manuscript_writing', 'school_template_parse', 'school_rule_suggestion', 'reader_report_narrative', 'journal_recommendation', 'journal_format_check', 'journal_adaptation', 'review_round_plan', 'review_revision', 'review_document_export', 'bio_import', 'bio_analysis', 'bio_annotation', 'bio_figure', 'research_figure', 'research_report', 'research_fact_draft','delivery_package', *INSIGHT_TASKS)):
             raise StorageError('task_input_invalid', '任务列表查询参数无效。', 422)
@@ -251,7 +252,7 @@ class TaskWorkspaceService:
         with self.store.connection() as db:
             self.store.require_project(db, project_id)
             total, rows = mixed_task_page(db, self.store.user_id, project_id, page=page, page_size=page_size,
-                                         status=status, task_type=task_type,
+                                         status=status, task_type=task_type, dataset_id=dataset_id,
                                          allowed_types=ASSIGNED_TASK_TYPES if self.store.assignment else None)
             items = []
             manuscript_sources = {}

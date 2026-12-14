@@ -25,3 +25,42 @@ it('reuses exact source inventory controls for protected identity and local exce
 it('blocks stale language confirmation after content settings change and allows clearing it without editing scientific text',async()=>{
  setup();await screen.findByRole('option',{name:/配置版本 1/});fireEvent.change(screen.getByLabelText('已保存输出配置'),{target:{value:saved.id}});fireEvent.change(screen.getByLabelText('语言确认来源 DOCX'),{target:{value:source.id}});await screen.findByRole('group',{name:/核对项目 2/});fireEvent.change(screen.getByLabelText('固定期刊指南版本'),{target:{value:'different-guide'}});await screen.findByText('当前配置或固定正文与来源导出不同，语言确认已过期；请使用对应配置的已完成导出。');expect((screen.getByRole('button',{name:'保存输出配置'}) as HTMLButtonElement).disabled).toBe(true);fireEvent.change(screen.getByLabelText('语言确认来源 DOCX'),{target:{value:''}});await waitFor(()=>expect((screen.getByRole('button',{name:'保存输出配置'}) as HTMLButtonElement).disabled).toBe(false));expect(screen.queryByRole('group',{name:/核对项目 2/})).toBeNull()
 })
+
+it.each(['document','paragraph'])('does not attach old decisions after the %s digest changes',async change=>{
+ const inputs={projectId:'p1',manuscriptId:'m1',version,versions:[version],active:true,onSelect:vi.fn()}
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({items:[saved]})))
+ const view=render(<ManuscriptPresentation {...inputs} exports={[source]}/>)
+ await screen.findByRole('option',{name:/配置版本 1/})
+ fireEvent.change(screen.getByLabelText('语言确认来源 DOCX'),{target:{value:source.id}})
+ for(const [index,value] of ['provided_literal','target_language'].entries()){
+  const field=within(screen.getByRole('group',{name:new RegExp('核对项目 '+(index+1))}))
+  fireEvent.change(field.getByLabelText('此项语言决定'),{target:{value}})
+  fireEvent.change(field.getByLabelText('此项语言审核理由'),{target:{value:'original reason '+index}})
+ }
+ const save=screen.getByRole('button',{name:'保存输出配置'})
+ await waitFor(()=>expect(save).toHaveProperty('disabled',false))
+ const updated={...source,sha256:change==='document'?'f'.repeat(64):source.sha256,
+   presentation:{...source.presentation!,language_inventory:source.presentation!.language_inventory!.map((item,index)=>
+     index===1&&change==='paragraph'?{...item,text:'New draft.',content_sha256:'e'.repeat(64)}:item)}}
+ view.rerender(<ManuscriptPresentation {...inputs} exports={[updated]}/>)
+ expect(save).toHaveProperty('disabled',true)
+ expect(screen.queryByDisplayValue('original reason 1')).toBeNull()
+ if(change==='paragraph')expect(screen.getByDisplayValue('original reason 0')).toBeTruthy()
+})
+
+it('shows an unavailable language source as selected until the author explicitly clears it',async()=>{
+ const inputs={projectId:'p1',manuscriptId:'m1',version,versions:[version],active:true,onSelect:vi.fn()}
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({items:[saved]})))
+ const view=render(<ManuscriptPresentation {...inputs} exports={[source]}/>)
+ await screen.findByRole('option',{name:/配置版本 1/})
+ const picker=screen.getByLabelText('语言确认来源 DOCX')
+ fireEvent.change(picker,{target:{value:source.id}})
+ view.rerender(<ManuscriptPresentation {...inputs} exports={[]}/>)
+ expect(screen.getByRole('alert').textContent).toContain('来源暂不可用')
+ expect(picker).toHaveProperty('value',source.id)
+ const save=screen.getByRole('button',{name:'保存输出配置'})
+ expect(save).toHaveProperty('disabled',true)
+ fireEvent.change(picker,{target:{value:''}})
+ expect(screen.queryByRole('alert')).toBeNull()
+ expect(save).toHaveProperty('disabled',false)
+})

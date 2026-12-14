@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { onApiSessionChanged } from '../../shared/api/client'
 import { safeError, useI18n } from '../../shared/i18n'
-import { taskRequest } from '../tasks/taskApi'
+import { taskRequest, TaskRequestError } from '../tasks/taskApi'
 import { useDocumentVisible } from '../tasks/useDocumentVisible'
 import { formatMicroUsd, isTaskUsage, type TaskUsage } from './modelUsageTypes'
 import { CallReconciliationDisplay, ReconciliationTotals } from './ReconciliationDisplay'
@@ -40,7 +40,11 @@ function Usage({ taskId, active = true, layered = false, refreshKey = 0 }: Props
         const last = Math.max(1, Math.ceil(value.total / 10))
         if (page > last) { setPage(last); return }
         setData(value); setError('')
-      }).catch(cause => { if (mounted) setError(safeError(cause, '任务用量读取失败，请重试。')) })
+      }).catch(cause => {
+        if (!mounted) return
+        if (cause instanceof TaskRequestError && [401, 403, 404].includes(cause.status)) setData(null)
+        setError(safeError(cause, '任务用量读取失败，请重试。'))
+      })
       .finally(() => { if (mounted) setLoading(false) })
     return () => { mounted = false; controller.abort() }
   }, [active, sessionValid, visible, taskId, page, attempt, refreshKey])

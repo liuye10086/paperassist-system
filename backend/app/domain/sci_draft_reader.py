@@ -56,13 +56,34 @@ def paragraph_parts(paragraph, snapshot, manifest, references):
             cursor = end
         if cursor < len(paragraph['text']):
             parts.append(dict(text=paragraph['text'][cursor:], citations=[]))
+        if (snapshot.get('writing_provenance') or {}).get('sci_citation_placement_version') == 2:
+            citation_layout(parts)
         return parts
     entries = [(item['binding'], [item['evidence_id']]) for item in selected]
     return [dict(text=paragraph['text'], citations=citation_links(entries, references))]
 
 
+def citation_layout(parts):
+    """Arrange linked markers for display only. Evidence checks still require the exact sentence."""
+    for i, part in enumerate(parts):
+        if not part['citations']:
+            continue
+        text = part['text']
+        punctuation = text[-1:] if text.endswith(('。', '！', '？')) else ''
+        following = parts[i + 1]['text'][:1] if i + 1 < len(parts) else ''
+        space = ' ' if following.isascii() and following.isalpha() else ''
+        if punctuation or space:
+            part['citation_layout'] = dict(before=text.removesuffix(punctuation), after=punctuation + space)
+
+
 def paragraph_text(paragraph):
-    return ''.join(part['text'] + ''.join(f'[{c["number"]}]' for c in part['citations']) for part in paragraph['parts'])
+    pieces = []
+    for part in paragraph['parts']:
+        layout = part.get('citation_layout', {})
+        pieces.append(layout.get('before', part['text']))
+        pieces.extend(f'[{c["number"]}]' for c in part['citations'])
+        pieces.append(layout.get('after', ''))
+    return ''.join(pieces)
 
 
 def section_groups(snapshot, section):
@@ -463,13 +484,7 @@ class SciDraftReader:
                     result['chapter_progress'] = progress
                 return result
             if advice:
-                from app.domain.manuscript_writing.live_contracts import DraftAdviceOutput
-                try:
-                    reply = {key: value for key, value in (row.get('draft_chat_json') or {}).items()
-                             if key != 'first_preview_at'}
-                    result['advice'] = DraftAdviceOutput.model_validate(reply).advice
-                except ValueError as exc:
-                    raise source_conflict() from exc
+                result['advice'] = row['draft_chat_json']['advice']
                 return result
             if row['candidate_json'] is None:
                 raise source_conflict()
@@ -486,6 +501,9 @@ class SciDraftReader:
                 and not row['candidate_json'].get('thesis_work_draft')
             )
             if result['can_revise']:
+                from app.domain.admin_configuration.bindings import resolve
+                from .manuscript_writing.policy import call_estimate
+                result['writing_call_estimate_micro_usd'] = call_estimate(resolve(db))
                 result['editable_section_ids'] = editable_draft_section_ids(row['candidate_json'])
             if result['previous_request_id']:
                 previous, previous_task = self.writing.row(db, project, manuscript, result['previous_request_id'])

@@ -87,6 +87,66 @@ def validate_origin_reference(service,project,source,reference):
         current=parent
 
 
+def selected_source_resolution(snapshot):
+    """Bind exactly the worksheet chosen at submission. Evidence and ambiguous mappings need review."""
+    request = snapshot['request_material']
+    if not (request.get('run_after_check') or request.get('bind_selected_source')):
+        return None
+    reference = snapshot['source_reference']
+    if (snapshot['evidence_versions'] or snapshot['origin_recommendation_ref']
+            or reference and reference['status'] != 'matched'):
+        return None
+    source = snapshot['source']
+    action = '开始分析' if request.get('run_after_check') else '生成分析计划'
+    return dict(confirmed=True, note=f"按本次{action}时选择的工作表和整理版本执行（{source['sheet_name']} · {source['dataset_id']}）。")
+
+
+def revised_source_resolution(snapshot, previous, request):
+    if request.get('run_after_check'):
+        bound = selected_source_resolution(snapshot)
+        if not (snapshot['request_material'].get('run_after_check') and bound and previous.get('source_resolution') == bound):
+            raise StorageError('task_input_invalid', '请先明确计算来源并重新检查。', 422)
+        return bound
+    if 'source_resolution' in request:
+        return request['source_resolution']
+    if request.get('research_request', previous.get('research_request')) == previous.get('research_request'):
+        return previous.get('source_resolution')
+    return None
+
+
+def _statistics_task(db, task, plan):
+    return db.execute("""SELECT * FROM tasks WHERE project_id=%s AND user_id=%s AND task_type='statistics_compute'
+        AND input_snapshot->'setup'->'analysis_plan'->>'plan_id'=%s
+        ORDER BY created_at DESC, id DESC LIMIT 1""", (task['project_id'], task['user_id'], plan['id'])).fetchone()
+
+
+def _matching_start(db, project, request, digest):
+    """Reuse the same in-flight request or the exact, still-current published analysis."""
+    from app.domain.analysis_plan.service import latest_checkpoint, validate_published
+    pending = db.execute("""SELECT * FROM tasks WHERE project_id=%s AND task_type='analysis_plan'
+        AND input_digest=%s AND status IN ('queued','running','waiting_input','waiting_confirmation')
+        ORDER BY created_at DESC LIMIT 1""", (project, digest)).fetchone()
+    if pending and latest_checkpoint(db, pending)['state_json']['plan_revision'] == 1:
+        return pending
+    revision = request['expected_setup_revision']
+    if not revision:
+        return None
+    row = db.execute('SELECT * FROM confirmed_analysis_plans WHERE file_id=%s AND setup_revision=%s',
+                     (request['file_id'], revision)).fetchone()
+    if not row:
+        return None
+    task = db.execute('SELECT * FROM tasks WHERE id=%s AND project_id=%s', (row['task_id'], project)).fetchone()
+    if not task or task['workflow_version'] != 'analysis_plan_v5':
+        return None
+    plan = validate_published(db, task, row)
+    if (plan['source']['dataset_id'] != request['dataset_id']
+            or [v['id'] for v in plan['evidence_versions']] != request['evidence_version_ids']
+            or any(plan[k] != request[k] for k in ('selection', 'research_request', 'recommendation_ref', 'origin_recommendation_ref'))):
+        return None
+    run = _statistics_task(db, task, plan)
+    return task if run and run['status'] in ('queued', 'running', 'succeeded') else None
+
+
 def create_requirement(service,project,request,key,*,db=None,parent=None):
     require_key(key)
     request=(SourceRequirementCreateRequest if (request.schema_version if hasattr(request,'schema_version') else request.get('schema_version'))==5 else RequirementCreateRequest).model_validate(request)
@@ -109,6 +169,10 @@ def create_requirement(service,project,request,key,*,db=None,parent=None):
         setup=db.execute('SELECT revision FROM analysis_setups WHERE file_id=%s',(request.file_id,)).fetchone()
         if (setup['revision'] if setup else 0)!=request.expected_setup_revision:
             raise StorageError('setup_conflict','分析配置已更新，请重新读取。',409)
+        if raw.get('run_after_check'):
+            match = _matching_start(db, project, raw, digest)
+            if match:
+                return service.store.public_task(dict(match)), 200
     now=datetime.now(timezone.utc)
     version=request.schema_version
     snapshot=(SourceRequirementSnapshot if version==5 else RequirementSnapshot)(schema_version=version,kind='analysis_plan',workflow_version=f'analysis_plan_v{version}',rules_version=f'analysis_plan_rules_v{version}',
@@ -120,6 +184,8 @@ def create_requirement(service,project,request,key,*,db=None,parent=None):
     from app.domain.analysis_plan.service import plan_input_version
     state=(SourceRequirementState if version==5 else RequirementState)(input_version=plan_input_version(task),plan_revision=1,selection=request.selection,research_request=request.research_request,
         recommendation_ref=request.recommendation_ref,origin_recommendation_ref=request.origin_recommendation_ref).model_dump(mode='json')
+    if version == 5:
+        state['source_resolution'] = selected_source_resolution(snapshot)
     require_requirement_check(service,task,state)
     service.store.insert_task(db,task);append_checkpoint(db,task,'check','check',state)
     service.store.append_event(db,task,'created');service.store.enqueue(db,task)
@@ -133,12 +199,17 @@ def get_requirement_task(service,task_id):
         checkpoint=latest_checkpoint(db,task);state=checkpoint['state_json'];wait=get_open_wait(db,task)
         row=db.execute('SELECT * FROM confirmed_analysis_plans WHERE task_id=%s',(task_id,)).fetchone()
         result=validate_published(db,task,row) if row else None
+        run = _statistics_task(db, task, result) if result and snapshot['schema_version'] == 5 else None
     require_requirement_check(service,task,state,recompute=False)
     from app.domain.analysis_recommendation.service import local_source_mapping
     return dict(task=service.store.public_task(task),source=snapshot['source'],checkpoint_id=checkpoint['id'],wait_id=wait['id'] if wait else None,
         plan_revision=state['plan_revision'],input_version=state['input_version'],selection=state['selection'],check=state['check'],resolutions=state['resolutions'],
         result=result,research_request=state['research_request'],recommendation_ref=state['recommendation_ref'],origin_recommendation_ref=state['origin_recommendation_ref'],
-        input_kind=snapshot['input_kind'],evidence_versions=snapshot['evidence_versions'],continuation=state['continuation'],**(dict(source_reference=snapshot['source_reference'],source_resolution=state['source_resolution'],source_mapping=local_source_mapping(snapshot['filename'],snapshot['source'])) if snapshot['schema_version']==5 else {}))
+        input_kind=snapshot['input_kind'],evidence_versions=snapshot['evidence_versions'],continuation=state['continuation'],
+        **(dict(run_after_check=snapshot['request_material'].get('run_after_check', False),
+                statistics_task=service.store.public_task(run) if run else None,
+                source_reference=snapshot['source_reference'],source_resolution=state['source_resolution'],
+                source_mapping=local_source_mapping(snapshot['filename'],snapshot['source'])) if snapshot['schema_version']==5 else {}))
 
 
 def continue_requirement(service,task_id,request,key):

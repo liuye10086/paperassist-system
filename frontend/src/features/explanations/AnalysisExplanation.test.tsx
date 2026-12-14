@@ -10,7 +10,6 @@ const job = (status: string) => ({ id: 'job', status, message: '解释任务处�
 const props = { base: '/file', runId: 'run', revision: 1, figureId: 'figure', canGenerate: true, disabled: false, onBusyChange: vi.fn() }
 const reportState = { current_revision: 1, is_current: true, ready: true, issues: [], report: null }
 const disclosure = { version: 1, provider: 'openai', task_type: 'explanation', source_digest: 'source', has_saved_result: false, summary: { valid_count: 3, excluded_count: 0, group_count: 1 }, labels: [{ key: 'numeric_name', value: '测量值' }, { key: 'unit', value: '' }, { key: 'figure_title', value: '图表' }] }
-async function confirmSend() { await act(async () => {}); fireEvent.click(screen.getByRole('button', { name: '确认发送并生成' })); await act(async () => {}) }
 const json = (value: unknown) => Promise.resolve({ ok: true, json: async () => value })
 function api(state: unknown = empty, configured = true) { return vi.fn((url: string, _init?: RequestInit) => url.endsWith('/disclosure') ? json(disclosure) : json(url.endsWith('/report') ? reportState : url === '/api/v1/ai/explanation-config' ? { configured, model: 'model', message: '未配置 API' } : state)) }
 const button = () => screen.getByRole('button', { name: '使用 OpenAI 生成解释' }) as HTMLButtonElement
@@ -34,6 +33,7 @@ it('shows explanation loading and failure in Word report with read-only recovery
   await act(async () => { rejectRead(new TypeError('offline')) })
   expect(screen.getByRole('alert').textContent).toContain('重新读取解释')
   expect(screen.queryByText('请先生成并保存分析解释，再生成 Word 报告。')).toBeNull()
+  expect(screen.queryByText('此报告使用已保存的图表和分析解释。')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '重新读取解释' }))
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   expect(await screen.findByRole('button', { name: '生成 Word 报告' })).toBeTruthy()
@@ -62,7 +62,7 @@ it('generates six sections with evidence and safely renders AI draft and provena
   const fetch = api(); vi.stubGlobal('fetch', fetch); render(<AnalysisExplanation {...props} />)
   await waitFor(() => expect(button().disabled).toBe(false))
   fetch.mockImplementation((url: string, init?: RequestInit) => url.endsWith('/disclosure') ? json(disclosure) : json(url.endsWith('/report') ? reportState : init?.method === 'POST' ? { ...empty, explanation } : url === '/api/v1/ai/explanation-config' ? { configured: true } : empty))
-  fireEvent.click(button()); fireEvent.click(button()); await confirmSend()
+  fireEvent.click(button()); fireEvent.click(button()); await act(async () => {})
   expect(await screen.findByText(explanation.sections[0].text)).toBeTruthy()
   for (const section of explanation.sections) expect(screen.getByRole('heading', { name: section.title })).toBeTruthy()
   expect(screen.getAllByText('有效样本数：3')).toHaveLength(6)
@@ -88,7 +88,7 @@ it.each(['failed'])('only explicit %s retry adds retry and warns about cost', as
   const retry = await screen.findByRole('button', { name: '重试生成解释（再次调用 API）' })
   await waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false))
   expect(screen.getByText(/额外费用/)).toBeTruthy(); expect(fetch.mock.calls.every(call => !call[1]?.method)).toBe(true)
-  fireEvent.click(retry); await confirmSend()
+  fireEvent.click(retry); await act(async () => {})
   expect(JSON.parse(fetch.mock.calls.find(call => call[1]?.method === 'POST')![1]!.body as string)).toEqual({ expected_revision: 1, figure_id: 'figure', retry: true, expected_predecessor_id: 'job', external_processing: { version: 1, confirmed: true, source_digest: 'source', labels: Object.fromEntries(disclosure.labels.map(label => [label.key, label.value])) } })
 })
 it('missing key keeps cached explanation readable and configuration reload available', async () => {
@@ -146,7 +146,7 @@ it('POST timeout requires reread before any further paid call', async () => {
     return json(posted ? { ...empty, job: job('uncertain') } : empty)
   })
   vi.stubGlobal('fetch', fetch); render(<AnalysisExplanation {...props} />); await act(async () => {})
-  fireEvent.click(button()); await confirmSend(); await act(async () => { vi.advanceTimersByTime(30_000) })
+  fireEvent.click(button()); await act(async () => {}); await act(async () => { vi.advanceTimersByTime(30_000) })
   expect(screen.getByRole('alert').textContent).toMatch(/先重新读取解释/); expect(button().disabled).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: '重新读取解释' })); await act(async () => {})
   expect(button().disabled).toBe(true)
@@ -163,7 +163,7 @@ it('polls a newly submitted task and releases busy state after completion', asyn
     return json(!posted ? empty : polls++ === 0 ? { ...empty, job: job('running') } : { ...empty, explanation })
   })
   vi.stubGlobal('fetch', fetch); render(<AnalysisExplanation {...props} onBusyChange={onBusyChange} />); await act(async () => {})
-  fireEvent.click(button()); await confirmSend(); await act(async () => {}); expect(onBusyChange).toHaveBeenLastCalledWith(false)
+  fireEvent.click(button()); await act(async () => {}); expect(onBusyChange).toHaveBeenLastCalledWith(false)
   await act(async () => { vi.advanceTimersByTime(3000) }); expect(screen.getByText(explanation.sections[0].text)).toBeTruthy()
   expect(onBusyChange).toHaveBeenLastCalledWith(false); expect(fetch.mock.calls.filter(call => call[1]?.method === 'POST')).toHaveLength(1)
 })
@@ -175,7 +175,7 @@ it('ignores a late generation response when the figure changes', async () => {
     return json(url.endsWith('/report') ? reportState : url === '/api/v1/ai/explanation-config' ? { configured: true } : empty)
   })
   vi.stubGlobal('fetch', fetch); const view = render(<AnalysisExplanation {...props} />)
-  await waitFor(() => expect(button().disabled).toBe(false)); fireEvent.click(button()); await confirmSend()
+  await waitFor(() => expect(button().disabled).toBe(false)); fireEvent.click(button()); await act(async () => {})
   view.rerender(<AnalysisExplanation {...props} figureId="replacement" />); expect(signal.aborted).toBe(true)
   await act(async () => { resolve({ ok: true, json: async () => ({ ...empty, explanation }) }) })
   expect(screen.queryByText(explanation.sections[0].text)).toBeNull()

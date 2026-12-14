@@ -24,6 +24,9 @@ it('saves a dirty tabular recipe and reconciles its exact identity before the on
  expect(vi.mocked(apiFetch).mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(1)
  const updated={...recipe,id:'recipe2',version:2,revision:2,params:{...params,pca_components:5}};head={...setup,revision:2,current_recipe_version_id:'recipe2',current_recipe:updated}
  await act(async()=>finish(Response.json(updated)));await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(2))
+ // Initial read and one shared post-save read, both the UI and run must use that same head.
+ expect(vi.mocked(apiFetch).mock.calls.filter(([url])=>String(url).endsWith('/bio-analysis-setups/setup1'))).toHaveLength(2)
+ expect((screen.getByLabelText('PCA 成分数') as HTMLInputElement).value).toBe('5')
  const run=vi.mocked(apiFetch).mock.calls.find(([url,init])=>init?.method==='POST'&&String(url).endsWith('/bio-analysis-runs'))!
  expect(JSON.parse(String(run[1]?.body))).toMatchObject({recipe_version_id:'recipe2',expected_setup_revision:2})
 })

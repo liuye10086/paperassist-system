@@ -26,7 +26,15 @@ function RequestList(props:Props){
  const scopes=allScopes.filter(scope=>(!props.scopeId||scope.id===props.scopeId)&&!claimed.has(scope.id))
  const [selected,setSelected]=useResearchDraft(props.projectId??props.version.project_id??'unscoped',`analysis-task:${props.version.id}:${props.scopeId??'all'}`,()=> '');const current=scopes.some(s=>s.id===selected)?selected:scopes[0]?.id
  function openScope(scope:AnalysisScope,navigation:AnalysisNavigation){
-  props.onNavigate({...navigation,entry:{requirementVersionId:props.version.id,scopeItemId:scope.id}})
+  let fileId=navigation.fileId
+  if(!fileId&&!props.filesLoading&&!props.filesError&&['setup','figure','report'].includes(navigation.view)){
+   const books=props.files.filter(file=>file.file_type==='xlsx')
+   const linked=props.version.material_refs?.filter(ref=>ref.file_id&&ref.availability==='provided')
+   if(books.length===1&&books[0].parse_status==='parsed'&&(!linked?.length||linked.some(ref=>ref.file_id===books[0].id))){
+    fileId=books[0].id
+   }
+  }
+  props.onNavigate({...navigation,fileId,entry:{requirementVersionId:props.version.id,scopeItemId:scope.id}})
  }
  return <section className="analysis-request-list" aria-label={t('本次分析清单')}>
   {!props.guidedRna&&<header><h3>{t('本次分析清单')}</h3><span>{t(props.assigned?'已提交需求':'已保存需求')}</span>{props.onRequirements&&<button type="button" className="button-quiet" onClick={()=>props.onRequirements?.()}>{t(props.assigned?'查看已提交需求':'调整分析需求')}</button>}{props.onReloadFiles&&<button type="button" className="button-quiet" onClick={props.onReloadFiles}>{t('重新读取材料')}</button>}</header>}

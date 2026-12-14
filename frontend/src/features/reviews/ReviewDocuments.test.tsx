@@ -31,7 +31,7 @@ it('shows thesis comparison actions and notes without reply or version terminolo
  expect(screen.getByLabelText('查看已保存文档')).toHaveProperty('value', comparison.id)
  expect(container.textContent).not.toMatch(/回复|版本/)
 })
-it('collapses full evidence and structured binding diffs while keeping actual prose and output actions readable',async()=>{const e={id:'e1',kind:'document_version',sha256:'b'.repeat(64),content:{filename:'fixed-evidence.docx',internal_marker:'Complete source detail '.repeat(100),url:'https://example.invalid/source',optional:null}},binding=[{project_reference_id:'fixed-reference',review_id:'verified-review'}],change={item_id:'i1',kind:'bind_citation',location:{kind:'paragraph',id:'target'},before:[],after:binding,reason:'Same verified claim',evidence:[e]},fixed={...doc,snapshot:{...doc.snapshot,items:[{...row,evidence:[e],actual_changes:[change]}]}},before=JSON.stringify(fixed);vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('/documents')?{items:[fixed]}:{items:[]})));render(<ReviewDocuments projectId="p1" revision={revision} projectType="sci" outputLanguage="en" active onOpenTask={vi.fn()}/>);await screen.findByText('Add an experiment.');for(const pattern of [/internal_marker/,/project_reference_id/]){const raw=screen.getByText(pattern),details=raw.closest('details');expect(details).not.toBeNull();expect(details?.open).toBe(false)}expect(screen.getByRole('button',{name:'导出此版本 DOCX'})).toBeTruthy();expect(screen.getByLabelText('逐条回复或说明 1')).toHaveProperty('value',row.text);expect(JSON.stringify(fixed)).toBe(before)})
+it('collapses full evidence and structured binding diffs while keeping actual prose and output actions readable',async()=>{const e={id:'e1',kind:'document_version',sha256:'b'.repeat(64),content:{filename:'fixed-evidence.docx',internal_marker:'Complete source detail '.repeat(100),url:'https://example.invalid/source',optional:null}},binding=[{project_reference_id:'fixed-reference',review_id:'verified-review'}],change={item_id:'i1',kind:'bind_citation',location:{kind:'paragraph',id:'target'},before:[],after:binding,reason:'Same verified claim',evidence:[e]},fixed={...doc,snapshot:{...doc.snapshot,items:[{...row,evidence:[e],actual_changes:[change]}]}},before=JSON.stringify(fixed);vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('/documents')?{items:[fixed]}:{items:[]})));render(<ReviewDocuments projectId="p1" revision={revision} projectType="sci" outputLanguage="en" active onOpenTask={vi.fn()}/>);await screen.findByText('Add an experiment.');for(const pattern of [/internal_marker/,/project_reference_id/]){const raw=screen.getByText(pattern),details=raw.closest('details');expect(details).not.toBeNull();expect(details?.open).toBe(false)}expect(screen.getByRole('button',{name:'确认回复并生成 Word'})).toHaveProperty('disabled',false);expect(screen.getByLabelText('逐条回复或说明 1')).toHaveProperty('value',row.text);expect(JSON.stringify(fixed)).toBe(before)})
 it.each(['text','language'])('confirms the unchanged document after a %s edit is manually restored',async field=>{const posts:{url:string;body:unknown}[]=[];vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{if(init?.method==='POST'){posts.push({url,body:JSON.parse(String(init.body))});return Response.json({...doc,confirmed_at:doc.created_at})}return Response.json(url.endsWith('/documents')?{items:[doc]}:{items:[]})}));render(<ReviewDocuments projectId="p1" revision={revision} projectType="sci" outputLanguage="en" active onOpenTask={vi.fn()}/>);await screen.findByText('Add an experiment.');const input=screen.getByLabelText(field==='text'?'逐条回复或说明 1':'此版本回复语言');fireEvent.change(input,{target:{value:field==='text'?'An unsaved edit.':'zh-CN'}});expect(screen.getByRole('button',{name:'确认此回复版本'})).toHaveProperty('disabled',true);fireEvent.change(input,{target:{value:field==='text'?row.text:'en'}});expect(screen.getByRole('button',{name:'保存为新成果版本'})).toHaveProperty('disabled',true);expect(screen.getByRole('button',{name:'确认此回复版本'})).toHaveProperty('disabled',false);fireEvent.click(screen.getByRole('button',{name:'确认此回复版本'}));await waitFor(()=>expect(posts).toHaveLength(1));expect(posts[0]).toEqual({url:'/api/v1/projects/p1/reviews/documents/d1/confirm',body:{expected_version:1}})})
 it('shows final paragraph anchors with source role and never invents PDF page numbers',async()=>{vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('/documents')?{items:[{...doc,snapshot:{...doc.snapshot,items:[{...row,source_role:'reviewer',locations:[{kind:'paragraph',id:'opaque-id',section_title:'Methods',paragraph_number:2}]}]}}]}:{items:[]})));render(<ReviewDocuments projectId="p1" revision={revision} projectType="sci" outputLanguage="en" active onOpenTask={vi.fn()}/>);expect(await screen.findByText('Methods · 段落 2')).toBeTruthy();expect(screen.queryByText('PDF 第 2 页')).toBeNull()})
 
@@ -69,4 +69,35 @@ it('shows one fixed document opinion at a time and preserves all item drafts in 
 })
 it('selects and reports the first document opinion when the route item is empty',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('/documents')?{items:[doc]}:{items:[]})));const selected=vi.fn();render(<ReviewDocuments projectId="p1" revision={revision} projectType="sci" outputLanguage="en" active onOpenTask={vi.fn()} view="response" initialDocument="d1" selectedItemId="" onSelectItem={selected}/>);expect(await screen.findByRole('textbox',{name:'逐条回复或说明 1'})).toHaveProperty('value',row.text);await waitFor(()=>expect(selected).toHaveBeenCalledWith('i1'));
+})
+
+it.each(['current','wrong-document','wrong-version','unconfirmed'])('sends a reply to Word only after confirming the selected revision (%s)', async scenario => {
+ const posts:{url:string;body:unknown}[]=[]
+ let approved=false
+ const confirmed={...doc,id:scenario==='wrong-document'?'other':doc.id,version:scenario==='wrong-version'?2:doc.version,confirmed_at:scenario==='unconfirmed'?null:doc.created_at}
+ const saved={id:'export1',project_id:'p1',size_bytes:100,created_at:doc.created_at,task:{...taskFixture,id:'task1',task_type:'review_document_export',status:'succeeded',display_status:'succeeded',phase:'export',input_version:{kind:'review_document_export',document_id:'d1',revision_id:'rev1',round_id:'r1',export_id:'export1',document_sha256:'a'.repeat(64),workflow_version:'review_document_export_v1'}},document_id:'d1',status:'succeeded',task_id:'task1',sha256:'b'.repeat(64),filename:'reply.docx',download_url:'/api/v1/projects/p1/reviews/document-exports/export1/download'}
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==='POST'){
+   posts.push({url,body:JSON.parse(String(init.body))})
+   if(url.endsWith('/confirm')){approved=scenario==='current';return Response.json(confirmed)}
+   return Response.json(saved)
+  }
+  return Response.json({items:url.endsWith('/documents')?[approved?confirmed:doc]:approved?[saved]:[]})
+ }))
+ render(<ReviewDocuments projectId="p1" revision={revision} projectType="sci" outputLanguage="en" active onOpenTask={vi.fn()}/>)
+ await screen.findByText('Add an experiment.')
+ const button=screen.getByRole('button',{name:'确认回复并生成 Word'})
+ const field=screen.getByLabelText('逐条回复或说明 1')
+ fireEvent.change(field,{target:{value:'uncommitted change'}})
+ expect(button).toHaveProperty('disabled',true)
+ fireEvent.change(field,{target:{value:row.text}})
+ fireEvent.click(button)
+ fireEvent.click(button)
+ if(scenario==='current'){
+  expect(await screen.findByRole('link',{name:'下载此版本 DOCX'})).toBeTruthy()
+  expect(posts).toEqual([{url:expect.stringMatching(/documents\/d1\/confirm$/),body:{expected_version:1}},{url:expect.stringMatching(/documents\/d1\/exports$/),body:{}}])
+ }else{
+  await screen.findByRole('alert')
+  expect(posts).toEqual([{url:expect.stringMatching(/documents\/d1\/confirm$/),body:{expected_version:1}}])
+ }
 })

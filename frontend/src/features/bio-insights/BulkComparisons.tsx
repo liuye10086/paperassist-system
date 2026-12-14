@@ -13,6 +13,7 @@ import {useInsightRead} from './hooks'
 import {Field, Paging, ReadState} from './InsightShared'
 import {defaultConfig, displayRaw} from './state'
 
+const testStatus:Record<string,string>={tested:'已检验',excluded:'已排除',not_computable:'无法计算'}
 const subsetLabels = {all:'全量',deg:'全部 DEG',up:'上调 DEG',down:'下调 DEG'}
 const plotTypes = ['bulk_volcano','bulk_ma','bulk_heatmap','bulk_variable_heatmap','bulk_summary'] as const
 const summaryColumns = [
@@ -226,7 +227,7 @@ function BulkRows({title,columns,rows,labels,onExpression,disabled}:{title:strin
   return <div className="field-table-scroll"><table className="field-table" aria-label={t(title)}>
     <thead><tr>{columns.map(column=><th key={column}>{labels?.[column]?t(labels[column]):column}</th>)}{onExpression&&<th>{t('单基因表达')}</th>}</tr></thead>
     <tbody>{rows.map((row,index)=><tr key={String(row.row_key??index)}>
-      {columns.map(column=><td key={column}>{displayRaw(row[column])}</td>)}
+      {columns.map(column=><td key={column}>{column==='test_status'&&Object.hasOwn(testStatus,String(row[column]))?t(testStatus[String(row[column])]):displayRaw(row[column])}</td>)}
       {onExpression&&<td>{typeof row.feature_id==='string'&&row.feature_id&&<button type="button" disabled={disabled}
         aria-label={t('绘制表达 · {id}',{id:row.feature_id})}
         onClick={()=>onExpression(String(row.feature_id))}>{t('绘制表达')}</button>}</td>}

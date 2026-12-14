@@ -1,3 +1,4 @@
+import {bulkEnrichmentReason} from './bulkEnrichment'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
 import {apiError,useI18n} from '../../shared/i18n'
 import type {NativeDeliveryTarget} from '../analyst/NativeDeliveryArtifact'
@@ -9,7 +10,6 @@ import {useInsightRead} from './hooks'
 import {ReadState} from './InsightShared'
 import BulkSensitivity from './BulkSensitivity'
 import BulkDelivery from './BulkDelivery'
-import {bulkEnrichmentReason} from './BulkEnrichmentResult'
 import {
   bulkRoute, bulkWorkflowBase, bulkWorkflowLabels, bulkWorkflowStatuses, publishedBulkComparisons,
   type BulkSensitivityRequest, type BulkWorkflowItem, type BulkWorkflowOverview, type BulkWorkflowRefs,
@@ -61,6 +61,8 @@ export default function BulkWorkflowWorkspace({projectId,navigation,active,analy
   const comparisons=publishedBulkComparisons(data?.comparisons??[])
   const comparison=comparisons.find(item=>!item.stale&&item.refs.result_version_id===data?.stages.find(s=>s.key==='delivery')?.refs.result_version_id)
   if(!active) return null
+  const versions=stage&&<StageVersions {...{projectId,view,stage,onNavigate}}/>
+  const readyDelivery=view==='delivery'&&comparisons.some(item=>!item.stale)
   return <section className="bulk-workflow-body">
     <header className="analysis-section-heading">
       <h2>{t(bulkWorkflowLabels[view])}</h2>
@@ -68,7 +70,7 @@ export default function BulkWorkflowWorkspace({projectId,navigation,active,analy
     </header>
     <ReadState {...overview}/>
     {overview.data&&!data&&<p role="alert">{t('固定来源身份不匹配，请重新打开。')}</p>}
-    {stage&&<StageVersions {...{projectId,view,stage,onNavigate}}/>}
+    {!readyDelivery&&versions}
     {guided&&view==='data'&&<div className="intake-actions bulk-data-actions">
       <button type="button" className={publishedData||pendingImport?'button-quiet':'button-primary'} disabled={overview.loading||!allowNewAnalysis} onClick={()=>onNavigate(importRoute)}>{t('导入并核对 Bulk 矩阵')}</button>
       {publishedData&&<button type="button" className="button-primary" onClick={()=>onNavigate(bulkRoute('qc'))}>{t('继续到样本质控')}</button>}
@@ -79,8 +81,10 @@ export default function BulkWorkflowWorkspace({projectId,navigation,active,analy
         {onUpload && <button type="button" onClick={onUpload}>{t('上传 counts 矩阵与样本表')}</button>}
         <button type="button" onClick={()=>onNavigate(importRoute)}>{t('导入并核对 Bulk 矩阵')}</button>
       </>}
+      {view==='qc'&&differentialSource&&
+        <button type="button" className="button-primary" onClick={()=>onNavigate(bulkRoute('differential'))}>{t('继续到差异分析')}</button>}
       {view==='qc'&&dataStage?.refs.dataset_id&&dataStage.refs.dataset_version_id&&allowNewAnalysis&&
-        <button type="button" className={guided?'button-primary':undefined} onClick={()=>onNavigate({view:'bio-dataset',fileId:'',bulkView:'qc',
+        <button type="button" className={guided&&!differentialSource&&!qcStage?.refs.analysis_run_id?'button-primary':undefined} onClick={()=>onNavigate({view:'bio-dataset',fileId:'',bulkView:'qc',
           datasetId:dataStage.refs.dataset_id!,versionId:dataStage.refs.dataset_version_id!})}>{t('从当前数据集配置质控')}</button>}
       {view==='differential'&&differentialSource&&allowNewAnalysis&&
         <button type="button" className={guided?'button-primary':undefined} onClick={()=>onNavigate({view:'bio-insights',fileId:'',bulkView:'differential',
@@ -95,6 +99,7 @@ export default function BulkWorkflowWorkspace({projectId,navigation,active,analy
       initialId={navigation.resultVersionId} onReviewed={value=>setReviewed({byComparison:{...sensitivity,[value.baseline_version_id]:value}})}/>}
     {view==='delivery'&&data&&<BulkDelivery {...{projectId,comparisons,files,outputLanguage,onNavigate,sensitivity,deliveryTarget}}
       descendants={data.descendants} initialId={navigation.resultVersionId} location={navigation} reportContextId={navigation.reportContextId}/>}
+    {readyDelivery&&versions}
   </section>
 }
 
@@ -127,7 +132,7 @@ function StageVersions({projectId,view,stage,onNavigate}:{
           {stage.depends_on.map(key=><button type="button" key={key} onClick={()=>onNavigate(bulkRoute(key))}>{t(bulkWorkflowLabels[key])}</button>)}
         </div>}
         <VersionActions {...{projectId,view,onNavigate}} refs={stage.refs}/>
-        {view==='qc'&&stage.reusable_processed_refs?.processed_version_id&&<>
+        {view==='qc'&&stage.reusable_processed_refs?.processed_version_id&&stage.reusable_processed_refs.processed_version_id!==stage.refs.processed_version_id&&<>
           <p>{t('已有可继续使用的质控结果。')}</p>
           <VersionActions {...{projectId,view,onNavigate}} refs={stage.reusable_processed_refs}/>
         </>}

@@ -403,6 +403,10 @@ export function isEventPage(value: unknown, taskId: string, after: number): valu
   }
   return value.next_cursor === previous && (!value.has_more || value.items.length > 0)
 }
+export function isLiveTask(task: TaskView) {
+  return !['succeeded', 'failed', 'cancelled'].includes(task.status)
+}
+
 export function taskDisplayName(task: TaskView) {
   if(task.task_type==='delivery_package'&&task.status==='running')return '整理已有交付成员'
   if(task.task_type==='review_round_plan'&&task.status==='succeeded')return '计划已保存，意见待处理'

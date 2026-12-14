@@ -14,28 +14,26 @@ class FigureAdoptions:
     def validated_figure(self,db,project,task,*,require_current=False):
         if task.get('task_type')=='boxplot':
             raise invalid('新图采用需要外置编号和固定配置/投影；请使用图表工作台的新图，旧箱线图仍可关联及历史读取。',409)
-        if (task['project_id']!=project or task['task_type'] not in ('figure_workbench','boxplot')
+        if (task['project_id']!=project or task['task_type']!='figure_workbench'
             or task['status']!='succeeded' or not task.get('result_figure_id')):
             raise invalid('必须先等待公共绘图任务实际成功并保存PNG。',409)
-        self.validate_link_task(db,task)
-        frozen=task['input_snapshot'];result=frozen['result']
-        source=self.material(project,dict(kind='figure',id=task['result_figure_id'],file_id=result['file_id'],role='image_observation'))
-        figure=source['content'];raw=self.assets.figure_png(figure)
-        from hashlib import sha256
-        if (figure['analysis_run_id']!=result['id'] or figure['sha256']!=sha256(raw).hexdigest()
-            or figure['size_bytes']!=len(raw) or figure.get('language',figure.get('output_language','zh-CN'))!=frozen['output_language']):raise source_conflict()
-        if task['task_type']=='figure_workbench':
-            from app.adapters.figure_workbench_store import read_bundle,FigureWorkbenchStore
-            bundle=read_bundle(self.assets,project,figure['id'])
-            if bundle['result']!=result or figure['figure_config_version_id']!=frozen['figure_workbench']['version_id'] or figure['projection_id']!=frozen['figure_workbench']['projection_id']:raise source_conflict()
-            if require_current:
-                row=FigureWorkbenchStore(self.assets)._version(db,project,result['file_id'],result['id'],figure['figure_config_version_id'])
-                if row['revision']!=row['current_revision']:raise invalid('图表配置已变化，请核对后重新采用。',409)
-        elif figure.get('source')!=result.get('source'):
+        from app.adapters.figure_workbench_store import FigureWorkbenchStore
+        from app.domain.manuscripts.sources import adopted_figure_sources
+
+        self.validate_link_task(db, task)
+        frozen = task['input_snapshot']
+        result, workbench = frozen['result'], frozen['figure_workbench']
+        source, analysis = adopted_figure_sources(self, project, result['file_id'], task['result_figure_id'])
+        figure = source['content']
+        if (analysis['content'] != result or figure['analysis_run_id'] != result['id']
+                or figure['figure_config_version_id'] != workbench['version_id']
+                or figure['projection_id'] != workbench['projection_id']
+                or figure.get('language', figure.get('output_language', 'zh-CN')) != frozen['output_language']):
             raise source_conflict()
-        analysis=self.material(project,dict(kind='analysis_run',id=result['id'],file_id=result['file_id'],role='computed_results'))
-        if analysis['content']!=result:raise source_conflict()
         if require_current:
+            row = FigureWorkbenchStore(self.assets)._version(db, project, result['file_id'], result['id'], workbench['version_id'])
+            if row['revision'] != row['current_revision']:
+                raise invalid('图表配置已变化，请核对后重新采用。', 409)
             current=db.execute('SELECT revision FROM analysis_setups WHERE file_id=%s',(result['file_id'],)).fetchone()
             if not current or current['revision']!=result['setup_revision']:raise invalid('分析配置已变化，请重新计算后采用。',409)
         provenance=figure.get('provenance') or {}

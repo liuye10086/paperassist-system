@@ -373,7 +373,7 @@ def update_notice(candidate,request,reviewed=False):
     candidate['issues']=[entry if i.get('id')=='scope' else i for i in candidate.get('issues',[])]
     if not any(i.get('id')=='scope' for i in candidate['issues']):candidate['issues'].append(entry)
 
-def science_report(candidate,bundle,body,raw,inherited=None):
+def science_report(candidate,bundle,body,raw,inherited=None,*,source_table_checks=True):
     from app.domain.manuscript_review.writing_context import WritingCheckContext
     from app.domain.manuscript_review.checks import check_snapshot
     from app.domain.manuscripts.school import RULES_VERSION
@@ -391,6 +391,7 @@ def science_report(candidate,bundle,body,raw,inherited=None):
     for i,g in enumerate(candidate['results_groups']):
         owner=next((s for s in candidate['sections'] if g in chapter_groups(candidate,s)),None)
         for j,table in enumerate(g['tables']):tables.setdefault(f'/results_groups/{i}/tables/{j}',dict(original=deepcopy(table),approved=deepcopy(table),language=owner['output_language'] if owner else candidate['output_language']))
-    context=WritingCheckContext(paragraphs=paragraphs,sources={s['id']:deepcopy(s) for s in candidate['sources']},tables=tables,check_version=2)
+    context=WritingCheckContext(paragraphs=paragraphs,sources={s['id']:deepcopy(s) for s in candidate['sources']},tables=tables,
+                                check_version=2,source_table_checks=source_table_checks)
     issues=check_snapshot(candidate,writing_context=context)
     return dict(rules_version=RULES_VERSION,issues=issues,can_publish=not any(i['severity']=='error' for i in issues),scientifically_verified=False)

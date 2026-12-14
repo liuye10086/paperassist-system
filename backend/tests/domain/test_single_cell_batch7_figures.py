@@ -97,7 +97,9 @@ def test_topic_runs_existing_figure_writer_formats_and_metadata(tmp_path,monkeyp
     source=dict(source_id='r',sha256='a'*64,metadata=dict(kind='integration',plan_config=dict(schema_version=2,method='cellchat')),members={'topic_plot_data':dict(path=str(path),size_bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())})
     config=FigureConfig(result_source_id='r',figure_type='topic_cellchat',output_language='zh-CN',dpi=100)
     out=tmp_path/'out';out.mkdir();writer=Writer(out)
+    before={key:figures.plt.rcParams[key] for key in ('font.family','axes.unicode_minus','svg.fonttype','pdf.fonttype')}
     result=figures.run_figure(dict(config=config.model_dump(),sources=[source]),writer)
+    assert {key:figures.plt.rcParams[key] for key in before}==before
     assert result['methods']['source_id']=='r' and result['methods']['source_sha256']=='a'*64
     assert result['methods']['analysis_recomputed'] is False
     assert {'figure_png','figure_tiff','figure_svg','plot_data','figure_metadata'}=={m['key'] for m in writer.artifacts}
@@ -105,15 +107,22 @@ def test_topic_runs_existing_figure_writer_formats_and_metadata(tmp_path,monkeyp
     assert path.read_bytes()==raw
 
 def test_normal_worker_preloads_topic_renderer_before_landlock():
-    """All render modules must load before application reads are denied."""
+    """Worker isolation follows task-specific warmup, including topic rendering."""
     import ast
     from pathlib import Path
     import app.adapters.bio_insights_engine as engine
-    tree=ast.parse((Path(engine.__file__).parent/'worker.py').read_text(encoding='utf-8'))
-    loops=[node for node in ast.walk(tree) if isinstance(node,ast.For) and isinstance(node.iter,ast.Tuple)
-           and any(isinstance(call,ast.Call) and isinstance(call.func,ast.Attribute) and call.func.attr=='import_module' for call in ast.walk(node))]
-    assert len(loops)==1
-    modules=ast.literal_eval(loops[0].iter)
-    assert 'topic_figures' in modules
-    enter_calls=[node for node in ast.walk(tree) if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=='enter']
-    assert len(enter_calls)==1 and loops[0].lineno<enter_calls[0].lineno
+
+    tree = ast.parse((Path(engine.__file__).parent / 'worker.py').read_text(encoding='utf-8'))
+    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+
+    def call_in(function, name):
+        calls = [node for node in ast.walk(functions[function])
+                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name]
+        assert len(calls) == 1
+        return calls[0]
+
+    assert call_in('main', 'warm_task_runtime').lineno < call_in('main', 'enter').lineno
+    call_in('warm_task_runtime', 'warm_figure_environment')
+    # The isolated numeric suite also checks the exact modules loaded in fresh child processes.
+    assert any(isinstance(node, ast.Constant) and node.value == 'topic_'
+               for node in ast.walk(functions['warm_figure_environment']))

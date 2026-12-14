@@ -63,13 +63,3 @@ def retry_dataset_in_transaction(store, db, task, expected_revision):
     store.enqueue(db, task)
     db.execute('UPDATE file_structure_versions SET completed_at=NULL WHERE task_id=%s AND manifest_json IS NULL',(task['id'],))
     return store.public_task(task)
-
-
-def retry_dataset_task(store, task_id, expected_revision):
-    with store.connection(write=True) as db:
-        task = store.require_task(db, task_id)
-        repeated = db.execute("SELECT seq FROM task_events WHERE task_id=%s AND seq=%s AND event_type='requeued' AND reason_code='retry_requested'",
-                              (task_id, expected_revision+1)).fetchone()
-        if repeated:
-            return store.public_task(task)
-        return retry_dataset_in_transaction(store, db, task, expected_revision)

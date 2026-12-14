@@ -15,8 +15,6 @@ export function reportNarrativeResponse(url:string):Response|undefined {
 
 export async function prepareReportNarrative(container:HTMLElement=document.body){
  const view=within(container)
- fireEvent.click(view.getByRole('button',{name:'生成详细解读'}))
- fireEvent.click(await view.findByRole('checkbox',{name:'我同意发送上述材料以生成详细解读'}))
- fireEvent.click(view.getByRole('button',{name:'确认材料并生成解读'}))
+ fireEvent.click(await view.findByRole('button',{name:'生成详细解读'}))
  await view.findByText(reportNarrativeStatus.result.narrative.abstract)
 }

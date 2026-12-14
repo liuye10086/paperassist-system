@@ -178,7 +178,7 @@ test('a late statistics execution cannot become the result of a newer saved revi
   let finish!: (value: Response) => void
   let revision = 2
   vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => init?.method === 'POST' ? new Promise<Response>(resolve => { finish = resolve }) : Promise.resolve(Response.json({ current_revision: revision, is_current: false, result: null }))))
-  const props = { base: '/api/v1/projects/p1/files/f1', savedSource: candidate.source as PreparedDatasetAnalysisSource, fieldsMatch: true, disabled: false, onBusyChange: () => {} }
+  const props = { base: '/api/v1/projects/p1/files/f1', savedPlan:{plan_id:'p2',sha256:'a'.repeat(64)}, savedSource: candidate.source as PreparedDatasetAnalysisSource, fieldsMatch: true, disabled: false, onBusyChange: () => {} }
   const view = render(<StatisticsResults {...props} savedRevision={2} />)
   const user = userEvent.setup()
   await waitFor(() => expect((screen.getByRole('button', { name: '执行描述统计' }) as HTMLButtonElement).disabled).toBe(false))

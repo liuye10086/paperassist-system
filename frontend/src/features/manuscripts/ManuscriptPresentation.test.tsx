@@ -1,6 +1,8 @@
 import {StrictMode} from 'react'
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
+import {clearApiSession} from '../../shared/api/client'
+import {ManuscriptDraftProvider} from './ManuscriptDraftProvider'
 import ManuscriptPresentation from './ManuscriptPresentation'
 import {manuscriptFixture} from './manuscriptFixtures'
 import type {ManuscriptVersion} from './manuscriptTypes'
@@ -16,11 +18,12 @@ it('saves fixed versions with presentation revision and preserves uncertain requ
  });vi.stubGlobal('fetch',fetcher)
  const props={projectId:'p1',manuscriptId:'m1',version,versions:[version],onSelect:change,active:true}
  const result=render(<StrictMode><ManuscriptPresentation {...props}/></StrictMode>);await screen.findByText('尚无已保存输出配置。')
+ expect(fetcher).toHaveBeenCalledTimes(1)
  fireEvent.change(screen.getByLabelText('固定期刊指南版本'),{target:{value:'guide-fixed-1'}});fireEvent.click(screen.getByRole('button',{name:'添加作者'}));fireEvent.change(screen.getByLabelText('作者姓名 1'),{target:{value:'Ada'}});fireEvent.change(screen.getByLabelText('作者来源'),{target:{value:'User confirmation'}})
  fireEvent.click(screen.getByRole('button',{name:'保存输出配置'}));await screen.findByRole('alert')
  result.rerender(<StrictMode><ManuscriptPresentation {...props} active={false}/></StrictMode>);expect((screen.getByLabelText('作者姓名 1') as HTMLInputElement).value).toBe('Ada')
  fail=false;result.rerender(<StrictMode><ManuscriptPresentation {...props}/></StrictMode>);fireEvent.click(screen.getByRole('button',{name:'保存输出配置'}))
- await screen.findByText('Ethics pending');expect(change).toHaveBeenCalledWith(expect.objectContaining({id:'presentation1',revision:1}))
+ await screen.findByText('Ethics pending');expect(change).toHaveBeenCalledWith(expect.objectContaining({id:'presentation1',revision:1}));expect(change).toHaveBeenCalledTimes(1)
  const calls=fetcher.mock.calls.filter(([,i])=>i?.method==='POST');expect(calls).toHaveLength(2)
  expect(new Headers(calls[0][1]?.headers).get('Idempotency-Key')).toBe(new Headers(calls[1][1]?.headers).get('Idempotency-Key'))
  expect(JSON.parse(String(calls[1][1]?.body))).toMatchObject({expected_revision:0,base_version_id:version.id,peer_version_id:null,config:{guide_version_id:'guide-fixed-1',authors:[{name:'Ada',order:1}],statements:expect.arrayContaining([{kind:'ethics',state:'pending',text:'',source:'',reason:''}])}})
@@ -52,4 +55,69 @@ it('fixes existing school options, required chapter purpose and source in the sa
  const fetcher=vi.fn(async(_url:string,init?:RequestInit)=>{if(!init?.method)return Response.json({items:[]});const input=JSON.parse(String(init.body));return Response.json({...input,id:'school-p',revision:1,manuscript_id:'m1',schema_version:1,stale:false,stale_version_ids:[],checks:[{code:'registration',status:'pending',message:'Registration pending'}],paragraph_groups:[],quality:{scientific_semantic:'pending',word_wps:'pending',real_compliance:'pending'},can_export:true})});vi.stubGlobal('fetch',fetcher)
  render(<ManuscriptPresentation projectId="p1" manuscriptId="m1" version={schoolVersion} versions={[schoolVersion]} schoolOptions={options} onSelect={vi.fn()} active/>);await screen.findByText('尚无已保存输出配置。');fireEvent.click(screen.getByLabelText('固定当前学校导出字段到配置'));fireEvent.click(screen.getByRole('button',{name:'添加补充用途'}));fireEvent.change(screen.getByLabelText('补充章节'),{target:{value:'appendix'}});fireEvent.change(screen.getByLabelText('补充内容来源'),{target:{value:'User document page 5'}});fireEvent.click(screen.getByRole('button',{name:'保存输出配置'}));await screen.findByText('Registration pending')
  await waitFor(()=>expect(fetcher.mock.calls.some(([,i])=>i?.method==='POST')).toBe(true));expect(JSON.parse(String(fetcher.mock.calls.find(([,i])=>i?.method==='POST')![1]?.body))).toMatchObject({config:{school:{options,supplements:[{chapter_id:'appendix',purpose:'appendix',required:true,source:'User document page 5'}]}}})
+})
+
+it('does not carry an author or an old preview to another fixed version in the same tab',async()=>{
+ const next={...version,id:'v2',revision:2}
+ const props={projectId:'p1',manuscriptId:'m1',versions:[version,next],active:true,onSelect:vi.fn()}
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({items:[]})))
+ const page=render(<ManuscriptPresentation {...props} version={version}/>)
+ await screen.findByText('尚无已保存输出配置。')
+ fireEvent.click(screen.getByRole('button',{name:'添加作者'}))
+ fireEvent.change(screen.getByLabelText('作者姓名 1'),{target:{value:'Ada'}})
+ page.rerender(<ManuscriptPresentation {...props} version={next}/>)
+ await screen.findByText('尚无已保存输出配置。')
+ expect(screen.queryByDisplayValue('Ada')).toBeNull()
+ expect(screen.queryByText(/有未保存草稿/)).toBeNull()
+})
+it('retries an uncertain timeout with the same configuration and request key',async()=>{
+ const writes:RequestInit[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(_url:string,init?:RequestInit)=>{
+  if(init?.method!=='POST')return Response.json({items:[]})
+  writes.push(init)
+  return Response.json({detail:{code:'request_timeout',message:'timeout'}},{status:408})
+ }))
+ render(<ManuscriptPresentation projectId="p1" manuscriptId="m1" version={version} versions={[version]} active onSelect={vi.fn()}/>)
+ await screen.findByText('尚无已保存输出配置。')
+ for(const count of [1,2]){
+  fireEvent.click(screen.getByRole('button',{name:'保存输出配置'}))
+  await waitFor(()=>expect(writes).toHaveLength(count))
+  await screen.findByRole('alert')
+ }
+ const keys=writes.map(r=>new Headers(r.headers).get('Idempotency-Key'))
+ expect(keys[0]).toBeTruthy()
+ expect(keys[1]).toBe(keys[0])
+ expect(writes[1].body).toBe(writes[0].body)
+})
+
+it('removes the old session and its active save guard across version changes',async()=>{
+ const next={...version,id:'v2',revision:2}
+ const onSelect=vi.fn()
+ const guards=new Set<()=>boolean>()
+ const guarded=()=>[...guards].some(dirty=>dirty())
+ const page=(current:ManuscriptVersion)=><ManuscriptDraftProvider register={(_guard,dirty)=>{
+  const check=dirty??(()=>false)
+  guards.add(check)
+  return ()=>{guards.delete(check)}
+ }}>
+  <ManuscriptPresentation projectId="p1" manuscriptId="m1" version={current} versions={[version,next]} active onSelect={onSelect}/>
+ </ManuscriptDraftProvider>
+ const fetcher=vi.fn(async(_url:string,init?:RequestInit)=>{
+  if(init?.method!=='POST')return Response.json({items:[]})
+  return new Promise<Response>((_resolve,reject)=>init.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError'))))
+ })
+ vi.stubGlobal('fetch',fetcher)
+ const view=render(page(version))
+ await screen.findByText('尚无已保存输出配置。')
+ fireEvent.click(screen.getByRole('button',{name:'保存输出配置'}))
+ await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2))
+ expect(guarded()).toBe(true)
+ await act(async()=>{clearApiSession()})
+ expect(fetcher.mock.calls[1][1]?.signal?.aborted).toBe(true)
+ expect(guarded()).toBe(false)
+ expect(onSelect).toHaveBeenLastCalledWith(null)
+ view.rerender(page(next))
+ expect(screen.getByRole('alert').textContent).toContain('会话已失效')
+ expect(screen.queryByRole('button',{name:'保存输出配置'})).toBeNull()
+ expect(fetcher).toHaveBeenCalledTimes(2)
 })

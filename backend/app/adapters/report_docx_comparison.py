@@ -53,8 +53,9 @@ def build_report(snapshot,report,png):
     document.add_heading(t('确认的分析前提','Confirmed analysis assumptions'),level=2); paragraph(document,assumptions_summary(result,language))
     document.add_heading(t('2 数据质量与处理','2 Data quality and processing'),level=1)
     check=result['check']
-    paragraph(document,t(f'原始行数 {check["row_count"]}；纳入 {check["valid_count"]} 个完整对；排除 {check["excluded_count"]} 行。',
-        f'Source rows: {check["row_count"]}; {check["valid_count"]} complete pairs; {check["excluded_count"]} excluded source rows.') if paired else
+    pairs = stats['sample_sizes'][0] if paired else None
+    paragraph(document,t(f'原始行数 {check["row_count"]}；纳入 {pairs} 个完整对；排除 {check["excluded_count"]} 行。',
+        f'Source rows: {check["row_count"]}; {pairs} complete pairs; {check["excluded_count"]} excluded source rows.') if paired else
         t(f'原始行数 {check["row_count"]}；纳入 {check["valid_count"]} 条独立观察；排除 {check["excluded_count"]} 行。',
           f'Source rows: {check["row_count"]}; {check["valid_count"]} independent observations; {check["excluded_count"]} excluded source rows.'))
     from app.domain.dataset_processing import append_quality

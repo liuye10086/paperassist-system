@@ -37,7 +37,7 @@ it('shows current manual annotations, edits fixed versions and selects a label v
  expect(navigate).toHaveBeenCalledWith({view:'bio-annotation',fileId:'',annotationSetId:'ann1',annotationVersionId:'annv1'})
  fireEvent.change(screen.getByLabelText('报告使用的人工标签'),{target:{value:'annv1'}})
  const panel=screen.getByRole('region',{name:'带人工标签的报告'})
- fireEvent.click(within(panel).getByRole('button',{name:'准备详细报告'}))
+ fireEvent.click(within(panel).getByRole('button',{name:'查看报告材料与费用'}))
  await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.some(([url])=>String(url).endsWith('/bio-reader-reports/prepare'))).toBe(true))
  const post=vi.mocked(apiFetch).mock.calls.find(([url])=>String(url).endsWith('/bio-reader-reports/prepare'))
  expect(JSON.parse(String(post?.[1]?.body)).selection).toEqual({

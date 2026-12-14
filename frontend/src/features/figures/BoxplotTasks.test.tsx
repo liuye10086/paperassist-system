@@ -7,7 +7,6 @@ const props = { base: '/file', runId: 'run', revision: 1, canGenerate: true, dis
 const empty = { current_revision: 1, is_current: true, figure: null, job: null, task: null }
 const task = (status: string, extra = {}) => ({ id: 'task', status, revision: 3, reason_code: null, error_code: null, ...extra })
 const disclosure = { version: 1, provider: 'openai', task_type: 'boxplot', source_digest: 'source', has_saved_result: false, summary: { valid_count: 3, excluded_count: 0, group_count: 1 }, labels: [{ key: 'numeric_name', value: '测量值' }, { key: 'unit', value: '' }] }
-async function confirmSend() { await act(async () => {}); fireEvent.click(screen.getByRole('button', { name: '确认发送并生成' })); await act(async () => {}) }
 const json = (value: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => value })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.clearAllMocks(); setLocale('zh-CN') })
 
@@ -57,7 +56,7 @@ it('requires explicit paid regeneration after remote container expiration', asyn
   vi.stubGlobal('fetch', fetch); render(<BoxplotFigure {...props} />)
   await screen.findByText('远端绘图文件已过期，无法继续下载。再次生成可能产生额外费用。')
   expect(fetch.mock.calls.every(([, init]) => !init?.method)).toBe(true)
-  fireEvent.click(screen.getByRole('button', { name: '重试生成（再次调用 API）' })); await confirmSend()
+  fireEvent.click(screen.getByRole('button', { name: '重试生成（再次调用 API）' })); await act(async () => {})
   await waitFor(() => expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1))
   const [url, init] = fetch.mock.calls.find(([, init]) => init?.method === 'POST')!
   expect(url).toBe('/file/analysis-runs/run/boxplot')
@@ -73,7 +72,7 @@ it('uses explicit new paid generation after the frozen input allowance fails', a
   expect(screen.queryByRole('button', { name: '继续绘图任务' })).toBeNull()
   expect(screen.getByText(/再次调用 API 可能产生额外费用/)).toBeTruthy()
   expect(fetch.mock.calls.every(([, init]) => !init?.method)).toBe(true)
-  fireEvent.click(button); await confirmSend()
+  fireEvent.click(button); await act(async () => {})
   await waitFor(() => expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1))
   const [url, init] = fetch.mock.calls.find(([, init]) => init?.method === 'POST')!
   expect(url).toBe('/file/analysis-runs/run/boxplot')

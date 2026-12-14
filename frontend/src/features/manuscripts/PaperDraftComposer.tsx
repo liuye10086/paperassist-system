@@ -12,6 +12,7 @@ import {preparePaperDraft} from './preparePaperDraft'
 import {findPaperDraft, isPaperDraftRejected, submitPaperDraft} from './submitPaperDraft'
 import {purposeLabels, schoolPurposes, validThesisInput, type SchoolPurpose} from './thesisTypes'
 import {frozenWritingEvidence, writableSchoolPurpose} from './writingLiveTypes'
+import WritingNotice from './WritingNotice'
 import './paperDraftComposer.css'
 
 type Choices = MaterialChoices & {references: SelectedReference[]}
@@ -27,14 +28,14 @@ export default function PaperDraftComposer({projectId, active, school, candidate
   const {t} = useI18n()
   const [choices, setChoices] = useResearchDraft<Choices>(projectId, 'paper-draft-choices', () => ({references: [], omittedFiles: [], chapterPurposes: {}}))
   const [ticket, setTicket] = useResearchDraft<Ticket | null>(projectId, 'paper-draft-submission', () => null)
-  const [consent, setConsent] = useState(false), [stage, setStage] = useState(''), [error, setError] = useState('')
+  const [checked, setChecked] = useState(''), [stage, setStage] = useState(''), [error, setError] = useState('')
   const operation = useRef<AbortController | null>(null)
   useEffect(() => {
-    const stop = () => {operation.current?.abort(); operation.current = null; setStage(''); setConsent(false)}
+    const stop = () => {operation.current?.abort(); operation.current = null; setStage(''); setChecked('')}
     const unsubscribe = onApiSessionChanged(stop)
     return () => {stop(); unsubscribe()}
   }, [projectId, active])
-  function edit(update: Partial<Choices>) {setChoices(old => ({...old, ...update})); setConsent(false); setError('')}
+  function edit(update: Partial<Choices>) {setChoices(old => ({...old, ...update})); setChecked(''); setError('')}
   const plan = candidates.paper_plan, readiness = candidates.thesis
   const last = current?.versions.find(v => v.revision === current.current_revision)
   const review = !school && (plan?.kind ?? sciSettings?.article_type ?? last?.snapshot.article_type) === 'narrative_review'
@@ -64,26 +65,27 @@ export default function PaperDraftComposer({projectId, active, school, candidate
   else if (needResult && !input.reported_result) missing = '请填写主要结果，并选择提供这项结果的文件。'
   else if (input.sources.length > 50) missing = '一次最多使用 50 项补充材料，请取消部分文件。'
   else if (!validInput(input)) missing = '请填写稿件标题，检查分组与冲突资料。'
+  const awaitingReceipt = !!ticket?.preparedId && ticket.key !== checked
   const locked = !!ticket || !!stage
   const finished = !!ticket?.requestId && !!ticket.preparedId && !!ticket.revision
   const open = (saved: Ticket) => {
     if (saved.preparedId && saved.revision && saved.requestId) onOpenGenerated(saved.preparedId, saved.revision, saved.requestId)
   }
   async function run(checkOnly = false) {
-    if (operation.current || !active || (!checkOnly && (!consent || (!ticket && missing)))) return
+    if (operation.current || !active || (!checkOnly && (awaitingReceipt || (!ticket && missing)))) return
     const controller = new AbortController()
     operation.current = controller
     const signal = controller.signal
     let saved: Ticket = ticket ?? {key: crypto.randomUUID(), input, references: choices.references, manuscriptId: current?.id}
     let savingMaterials = false
-    setTicket(saved); setError(''); setConsent(false)
+    setTicket(saved); setError(''); setChecked('')
     try {
       if (saved.preparedId && saved.revision) {
         setStage('正在读取提交结果……')
         const found = await findPaperDraft({projectId, manuscriptId: saved.preparedId, attemptKey: saved.key, signal})
         signal.throwIfAborted()
         if (found) {saved = {...saved, requestId: found.id}; setTicket(saved); open(saved); return}
-        if (checkOnly) {setError('尚未找到这次写作请求，可用原请求继续。'); return}
+        if (checkOnly) {setChecked(saved.key);setError('尚未找到这次写作请求，可用原请求继续。'); return}
       }
       setStage('正在保存摘录并整理写作材料……')
       savingMaterials = true
@@ -110,7 +112,7 @@ export default function PaperDraftComposer({projectId, active, school, candidate
     {finished && ticket ? <div className="paper-draft-submit">
       <p>{t('这次初稿已提交，可查看生成进度和正文。')}</p>
       <button type="button" className="button-primary" onClick={() => open(ticket)}>{t('查看这次初稿')}</button>
-      <button type="button" onClick={() => {setTicket(null); setConsent(false); setError('')}}>{t('准备新的初稿')}</button>
+      <button type="button" onClick={() => {setTicket(null); setChecked(''); setError('')}}>{t('准备新的初稿')}</button>
     </div> : <>
     <section className="paper-draft-materials">
       <div className="paper-draft-heading"><h4>{t('本次写作材料')}</h4>{onOpenMaterials && <button type="button" className="button-quiet" disabled={locked} onClick={onOpenMaterials}>{t('管理上传材料')}</button>}</div>
@@ -141,11 +143,10 @@ export default function PaperDraftComposer({projectId, active, school, candidate
     <ManuscriptReferencePicker projectId={projectId} active={active} disabled={locked} onFindLiterature={onFindLiterature} selected={choices.references} onChange={references => edit({references})}/>
     <div className="paper-draft-submit">
       {!ticket && missing && <p>{t(missing)}</p>}
-      <p>{t('所选材料和摘录将发送给外部写作服务。生成记录由服务商保存，生成正文会产生写作费用。')}</p>
-      <label><input type="checkbox" checked={consent} disabled={!!stage} onChange={e => setConsent(e.target.checked)}/>{t('我确认用以上材料生成正文，接受本次写作费用和外部保存。')}</label>
+      <WritingNotice action="draft" estimate={candidates.writing_call_estimate_micro_usd} split={school}/>
       {error && <p role="alert" className="error-panel">{t(error)}</p>}
       {stage && <p role="status">{t(stage)}</p>}
-      <div className="manuscript-actions"><button type="button" className="button-primary" disabled={!!stage || !consent || (!ticket && !!missing)} onClick={() => void run()}>{t(ticket ? '用原请求继续' : '生成正文初稿')}</button>
+      <div className="manuscript-actions"><button type="button" className="button-primary" disabled={!!stage || awaitingReceipt || (!ticket && !!missing)} onClick={() => void run()}>{t(ticket ? '用原请求继续' : '生成正文初稿')}</button>
         {ticket?.preparedId && <button type="button" disabled={!!stage} onClick={() => void run(true)}>{t('查看提交结果')}</button>}
       </div>
     </div></>}

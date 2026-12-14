@@ -12,6 +12,7 @@ type Props = {
   project: Project
   headingRef: Ref<HTMLHeadingElement>
   onContinue: () => void
+  onSkipFigures?: () => void
   onUnavailable: () => void
   registerLeaveGuard: RegisterLeaveGuard
   params: URLSearchParams
@@ -22,7 +23,7 @@ type Props = {
 }
 
 export default function CustomerWritingMaterials({
-  project, headingRef, onContinue, onUnavailable, registerLeaveGuard, params, onUpdateRoute, onOpenAnalysisResults, materialsReturn, onFollowReturn,
+  project, headingRef, onContinue, onSkipFigures, onUnavailable, registerLeaveGuard, params, onUpdateRoute, onOpenAnalysisResults, materialsReturn, onFollowReturn,
 }: Props) {
   const analysisResults = params.get('view') === 'analysis-results'
   const analysisProject = params.get('analysisProject')
@@ -44,7 +45,7 @@ export default function CustomerWritingMaterials({
       onPick={pick => setPicks(old => [pick, ...old.filter(item =>
         item.researchProjectName !== pick.researchProjectName || item.deliveryTitle !== pick.deliveryTitle)].slice(0, 20))} />}
     <CustomerMaterials projectId={project.id} headingRef={analysisResults ? undefined : headingRef}
-      onContinue={onContinue} onUnavailable={onUnavailable} registerLeaveGuard={registerLeaveGuard}
+      onContinue={onContinue} onSkipFigures={onSkipFigures} onUnavailable={onUnavailable} registerLeaveGuard={registerLeaveGuard}
       forWriting="thesis" active={!analysisResults} analysisPicks={picks} onAnalysisResults={onOpenAnalysisResults} analysisResultsRef={pickButton} />
   </>
 }

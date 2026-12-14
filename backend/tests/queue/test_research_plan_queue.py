@@ -114,7 +114,7 @@ def test_research_input_wait_releases_worker_and_restart_requires_fresh_approval
     replay = decide_plan(client, first, approval, 'research-approve')
     assert replay.status_code == 200 and replay.json() == approved.json()
     published = review_plan(client, first)['result']
-    result = statistics_post(client, base + '/analysis-runs', json={'expected_revision': 1})
+    result = statistics_post(client, base + '/analysis-runs', wait_for_task=wait_task, json={'expected_revision': 1})
     assert result.status_code == 200, result.text
     result = result.json()
     assert result['schema_version'] == published['schema_version'] == 2
@@ -122,7 +122,7 @@ def test_research_input_wait_releases_worker_and_restart_requires_fresh_approval
     assert result['analysis_plan']['plan_id'] == published['id']
     assert result['analysis_context']['plan'] == published
     assert result['analysis_context']['method']['observation_basis'] == 'rows'
-    assert statistics_post(client, base + '/analysis-runs', json={'expected_revision': 1}).json() == result
+    assert statistics_post(client, base + '/analysis-runs', wait_for_task=wait_task, json={'expected_revision': 1}).json() == result
     assert not (tmp_path / 'data' / '.unexpected-plan-network').exists()
     with database_connection() as db:
         assert db.execute('SELECT count(*) AS n FROM confirmed_analysis_plans WHERE task_id=%s',

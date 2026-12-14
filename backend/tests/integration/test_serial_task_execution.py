@@ -75,6 +75,77 @@ def test_remote_defer_keeps_logical_slot_until_continuation_finishes(serial_task
     assert store.claim('second', 1) is not None
 
 
+def add_scheduled_tasks(entries):
+    with database_connection(write=True) as db:
+        for project in sorted({p for _, p, _ in entries} - {'p'}):
+            db.execute("""INSERT INTO projects(id,name,research_topic,project_type,created_at,updated_at,owner_id)
+                SELECT %s,name,research_topic,project_type,created_at,updated_at,owner_id FROM projects WHERE id='p'""",
+                (project,))
+        for number, (name, project, kind) in enumerate(entries, start=3):
+            when = NOW + timedelta(seconds=number)
+            snapshot = {'kind': kind, 'project_id': project, 'schema_version': 1,
+                        'real_model_calls': False, 'real_network_calls': False}
+            if kind == 'delivery_package':
+                snapshot['snapshot_id'] = name
+            task = task_row(id=name, project_id=project, idempotency_key=name, task_type=kind,
+                            workflow_version=f'{kind}_v1', input_snapshot=snapshot,
+                            created_at=when, updated_at=when)
+            TaskStore.insert_task(db, task)
+            TaskStore.append_event(db, task, 'created')
+            TaskStore.enqueue(db, task)
+
+
+@pytest.mark.parametrize('local_kind', [
+    'statistics_compute', 'word_report', 'collection_word_report', 'figure_projection',
+    'research_report', 'research_figure', 'delivery_package',
+])
+def test_deferred_remote_frees_idle_worker_for_other_project(serial_tasks, local_kind):
+    from app.workers.dispatcher import dispatch_once
+    store = serial_tasks
+    add_scheduled_tasks([('local-same', 'p', local_kind), ('paid', 'p2', 'explanation'),
+                         ('behind-paid', 'p2', 'analysis_plan'), ('local', 'p3', local_kind),
+                         ('later', 'p4', 'prepare_dataset')])
+    first = store.claim('first', 1)
+    assert store.claim('local', 1) is None
+    deferred = store.defer(first, seconds=60)
+    messages = []
+    assert dispatch_once(publish=messages.append) == 1
+    assert [item['task_id'] for item in messages] == ['local']
+    for blocked in ('local-same', 'paid', 'behind-paid', 'later'):
+        assert store.claim(blocked, 1) is None
+    local = store.claim('local', 1)
+    assert local is not None
+    ready_all()
+    # An external result becomes ready during local computation. No concurrent leases.
+    assert dispatch_once(publish=messages.append) == 0
+    assert store.claim('first', deferred['revision']) is None
+    assert store.claim('later', 1) is None
+    finish(store, local)
+    assert dispatch_once(publish=messages.append) == 1
+    assert messages[-1]['task_id'] == 'first'
+    resumed = store.claim('first', deferred['revision'])
+    assert resumed.attempt_no == first.attempt_no
+    finish(store, resumed)
+    assert store.claim('second', 1) is not None
+
+
+def test_remote_due_before_local_claim_wins_and_local_is_rearmed(serial_tasks):
+    from app.workers.dispatcher import dispatch_once
+    store = serial_tasks
+    add_scheduled_tasks([('local', 'p2', 'analysis_plan')])
+    deferred = store.defer(store.claim('first', 1), seconds=60)
+    messages = []
+    assert dispatch_once(publish=messages.append) == 1
+    assert messages[-1]['task_id'] == 'local'
+    ready_all()
+    assert store.claim('local', 1) is None
+    second_poll = store.defer(store.claim('first', deferred['revision']), seconds=60)
+    assert second_poll['current_attempt'] == 1
+    assert dispatch_once(publish=messages.append) == 1
+    assert messages[-1] == messages[0]
+    assert store.claim('local', 1) is not None
+
+
 def test_dispatcher_only_publishes_head_and_ignores_stale_terminal_rows(serial_tasks):
     from app.workers.dispatcher import dispatch_once
     messages = []

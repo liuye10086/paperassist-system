@@ -38,6 +38,21 @@ def test_annotation_task_is_independent_of_base_processed_and_manual_versions():
     assert view['result_bio_processed_dataset_version_id'] is None
 
 
+def test_retry_accepts_the_public_annotation_input_without_changing_its_source():
+    from pydantic import ValidationError
+    from app.domain.bioinformatics.contracts import digest
+    from app.domain.tasks.wait_contracts import ResumeRequest
+    from app.domain.tasks.waits import input_version
+
+    value = snapshot()
+    version = input_version(dict(input_snapshot=value, input_digest=digest(value), task_type='bio_annotation',
+                                 workflow_version='bio_annotation_v1', project_id='p'))
+    request = dict(operation='retry', wait_id=None, expected_task_revision=3, input_version=version)
+    assert ResumeRequest.model_validate(request).model_dump(mode='json') == request
+    with pytest.raises(ValidationError):
+        ResumeRequest.model_validate({**request, 'input_version': {**version, 'environment_digest': 'bad'}})
+
+
 def test_candidates_project_to_stable_proposed_labels_without_confirmation():
     from app.domain.bioinformatics.annotation_service import candidate_annotations
     rows=[dict(barcode='a',candidate_label='T cells',pruned_label='T cells',delta_next='0.5',delta_median='0.8'),

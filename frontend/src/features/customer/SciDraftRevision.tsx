@@ -1,3 +1,4 @@
+import WritingNotice from '../manuscripts/WritingNotice'
 import {Fragment, useCallback, useEffect, useRef, useState, type UIEvent} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError, useI18n} from '../../shared/i18n'
@@ -57,7 +58,10 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
   const source = useSciDraftRead(sourceRequest, true, true)
   const sentAdvice = draft.submittedKind === 'advice'
   const submitted = useSciDraftRead(revisionRequest, !!draft.createdId, true, draft.submittedSections?.length ? 1000 : 3000)
-  const result = submitted.data && (submitted.data.previous_request_id !== sourceId || Boolean(submitted.data.draft_advice) !== sentAdvice)
+  // Older whole-draft revisions omit target_sections. Advice always belongs to the exact reviewed sections.
+  const expectedSections = sentAdvice || submitted.data?.target_sections ? draft.submittedSections : undefined
+  const result = submitted.data && (submitted.data.previous_request_id !== sourceId ||
+    !matchesDraftRevisionScope(submitted.data, expectedSections, sentAdvice))
     ? {...submitted, data:null, error:'指定初稿暂时无法读取。'} : submitted
   const completed = result.data?.status === 'succeeded' ? result.data : null
   const revised = completed && !completed.draft_advice
@@ -80,7 +84,14 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
   const intent = resolveDraftChat(feedback, editable, {selected, active, previous:previous?.sectionIds ?? source.data?.target_sections,
     fromFile:scope?.kind === 'file', thesis})
   const selection = intent.sectionIds
-  const targets = new Set(locked ? draft.submittedSections : selection)
+  const canSubmit = writable && !!feedback.trim() && (selection.length > 0 || awaitingReceipt)
+  const asking = locked ? sentAdvice : intent.kind === 'advice'
+  const quickAction = writable && !locked && !feedback.trim()
+  const reviewed = completed?.advice && draft.submittedSections?.length &&
+    draft.submittedSections.every(id => editableIds.has(id)) ? draft.submittedSections : undefined
+  const offerReview = quickAction && !reviewed
+  const reviewAction = asking || offerReview
+  const targets = new Set(locked ? draft.submittedSections : quickAction && reviewed ? reviewed : selection)
   function sectionLabel(sectionIds: ReadonlySet<string>) {
     return editable.filter(section => sectionIds.has(section.id)).map(section => section.heading).join(locale === 'en' ? ', ' : '、')
   }
@@ -89,7 +100,6 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
   const scopeLabel = scope?.kind === 'file' ? t('全文（按意见文件）')
     : locked && !draft.submittedSections ? t('全文')
       : sectionLabel(targets) || t('请选择章节')
-  const canSubmit = writable && !!feedback.trim() && (selection.length > 0 || awaitingReceipt)
   useEffect(() => {
     const abort = () => {pending.current?.abort(); pending.current = null; setStatus('')}
     const unsubscribe = onApiSessionChanged(abort)
@@ -115,18 +125,25 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
 
   function toggleMultiple() {
     const nextScope: Scope | undefined = choosing ? undefined : {kind:'sections', ids:active ? [active] : []}
-    setDraft({...draft, scope:nextScope})
+    changeScope(nextScope)
   }
   function toggleSection(sectionId: string) {
     if (scopeDisabled || scope?.kind !== 'sections') return
     const ids = scope.ids.includes(sectionId) ? scope.ids.filter(id => id !== sectionId) : [...scope.ids, sectionId]
-    setDraft({...draft, scope:{kind:'sections', ids}})
+    changeScope({kind:'sections', ids})
   }
-  function edit(feedback: string, nextScope = scope) {
+  function changeScope(nextScope?: Scope) {
+    if (completed) setRetained(result)
+    setDraft({...nextTurn(feedback), scope:nextScope})
+  }
+  function nextTurn(feedback: string, nextScope = scope): Draft {
     const history = completed ? [...(draft.history ?? []), {requestId:completed.request_id, feedback:draft.feedback,
       kind:draft.submittedKind, sectionIds:draft.submittedSections ?? completed.target_sections, advice:completed.advice}] : draft.history
+    return {feedback, history, scope:nextScope}
+  }
+  function edit(feedback: string, nextScope = scope) {
     if (completed) setRetained(result)
-    setDraft({feedback, history, scope:nextScope}); setError('')
+    setDraft(nextTurn(feedback, nextScope)); setError('')
   }
   async function upload(file: File) {
     if (pending.current || !writable || (draft.attemptKey && !completed)) return
@@ -156,41 +173,53 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
       if (pending.current === controller) {pending.current = null; setStatus('')}
     }
   }
-  async function submit(checkOnly = false) {
-    if (pending.current || draft.createdId || (!checkOnly && !canSubmit)) return
+  async function submit(checkOnly = false, shortcut?: 'advice' | 'apply') {
+    if (pending.current) return
+    if (shortcut) {
+      if (!quickAction || (shortcut === 'apply' ? !reviewed : !offerReview || !selection.length)) return
+    } else if (draft.createdId || (!checkOnly && !canSubmit)) return
     const controller = new AbortController()
     pending.current = controller
     followingLog.current = true
-    const attemptKey = draft.attemptKey ?? crypto.randomUUID()
-    const message = feedback.trim()
-    const kind = draft.attemptKey ? draft.submittedKind ?? 'revision' : intent.kind
+    const message = shortcut === 'advice' ? t('请评审所选内容，指出证据、逻辑和表达方面的问题并给出修改建议。保留原文。')
+      : shortcut === 'apply' ? t('请按上一轮建议修改所选内容，保留已核实的事实和引用。') : feedback.trim()
+    // A shortcut after a completed turn starts from the visible text, never from the advice response.
+    const turn = shortcut ? nextTurn(message) : draft
+    if (shortcut && completed) setRetained(result)
+    const parentId = visibleRequest.requestId
+    const attemptKey = turn.attemptKey ?? crypto.randomUUID()
+    const kind = turn.attemptKey ? turn.submittedKind ?? 'revision'
+      : shortcut ? shortcut === 'advice' ? 'advice' : 'revision' : intent.kind
     const advice = kind === 'advice'
-    const priorAdvice = !advice && intent.inherited ? previous?.advice : undefined
+    const priorAdvice = shortcut === 'apply' ? completed?.advice : !advice && intent.inherited ? previous?.advice : undefined
     const context = priorAdvice ? `\n\n${t('上一轮建议')}\n${priorAdvice}` : ''
-    const instructions = draft.submittedInstructions ?? (message + context.slice(0, 10000 - message.length))
+    const instructions = turn.submittedInstructions ?? (message + context.slice(0, 10000 - message.length))
     const attempt = {projectId, manuscriptId, attemptKey, signal: controller.signal}
-    const submittedSections = draft.attemptKey ? draft.submittedSections : selection
-    const sentDraft = {...draft, feedback:message, attemptKey, submittedSections, submittedKind:kind, submittedInstructions:instructions}
+    const submittedSections = turn.attemptKey ? turn.submittedSections : shortcut === 'apply' ? reviewed : selection
+    const sentDraft = {...turn, feedback:message, attemptKey, submittedSections, submittedKind:kind, submittedInstructions:instructions}
     setDraft(sentDraft); setError('')
     setStatus(checkOnly ? '正在读取提交结果……' : advice ? '正在提交建议请求……' : '正在提交修改稿……')
     try {
       const result = checkOnly ? await findPaperDraft(attempt) :
-        await submitPaperDraftRevision({...attempt, requestId:sourceId, revision, feedback:instructions,
-          targetSections:submittedSections, advice, newAttempt:!draft.attemptKey})
+        await submitPaperDraftRevision({...attempt, requestId:parentId, revision, feedback:instructions,
+          targetSections:submittedSections, advice, newAttempt:!turn.attemptKey})
       controller.signal.throwIfAborted()
-      if (!result || result.input.revision_of_request_id !== sourceId || result.base_revision !== revision ||
+      if (!result || result.input.revision_of_request_id !== parentId || result.base_revision !== revision ||
           result.input.instructions !== instructions || !matchesDraftRevisionScope(result.input, submittedSections, advice)) {
         setError('尚未找到这次修改稿，可用原意见继续提交。'); return
       }
       setDraft({...sentDraft, createdId: result.id})
     } catch (issue) {
       if (controller.signal.aborted) return
-      if (isPaperDraftRejected(issue)) setDraft({feedback:message, history:draft.history, scope})
+      if (isPaperDraftRejected(issue)) setDraft({feedback:message, history:turn.history, scope})
       setError(safeError(issue, '修改稿提交结果待确认，请查看提交结果。'))
     } finally {
       if (pending.current === controller) {pending.current = null; setStatus('')}
     }
   }
+  const adopted = thesis && visible.data?.published_revision === revision + 1
+  const showConversation = !adopted || !!(source.data?.previous_request_id || draft.history?.length ||
+    draft.attemptKey || draft.createdId || feedback || status || error)
   return <div className="sci-revision-workspace">
     <section className="sci-revision-pane sci-revision-preview" aria-label={t('稿件预览')}>
       <header className="sci-revision-heading">
@@ -210,7 +239,7 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
           focus:scopeDisabled || scope ? undefined : setReadingSection}}/>
       </div>
     </section>
-    <section className="sci-revision-pane" aria-label={t('修改对话')}>
+    {showConversation && <section className="sci-revision-pane" aria-label={t('修改对话')}>
       <header className="sci-revision-heading">
         <h2>{t('修改初稿')}</h2>
         {editable.length > 0 && <p className="sci-revision-scope" title={scopeLabel}>
@@ -248,6 +277,11 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
             <textarea rows={3} maxLength={10000} aria-label={t('修改意见')} placeholder={t('输入修改意见……')}
               disabled={!writable} readOnly={awaitingReceipt} value={draft.attemptKey ? '' : feedback}
               onChange={event => edit(event.target.value)}/>
+            {writable && <WritingNotice action={reviewAction ? 'advice' : 'revision'} estimate={visible.data?.writing_call_estimate_micro_usd}>
+              <p>{t(reviewAction ? '评审范围为{scope}。所选章节带图时会一并发送。'
+                : '修改范围为{scope}。所选章节带图时会一并发送，意见文件只使用提取的文字。',{scope:scopeLabel})}</p>
+            </WritingNotice>}
+            {writable && reviewAction && <p className="sci-review-info">{t('评审只给建议，不改动原稿。')}</p>}
             <div className="sci-revision-tools">
               <input type="file" ref={fileInput} hidden aria-label={t('上传意见文件')} accept=".docx,.pdf,.txt"
                 onChange={event => {const file = event.target.files?.[0]; event.target.value = ''; if (file) void upload(file)}}/>
@@ -255,12 +289,15 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
                 onClick={() => fileInput.current?.click()}><WorkspaceIcon name="plus"/>{t('上传意见文件')}</button>
               <button type="button" className="button-quiet" disabled={scopeDisabled || !editable.length} aria-expanded={choosing && !scopeDisabled}
                 onClick={toggleMultiple}>{t(choosing ? '取消多选' : '多选章节')}</button>
-              <button type="submit" className="button-primary" disabled={!canSubmit}
-                title={t('发送后将调用外部写作服务并产生写作费用。所选章节带图时，图片会随正文一起发送。')}>{t('发送修改意见')}</button>
+              {offerReview ? <button type="button" className="button-primary" disabled={!selection.length}
+                onClick={() => void submit(false, 'advice')}>{t('获取评审建议')}</button>
+                : quickAction && reviewed ? <button type="button" className="button-primary"
+                  onClick={() => void submit(false, 'apply')}>{t('按建议修改 {scope}', {scope:sentScope})}</button>
+                : <button type="submit" className="button-primary" disabled={!canSubmit}>{t(asking ? '获取评审建议' : '发送修改意见')}</button>}
             </div>
           </div>
         </fieldset>
       </form>
-    </section>
+    </section>}
   </div>
 }

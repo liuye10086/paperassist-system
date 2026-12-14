@@ -222,7 +222,7 @@ def test_installed_literature_policy_and_model_compatibility_are_explicit(admin)
 def test_validation_capability_change_requires_new_evidence(admin, monkeypatch):
     from app.domain.admin_configuration import catalog
     one=baseline(admin);validated(admin,one)
-    monkeypatch.setattr(catalog,'capability_version',lambda:'f'*64)
+    monkeypatch.setattr(catalog,'capability_version',lambda installed=None:'f'*64)
     response=switch(admin,one,0,'stale-capability')
     assert response.status_code==409
     assert response.json()['detail']['code']=='configuration_validation_required'
@@ -230,11 +230,12 @@ def test_validation_capability_change_requires_new_evidence(admin, monkeypatch):
 
 def test_actual_literature_baseline_change_invalidates_evidence_and_domain_reuse(admin,monkeypatch):
     from app.domain.admin_configuration import catalog
-    from app.domain.literature_live import batch06
+    from app.domain.literature_assistance import contracts
     one=baseline(admin);first=validated(admin,one)
-    narrower=deepcopy(batch06.MODEL_POLICY)
-    narrower['max_output_tokens']=1500
-    monkeypatch.setattr(batch06,'MODEL_POLICY',narrower)
+    narrower=contracts.installed_execution_policy()
+    assert narrower['policy']['max_output_tokens'] > 1500
+    narrower['policy']['max_output_tokens']=1500
+    monkeypatch.setattr(contracts, 'installed_execution_policy', lambda: deepcopy(narrower))
     response=switch(admin,one,0,'changed-literature-baseline')
     assert response.status_code==409,response.text
     assert response.json()['detail']['code']=='configuration_validation_required'
@@ -246,7 +247,7 @@ def test_actual_literature_baseline_change_invalidates_evidence_and_domain_reuse
     assert 'literature_output_exceeds_deployment' in refreshed['domains']['models']['errors']
     capability=catalog.capabilities()
     assert capability['model_baseline']==catalog.defaults()[0]['models']
-    assert {'domain/literature_live/batch06.py','domain/admin_configuration/catalog.py'}<=set(capability['installed_sources'])
+    assert {'domain/literature_live/batch06.py','domain/literature_assistance/contracts.py','domain/admin_configuration/catalog.py'}<=set(capability['installed_sources'])
 
 
 def test_legacy_complete_policy_snapshot_survives_model_change_and_incomplete_does_not(admin,accounts):
@@ -325,3 +326,69 @@ def test_permanently_failed_unbound_task_does_not_block_new_configuration(admin,
         db.execute("UPDATE tasks SET task_type='parse_file' WHERE id=%s",(task,))
     basic=saved(admin,one,'basic','max_rows',50000);validated(admin,basic)
     assert switch(admin,basic,1,'past-failed-task').status_code==200
+
+
+def test_catalog_and_validation_read_one_installation_snapshot_per_request(admin, monkeypatch, tmp_path):
+    from collections import Counter
+    from app.domain import explanation_policy
+    from app.domain.admin_configuration import catalog
+    from app.workers import config as worker_config
+
+    files = {}
+    for key in ('EXPLANATION', 'ANALYSIS_RECOMMENDATION', 'PLOT'):
+        path = tmp_path / (key + '.json')
+        # An unconfigured policy must be read and rejected without entering the saved bundle.
+        path.write_text('{}', encoding='utf-8')
+        files['PAPERASSIST_' + key + '_POLICY_FILE'] = str(path)
+    monkeypatch.setattr(catalog, 'local_config', lambda: files)
+    version = baseline(admin)
+    reads = Counter()
+    original_read = explanation_policy._small_text
+    ceiling = 2
+
+    def read_policy(path, limit):
+        reads[path] += 1
+        return original_read(path, limit)
+
+    def worker_ceiling():
+        reads['workers'] += 1
+        return ceiling
+
+    def transport_enabled():
+        reads['transport'] += 1
+        return False
+
+    monkeypatch.setattr(explanation_policy, '_small_text', read_policy)
+    monkeypatch.setattr(worker_config, 'concurrency_ceiling', worker_ceiling)
+    monkeypatch.setattr(catalog, 'ncbi_transport_enabled', transport_enabled)
+
+    first = admin.get(ROOT+'/catalog').json()
+    catalog_reads = reads.copy()
+    reads.clear()
+    validation = validated(admin, version)
+    validation_reads = reads.copy()
+    assert all(domain['mode'] == 'validated' for domain in validation['domains'].values())
+    assert validation['capability_version'] == first['capability_version']
+    assert first['default_bundle'] == version['bundle']
+    assert first['effective_ranges']['basic.worker_concurrency']['maximum'] == 2
+
+    reads.clear()
+    activation = switch(admin, version, 0, 'one-activation-snapshot')
+    assert activation.status_code == 200
+    activation_reads = reads.copy()
+
+    reads.clear()
+    replay = switch(admin, version, 0, 'one-activation-snapshot')
+    assert replay.status_code == 200 and replay.json() == activation.json()
+    assert not reads
+
+    ceiling = 1
+    second = admin.get(ROOT+'/catalog').json()
+    assert second['capability_version'] != first['capability_version']
+    assert second['limit_policy']['worker_concurrency']['ceiling'] == 1
+    assert second['effective_ranges']['basic.worker_concurrency']['maximum'] == 1
+    expected = Counter([*files.values(), 'workers', 'transport'])
+    assert catalog_reads == expected
+    assert validation_reads == expected
+    assert activation_reads == expected
+    assert reads == expected

@@ -156,7 +156,9 @@ def test_literature_new_tasks_bind_policy_and_instruction_without_snapshot_chang
         seen.append(kw);response=original(**kw);response['model']=kw['policy'].model;response['response']['model']=kw['policy'].model;return response
     provider.create=create_response
     assert run_assistance_task(task['id'],task['revision'],provider_factory=lambda:provider)['status']=='succeeded'
-    assert seen[0]['policy'].model=='gpt-6.1-sol'
+    from app.domain.model_usage.sol_policy import DEFAULT_MODEL
+    assert seen[0]['policy'].model == DEFAULT_MODEL
+    assert seen[0]['policy'].model_dump(mode='json') == one['bundle']['models']['literature']['execution']['policy']
     assert 'Explain uncertainty briefly.' in seen[0]['instructions']
 
 
@@ -171,7 +173,10 @@ def test_recommendation_tightened_cap_and_final_instruction_allowance():
 def test_queued_recommendation_executes_old_bound_instruction_and_readback_digest(admin,client,monkeypatch,tmp_path):
     from tests.integration.test_analysis_recommendation import planning_policy,queued_recommendation,RecommendationProvider
     from app.domain.tasks.recommendation_execution import run_recommendation_task
-    path=tmp_path/'synthetic-policy.json';path.write_text(json.dumps(planning_policy()),encoding='utf-8')
+    from app.domain.model_usage.sol_policy import DEFAULT_MODEL
+    policy = planning_policy()
+    policy['policy']['model'] = policy['policy']['price']['model'] = DEFAULT_MODEL
+    path=tmp_path/'synthetic-policy.json';path.write_text(json.dumps(policy),encoding='utf-8')
     monkeypatch.setenv('PAPERASSIST_ANALYSIS_RECOMMENDATION_POLICY_FILE',str(path))
     one=baseline(admin);one=saved(admin,one,'prompts','recommendation_instruction','Brief rationale.')
     validated(admin,one);assert switch(admin,one,0,'first').status_code==200
@@ -179,10 +184,15 @@ def test_queued_recommendation_executes_old_bound_instruction_and_readback_diges
     two=saved(admin,one,'prompts','recommendation_instruction','Detailed rationale.')
     validated(admin,two);assert switch(admin,two,1,'second').status_code==200
     provider=RecommendationProvider();seen=[];original=provider.create
-    def record(**kw):seen.append(kw);return original(**kw)
+    def record(**kw):
+        seen.append(kw)
+        response = original(**kw)
+        response['model'] = response['response']['model'] = DEFAULT_MODEL
+        return response
     provider.create=record
     result=run_recommendation_task(task['id'],task['revision'],provider_factory=lambda:provider)
     assert result['status']=='succeeded',result
+    assert seen[0]['policy'].model == DEFAULT_MODEL
     assert 'Brief rationale.' in seen[0]['instructions'] and 'Detailed rationale.' not in seen[0]['instructions']
     response=client.get('/api/v1/tasks/'+task['id']+'/analysis-recommendation')
     assert response.status_code==200,response.text

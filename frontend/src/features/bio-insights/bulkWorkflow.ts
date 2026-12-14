@@ -143,6 +143,7 @@ export type BulkDeliveryFacts = {
   processed_version_id:string
   processed_version_ids?:string[]
   design:{formula?:string;rank?:number;residual_df?:number;species_taxon_id?:number|null;
+    samples?:unknown[];group_sizes?:Record<string,number>;exclusions?:{processed_version_id:string;sample_id:string;reason:string}[];
     namespace?:string;reference_version?:string;inference_scope?:string;confirmation?:{
       plan_version_id:string;plan_id:string;confirmed_at:string;confirmed_by:string;reviewed_design_sha256:string
     };[key:string]:unknown}

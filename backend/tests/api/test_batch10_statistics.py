@@ -58,6 +58,9 @@ def test_statistics_worker_claims_and_records_failure_without_retry(client, monk
     import app.domain.descriptive as descriptive
     base, _ = configured(client)
     task = client.post(base+'/analysis-runs',json={'expected_revision':1}).json()
+    other_tab = {'expected_revision': 1, 'idempotency_key': 'second-tab'}
+    shared = client.post(base + '/analysis-runs', json=other_tab)
+    assert shared.json()['id'] == task['id']
     def exceeded(*args, **kwargs):
         raise NumericError('numeric_timeout','bounded timeout')
     monkeypatch.setattr(descriptive,'execute',exceeded)
@@ -69,7 +72,11 @@ def test_statistics_worker_claims_and_records_failure_without_retry(client, monk
     detail = client.get('/api/v1/tasks/'+task['id']+'/workspace')
     assert detail.status_code == 200, detail.text
     assert detail.json()['allowed_actions'] == []
+    # Replaying the second tab must still show the original failure, never enqueue a new job.
+    replay = client.post(base + '/analysis-runs', json=other_tab)
+    assert replay.json()['id'] == task['id'] and replay.json()['status'] == 'failed'
     with database_connection() as db:
+        assert db.execute("SELECT count(*) AS n FROM tasks WHERE task_type='statistics_compute'").fetchone()['n'] == 1
         assert db.execute('SELECT count(*) AS n FROM analysis_runs').fetchone()['n'] == 0
         assert db.execute('SELECT count(*) AS n FROM task_outbox WHERE task_id=%s',(task['id'],)).fetchone()['n'] == 1
 

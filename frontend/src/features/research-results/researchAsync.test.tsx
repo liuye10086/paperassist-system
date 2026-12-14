@@ -11,6 +11,26 @@ import {queueResearchSource} from '../bio-insights/researchHandoff'
 const response=(data:unknown)=>new Response(JSON.stringify(data))
 beforeEach(()=>{setApiSession('csrf','owner');sessionStorage.clear()})
 afterEach(()=>{cleanup();vi.unstubAllGlobals();clearApiSession()})
+it('drops cached fixed source data when a refresh revokes permission',async()=>{
+ const fetch=vi.fn().mockResolvedValueOnce(response({id:'private'})).mockResolvedValueOnce(Response.json({detail:{}},{status:403}))
+ vi.stubGlobal('fetch',fetch)
+ const read=renderHook(()=>useResearchRead<{id:string}>('/api/v1/projects/p1/research-findings',true))
+ await waitFor(()=>expect(read.result.current.data?.id).toBe('private'))
+ act(()=>read.result.current.refresh())
+ await waitFor(()=>expect(read.result.current.error).toBeTruthy())
+ expect(read.result.current.data).toBeNull()
+ expect(fetch).toHaveBeenCalledTimes(2)
+})
+it('never carries a finding draft or fixed route into a different project',async()=>{
+ const fetch=vi.fn(async()=>response({items:[]}))
+ vi.stubGlobal('fetch',fetch)
+ const page=render(<ResearchFindings projectId="p1" active/>)
+ fireEvent.change(await screen.findByLabelText('发现集合标题'),{target:{value:'private project one'}})
+ page.rerender(<ResearchFindings projectId="p2" active/>)
+ expect(screen.getByLabelText('发现集合标题')).toHaveProperty('value','')
+ page.rerender(<ResearchFindings projectId="p1" active/>)
+ expect(screen.getByLabelText('发现集合标题')).toHaveProperty('value','private project one')
+})
 it('receives an exact B04 result member into its own draft without losing a prior finding draft',async()=>{
  const finding={id:'version-a',set_id:'set-a',revision:1,parent_id:null,sha256:'a'.repeat(64),content:{title:'Existing A',sources:[],facts:[],methods:[],claims:[],conflicts:[],reviews:[],limitations:[],gaps:[],warnings:[],notes:''}}
  vi.stubGlobal('fetch',vi.fn().mockImplementation((url:string)=>Promise.resolve(response(url.endsWith('/research-findings')?{items:[{id:'set-a',title:'Existing A',revision:1,current_version_id:'version-a'}]}:url.includes('/versions/')?finding:{items:[],total:0,page:1,page_size:25}))))
@@ -38,6 +58,18 @@ it('aborts stale project, delivery, or fixed version reads',async()=>{
  rerender({url:'/api/v1/projects/p2/research-results/writing-config?delivery_id=d2'})
  await waitFor(()=>expect(result.current.data?.id).toBe('new-delivery'))
  await act(async()=>finish(response({id:'old-delivery'})));expect(result.current.data?.id).toBe('new-delivery');expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
+})
+it('clears a cancelled fixed-source spinner on returning to an unselected editor',async()=>{
+ let finish!:(r:Response)=>void
+ const fetch=vi.fn(()=>new Promise<Response>(r=>{finish=r}))
+ vi.stubGlobal('fetch',fetch)
+ const read=renderHook(({url})=>useResearchRead(url,!!url),{initialProps:{url:'/api/v1/projects/p1/research-findings/s/versions/v'}})
+ expect(read.result.current.loading).toBe(true)
+ read.rerender({url:''})
+ expect(read.result.current.loading).toBe(false)
+ await act(async()=>finish(response({id:'cancelled'})))
+ expect(read.result.current.data).toBeNull()
+ expect(read.result.current.error).toBe('')
 })
 it('requires explicit candidate review before publishing and blocks duplicate clicks',async()=>{
  let finish!:(r:Response)=>void

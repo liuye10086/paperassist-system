@@ -13,11 +13,14 @@ from app.domain.figure_workbench.contracts import SaveConfiguration,ConfirmProje
 from app.db.database import database_connection
 
 
-def source(client):
+def source(client, *, wait_for_task=None):
+    def advance(task):
+        return wait_for_task(client, task['id']) if wait_for_task else run_plan(task)
+
     base,_,prepared=prepared_correlations(client)
-    task,_=create_correlation(client,base,prepared);run_plan(task)
-    approved=decide_plan(client,task,plan_decision(review_plan(client,task))).json();run_plan(approved)
-    result=statistics_post(client, base+'/analysis-runs',json={'expected_revision':1}).json()
+    task,_=create_correlation(client,base,prepared);advance(task)
+    approved=decide_plan(client,task,plan_decision(review_plan(client,task))).json();advance(approved)
+    result=statistics_post(client, base+'/analysis-runs',wait_for_task=wait_for_task,json={'expected_revision':1}).json()
     store=ProjectStore(get_data_dir(),owner_id=task_owner(client))
     return FigureWorkbenchStore(store),task['project_id'],result
 

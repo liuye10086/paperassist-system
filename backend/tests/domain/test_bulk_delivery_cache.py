@@ -117,7 +117,8 @@ def test_api_preparation_reuses_statistics_word_and_archive_and_rechecks_sources
         calls['archive'] += 1
         assert word[:2] == b'PK'
         destination.write_bytes(b'fixed archive')
-        return dict(file=destination.open('rb'), manifest_sha256='a'*64, analysis_inputs_self_contained=True)
+        return dict(file=destination.open('rb'), manifest_sha256='a'*64, analysis_inputs_self_contained=True,
+                    reproduction_state='matched_environment', missing_environments=[])
     monkeypatch.setattr(BulkDeliveryArchive, 'export_delivery', archive)
     request = BulkDeliveryRequest(comparison_version_id='comparison')
     facts = api.preview_delivery('project', request, published.assets)
@@ -224,7 +225,8 @@ def test_archive_can_finish_when_word_cache_expires_during_build(published, monk
     def archive(self, project, facts, word, *, destination, **kwargs):
         assert word[:2] == b'PK'
         destination.write_bytes(b'archive')
-        return dict(file=destination.open('rb'), manifest_sha256='a'*64, analysis_inputs_self_contained=True)
+        return dict(file=destination.open('rb'), manifest_sha256='a'*64, analysis_inputs_self_contained=True,
+                    reproduction_state='matched_environment', missing_environments=[])
     monkeypatch.setattr(BulkDeliveryArchive, 'export_delivery', archive)
     request = BulkDeliveryRequest(comparison_version_id='comparison')
     facts = api.preview_delivery('project', request, published.assets)

@@ -170,7 +170,14 @@ def _require_same_analysis(service, db, project, delivery, mode, findings, membe
                            params={'file': filename, 'other_file': names[members[other]['id']]})
 
 
-def resolve_members(service,db,project,delivery,selections,mode,progress=None,*,frozen_members=None):
+def _check_delivery_size(size):
+    if size > MAX_DELIVERY_BYTES:
+        raise invalid('research_export_limit_exceeded', 422)
+    return size
+
+
+def resolve_members(service, db, project, delivery, selections, mode, progress=None, *,
+                    frozen_members=None, keep_bytes=True):
     members=[];raws=[];source_files=set();validated={};seen=set();total=0
     report_images = {}
     frozen_by_id={m['id']:m for m in frozen_members or []}
@@ -201,6 +208,7 @@ def resolve_members(service,db,project,delivery,selections,mode,progress=None,*,
                     obj=scoped_object(db,project,service.store.user_id,row['storage_object_id'])
                     if any(obj[k]!=row[k] for k in ('sha256','size_bytes')):raise invalid()
                     if kind != 'research_report_figure':
+                        _check_delivery_size(total + obj['size_bytes'])
                         raw = _read_selected_research_member(service, obj, analysis_delivery=analysis_delivery)
                     if token not in validated:
                         # A published report reads its pinned annotation lineage,
@@ -280,6 +288,7 @@ def resolve_members(service,db,project,delivery,selections,mode,progress=None,*,
                 else:
                     row=db.execute('SELECT * FROM files WHERE project_id=%s AND id=%s',(project,selection.file_id)).fetchone()
                     if not row:raise invalid('research_source_not_found',404)
+                    _check_delivery_size(total + row['size_bytes'])
                     row=dict(row);raw=service.assets.original(row);source_files.add(row['id']);format=Path(row['filename']).suffix.lstrip('.').lower() or 'bin';filename=row['filename'];directory='materials';proof=dict(distribution='user_selected_existing_upload',license='no_new_license_granted',source_notices=[])
                     native = artifact_provenance(db, project, row)
                     if native is not None:
@@ -310,8 +319,8 @@ def resolve_members(service,db,project,delivery,selections,mode,progress=None,*,
                         proof['source_notices'].append(dict(path='external_evidence:'+evidence['id'],value=dict(version=evidence['version'],sha256=evidence['sha256'],declarations=inherited_notices(evidence['snapshot_json']))))
                 # Historical blind exports never enter a complete delivery.
                 if mode=='complete' and review=='blind':raise invalid()
-                actual=sha256(raw).hexdigest();total+=len(raw)
-                if total>MAX_DELIVERY_BYTES:raise invalid('research_export_limit_exceeded',422)
+                total = _check_delivery_size(total + len(raw))
+                actual = sha256(raw).hexdigest()
                 token=(kind,selection.member_id or selection.export_id or selection.file_id)
                 if kind == 'research_report_figure':
                     token = (kind, selection.version_id, selection.member_id)
@@ -329,7 +338,9 @@ def resolve_members(service,db,project,delivery,selections,mode,progress=None,*,
                     properties['source_declarations']=proof.get('properties',{});properties['figure_mapping']=value.get('figure_mapping');properties['mapping_status']='confirmed_by_current_user' if selection.figure_mapping and selection.figure_mapping.confirmed else 'pending_verification'
                 proof['source_quality_unresolved']=unresolved_notices(proof.get('source_notices',[]))
                 members.append(dict(id=identifier,selection=value,name=name,format=format,sha256=actual,size_bytes=len(raw),language=language,review_mode=review,presentation=presentation,source_metadata=proof,image=properties))
-                raws.append(raw)
+                if keep_bytes:
+                    raws.append(raw)
+                del raw
     except StorageError as error:
         code = _MEMBER_FAILURES.get(error.code)
         if analysis_delivery and selection is not None and code is not None:

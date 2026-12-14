@@ -18,7 +18,6 @@ it.each([
 })
 const props = { base: '/file', runId: 'run', revision: 1, canGenerate: true, disabled: false, onBusyChange: vi.fn() }
 const disclosure = { version: 1, provider: 'openai', task_type: 'boxplot', source_digest: 'source', has_saved_result: false, summary: { valid_count: 3, excluded_count: 0, group_count: 1 }, labels: [{ key: 'numeric_name', value: '测量值' }, { key: 'unit', value: '' }] }
-async function confirmSend() { await act(async () => {}); fireEvent.click(screen.getByRole('button', { name: '确认发送并生成' })); await act(async () => {}) }
 const json = (value: unknown) => Promise.resolve({ ok: true, json: async () => value })
 function api(state: unknown = empty, configured = true) {
   return vi.fn((url: string, _init?: RequestInit) => url.endsWith('/disclosure') ? json(disclosure) : json((url === '/api/v1/ai/plot-config' || url === '/api/v1/ai/explanation-config') ? { configured, model: 'model', message: '请在 backend/.env 配置 API。' } : state))
@@ -146,7 +145,7 @@ it.each(['failed'])('explicit %s retry sends retry true and duplicate clicks sub
   vi.stubGlobal('fetch', fetch); render(<BoxplotFigure {...props} />)
   const button = await screen.findByRole('button', { name: '重试生成（再次调用 API）' })
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
-  fireEvent.click(button); fireEvent.click(button); await confirmSend()
+  fireEvent.click(button); fireEvent.click(button); await act(async () => {})
   const posts = fetch.mock.calls.filter(call => call[1]?.method === 'POST')
   expect(posts).toHaveLength(1); expect(JSON.parse(posts[0][1]!.body as string)).toEqual({ expected_revision: 1, retry: true, expected_predecessor_id: 'job', external_processing: { version: 1, confirmed: true, source_digest: 'source', labels: Object.fromEntries(disclosure.labels.map(label => [label.key, label.value])) } })
 })
@@ -163,7 +162,7 @@ it('polls a submitted task to completion without another POST', async () => {
   })
   vi.stubGlobal('fetch', fetch); render(<BoxplotFigure {...props} />)
   await act(async () => {})
-  fireEvent.click(screen.getByRole('button', { name: '使用 OpenAI 生成箱线图' })); await confirmSend()
+  fireEvent.click(screen.getByRole('button', { name: '使用 OpenAI 生成箱线图' })); await act(async () => {})
   await act(async () => {})
   await act(async () => { vi.advanceTimersByTime(3000) })
   expect(screen.getByAltText(figure.title)).toBeTruthy()
@@ -311,8 +310,11 @@ it('keeps each later stage understandable when no chart has been saved', async (
   expect(screen.getByRole('heading', { name: '分析解释与论文表述' })).toBeTruthy()
   expect(screen.getByText('请先生成并保存箱线图，再生成分析解释。').closest('[hidden]')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Word报告' }))
-  expect(screen.getByRole('heading', { name: 'Word 分析报告导出' })).toBeTruthy()
-  expect(screen.getByText('请先完成图表和分析解释，再生成 Word 报告。').closest('[hidden]')).toBeNull()
+  expect(screen.getByRole('heading', { name: '含图表和解释的 Word 报告' })).toBeTruthy()
+  expect(screen.getByText('此报告使用已保存的图表和分析解释。').closest('[hidden]')).toBeNull()
+  expect(screen.queryByText('请先完成图表和分析解释，再生成 Word 报告。')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'前往图表'}))
+  expect(screen.getByRole('button',{name:'图表'}).getAttribute('aria-current')).toBe('step')
   expect(fetch.mock.calls.some(([url]) => url.endsWith('/explanation') || url.endsWith('/report'))).toBe(false)
 })
 it('keeps explanation polling mounted while switching between workflow stages', async () => {

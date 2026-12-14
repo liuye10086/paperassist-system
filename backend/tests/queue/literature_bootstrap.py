@@ -9,6 +9,7 @@ if (os.environ.get('PAPERASSIST_ENV')!='test' or os.environ.get('PAPERASSIST_QUE
 
 import requests
 from tests.helpers.literature import SyntheticNcbi
+from tests.queue.offline_retry import first_attempt
 from app.domain.literature import execution
 from app.workers.__main__ import main
 
@@ -18,7 +19,20 @@ def forbidden(*args,**kwargs):
 
 
 requests.Session.request = forbidden
-provider = SyntheticNcbi(25,fail_fetches=1)
+
+
+class RetryNcbi(SyntheticNcbi):
+    def fetch(self, pmids):
+        self.fail_fetches = int(first_attempt('.test-ncbi-fetch'))
+        return super().fetch(pmids)
+
+
+provider = RetryNcbi(25)
 provider.settings = SimpleNamespace(enabled=True)
-execution.NcbiClient = lambda: provider
+def offline_client(settings, *, timeout_seconds):
+    assert timeout_seconds > 0
+    return provider
+
+
+execution.NcbiClient = offline_client
 raise SystemExit(main())

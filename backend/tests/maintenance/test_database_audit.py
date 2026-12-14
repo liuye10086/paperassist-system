@@ -31,8 +31,8 @@ def test_native_datetime_keeps_legacy_text_validation_separate(value, expected):
     else:
         assert valid_timestamp(value)
 
-# The 0090 schema exposes 340 legacy, lineage, ownership and integrity checks.
-CURRENT_AUDIT_CHECK_COUNT = 340
+# 0093 added the figure cancellation timestamp to the 340 checks at 0090.
+CURRENT_AUDIT_CHECK_COUNT = 341
 
 
 def test_clean_schema(postgres_schema):
@@ -42,6 +42,7 @@ def test_clean_schema(postgres_schema):
     assert result['ok'], result
     # Includes plan lineage, lifecycle receipts and scope-trigger integrity.
     assert len(result['data_checks']) == CURRENT_AUDIT_CHECK_COUNT
+    assert {'table': 'paper_figure_cancellations', 'column': 'cancelled_at', 'rows': 0, 'invalid': 0} in result['data_checks']
     version_checks = {(check['table'], check['column']) for check in result['data_checks']
                       if check['table'] in {'file_structure_versions', 'dataset_versions'}}
     assert version_checks == {
@@ -191,6 +192,32 @@ def test_index_migration_roundtrip_preserves_values(postgres_schema, postgres_mi
         command.upgrade(settings, '0005_ownership_indexes')
         assert dict(db.execute("SELECT * FROM projects WHERE id='p'").fetchone()) == before
         assert db.execute("SELECT to_regclass('projects_owner_updated') AS name").fetchone()['name'] is not None
+
+def test_bulk_audit_scans_each_table_once_across_batches(postgres_schema):
+    from sqlalchemy import event
+    from app.db.database import database_connection
+    from app.db.schema import metadata
+
+    with database_connection(write=True, config=postgres_schema) as db:
+        db.execute('''INSERT INTO projects(id,name,research_topic,project_type,created_at,updated_at)
+            SELECT 'batch-' || n,'audit','topic','sci',
+                CASE WHEN n IN (1,129,300) THEN 'private-invalid' ELSE '2026-10-05T00:00:00Z' END,
+                CASE WHEN n=256 THEN 'private-invalid' ELSE '2026-10-06T00:00:00Z' END
+            FROM generate_series(1,300) AS n''')
+    with database_connection(config=postgres_schema) as db:
+        queries = []
+        @event.listens_for(db.raw_connection, 'before_cursor_execute')
+        def count_sql(conn, cursor, statement, *args):
+            queries.append(statement.lower().replace('"',''))
+        result = audit_database(db)
+    checks = {c['column']: (c['rows'], c['invalid']) for c in result['data_checks']
+              if c['table'] == 'projects' and c['column'] in {'created_at', 'updated_at'}}
+    assert checks == {'created_at': (300, 3), 'updated_at': (300, 1)}
+    assert not result['ok'] and 'private-invalid' not in json.dumps(result)
+    # Both columns share one stream. Schema discovery must not incur a query per table.
+    assert sum('from projects' in q and 'created_at' in q and 'updated_at' in q for q in queries) == 1
+    assert sum('pg_catalog.' in q for q in queries) < len(metadata.tables)
+
 
 def test_index_drift_still_audits_legacy_values(postgres_schema, postgres_migration_config):
     from app.db.database import database_connection, migration_connection

@@ -1,3 +1,4 @@
+import '../test/preloadWorkspaces'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { clearApiSession } from '../shared/api/client'
@@ -58,7 +59,7 @@ it('keeps a customer opening an analyst report hash in the customer workspace',a
  render(<App/>)
  await screen.findByRole('region',{name:'项目列表区域'})
  expect(screen.queryByText('Existing analyst workspace')).toBeNull()
- expect(screen.queryByRole('button',{name:'准备详细报告'})).toBeNull()
+ expect(screen.queryByRole('button',{name:'查看报告材料与费用'})).toBeNull()
  expect(fetch.mock.calls.some(([url])=>url.includes('/bio-reader-reports'))).toBe(false)
 })
 

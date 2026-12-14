@@ -3,14 +3,14 @@ import { useI18n } from '../../shared/i18n'
 import { WorkflowContext, useWorkflowNavigation, type AnalysisStage, type TableQualityOptions } from './analysisWorkflowContext'
 import './analysisWorkflow.css'
 
-export function WorkflowProvider({ children, stage, onStageChange, requireQuality, onOpenQuality }: TableQualityOptions & { children: ReactNode; stage?: AnalysisStage; onStageChange?: (stage: AnalysisStage) => void }) {
+export function WorkflowProvider({ children, tableScope, defaults, stage, onStageChange, requireQuality, onOpenQuality }: TableQualityOptions & { children: ReactNode; stage?: AnalysisStage; onStageChange?: (stage: AnalysisStage) => void }) {
   const [localStage, setLocalStage] = useState<AnalysisStage>('setup')
   function setStage(next: AnalysisStage) { if (stage === undefined) setLocalStage(next); onStageChange?.(next) }
-  return <WorkflowContext.Provider value={{ stage: stage ?? localStage, setStage, requireQuality, onOpenQuality }}>{children}</WorkflowContext.Provider>
+  return <WorkflowContext.Provider value={{ stage: stage ?? localStage, setStage, tableScope, defaults, requireQuality, onOpenQuality }}>{children}</WorkflowContext.Provider>
 }
-export function WorkflowStage({ stage, children }: { stage: AnalysisStage; children: ReactNode }) {
+export function WorkflowStage({ stage, children, includeSetup }: { stage: AnalysisStage; children: ReactNode; includeSetup?: boolean }) {
   const navigation = useWorkflowNavigation()
-  return <div className="workflow-stage" hidden={!!navigation && navigation.stage !== stage}>{children}</div>
+  return <div className="workflow-stage" hidden={!!navigation && navigation.stage !== stage && !(includeSetup && navigation.stage==='setup')}>{children}</div>
 }
 export function WorkflowNavigation({ onOpenFiles,readiness }: { onOpenFiles?: () => void;readiness?:{source:boolean;configured:boolean} }) {
   const { t } = useI18n()

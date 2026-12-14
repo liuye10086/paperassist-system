@@ -12,16 +12,18 @@ from app.domain.analysis_plan.contracts import AnalysisPlanCheck, ResearchPlanCh
 from app.domain.analysis_plan.research import missing_research, RESEARCH_RULES_VERSION
 
 
-def build_check(sheet,selection,research_request=None,*,schema_version=None):
+def build_check(sheet,selection,research_request=None,*,schema_version=None,source=None):
     from app.domain.statistics_roles import validate_sheet_roles
-    validate_sheet_roles(sheet,selection)
-    if getattr(selection,'task_type',None) in ('regression','roc','survival'):
-        from app.domain.regression.checks import build_check as build_modeling_check
-        return build_modeling_check(sheet,selection,research_request)
-    if getattr(selection,'task_type',None)=='group_comparison':
+    kind = selection.task_type
+    if kind == 'group_comparison':
+        # selected_records validates the role mapping and reuses the same rows for long pairs.
         from app.domain.comparison.checks import build_comparison_check
-        return build_comparison_check(sheet,selection,research_request)
-    if getattr(selection, "task_type", None)=="correlation":
+        return build_comparison_check(sheet, selection, research_request)
+    validate_sheet_roles(sheet,selection)
+    if kind in ('regression','roc','survival'):
+        from app.domain.regression.checks import build_check as build_modeling_check
+        return build_modeling_check(sheet, selection, research_request, source=source)
+    if kind == 'correlation':
         from app.domain.correlation.checks import build_correlation_check
         return build_correlation_check(sheet,selection,research_request)
     if not isinstance(sheet,PreparedSheet):
@@ -33,7 +35,6 @@ def build_check(sheet,selection,research_request=None,*,schema_version=None):
         issues.append(dict(id=code+':'+(field or 'all'),code=code,field=field,count=count,
             severity='warning' if resolution else 'blocking',message=message,
             coordinates=list(coordinates)[:5],allowed_resolutions=[resolution] if resolution else []))
-    chosen=[selection.numeric_column]+([selection.group_column] if selection.group_column else [])
     fields=[]
     lookup={f['letter']:f for f in detailed.fields}
     for letter in dict.fromkeys(chosen):
@@ -88,11 +89,11 @@ def build_check(sheet,selection,research_request=None,*,schema_version=None):
         if check['excluded_count']:
             coordinates=[]
             missing_count=0
+            selected = [(letter, detailed.columns[column_index_from_string(letter)]) for letter in chosen]
             for row in detailed.source_rows:
                 row_missing=False
-                for letter in chosen:
-                    column=column_index_from_string(letter)
-                    if missing(detailed.columns[column].get(row)):
+                for letter, cells in selected:
+                    if missing(cells.get(row)):
                         row_missing=True
                         if len(coordinates)<5: coordinates.append(f'{letter}{row}')
                 missing_count+=int(row_missing)

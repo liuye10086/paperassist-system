@@ -176,6 +176,10 @@ def test_original_word_route_publishes_atomic_governed_members(client, cloud, wr
     assert set(members) == {'docx', 'xlsx', 'zip'}
     assert all(member.status_code == 200 for member in members.values())
     assert client.get(url+'/'+report['id']+'/download').content == members['docx'].content
+    from docx import Document
+    paragraphs = Document(BytesIO(members['docx'].content)).paragraphs
+    worksheet = result['selection']['sheet_name']
+    assert any(f'工作表「{worksheet}」' in p.text and '配置修订' in p.text for p in paragraphs)
     retain_artifacts('single',report,members)
     with ZipFile(BytesIO(members['zip'].content)) as package:
         assert package.read('analysis.docx') == members['docx'].content
@@ -233,14 +237,40 @@ def test_original_collection_export_uses_same_suite(client, monkeypatch, tmp_pat
     version = state['versions'][0]
     request = repository.export(project, state['id'], version['id'], 'reader-explicit')
     before = call_count()
-    done = run_collection_word_task(request['task_id'], 1)
+    from app.adapters.collection_store import CollectionStore
+    from app.domain.statistics_reader_reports.legacy_exports import StatisticsLegacyReportService
+    resolutions, phases = [], []
+    resolve = CollectionStore.resolve_snapshot
+    require = StatisticsLegacyReportService.require_sources
+
+    def count_snapshot(self, db, project, version_id):
+        resolutions.append(version_id)
+        return resolve(self, db, project, version_id)
+
+    def trace_phase(self, db, task, **kwargs):
+        start = len(resolutions)
+        result = require(self, db, task, **kwargs)
+        phases.append(resolutions[start:])
+        return result
+
+    with monkeypatch.context() as capture:
+        capture.setattr(CollectionStore, 'resolve_snapshot', count_snapshot)
+        capture.setattr(StatisticsLegacyReportService, 'require_sources', trace_phase)
+        done = run_collection_word_task(request['task_id'], 1)
     assert done['status'] == 'succeeded', done
+    assert len(phases) >= 3 and all(phase == [version['id']] for phase in phases), [len(p) for p in phases]
     report = repository.get(project, state['id'])['versions'][0]['requests'][0]['report']
     assert report['reader_export']['task_type'] == 'collection_word_report'
     assert {member['role'] for member in report['members']} == {'docx', 'xlsx', 'zip'}
     metadata, raw = repository.download(project, state['id'], report['id'])
     assert raw == client.get(next(m['download_url'] for m in report['members'] if m['role']=='docx')).content
     assert metadata == report and call_count() == before
+    from docx import Document
+    paragraphs = [p.text for p in Document(BytesIO(raw)).paragraphs]
+    methods = report['reader_report']['narrative']['methods_summary']
+    assert methods.strip() and all(p in paragraphs for p in methods.splitlines() if p.strip())
+    assert 'Source method records' not in paragraphs
+    assert 'Executed' not in paragraphs
     retain_artifacts('ordered-collection',report,{m['role']:client.get(m['download_url']) for m in report['members']})
     # An accepted waiting row from before the installation keeps its renderer.
     from app.domain.report_collections.contracts import RENDERER as old_renderer

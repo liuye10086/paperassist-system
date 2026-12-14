@@ -1,3 +1,4 @@
+import {sensitivityCompatible} from './bulkSelection'
 import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {apiFetch} from '../../shared/api/client'
@@ -5,7 +6,6 @@ import type {ProjectFile} from '../files/fileLibraryApi'
 import {bulkWorkflowViews,type BulkWorkflowView} from '../projects/analysisViews'
 import {fixedContext,fixedExports} from '../bio-reader-reports/testFixtures'
 import BulkWorkflowWorkspace,{BulkWorkflowNav} from './BulkWorkflowWorkspace'
-import {sensitivityCompatible} from './BulkSensitivity'
 import {bulkRoute,type BulkWorkflowComparison,type BulkWorkflowDescendant,type BulkWorkflowOverview} from './bulkWorkflow'
 
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner',onApiSessionChanged:()=>()=>{},captureApiSession:()=>()=>{}}))
@@ -121,9 +121,9 @@ it('opens the existing delivery candidates without rendering or publishing anoth
   render(<BulkWorkflowWorkspace projectId="p1" navigation={bulkRoute('delivery','de-v2')} active allowNewAnalysis files={files}
     onNavigate={vi.fn()} onUpload={vi.fn()} deliveryTarget={{assignmentRevision:4,onDeliveries:deliveries}}/>)
   const preview=await screen.findByRole('button',{name:'预览报告事实'})
-  expect(screen.queryByRole('button',{name:'准备详细报告'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'查看报告材料与费用'})).toBeNull()
   fireEvent.click(preview)
-  fireEvent.click(await screen.findByRole('button',{name:'准备详细报告'}))
+  fireEvent.click(await screen.findByRole('button',{name:'查看报告材料与费用'}))
   fireEvent.click(await screen.findByRole('button',{name:'打开分析交付'}))
   expect(deliveries).toHaveBeenCalledOnce()
   expect(bodyFor('/bio-reader-reports/prepare')).toEqual([expect.objectContaining({selection:{
@@ -149,7 +149,7 @@ it('recovers the original Bulk report preparation key and selection after reload
     onNavigate={vi.fn()} onUpload={vi.fn()} deliveryTarget={{assignmentRevision:4}}/>
   const mounted=render(view)
   fireEvent.click(await screen.findByRole('button',{name:'预览报告事实'}))
-  fireEvent.click(await screen.findByRole('button',{name:'准备详细报告'}))
+  fireEvent.click(await screen.findByRole('button',{name:'查看报告材料与费用'}))
   await screen.findByRole('button',{name:'查询原请求结果'})
   mounted.unmount()
   render(view)
@@ -220,7 +220,7 @@ it('requires exact preview before both native downloads and separates evidence f
   const checkbox=screen.getByRole('checkbox',{name:/ora-v2/})
   expect(screen.queryByRole('checkbox',{name:/wrong-lineage/})).toBeNull()
   expect(screen.queryByRole('checkbox',{name:/unsupported-candidate/})).toBeNull()
-  expect(screen.queryByRole('button',{name:'准备详细报告'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'查看报告材料与费用'})).toBeNull()
   fireEvent.click(checkbox)
   fireEvent.change(screen.getByLabelText('佐证类型'),{target:{value:'independent_analysis'}})
   await screen.findByRole('option',{name:/qPCR fixed comparison/})
@@ -240,7 +240,7 @@ it('requires exact preview before both native downloads and separates evidence f
   const request={comparison_version_id:'de-v2',result_version_ids:['ora-v2'],language:'zh',selections:[],sensitivity:null,
     evidence:[{kind:'independent_analysis',source_id:'qpcr-v3',note:''},{kind:'experimental_material',source_id:'experiment-1',note:''}]}
   expect(bodyFor('/delivery/preview')).toEqual([request])
-  fireEvent.click(screen.getByRole('button',{name:'准备详细报告'}))
+  fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
   fireEvent.click(await screen.findByRole('button',{name:'下载 Bulk 完整分析复现包'}))
   await waitFor(()=>expect(downloadNames).toEqual(['Bulk 完整分析复现资料.zip']))
   expect(bodyFor('/bio-reader-reports/prepare')).toEqual([{title:'Bulk RNA-seq 分析报告',language:'zh-CN',selection:{
@@ -252,9 +252,22 @@ it('requires exact preview before both native downloads and separates evidence f
   expect(archive?.[1]?.body).toBeUndefined()
   expect(bodyFor('/prepare/archive')).toHaveLength(0)
   fireEvent.change(screen.getByLabelText('报告语言'),{target:{value:'en'}})
-  expect(screen.queryByRole('button',{name:'准备详细报告'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'查看报告材料与费用'})).toBeNull()
 })
 
+it('offers one link to an identical reusable QC result and a direct route forward without new configuration',async()=>{
+  mockFetch.mockImplementation(async()=>Response.json({
+    ...overview,stages:overview.stages.map(stage=>stage.key==='qc'?{
+      ...stage,status:'succeeded',refs:{processed_version_id:'qc-v2'},reusable_processed_refs:{processed_version_id:'qc-v2'},
+    }:stage),
+  }))
+  const navigate=vi.fn()
+  render(workspace('qc',undefined,navigate))
+  expect(await screen.findAllByRole('button',{name:'打开固定质控结果'})).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button',{name:'继续到差异分析'}))
+  expect(navigate).toHaveBeenCalledWith(bulkRoute('differential'))
+  expect(mockFetch.mock.calls.every(([,init])=>!init?.method)).toBe(true)
+})
 it('continues differential analysis from the server-designated reusable QC result',async()=>{
   const original=mockFetch.getMockImplementation()!
   mockFetch.mockImplementation((url,init)=>String(url).endsWith('/bulk-workflow')?Promise.resolve(Response.json({
@@ -284,4 +297,90 @@ it.each([
   fireEvent.click(next)
   expect(navigate).toHaveBeenCalledWith(route)
   expect(screen.getByRole('button',{name:'导入并核对 Bulk 矩阵'}).className).toBe('button-quiet')
+})
+
+it('previews only settled selections and distinguishes retained samples from modelling exclusions',async()=>{
+ const fetch=mockFetch.getMockImplementation()!
+ mockFetch.mockImplementation(async(url,init)=>{
+  const res=await fetch(url,init)
+  if(!String(url).endsWith('/delivery/preview'))return res
+  const saved=await res.json()
+  return Response.json({...saved,design:{...saved.design,samples:[{}, {}, {}, {}],group_sizes:{control:2,treated:2},
+   exclusions:[{sample_id:'S5',reason:'unassigned_to_any_contrast'}]},figures:[{version_id:'f',figure_type:'expression_distribution'}]})
+ })
+ render(workspace('delivery'))
+ expect(await screen.findByLabelText('报告主比较固定版本')).toHaveProperty('value','de-v2')
+ const check=screen.getByRole('checkbox',{name:/ora-v2/})
+ fireEvent.click(check)
+ fireEvent.click(check)
+ const facts=await screen.findByRole('region',{name:'固定报告事实预览'})
+ expect(within(facts).getByText(/最终纳入样本.*4/)).toBeTruthy()
+ expect(within(facts).getByText(/control \(2\), treated \(2\)/)).toBeTruthy()
+ expect(within(facts).getByText(/S5.*未纳入任何指定比较/)).toBeTruthy()
+ expect(within(facts).getByText('样本表达分布图')).toBeTruthy()
+ expect(facts.querySelector('details,summary')).toBeNull()
+ expect(bodyFor('/delivery/preview')).toHaveLength(1)
+ expect(bodyFor('/delivery/preview')[0].result_version_ids).toEqual([])
+ expect(screen.getByRole('button',{name:'生成完整报告'})).toBeTruthy()
+ fireEvent.click(check)
+ expect(screen.queryByRole('button',{name:'生成完整报告'})).toBeNull()
+ await screen.findByRole('button',{name:'生成完整报告'})
+ expect(bodyFor('/delivery/preview')).toHaveLength(2)
+ expect(bodyFor('/delivery/preview')[1].result_version_ids).toEqual(['ora-v2'])
+ expect(bodyFor('/bio-reader-reports/prepare')).toHaveLength(0)
+ expect(bodyFor('/research-report-narratives')).toHaveLength(0)
+})
+
+it('leaves multiple live comparisons unselected and makes no automatic choices',async()=>{
+ const fetch=mockFetch.getMockImplementation()!
+ mockFetch.mockImplementation(async(url,init)=>String(url).endsWith('/bulk-workflow')
+  ?Response.json({...overview,comparisons:[baseline,comparison('also-current')]}):fetch(url,init))
+ render(workspace('delivery'))
+ expect(await screen.findByLabelText('报告主比较固定版本')).toHaveProperty('value','')
+ expect(screen.queryByLabelText('报告语言')).toBeNull()
+ expect(bodyFor('/delivery/preview')).toHaveLength(0)
+})
+
+it('allows changing language during a large preview and never uses the superseded response',async()=>{
+ const fetch=mockFetch.getMockImplementation()!
+ let firstSignal:AbortSignal|null|undefined
+ let finish!:()=>void
+ const gate=new Promise<void>(resolve=>{finish=resolve})
+ mockFetch.mockImplementation(async(url,init)=>{
+  if(String(url).endsWith('/delivery/preview')&&JSON.parse(String(init?.body)).language==='zh'){
+   firstSignal=init?.signal
+   await gate
+  }
+  return fetch(url,init)
+ })
+ render(workspace('delivery'))
+ await waitFor(()=>expect(bodyFor('/delivery/preview').map(body=>body.language)).toEqual(['zh']))
+ expect(firstSignal?.aborted).toBe(false)
+ expect(screen.getByText(/正在核验固定来源/)).toBeTruthy()
+ const language=screen.getByLabelText('报告语言') as HTMLSelectElement
+ expect(language.matches(':disabled')).toBe(false)
+ fireEvent.change(language,{target:{value:'en'}})
+ await waitFor(()=>expect(firstSignal?.aborted).toBe(true))
+ expect(await screen.findByRole('button',{name:'生成完整报告'})).toBeTruthy()
+ finish()
+ fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
+ await waitFor(()=>expect(bodyFor('/bio-reader-reports/prepare')).toHaveLength(1))
+ expect(bodyFor('/delivery/preview').map(body=>body.language)).toEqual(['zh','en'])
+ expect(bodyFor('/bio-reader-reports/prepare')[0]).toMatchObject({language:'en',selection:{delivery:{language:'en'}}})
+ expect(bodyFor('/research-report-narratives')).toHaveLength(0)
+})
+
+it('retains exact version identities but keeps full internal UUIDs out of comparison labels',async()=>{
+ const uuid='50e8efd2-ca28-4401-b846-a7d3a5e07031'
+ const current={...comparison(uuid),label:'Frozen result',created_at:'2026-06-12T09:16:27Z'}
+ const fetch=mockFetch.getMockImplementation()!
+ mockFetch.mockImplementation(async(url,init)=>String(url).endsWith('/bulk-workflow')
+  ?Response.json({...overview,comparisons:[current]}):fetch(url,init))
+ render(workspace('delivery'))
+ const source=await screen.findByLabelText('报告主比较固定版本') as HTMLSelectElement
+ expect(source.value).toBe(uuid)
+ expect(source.selectedOptions[0].textContent).toContain('treated vs control')
+ expect(source.selectedOptions[0].textContent).toContain('2026')
+ expect(source.selectedOptions[0].textContent).not.toContain(uuid)
+ expect(screen.getAllByText(/Frozen result/)).toHaveLength(1)
 })

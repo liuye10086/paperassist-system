@@ -38,6 +38,14 @@ def revisable_draft(row, task):
     return (original.get('schema_version') in (2, 4)
             and candidate.get('article_type', 'research') in ('research', 'narrative_review'))
 
+def citation_placement_version(parent_candidate):
+    """New drafts use v2. Revisions keep the parent's layout, including old unversioned drafts."""
+    if parent_candidate is None:
+        return 2
+    provenance = parent_candidate.get('writing_provenance') or {}
+    return provenance.get('sci_citation_placement_version') or 1
+
+
 class LiveWritingService:
     def __init__(self, assets):
         from .service import WritingService
@@ -225,11 +233,13 @@ class LiveWritingService:
             revision_school_presentation = None
             figures = []
             figure_title_version = None
+            parent_candidate = None
             workflow = initial_draft_workflow(body) if self.manuscripts.assets.customer else None
             if body.get('revision_of_request_id'):
                 parent = self.writing.row(db, project, identity, body['revision_of_request_id'])
                 sections = self.revision_sections(db, project, identity, version['id'], body, parent=parent)
                 row, task = parent
+                parent_candidate = row['candidate_json']
                 if not school and any(f.get('sci_figure_title_version') == 1 for g in row['candidate_json']['results_groups']
                                       for f in g['figures']):
                     figure_title_version = 1
@@ -293,7 +303,8 @@ class LiveWritingService:
                     sci_figure_title_version=figure_title_version,
                     sci_numeric_catalog_version=1 if schema_version == 4 and not school
                         and body['article_type'] in ('research', 'narrative_review') else None,
-                    sci_citation_placement_version=1 if schema_version == 4 and not school and self.manuscripts.assets.customer
+                    sci_citation_placement_version=citation_placement_version(parent_candidate)
+                        if schema_version == 4 and not school and self.manuscripts.assets.customer
                         and body['article_type'] in ('research', 'narrative_review') and body['mode'] == 'full_draft'
                         and body['selected_evidence_ids'] and not body.get('draft_advice') else None,
                 )

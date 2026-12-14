@@ -70,9 +70,8 @@ def test_new_collection_with_exact_historical_v4_explanation_keeps_that_engine(m
 
 def test_installed_catalog_reports_current_figure_and_explanation_ranges(monkeypatch):
     from app.domain.admin_configuration import catalog
-    from app.domain.admin_configuration.contracts import Basic
-    monkeypatch.setattr(catalog, 'defaults', lambda: ({'basic': Basic().model_dump()}, {}))
-    monkeypatch.setattr(catalog, 'capability_version', lambda: 'synthetic-capability')
+    monkeypatch.setattr(catalog, 'local_config', lambda: {})
+    monkeypatch.setattr(catalog, 'ncbi_transport_enabled', lambda: False)
     monkeypatch.setattr('app.domain.journals.configuration.source_directory', lambda: [])
     monkeypatch.setattr('app.workers.config.concurrency_ceiling', lambda: 1)
     templates = catalog.metadata()['installed']['templates']

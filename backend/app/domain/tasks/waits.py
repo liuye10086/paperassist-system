@@ -337,6 +337,13 @@ def allowed_recovery_actions(db, task):
         def _unknown_submission(call):
             return call and not call.get('provider_response_id') and call['status'] in ('submitting','submission_unknown')
         def _can_resume(task,call):
+            if task.get('error_code') == 'recommendation_invalid':
+                # A single read-only reparse of an existing v5 receipt after the
+                # columns fix. An absent or uncertain receipt can never resubmit.
+                snapshot = task['input_snapshot']
+                return bool(snapshot.get('schema_version') == 5 and 'prompt_revision' not in snapshot
+                            and task['current_attempt'] == 1 and call and call['provider_response_id']
+                            and call['provider_status'] == 'completed')
             if task.get('error_code') in ('recommendation_not_configured', 'explanation_not_configured'):
                 return not call or call['status'] == 'reserved'
             return task.get('error_code') in ('model_provider_unavailable','storage_unavailable','task_worker_interrupted') and (not call or bool(call.get('provider_response_id')))

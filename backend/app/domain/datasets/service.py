@@ -42,18 +42,11 @@ class DatasetService:
         fields = ('id','file_id','structure_id','version','parent_id','sheet_index','sheet_name')
         return {**{key: row[key] for key in fields}, 'created_at': row['created_at'].isoformat(), **row['summary_json']}
 
-    def view(self, db, row):
+    def _checked_structure(self, db, row):
+        from app.domain.datasets.snapshots import structure_matches, validate_snapshot
         task = self.store.require_task(db, row['task_id'])
-        from app.domain.datasets.snapshots import validate_snapshot
         snapshot = validate_snapshot(task)
-        parent = db.execute('''SELECT id FROM file_structure_versions WHERE file_id=%s AND version<%s
-            AND manifest_json IS NOT NULL ORDER BY version DESC LIMIT 1''',(row['file_id'],row['version'])).fetchone()
-        if (snapshot['structure_id'] != row['id'] or snapshot['file']['id'] != row['file_id']
-                or row['source_sha256'] != snapshot['file']['sha256']
-                or row['parser_version'] != snapshot['parser_version']
-                or row['settings_json'] != snapshot['settings']
-                or row['created_by'] != task['user_id'] or row['request_digest'] != task['input_digest']
-                or row['parent_id'] != (parent['id'] if parent else None)):
+        if row['request_digest'] != task['input_digest'] or not structure_matches(db, task, row, snapshot):
             raise StorageError('dataset_changed', '结构任务来源身份不一致。', 409)
         datasets = db.execute('SELECT * FROM dataset_versions WHERE structure_id=%s ORDER BY sheet_index', (row['id'],)).fetchall()
         if row['manifest_json'] is None and datasets:
@@ -68,6 +61,10 @@ class DatasetService:
                     or not datasets or any(item['file_id'] != row['file_id'] or item['version'] != row['version']
                         or item['summary_json'].get('epoch') != manifest['epoch'] for item in datasets)):
                 raise StorageError('dataset_changed', '结构版本完整性不一致。', 409)
+        return task, snapshot, datasets
+
+    def view(self, db, row):
+        task, _, datasets = self._checked_structure(db, row)
         return {**{key: row[key] for key in ('id','file_id','version','parent_id')},
                 'created_at': row['created_at'].isoformat(),
                 'completed_at': row['completed_at'].isoformat() if row['completed_at'] else None,
@@ -139,22 +136,25 @@ class DatasetService:
             return self.view(db,row)
 
     def dataset(self, project_id, file_id, dataset_id):
+        from app.domain.datasets.snapshots import require_structure_file
+
         with self.store.connection() as db:
-            self.require_file(db,project_id,file_id)
-            row = db.execute('''SELECT d.*,s.manifest_json,s.source_sha256,s.parser_version FROM dataset_versions d JOIN file_structure_versions s ON s.id=d.structure_id
+            file = self.require_file(db, project_id, file_id)
+            structure = db.execute("""SELECT s.* FROM dataset_versions d JOIN file_structure_versions s ON s.id=d.structure_id
                 JOIN tasks t ON t.id=s.task_id WHERE d.id=%s AND d.file_id=%s AND s.file_id=d.file_id
-                AND s.version=d.version AND s.manifest_json IS NOT NULL AND t.status='succeeded' AND t.user_id=%s''',
-                (dataset_id,file_id,self.store.user_id)).fetchone()
-            if not row:
+                AND s.version=d.version AND s.manifest_json IS NOT NULL AND t.status='succeeded' AND t.user_id=%s""",
+                (dataset_id, file_id, self.store.user_id)).fetchone()
+            if not structure:
                 raise StorageError('dataset_missing','原始数据版本不存在。',404)
-            row = dict(row)
-            structure = db.execute('SELECT * FROM file_structure_versions WHERE id=%s', (row['structure_id'],)).fetchone()
-            self.view(db, structure)
-            from app.domain.datasets.snapshots import require_structure_source
-            task = self.store.require_task(db, structure['task_id'])
+            task, snapshot, datasets = self._checked_structure(db, structure)
             if task['project_id'] != project_id:
                 raise StorageError('dataset_changed', '数据版本任务与项目归属不一致。', 409)
-            require_structure_source(db, task)
+            require_structure_file(file, snapshot)
+            selected = next((item for item in datasets if item['id'] == dataset_id), None)
+            if selected is None:
+                raise StorageError('dataset_changed', '原始数据版本身份不一致。', 409)
+            row = dict(selected, manifest_json=structure['manifest_json'], source_sha256=structure['source_sha256'],
+                       parser_version=structure['parser_version'])
             parent = db.execute('''SELECT id FROM dataset_versions WHERE file_id=%s AND sheet_index=%s
                 AND version<%s ORDER BY version DESC LIMIT 1''',(file_id,row['sheet_index'],row['version'])).fetchone()
             if row['parent_id'] != (parent['id'] if parent else None):

@@ -44,7 +44,8 @@ def bind(inventory_path,micro_path,parent_path,cell_path=None):
     provenance=reuse_evidence(image,inventory)
     from app.domain.bio_insights.settings import engine_code_digest,engine_lock_digest,BioInsightsLimits
     from app.domain.bioinformatics.tabular_settings import engine_code_digest as tabular_digest
-    environment={k:inventory[k] for k in ('python','packages','native_libraries','lock_sha256','limits')}
+    from app.domain.bio_insights.settings import recorded_environment
+    environment = recorded_environment(inventory)
     runtime=dict(available=True,engine_version='bio_insights_v1.0.0',code_digest=engine_code_digest(),lock_sha256=engine_lock_digest(),environment_digest=digest(environment))
     assert inventory['runtime_identity']==runtime and inventory['limits']==BioInsightsLimits().model_dump()
     assert micro['runtime_identity']==runtime

@@ -1,4 +1,4 @@
-import {validExternalText} from '../../features/analysisPlan/recommendationApi'
+import {artifactConfirmation} from '../api/artifactDisclosure'
 import { useId, useState } from 'react'
 import { useI18n } from '../i18n'
 import type { ArtifactDisclosure, ExternalProcessingConfirmation } from '../api/artifactDisclosure'
@@ -8,9 +8,8 @@ export default function ExternalSendReview({ disclosure, disabled, onCancel, onC
   const { t } = useI18n()
   const id = useId()
   const [labels, setLabels] = useState(() => Object.fromEntries(disclosure.labels.map(label => [label.key, label.value])))
-  const groups = disclosure.labels.filter(label => label.key.startsWith('group:')).map(label => labels[label.key].trim())
-  const fields=disclosure.labels.filter(l=>l.key.startsWith('field:')).map(l=>labels[l.key].trim())
-  const invalid = disclosure.labels.some(l=>disclosure.version>=4?!validExternalText(labels[l.key],l.key==='research_summary'?'summary':l.key==='unit'||l.key.startsWith('unit:')?'unit':'name'):(l.key!=='unit'&&!labels[l.key].trim())||[...labels[l.key]].length>160||/[\p{Cc}\p{Cf}\p{Cs}]/u.test(labels[l.key])) || new Set(groups).size!==groups.length || new Set(fields).size!==fields.length
+  const confirmation = artifactConfirmation(disclosure, labels)
+  const invalid = !confirmation
   function labelName(key: string) {
     if(key.startsWith('effect:'))return t('效应项 {number} 名称',{number:Number(key.slice(7))})
     if(key==='research_summary') return t('本次外发研究摘要')
@@ -21,11 +20,11 @@ export default function ExternalSendReview({ disclosure, disabled, onCancel, onC
   }
   return <form className="external-send-review" aria-labelledby={`${id}-title`} onSubmit={event => {
     event.preventDefault()
-    if (!disabled && !invalid) onConfirm({ version: disclosure.version, confirmed: true, source_digest: disclosure.source_digest, labels: { ...labels } })
+    if (!disabled && confirmation) onConfirm(confirmation)
   }}>
     {disclosure.source && <p>{disclosure.source.dataset_kind==='prepared' ? t('来源：{filename}；工作表：{sheet}；原始数据 v{raw} · 整理数据 v{prepared}。', { filename: disclosure.source.filename, sheet: disclosure.source.sheet_name, raw: disclosure.source.parent_dataset_version ?? 0, prepared: disclosure.source.dataset_version }) : t('来源：{filename}；工作表：{sheet}；原始数据版本 v{version}。', { filename: disclosure.source.filename, sheet: disclosure.source.sheet_name, version: disclosure.source.dataset_version })}</p>}
     <h4 id={`${id}-title`}>{t('发送前检查')}</h4>
-    <p>{t('有效记录：{valid_count}；排除记录：{excluded_count}；分组：{group_count}。', {valid_count:disclosure.summary.valid_count,excluded_count:disclosure.summary.excluded_count,group_count:disclosure.summary.group_count})}</p>
+    {disclosure.version!==5 && <p>{t('有效记录：{valid_count}；排除记录：{excluded_count}；分组：{group_count}。', {valid_count:disclosure.summary.valid_count,excluded_count:disclosure.summary.excluded_count,group_count:disclosure.summary.group_count})}</p>}
     {disclosure.version===5&&<p>{t(disclosure.summary.design==='paired'?'纳入 {count} 个完整对；排除 {excluded} 行。':'纳入 {count} 条独立观察；排除 {excluded} 行。',{count:disclosure.summary.valid_count,excluded:disclosure.summary.excluded_count})}</p>}
     {disclosure.version===4&&disclosure.task_type==='boxplot'&&disclosure.summary.figure_kind!=='boxplot'&&<p>{t('外发所选 {count} 个字段的 {n} 条共同完整记录，用于独立复算系数与绘图。',{count:disclosure.summary.variable_count??0,n:disclosure.summary.valid_count})}</p>}
     {disclosure.version===6&&<p>{t(disclosure.task_type==='explanation'?'将发送已核验模型事实、图表资料和确认摘要；不发送原始逐行数据。':disclosure.summary.verification_scope==='local_effect_projection'?'将发送本地系数与区间及确认名称；只核对来源与绘图，不独立重算回归。':'将发送必要匿名结局、评分或随访记录与确认编码，独立核对曲线；不发送 ID。')}</p>}

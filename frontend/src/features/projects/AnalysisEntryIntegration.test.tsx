@@ -65,3 +65,19 @@ it('discards late responses from the previous project',async()=>{
  await act(async()=>resolveOld(Response.json({current_requirement:saved()})))
  expect(screen.queryByRole('article',{name:'需求-qc'})).toBeNull()
 })
+
+it('first file view does not build hidden analysis tools and returning retains the selected panel', async () => {
+ reads(saved())
+ const props = {projectId:'p1', active:true, onSaved:vi.fn(), onSectionChange:vi.fn()}
+ const view = render(<ProjectResources {...props} section="files"/>)
+ await waitFor(() => expect(vi.mocked(apiFetch).mock.calls.some(([url])=>String(url).endsWith('/files'))).toBe(true))
+ expect(document.querySelector('.analysis-guide')).toBeNull()
+ view.rerender(<ProjectResources {...props} section="analysis"/>)
+ const history = await screen.findByRole('button',{name:'已有分析'})
+ fireEvent.click(history)
+ expect(screen.getByRole('button',{name:'从外部材料补充统计需求'})).toBeTruthy()
+ view.rerender(<ProjectResources {...props} section="files"/>)
+ expect(screen.queryByRole('button',{name:'从外部材料补充统计需求'})).toBeNull()
+ view.rerender(<ProjectResources {...props} section="analysis"/>)
+ expect(screen.getByRole('button',{name:'从外部材料补充统计需求'})).toBeTruthy()
+})

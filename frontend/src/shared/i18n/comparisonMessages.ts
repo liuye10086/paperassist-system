@@ -1,4 +1,12 @@
 export const comparisonMessages:Record<string,string>={
+ '配对不完整':'Incomplete pairs',
+ '涉及的来源位置':'Affected source locations',
+ '仅纳入完整对，不插补':'Include only complete pairs without imputation',
+ '当前整理保留 {rows} 行，本分析纳入 {pairs} 个完整对。':'The prepared data retain {rows} rows. This analysis includes {pairs} complete pairs.',
+ '同一个体缺少另一时点或终点值时，整对不参与计算。列出的位置用于定位来源行，单元格本身可能有值。':'A missing visit or endpoint excludes the entire pair. The listed locations identify affected source rows, including cells that may have a value.',
+ '差值按已选时点的顺序计算，第一个时点减第二个时点。':'Differences use the first selected time point minus the second.',
+ '搜索分组':'Search groups',
+ '没有匹配的分组。':'No matching groups.',
  'AI 草稿，必须人工审核后使用。解释依据已核验统计事实、图表及确认外发摘要；结果不证明因果关系。':'AI draft—review it before use. The explanation uses verified statistical facts, the figure and the approved external summary. Results do not establish causality.',
  '将向 OpenAI 发送已核验的比较统计事实、图表元数据和本次确认摘要；不发送原始逐行数值或配对 ID。':'Send verified comparison facts, figure metadata and the approved summary to OpenAI; raw row values and pair IDs are excluded.',
  '至少一组不足 10 条完整观察，小样本推断可能不稳定。':'At least one group has fewer than 10 complete observations; small-sample inference may be unstable.',

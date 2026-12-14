@@ -1,10 +1,30 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import ProjectFileLibrary from './ProjectFileLibrary'
+import FileDetails from './FileDetails'
 import { setLocale } from '../../shared/i18n'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); setLocale('zh-CN') })
+
+test('a failed parse explains the safe cause and unchanged purposes cannot be submitted', async () => {
+ const detail = { id: 'f', filename: 'failed.xlsx', file_type: 'xlsx', size_bytes: 100, uploaded_at: '2026-10-13T01:01:00Z',
+   parse_status: 'failed', error: {code: 'unsupported_file_type', message: 'PRIVATE DIAGNOSTIC'}, purposes: [],
+   metadata_revision: 1, uploader_recorded: true, references: {}, source: {preview_available:false} }
+ const fetch = vi.fn(async (_url:string, _init?:RequestInit) => Response.json(detail))
+ vi.stubGlobal('fetch', fetch)
+ render(<FileDetails projectId="p" fileId="f" active onUnavailable={vi.fn()} onUpdated={vi.fn()} />)
+ const save = await screen.findByRole('button', { name: '保存用途' })
+ expect(screen.getByText(/当前操作不支持此文件类型/)).toBeTruthy()
+ expect(document.body.textContent).not.toContain('PRIVATE DIAGNOSTIC')
+ expect(save).toHaveProperty('disabled', true)
+ fireEvent.submit(save.closest('form')!)
+ expect(fetch.mock.calls.filter(([,init]) => init?.method)).toHaveLength(0)
+ fireEvent.click(screen.getByLabelText('原始数据'))
+ expect(save).toHaveProperty('disabled', false)
+ fireEvent.click(screen.getByLabelText('原始数据'))
+ expect(save).toHaveProperty('disabled', true)
+})
 
 test.each(['zh-CN', 'en'] as const)('batch summaries survive pagination, refresh, details and purpose save (%s)', async locale => {
   setLocale(locale)

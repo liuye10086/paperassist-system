@@ -26,7 +26,15 @@ class CollectionSelection(StrictModel):
     collection_version_id: Identifier
 
 
+class SummarySelection(StrictModel):
+    """A local Word summary of one explicit run without a figure or a model narrative."""
+    kind: Literal['statistics_summary']
+    file_id: Identifier
+    analysis_run_id: Identifier
+    setup_revision: int = Field(ge=1, strict=True)
+
+
 class StatisticsReportPrepareRequest(StrictModel):
     title: str = Field(min_length=1, max_length=200)
     language: Language
-    selection: Annotated[AnalysisSelection | CollectionSelection, Field(discriminator='kind')]
+    selection: Annotated[AnalysisSelection | CollectionSelection | SummarySelection, Field(discriminator='kind')]

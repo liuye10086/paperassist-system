@@ -152,7 +152,7 @@ class SourceReadTests(unittest.TestCase):
  def test_list_reuse_is_local_and_ownership_task_checks_still_run(self):
   service=TaskWorkspaceService.__new__(TaskWorkspaceService)
   task={'id':'one','input_snapshot':{},'task_type':'manuscript_draft'}
-  store=types.SimpleNamespace(user_id='user',connection=lambda:nullcontext(object()),require_project=lambda *a:None,require_task=lambda *a:task,public_task=lambda row:row)
+  store=types.SimpleNamespace(user_id='user',assignment=None,connection=lambda:nullcontext(object()),require_project=lambda *a:None,require_task=lambda *a:task,public_task=lambda row:row)
   service.store=store;caches=[]
   def source(db,row,*,manuscript_sources=None):caches.append(manuscript_sources);return {}
   service.source=source

@@ -52,9 +52,9 @@ export function writingSkillsWorkflow(bundle: Bundle) {
   return object(trace) && typeof trace.workflow === 'string' ? trace.workflow : null
 }
 // provider and storage_scope come from the server's authorization manifest; when absent the page names no service.
-export type WritingCapabilities={real_calls_enabled:boolean;provider?:string|null;storage_scope?:string|null}
+export type WritingCapabilities={real_calls_enabled:boolean;provider?:string|null;storage_scope?:string|null;writing_call_estimate_micro_usd?:number|null}
 const optionalText=(v:unknown)=>v===undefined||v===null||text(v)
-export const validCapabilities=(v:unknown):v is WritingCapabilities=>object(v)&&typeof v.real_calls_enabled==='boolean'&&optionalText(v.provider)&&optionalText(v.storage_scope)
+export const validCapabilities=(v:unknown):v is WritingCapabilities=>object(v)&&typeof v.real_calls_enabled==='boolean'&&optionalText(v.provider)&&optionalText(v.storage_scope)&&(v.writing_call_estimate_micro_usd==null||typeof v.writing_call_estimate_micro_usd==="number"&&Number.isSafeInteger(v.writing_call_estimate_micro_usd)&&v.writing_call_estimate_micro_usd>=0)
 export type Grant={logical_task_id:string;bundles:{bundle_id:string;bundle_sha256:string}[]}
 export type Authorization={id:string;project_id:string;status:'active'|'closed'|'revoked';revision:number;manifest_sha256:string;manifest:{tasks:Grant[];max_posts:number;max_corrections:number;materials:unknown[]};occupied_posts:number;logical_task_usage:{logical_task_id:string;occupied_posts:number}[]}
 export type LiveCall={id:string;model:string;status:'reserved'|'submitting'|'submitted'|'submission_unknown'|'completed'|'failed'|'released';provider_provenance:'synthetic_fixture'|'openai_live'|'not_submitted'|'not_recorded';bundle_id:string;authorization_id:string;logical_task_id:string;estimated_cost_micro_usd:number|null;usage?:Record<string,number|null>|null}
@@ -66,6 +66,18 @@ const validGroup=(v:unknown):v is ExecutionGroup=>object(v)&&identifier(v.bundle
 export const requestUsesGroup=(item:LiveRequest,group:ExecutionGroup)=>{
  const same=(g:ExecutionGroup)=>g.bundle_id===group.bundle_id&&g.authorization_id===group.authorization_id&&g.logical_task_id===group.logical_task_id
  return (!!item.execution&&same(item.execution))||item.model_calls.some(same)
+}
+export function matchesWritingGrant(auth:Authorization,bundle:Bundle,tasks:Grant[]){
+ if(auth.status!=='active'||auth.occupied_posts>0||canonicalJson(auth.manifest.tasks)!==canonicalJson(tasks))return false
+ if(!bundle.school_chapter_posts)return true
+ const material=auth.manifest.materials.find(item=>object(item)&&item.bundle_id===bundle.id)
+ const granted=object(material)?material.school_chapter_resume:null
+ return canonicalJson(granted??null)===canonicalJson(bundle.school_chapter_resume??null)
+}
+export function matchesWritingRequest(result:LiveRequest,bundle:Bundle,execution:ExecutionGroup){
+ const version=result.task.input_version
+ return version.kind==='manuscript_writing'&&version.base_version_id===bundle.base_version_id&&
+  canonicalJson(result.input)===canonicalJson(bundle.request_json)&&requestUsesGroup(result,execution)
 }
 export type ScienceReview={id:string;request_id:string;candidate_sha256:string;review_sha256:string;reviewed_candidate_sha256:string;candidate:Snapshot;report:Record<string,unknown>;request:Record<string,unknown>}
 export type ReviewContext={schema_version:2;request_id:string;candidate:Snapshot;candidate_sha256:string;body_sha256:string;required_paragraph_ids:string[];claim_contexts:Record<string,string>;local_manifest:LocalManifest;base_revision:number;reviews:ScienceReview[];language_status:'pending';paragraph_languages?:Record<string,'en'|'zh-CN'>;abstract_chapter_ids?:string[];latest_language_review?:{id:string;review_id:string}}
@@ -107,6 +119,10 @@ const sourceTableLocation=/^(s[1-9]\d*)\.result_tables\[(0|[1-9]\d*)\]$/
 const tableCellPath=/^\/(?:rows\/(?:0|[1-9]\d*)\/(?:0|[1-9]\d*)|columns\/(?:0|[1-9]\d*))$/
 const rawCellPath=/^\/raw_cells\/(?:0|[1-9]\d*)\/value$/
 const numberPath=/^\/numbers\/(?:0|[1-9]\d*)$/
+export function sourceTablePosition(location:string){
+ const match=sourceTableLocation.exec(location)
+ return match ? {source:match[1],number:Number(match[2])+1} : null
+}
 export const isTableNumericLocation=(location:string)=>illustrationTableLocation.test(location)||sourceTableLocation.test(location)
 function validNumericContext(v:unknown,sources:Record<string,unknown>):v is Record<string,NumericContext>{
  return object(v)&&Object.entries(v).every(([alias,c])=>{

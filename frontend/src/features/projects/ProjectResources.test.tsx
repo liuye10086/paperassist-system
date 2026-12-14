@@ -33,6 +33,7 @@ test('opens plotting settings from file quality in the analysis workspace',async
  const openAnalysis=vi.fn(),openFiles=vi.fn()
  render(<ProjectResources {...props} section="files" onAnalysisNavigate={openAnalysis} onResourceNavigate={openFiles}
   resourceNavigation={{view:'quality',fileId:'',bio:{view:'bio-figure',fileId:'',figureId:'qc-plot'}}}/>)
+ await act(() => vi.dynamicImportSettled())
  fireEvent.click(await screen.findByRole('button',{name:'调整此图的绘图参数'}))
  expect(openAnalysis).toHaveBeenCalledWith({view:'bio-insight-result',fileId:'',processedId:'frozen',bulkPanel:'qc_ecdf'})
  expect(openFiles).not.toHaveBeenCalled()
@@ -77,6 +78,33 @@ function api(readFiles: () => Promise<Response>, readPreview = async () => Respo
   return fetch
 }
 
+test('shares the file list between materials and analysis, checking again after leaving both', async () => {
+  const read = api(async () => Response.json(files))
+  const listReads = () => read.mock.calls.filter(([url]) => url.endsWith('/files'))
+  const view = render(<ProjectResources {...props} section="files" />)
+  await screen.findByText('材料已保存，可以选择本次分析并核对参数。')
+  const before = listReads().length
+  expect(before).toBeGreaterThan(0)
+  view.rerender(<ProjectResources {...props} section="analysis" analysisNavigation={{ view: 'setup', fileId: '' }} />)
+  await act(() => vi.dynamicImportSettled())
+  await waitFor(() => expect(screen.getByLabelText('用于分析的文件').textContent).toContain(files[0].filename))
+  expect(listReads()).toHaveLength(before)
+  view.rerender(<ProjectResources {...props} section="overview" />)
+  view.rerender(<ProjectResources {...props} section="files" />)
+  await waitFor(() => expect(listReads()).toHaveLength(before + 1))
+})
+
+test('checks unfinished files again when moving from materials to analysis', async () => {
+  let ready = false
+  const read = api(async () => Response.json(ready ? files : [{ ...files[0], parse_status: 'parsing' }]))
+  const view = render(<ProjectResources {...props} section="files" />)
+  await screen.findByText('材料仍在解析或解析失败，请先查看材料状态。')
+  ready = true
+  view.rerender(<ProjectResources {...props} section="analysis" analysisNavigation={{ view: 'setup', fileId: '' }} />)
+  await waitFor(() => expect(screen.getByLabelText('用于分析的文件').textContent).toContain(files[0].filename))
+  expect(read.mock.calls.filter(([url]) => url.endsWith('/files'))).toHaveLength(2)
+})
+
 test('analysis shows file loading and failure with a read-only recovery instead of an empty-upload message', async () => {
   let rejectFiles!: (error: Error) => void
   const fetch = api(() => new Promise((_resolve, reject) => { rejectFiles = reject }))
@@ -110,6 +138,7 @@ function libraryApi(save = async (_init?: RequestInit) => Response.json({ ...det
   fetch.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/details')) { reads++; return Response.json({ ...detail, metadata_revision: reads }) }
     if (url.endsWith('/purposes')) return save(init)
+    if (url.endsWith('/research-intake')) return Response.json({current_requirement:null, deliveries:[]})
     if (url.endsWith('/analysis-sheets')) return Response.json({ sheets: ['数据'] })
     if (url.endsWith('/analysis-setup')) return Response.json(null)
     if (url.includes('/analysis-profile?')) return Response.json({ sheet_name: '数据', row_count: 1, columns: [], warnings: [] })
@@ -143,14 +172,17 @@ test('file pagination preserves preview, the full analysis selection and page ac
   await screen.findByRole('button', { name: `预览 ${files[5].filename}` })
   expect(screen.queryByRole('button', { name: `预览 ${files[0].filename}` })).toBeNull()
   expect(screen.getByRole('table', { hidden: true })).toBeTruthy()
-  view.rerender(<ProjectResources {...props} section="analysis" />)
-  await user.selectOptions(screen.getByLabelText('用于分析的文件'), files[11].id)
+  const setup = <ProjectResources {...props} section="analysis" />
+  view.rerender(setup)
+  await user.click(await screen.findByRole('button', {name:/表格数据与统计/}))
+  await act(() => vi.dynamicImportSettled())
+  await user.selectOptions(await screen.findByLabelText('用于分析的文件'), files[11].id)
   const pageReads = fetch.mock.calls.filter(([url]) => url.includes('/files?page=')).length
   view.rerender(<ProjectResources {...props} section="tasks" />)
   expect(fetch.mock.calls.filter(([url]) => url.includes('/files?page=')).length).toBe(pageReads)
   view.rerender(<ProjectResources {...props} section="files" />)
   await screen.findByRole('button', { name: `预览 ${files[5].filename}` })
-  view.rerender(<ProjectResources {...props} section="analysis" />)
+  view.rerender(setup)
   expect((screen.getByLabelText('用于分析的文件') as HTMLSelectElement).value).toBe(files[11].id)
 })
 

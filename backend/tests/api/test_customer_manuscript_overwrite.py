@@ -1,17 +1,23 @@
 """D2: a customer paper project keeps one manuscript; later drafts are new versions of it."""
 from hashlib import sha256
+from io import BytesIO
 
+from docx import Document
 from fastapi.testclient import TestClient
 
 from app.domain.school_templates.execution import run_school_template_task
 from app.domain.tasks.execution import run_task
 from app.main import app
-from tests.api.test_customer_sci_workflow import sci_project, upload_docx
+from tests.api.test_customer_review_permissions import relogin_paper_owner
+from tests.api.test_customer_sci_workflow import article_request, sci_project, upload_docx
+from tests.api.test_customer_summary import sci_with_material
 from tests.api.test_customer_thesis_permissions import bind, confirm_template, drain_document_parse, template, thesis_project
 from tests.api.test_customer_workspace import sign_in
 from tests.api.test_literature_evidence import post
+from tests.api.test_manuscript_writing_live import LiveFixture
 from tests.api.test_manuscripts import body
 from tests.api.test_school_templates import analysis
+from tests.integration.test_customer_sci_to_word import submit_candidate
 
 
 def planned(client, project, **extra):
@@ -42,8 +48,9 @@ def test_planned_customer_version_requires_plan_token():
 
 def test_sci_customer_second_manuscript_is_rejected_and_overwrite_keeps_history():
     with TestClient(app) as client:
-        sign_in(client, 'd2-sci-owner@manuscript.test', 'customer')
-        project = sci_project(client)
+        email = 'd2-sci-owner@manuscript.test'
+        owner = sign_in(client, email, 'customer')
+        project, file_id, materials = sci_with_material(client, 'd2-sci')
         path = project + '/manuscripts'
         request = planned(client, project)
         first = post(client, path, request, 'd2-first')
@@ -58,11 +65,17 @@ def test_sci_customer_second_manuscript_is_rejected_and_overwrite_keeps_history(
         version = manuscript['versions'][0]
         assert run_task(version['task_id'], 1)['status'] == 'succeeded'
         root = path + '/' + manuscript['id']
+        # The customer can read an old export but cannot initiate this retired SCI operation.
+        denied = post(client, root + '/versions/1/exports', {}, 'd2-customer-export')
+        assert denied.status_code == 403 and denied.json()['detail']['code'] == 'customer_project_type_forbidden'
+        relogin_paper_owner(client, owner, email, 'analyst')
         export = post(client, root + '/versions/1/exports', {}, 'd2-word-1')
         assert export.status_code == 201, export.text
         assert run_task(export.json()['task_id'], 1)['status'] == 'succeeded'
         download = root + '/exports/' + export.json()['id'] + '/download'
-        before = sha256(client.get(download).content).hexdigest()
+        historical = client.get(download)
+        assert historical.status_code == 200 and historical.content.startswith(b'PK')
+        before = sha256(historical.content).hexdigest()
 
         reviews = project + '/reviews'
         round_body = dict(title='Synthetic review', project_type='sci', synthetic=False, materials=[],
@@ -70,10 +83,17 @@ def test_sci_customer_second_manuscript_is_rejected_and_overwrite_keeps_history(
                           sources=[dict(role='reviewer', label='Reviewer 1', format='text', text='1. Clarify the method.')])
         started = post(client, reviews + '/rounds', round_body, 'd2-round')
         assert started.status_code == 202, started.text
+        round_task = started.json()['task']
+        assert run_task(round_task['id'], round_task['revision'])['status'] == 'succeeded'
 
+        relogin_paper_owner(client, owner, email, 'customer')
+        denied = post(client, reviews + '/rounds', round_body, 'd2-customer-round')
+        assert denied.status_code == 403 and denied.json()['detail']['code'] == 'customer_project_type_forbidden'
+        assert client.get(reviews + '/rounds/' + started.json()['id']).status_code == 403
+        assert client.get(download).content == historical.content
         current = client.get(root).json()['current_revision']
         assert current == 1
-        appended = post(client, root + '/versions', planned(client, project, expected_revision=current), 'd2-overwrite')
+        appended = post(client, root + '/versions', planned(client, project, expected_revision=current, **materials), 'd2-overwrite')
         assert appended.status_code == 201, appended.text
         assert appended.json()['current_revision'] == 2
         items = client.get(path).json()['items']
@@ -82,7 +102,33 @@ def test_sci_customer_second_manuscript_is_rejected_and_overwrite_keeps_history(
         old = client.get(root + '/versions/1')
         assert old.status_code == 200 and old.json()['id'] == version['id']
         assert sha256(client.get(download).content).hexdigest() == before
-        saved = client.get(reviews + '/rounds/' + started.json()['id']).json()
+        # The new material must produce a downloadable customer draft bound to revision 2.
+        new_version = appended.json()['versions'][0]
+        assert new_version['revision'] == 2
+        assert new_version['task_id'] and new_version['task_id'] != version['task_id']
+        assert run_task(new_version['task_id'], 1)['status'] == 'succeeded'
+        preview = post(client, root + '/writing-previews',
+                       article_request('research', base_revision=2, selected_source_ids=[file_id]), 'd2-writing')
+        assert preview.status_code == 201, preview.text
+        reader, candidate = submit_candidate(client, project, root, preview.json(), LiveFixture())
+        current_draft = client.get(reader + '?revision=2').json()
+        assert current_draft['draft']['title'] == candidate['title']
+        assert current_draft['can_review'] is False and current_draft['published_revision'] is None
+        assert client.get(reader.rsplit('/', 1)[0] + '/review-context').status_code == 403
+        assert client.get(reader + '/word?revision=1').status_code == 404
+        word = client.get(reader + '/word?revision=2')
+        assert word.status_code == 200 and word.content.startswith(b'PK')
+        paragraphs = [p.text for p in Document(BytesIO(word.content)).paragraphs]
+        assert paragraphs[0] == candidate['title']
+        assert 'Synthetic candidate needs review.' in paragraphs[1:]
+        assert word.content != historical.content
+        assert client.get(reader + '/word?revision=2').content == word.content
+        assert client.get(download).content == historical.content
+
+        relogin_paper_owner(client, owner, email, 'analyst')
+        previous = client.get(reviews + '/rounds/' + started.json()['id'])
+        assert previous.status_code == 200, previous.text
+        saved = previous.json()
         assert saved['manuscript']['version_id'] == version['id']
         assert saved['manuscript']['revision'] == 1
 

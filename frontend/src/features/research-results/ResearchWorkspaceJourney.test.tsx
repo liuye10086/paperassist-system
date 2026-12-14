@@ -12,6 +12,22 @@ vi.mock('./ResearchWritingHandoff', () => ({ default: () => null }))
 vi.mock('./ResearchCandidateReview', () => ({ default: () => null }))
 vi.mock('./ResearchPublished', () => ({ default: () => null }))
 afterEach(() => { cleanup(); vi.clearAllMocks() })
+it('uses the initial intake read only once and does not reapply a preferred delivery after choosing another',()=>{
+ const data={deliveries:[{id:'d1',kind:'sci_draft',active:true},{id:'d2',kind:'thesis_draft',active:true}]}
+ const refresh=vi.fn(),onWritingDelivery=vi.fn()
+ vi.mocked(useResearchRead).mockReturnValue({data,error:'',loading:false,loadingMessage:'',valid:true,refresh})
+ const props={projectId:'p1',projectType:'research' as const,active:true,section:'manuscripts' as const,analysis:{view:'overview' as const,fileId:''},artifact:{view:'list' as const,artifactId:'',kind:'' as const,page:1},manuscriptView:'research-selection' as const,manuscriptId:'',revision:0,schoolNavigation:{view:'list' as const,templateId:''},onAnalysis:vi.fn(),onArtifact:vi.fn(),onManuscriptView:vi.fn(),onCandidate:vi.fn(),onPublished:vi.fn(),onSchoolNavigate:vi.fn(),onWritingDelivery,preferredDeliveryKind:'sci_draft' as const}
+ const page=render(<ResearchWorkspace {...props}/>)
+ expect(refresh).not.toHaveBeenCalled()
+ expect(onWritingDelivery).toHaveBeenCalledExactlyOnceWith('d1')
+ expect(screen.getByLabelText('已启用的稿件交付')).toHaveProperty('value','d1')
+ vi.mocked(useResearchRead).mockReturnValue({data:{...data},error:'',loading:false,loadingMessage:'',valid:true,refresh})
+ page.rerender(<ResearchWorkspace {...props} onWritingDelivery={id=>onWritingDelivery(id)}/>)
+ expect(onWritingDelivery).toHaveBeenCalledTimes(1)
+ page.rerender(<ResearchWorkspace {...props} writingDeliveryId="d2"/>)
+ expect(screen.getByLabelText('已启用的稿件交付')).toHaveProperty('value','d2')
+ expect(onWritingDelivery).toHaveBeenCalledTimes(1)
+})
 it('opens school settings after the results action automatically selects thesis writing', async () => {
   const data = { deliveries: [{ id: 'thesis-delivery', kind: 'thesis_draft', active: true, name: 'thesis_draft' }] }
   vi.mocked(useResearchRead).mockReturnValue({ data, error: '', loading: false, loadingMessage: '', valid: true, refresh: vi.fn() })

@@ -1,47 +1,109 @@
-import StatisticsDataRoles from '../analysis/StatisticsDataRoles'
+import {completeModelSelection} from '../analysis/modelSelection'
+import {excelGoals,selectionMethod} from '../analysis/excelGoals'
+import {PlanFields} from './RequirementSelection'
 import {useWorkflowNavigation} from '../analysis/analysisWorkflowContext'
 import {useAnalysisLeaveGuard} from '../analysis/analysisActivityContext'
 import OriginRecommendation from './OriginRecommendation'
 import type {Recommendation} from './recommendationApi'
 import RequirementReview from './RequirementReview'
-import ModelSelectionForm from '../analysis/ModelSelectionForm'
-import {initialModelSelection,modelMethods,type ModelMethod} from '../analysis/modelSelection'
-import ComparisonSelectionForm from '../analysis/ComparisonSelectionForm'
 import AnalysisRecommendation from './AnalysisRecommendation'
-import CorrelationSelectionForm, { type AnalysisField } from '../analysis/CorrelationSelectionForm'
-import { initialCorrelation, initialComparison, comparisonMethods, isAnalysisSelection, type AnalysisSelection, type ComparisonMethod } from '../analysis/analysisSelection'
-import ResearchRequestForm from './ResearchRequestForm'
+import type {AnalysisField} from '../analysis/AnalysisColumnField'
+import {isAnalysisSelection, sameSelection, type AnalysisSelection} from '../analysis/analysisSelection'
 import { emptyResearchRequest, isResearchRequest } from './researchRequest'
 import { useEffect, useRef, useState } from 'react'
 import { safeError, useI18n } from '../../shared/i18n'
 import { isTask, statusNames, type AnalysisPlanInputVersion, type TaskView } from '../tasks/taskTypes'
 import { taskRequest, TaskRequestError } from '../tasks/taskApi'
 import { sameSource, type PreparedDatasetAnalysisSource } from '../analysis/datasetSource'
-import { type Selection } from '../analysis/AnalysisSetup'
+import type { Selection } from '../analysis/AnalysisSetup'
 import { isPlanPage, type PlanPage } from './analysisPlanApi'
 import AnalysisPlanReview from './AnalysisPlanReview'
-import { independentPlanMessage } from '../datasetPreparation/QualitySummary'
+import {pendingStatisticsKey, saveStatisticsKey, statisticsIdentity, submitStatistics, definitiveRunError} from '../analysis/statisticsRequestIdentity'
+import type {ReactNode} from 'react'
+import type {ResearchRequest} from './researchRequest'
 
-type Props = { projectId: string; fileId: string; source: PreparedDatasetAnalysisSource; selection: Selection; initialSelection?:AnalysisSelection; fields?:AnalysisField[]; onSelectionChange?:(v:AnalysisSelection)=>void; setupRevision: number; disabled: boolean; onPublished: (id: string, revision: number) => void }
+type SavedStudy = {source: PreparedDatasetAnalysisSource; research: ResearchRequest}
+
+function studyTextForVersion(saved: SavedStudy, source: PreparedDatasetAnalysisSource, current: ResearchRequest) {
+  const original = saved.source
+  if (original.dataset_id === source.dataset_id || original.file_id !== source.file_id
+    || original.source_sha256 !== source.source_sha256 || original.structure_id !== source.structure_id
+    || original.parser_version !== source.parser_version || original.sheet_index !== source.sheet_index
+    || original.sheet_name !== source.sheet_name) return
+  const next = {...current}
+  let changed = false
+  for (const key of ['question','population','study_design','observation_unit'] as const) {
+    if (!next[key].trim() && saved.research[key].trim()) {
+      next[key] = saved.research[key]
+      changed = true
+    }
+  }
+  return changed ? next : undefined
+}
+
+type Props = {
+  savedStudy?: SavedStudy
+  defaults?: Pick<ResearchRequest, 'question'|'output_language'>
+  descriptiveFields?: ReactNode
+  beforeStart?: () => boolean
+  savedPlan?: {plan_id:string;sha256:string}
+  onDraftChange?: (changed:boolean) => void
+  projectId: string; fileId: string; source: PreparedDatasetAnalysisSource; selection: Selection; initialSelection?:AnalysisSelection; fields?:AnalysisField[]; onSelectionChange?:(v:AnalysisSelection)=>void; setupRevision: number; disabled: boolean; onPublished: (id: string, revision: number) => void }
 export default function AnalysisPlanLauncher(props: Props) { return <Launcher key={`${props.projectId}:${props.fileId}:${JSON.stringify(props.source)}`} {...props} /> }
 
-function Launcher({ projectId, fileId, source, selection, initialSelection, fields=[], onSelectionChange, setupRevision, disabled, onPublished }: Props) {
+function Launcher({ defaults, descriptiveFields, beforeStart, projectId, fileId, source, selection, initialSelection, fields=[], onSelectionChange, onDraftChange, savedPlan, savedStudy, setupRevision, disabled, onPublished }: Props) {
   const { t } = useI18n()
-  const taskLayout=!!useWorkflowNavigation()
-  const [view,setView]=useState<'create'|'recommendations'|'history'|'review'>('create')
+  const navigation = useWorkflowNavigation()
+  const taskLayout = !!navigation
+  const context = JSON.stringify(['plan',projectId,fileId,source.dataset_id])
+  const [initialTask] = useState(() => pendingStatisticsKey(context))
+  const [requestedTask, setRequestedTask] = useState(initialTask)
+  const [view,setView]=useState<'create'|'recommendations'|'history'|'review'>(initialTask?'review':'create')
   const [recommendationBusy,setRecommendationBusy]=useState(false)
   const [originRef,setOriginRef]=useState<{task_id:string;sha256:string}|null>(null)
-  const [recommendationRef,setRecommendationRef]=useState<{task_id:string;sha256:string}|null>(null)
-  const parentSignature=JSON.stringify(selection)
-  const [candidateState,setCandidateState]=useState<{value:AnalysisSelection;parentSignature:string}>(()=>({value:initialSelection??selection,parentSignature}))
-  const [method,setMethod]=useState(initialSelection&&initialSelection.task_type!=='descriptive_boxplot'?initialSelection.method:'descriptive')
-  const candidate=method==='descriptive'&&candidateState.parentSignature!==parentSignature?{...selection,...(candidateState.value.data_roles?{data_roles:candidateState.value.data_roles}:{})}:candidateState.value
-  const planSelection=method==='descriptive'&&!recommendationRef?{...selection,...(candidate.data_roles?{data_roles:candidate.data_roles}:{})}:candidate
-  function change(v:AnalysisSelection) {setMethod(v.task_type!=='descriptive_boxplot'?v.method:'descriptive');setCandidateState({value:v,parentSignature});onSelectionChange?.(v)}
-  const [research, setResearch] = useState(emptyResearchRequest)
+  const [advice,setAdvice]=useState<Recommendation|null>(null)
+  const recommendationRef=advice?{task_id:advice.task_id,sha256:advice.sha256}:null
+  const suggestedQuestion=advice?.intent?.objective.trim()
+  const goal = excelGoals.find(item=>item.id === navigation?.tableScope)
+  const [previous] = useState(initialSelection ?? selection)
+  const differentGoal = !!goal && !goal.methods.includes(selectionMethod(previous))
+  const originalSelection = differentGoal ? null : previous
+  const [candidate,setCandidate] = useState<{value:AnalysisSelection; parent:Selection}>()
+  const current = candidate?.value ?? originalSelection
+  const planSelection = current?.task_type === 'descriptive_boxplot'
+    && (!recommendationRef || !sameSelection(candidate?.parent, selection))
+    ? {...selection, ...(current.data_roles ? {data_roles:current.data_roles} : {})}
+    : current
+  function change(value:AnalysisSelection) {
+    setCandidate({value, parent:selection})
+    onSelectionChange?.(value)
+  }
+  const [editedResearch, setResearch] = useState<ResearchRequest | null>(null)
   const [page, setPage] = useState(1)
   const [list, setList] = useState<PlanPage | null>(null)
-  const [selected, setSelected] = useState<{ taskId: string; inputVersion: AnalysisPlanInputVersion } | null>(null)
+  const savedResearch = savedStudy && sameSource(savedStudy.source,source) ? savedStudy.research : undefined
+  // Same workbook and population, different question. Never inherit an
+  // independence or pairing declaration from another requested analysis.
+  const initialResearch = differentGoal && savedResearch ? {
+    ...emptyResearchRequest(), question:defaults?.question || savedResearch.question,
+    population:savedResearch.population, study_design:savedResearch.study_design,
+    observation_unit:savedResearch.observation_unit, output_language:savedResearch.output_language,
+  } : savedResearch ?? {...emptyResearchRequest(), ...defaults}
+  const research = editedResearch ?? initialResearch
+  const suggestedStudy = savedStudy && !savedResearch && studyTextForVersion(savedStudy, source, research)
+  const [selected, setSelected] = useState<{ taskId: string; inputVersion: AnalysisPlanInputVersion } | null>(
+    initialTask ? {taskId:initialTask,inputVersion:{kind:'analysis_plan',source,workflow_version:'analysis_plan_v5'}} : null)
+  function follow(taskId:string) {
+    setRequestedTask(taskId)
+    saveStatisticsKey(context, taskId)
+    setView('review')
+  }
+  function published(taskId:string,id:string,revision:number) {
+    if (requestedTask !== taskId) return
+    saveStatisticsKey(context,null)
+    setRequestedTask(null)
+    if (view === 'review') onPublished(id,revision)
+  }
   const [refresh, setRefresh] = useState(0)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
@@ -50,36 +112,66 @@ function Launcher({ projectId, fileId, source, selection, initialSelection, fiel
   const replay = useRef<{ signature: string; key: string } | null>(null)
   const savedDraft = useRef<string | null>(null)
   const draft = JSON.stringify([research, planSelection, originRef, recommendationRef])
-  const originalDraft = JSON.stringify([emptyResearchRequest(), initialSelection ?? selection, null, null])
-  useAnalysisLeaveGuard(() => !!replay.current || draft !== (savedDraft.current ?? originalDraft), busy || recommendationBusy)
+  const changed = !sameSelection(planSelection, originalSelection) || !sameSelection(research, initialResearch)
+    || !!originRef || !!recommendationRef
+  useEffect(() => onDraftChange?.(changed || differentGoal), [changed, differentGoal, onDraftChange])
+  useAnalysisLeaveGuard(() => !!replay.current || (savedDraft.current === null ? changed : draft !== savedDraft.current), busy || recommendationBusy)
   const [visitedReviews, setVisitedReviews] = useState<NonNullable<typeof selected>[]>([])
-  if (selected && !visitedReviews.some(item => item.taskId === selected.taskId)) setVisitedReviews(items => [...items, selected])
-  const base = `/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/analysis-plans`
+  if (selected && (!taskLayout || view === 'review') && !visitedReviews.some(item => item.taskId === selected.taskId)) setVisitedReviews(items => [...items, selected])
+  const fileBase = `/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`
+  const base = `${fileBase}/analysis-plans`
   useEffect(() => () => action.current?.abort(), [])
+  const showHistory = !taskLayout || view === 'history'
   useEffect(() => {
+    if (!showHistory) return
     const controller = new AbortController(); let active = true
-    taskRequest(`${base}?page=${page}&page_size=5`, controller,
+    taskRequest(`${base}?page=${page}&page_size=5&dataset_id=${encodeURIComponent(source.dataset_id)}`, controller,
       (v): v is PlanPage => isPlanPage(v, projectId, fileId, page), '分析计划列表读取失败，请重试。')
-      .then(value => { if (active && !controller.signal.aborted) { setList(value); setListError(''); const first=value.items.find(item=>sameSource(item.source,source)); if (first) setSelected(current => current ?? { taskId: first.task.id, inputVersion: first.input_version }) } })
+      .then(value => { if (active && !controller.signal.aborted) { setList(value); setListError(''); const first=value.items.find(item=>sameSource(item.task.input_version.source,source)); if (first) setSelected(current => current ?? { taskId: first.task.id, inputVersion: first.task.input_version }) } })
       .catch(cause => { if (active && !controller.signal.aborted) setListError(safeError(cause, '分析计划列表读取失败，请重试。')) })
     return () => { active = false; controller.abort() }
-  }, [base, projectId, fileId, source, page, refresh])
+  }, [showHistory, base, projectId, fileId, source, page, refresh])
 
-  async function create() {
-    if (disabled || busy || recommendationBusy || action.current || !isResearchRequest(research) || method!=='descriptive'&&!isAnalysisSelection(candidate)) return
-    const body = {schema_version:5,input_kind:'data',file_id:fileId,dataset_id:source.dataset_id,expected_setup_revision:setupRevision,selection:planSelection,research_request:research,evidence_version_ids:[],recommendation_ref:recommendationRef,origin_recommendation_ref:recommendationRef?null:originRef}
-    const signature = JSON.stringify(body)
-    if (replay.current?.signature !== signature) replay.current = { signature, key: crypto.randomUUID() }
-    const controller = new AbortController(); action.current = controller; setBusy(true); setActionError('')
+  const validSelection = isAnalysisSelection(planSelection) && (planSelection.task_type !== 'descriptive_boxplot' || !!planSelection.numeric_column)
+  const canPlan = !disabled && !busy && !recommendationBusy && isResearchRequest(research) && validSelection
+  const canStart = canPlan && (planSelection.task_type === 'regression' || planSelection.task_type === 'roc' || planSelection.task_type === 'survival'
+    ? completeModelSelection(planSelection) : true)
+  async function create(run = false) {
+    if (action.current || !canPlan || run && (!canStart || beforeStart && !beforeStart())) return
+    const controller = new AbortController()
+    action.current = controller
+    setBusy(true)
+    setActionError('')
+    const reuse = run && savedPlan && savedResearch && initialSelection && !differentGoal && !changed
     try {
+      if (reuse) {
+        const current = {base:fileBase,revision:setupRevision,source,plan:savedPlan,language:savedResearch.output_language}
+        const signature = statisticsIdentity(current)
+        if (replay.current?.signature !== signature) {
+          replay.current = {signature,key:pendingStatisticsKey(signature) ?? crypto.randomUUID()}
+        }
+        await submitStatistics(current,controller,replay.current.key)
+        if (controller.signal.aborted) return
+        replay.current = null
+        savedDraft.current = draft
+        onPublished(savedPlan.plan_id, setupRevision)
+        return
+      }
+      const signature = JSON.stringify({...(run ? {run_after_check:true} : {bind_selected_source:true}), schema_version:5, input_kind:'data',
+        file_id:fileId, dataset_id:source.dataset_id, expected_setup_revision:setupRevision, selection:planSelection,
+        research_request:research, evidence_version_ids:[], recommendation_ref:recommendationRef,
+        origin_recommendation_ref:recommendationRef ? null : originRef})
+      if (replay.current?.signature !== signature) replay.current = { signature, key: crypto.randomUUID() }
       const task = await taskRequest(base, controller, (v): v is TaskView => isTask(v, projectId) && v.task_type === 'analysis_plan' && v.input_version.kind === 'analysis_plan' && v.input_version.workflow_version === 'analysis_plan_v5' && sameSource(v.input_version.source, source), '计划创建结果尚未确认，请重新读取列表。',
         { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': replay.current.key }, body: signature })
       if (controller.signal.aborted || task.input_version.kind !== 'analysis_plan') return
       savedDraft.current = draft
+      if (run) follow(task.id)
+      else setView('review')
       setActionError('');setSelected({ taskId: task.id, inputVersion: task.input_version }); setPage(1); setRefresh(n => n + 1); replay.current = null
     } catch (cause) {
-      if (cause instanceof TaskRequestError && cause.status === 409) replay.current = null
-      setActionError(cause instanceof TaskRequestError && cause.status === 409 && cause.code !== 'analysis_quality_required' ? '分析配置或数据来源已更新，请重新载入配置后重试。' : safeError(cause, '计划创建结果尚未确认，请重新读取列表。'))
+      if (definitiveRunError(cause)) replay.current = null
+      setActionError(cause instanceof TaskRequestError && cause.status === 409 && cause.code !== 'analysis_quality_required' ? '分析配置或数据来源已更新，请重新载入配置后重试。' : safeError(cause, reuse ? '统计提交尚未确认，请核实并继续同一请求。' : '计划创建结果尚未确认，请重新读取列表。'))
       setRefresh(n => n + 1)
     } finally { if (action.current === controller) action.current = null; setBusy(false) }
   }
@@ -90,36 +182,50 @@ function Launcher({ projectId, fileId, source, selection, initialSelection, fiel
     const body=JSON.stringify({schema_version:5,input_kind:'data',file_id:fileId,dataset_id:source.dataset_id,expected_setup_revision:setupRevision,selection:null,research_request:candidateResearch,evidence_version_ids:[],recommendation_ref:{task_id:r.task_id,sha256:r.sha256},origin_recommendation_ref:null})
     if(replay.current?.signature!==body)replay.current={signature:body,key:crypto.randomUUID()}
     const c=new AbortController();action.current=c;setBusy(true);setActionError('')
-    try{const task=await taskRequest(base,c,(v):v is TaskView=>isTask(v,projectId)&&v.input_version.kind==='analysis_plan'&&v.input_version.workflow_version==='analysis_plan_v5'&&sameSource(v.input_version.source,source),'需求创建尚未确认，请使用同一请求重试。',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':replay.current.key},body});if(!c.signal.aborted&&task.input_version.kind==='analysis_plan'){setActionError('');setSelected({taskId:task.id,inputVersion:task.input_version});setResearch(candidateResearch);setRefresh(n=>n+1);replay.current=null}}catch(e){if(!c.signal.aborted)setActionError(safeError(e,'需求创建尚未确认，请使用同一请求重试。'))}finally{if(action.current===c)action.current=null;if(!c.signal.aborted)setBusy(false)}
+    try{const task=await taskRequest(base,c,(v):v is TaskView=>isTask(v,projectId)&&v.input_version.kind==='analysis_plan'&&v.input_version.workflow_version==='analysis_plan_v5'&&sameSource(v.input_version.source,source),'需求创建尚未确认，请使用同一请求重试。',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':replay.current.key},body});if(!c.signal.aborted&&task.input_version.kind==='analysis_plan'){setActionError('');setSelected({taskId:task.id,inputVersion:task.input_version});setResearch(candidateResearch);setView('review');setRefresh(n=>n+1);replay.current=null}}catch(e){if(!c.signal.aborted)setActionError(safeError(e,'需求创建尚未确认，请使用同一请求重试。'))}finally{if(action.current===c)action.current=null;if(!c.signal.aborted)setBusy(false)}
   }
-  const visible = list?.items.filter(item => sameSource(item.source, source)) ?? []
+  const visible = list?.items.filter(item => sameSource(item.task.input_version.source, source)) ?? []
   return <section className="preparation-panel" aria-label={t('分析计划')}>
-    <h4>{t('分析计划')}</h4><p className="muted">{t('生成后须逐项处理检查问题并确认发布，才能将该计划用于统计分析。')}</p>
+    <h4>{t('分析计划')}</h4><p className="muted">{t('开始分析时锁定当前工作表和参数，检查通过后自动运行。需要补充资料或处理警告时会暂停。')}</p>
     {taskLayout&&<nav className="analysis-workflow-nav" aria-label={t('方案任务')}>
       {([['create','编写方案'],['recommendations','方案建议'],['history','方案历史'],['review','审核所选方案']] as const).map(([key,label])=><button type="button" key={key} aria-current={view===key?'step':undefined} disabled={key==='review'&&!selected} onClick={()=>setView(key)}>{t(label)}</button>)}
     </nav>}
     <div hidden={taskLayout&&view!=='create'}>
-    {source.schema_version >= 2 && <p>{t(independentPlanMessage)}</p>}
-    <label>{t('计划方法')}<select value={method} disabled={disabled||busy||recommendationBusy} onChange={e=>{const m=e.target.value;setMethod(m);change(Object.hasOwn(modelMethods,m)?initialModelSelection(source.sheet_name,m as ModelMethod):m==='descriptive'?selection:Object.hasOwn(comparisonMethods,m)?initialComparison(source.sheet_name,m as ComparisonMethod):{...initialCorrelation(source.sheet_name),method:m as 'pearson'|'spearman'})}}><option value="descriptive">{t('描述统计＋箱线图')}</option><option value="pearson">Pearson</option><option value="spearman">Spearman</option>{Object.entries(comparisonMethods).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}{Object.entries(modelMethods).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}</select></label>
-    {method!=='descriptive'&&candidate.task_type==='correlation'&&<CorrelationSelectionForm value={candidate} fields={fields} onChange={change} disabled={disabled||busy||recommendationBusy}/>}
-    {candidate.task_type==='group_comparison'&&method!=='descriptive'&&<ComparisonSelectionForm projectId={projectId} fileId={fileId} source={source} value={candidate} fields={fields} onChange={change} disabled={disabled||busy||recommendationBusy}/>}
-    {['regression','roc','survival'].includes(candidate.task_type)&&candidate.task_type!=='correlation'&&candidate.task_type!=='group_comparison'&&candidate.task_type!=='descriptive_boxplot'&&<ModelSelectionForm value={candidate} fields={fields} onChange={change} disabled={disabled||busy||recommendationBusy}/>}
-    <StatisticsDataRoles value={candidate.data_roles} fields={fields} disabled={disabled||busy||recommendationBusy} onChange={roles=>{const {data_roles:previous,...plain}=candidate;void previous;const next=roles?{...plain,data_roles:roles}:plain;change(next.task_type==='group_comparison'&&next.design==='paired'&&roles?.structure==='paired_long'?{...next,numeric_column:roles.endpoint,pair_id_column:roles.individual_id,before_column:null,after_column:null,group_column:null,groups:[]}:next)}}/>
-    <ResearchRequestForm selection={planSelection} value={research} onChange={setResearch} disabled={disabled || busy || recommendationBusy} />
-    <div className="analysis-actions"><button type="button" className="button-primary" disabled={disabled || busy || recommendationBusy || !isResearchRequest(research)||method!=='descriptive'&&!isAnalysisSelection(candidate)} onClick={() => void create()}>{t('生成分析计划')}</button><button type="button" disabled={busy} onClick={() => { setListError(''); setRefresh(n => n + 1) }}>{t('刷新分析计划列表')}</button></div>
+    <p>{t('计算来源为工作表 {sheet} · 整理版本 v{version}', {sheet:source.sheet_name,version:source.dataset_version})}</p>
+    {suggestedQuestion&&research.question.trim()!==suggestedQuestion&&<div className="warning-panel">
+      <p>{t('已保留原研究问题。建议的研究目标如下。')}</p>
+      <p>{suggestedQuestion}</p>
+      <button type="button" disabled={disabled||busy||recommendationBusy}
+        onClick={()=>setResearch({...research,question:suggestedQuestion})}>{t('采用建议的研究目标')}</button>
+    </div>}
+    <PlanFields goal={goal} research={research} onResearch={setResearch} value={planSelection} source={source} projectId={projectId} disabled={disabled || busy || recommendationBusy}
+      suggestion={savedStudy && suggestedStudy ? {version:savedStudy.source.dataset_version, value:suggestedStudy} : undefined}
+      descriptive={selection} descriptiveFields={descriptiveFields} fields={fields} onChange={change} editRoles/>
+    <div className="analysis-actions">
+      <button type="button" className="button-primary" disabled={!canStart} onClick={e => { if(e.detail < 2) void create(true) }}>{t('开始分析')}</button>
+      <button type="button" disabled={!canPlan} onClick={() => void create()} title={t('仅保存计划，稍后审核和执行')}>{t('生成分析计划')}</button></div>
     </div>
     {actionError && <p role="alert" className="error-panel">{t(actionError)}</p>}
+    <div hidden={!showHistory}>
+    <button type="button" disabled={busy} onClick={() => { setListError(''); setRefresh(n => n + 1) }}>{t('刷新分析计划列表')}</button>
     {listError && <p role="alert" className="error-panel">{t(listError)}</p>}
-    <div hidden={taskLayout&&view!=='history'}>
     {list && <><div className="analysis-actions"><button type="button" disabled={page <= 1} onClick={() => setPage(n => n - 1)}>{t('上一页')}</button><span>{t('共 {total} 项 · 第 {page} / {pages} 页', { total: list.total, page, pages: Math.max(1, Math.ceil(list.total / 5)) })}</span><button type="button" disabled={page * 5 >= list.total} onClick={() => setPage(n => n + 1)}>{t('下一页')}</button></div>
-      {visible.map(item => <button type="button" key={item.task.id} onClick={() => { setSelected({ taskId: item.task.id, inputVersion: item.input_version }); setView('review') }} aria-pressed={selected?.taskId === item.task.id}>{t('分析计划第 {revision} 版 · {status}', { revision: item.plan_revision, status: t(statusNames[item.task.status]) })}</button>)}</>}
+      {visible.map(item => <button type="button" key={item.task.id} onClick={() => { setSelected({ taskId: item.task.id, inputVersion: item.task.input_version }); setView('review') }} aria-pressed={selected?.taskId === item.task.id}>{t('分析计划第 {revision} 版 · {status}', { revision: item.plan_revision, status: t(statusNames[item.task.status]) })}</button>)}</>}
     </div>
     <div hidden={taskLayout&&view!=='recommendations'}>
-    {source.schema_version===3&&<OriginRecommendation projectId={projectId} source={source} value={originRef} onChange={v=>{setOriginRef(v);setRecommendationRef(null)}} disabled={disabled||busy||recommendationBusy}/>}
-    <AnalysisRecommendation schemaVersion={5} onAdoptRequirement={r=>void adoptMissing(r)} projectId={projectId} fileId={fileId} source={source} fields={fields} language={research.output_language} onBusyChange={setRecommendationBusy} disabled={disabled||busy||recommendationBusy} descriptiveSelection={selection} onAdopt={(v,ref,language)=>{change(v);setMethod(v.task_type!=='descriptive_boxplot'?v.method:'descriptive');setRecommendationRef(ref);setOriginRef(null);setResearch({...research,output_language:language})}}/>
+    {source.schema_version===3&&<OriginRecommendation projectId={projectId} source={source} value={originRef} onChange={v=>{setOriginRef(v);setAdvice(null)}} disabled={disabled||busy||recommendationBusy}/>}
+    <AnalysisRecommendation showHistory={taskLayout?view==='recommendations':undefined} schemaVersion={5} onAdoptRequirement={r=>void adoptMissing(r)} projectId={projectId} fileId={fileId} source={source} fields={fields} language={research.output_language} onBusyChange={setRecommendationBusy} disabled={disabled||busy||recommendationBusy} descriptiveSelection={selection} onAdopt={(value,r)=>{
+      change(value)
+      setAdvice(r)
+      setOriginRef(null)
+      setView('create')
+      const objective=r.intent?.objective.trim()
+      setResearch({...research,output_language:r.output_language,
+        question:research.question.trim()||r.intent?.conflicts.length?research.question:objective||''})
+    }}/>
     </div>
     <div hidden={taskLayout&&view!=='review'}>
-    {visitedReviews.map(item => <div key={item.taskId} hidden={selected?.taskId !== item.taskId}>{['analysis_plan_v4','analysis_plan_v5'].includes(item.inputVersion.workflow_version) ? <RequirementReview blocked={disabled} projectId={projectId} taskId={item.taskId} onChanged={()=>setRefresh(n=>n+1)} onPublished={onPublished}/> : <AnalysisPlanReview blocked={disabled} projectId={projectId} taskId={item.taskId} expectedSource={source} expectedInputVersion={item.inputVersion} onChanged={() => setRefresh(n => n + 1)} onPublished={onPublished} />}</div>)}
+    {visitedReviews.map(item => <div key={item.taskId} hidden={selected?.taskId !== item.taskId}>{['analysis_plan_v4','analysis_plan_v5'].includes(item.inputVersion.workflow_version) ? <RequirementReview fields={fields} expectedSource={source} active={selected?.taskId === item.taskId && (!taskLayout || view === 'review')} onStart={navigation?() => follow(item.taskId):undefined} blocked={disabled} projectId={projectId} taskId={item.taskId} onChanged={()=>setRefresh(n=>n+1)} onPublished={(id,revision)=>published(item.taskId,id,revision)}/> : <AnalysisPlanReview fields={fields} active={selected?.taskId === item.taskId && (!taskLayout || view === 'review')} onStart={navigation?()=>follow(item.taskId):undefined} blocked={disabled} projectId={projectId} taskId={item.taskId} expectedSource={source} expectedInputVersion={item.inputVersion} onChanged={() => setRefresh(n => n + 1)} onPublished={(id,revision)=>published(item.taskId,id,revision)} />}</div>)}
     </div>
   </section>
 }

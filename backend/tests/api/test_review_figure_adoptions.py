@@ -11,7 +11,7 @@ def post(client, path, body, key):
     return client.post(path, json=body, headers={'Idempotency-Key': key})
 
 
-def actual_plot(client, monkeypatch, *, project=None, second=False):
+def actual_plot(client, monkeypatch, *, project=None, second=False, bound=False):
     from tests.integration.test_correlation_plan import prepared_correlations
     from tests.helpers.analysis_plan import run_plan, review_plan, decide_plan
     from tests.helpers.statistics import statistics_post
@@ -61,7 +61,11 @@ def actual_plot(client, monkeypatch, *, project=None, second=False):
     vid = saved['version']['id'];checked = check_projection(workbench, *args, vid)
     projection = confirm_projection(workbench, *args, vid, ConfirmProjection(input_sha256=checked['input_sha256'], approved=True))
     monkeypatch.setattr('app.domain.figure_workbench.tasks.policy_for', frozen_policy)
-    task = submit(workbench, *args, vid, GenerateFigure(idempotency_key='synthetic-B' if second else 'synthetic-A', external_processing=dict(confirmed=True,payload_sha256=workbench.external_preview(*args,vid)['payload_sha256'])))['task']
+    preview = workbench.external_preview(*args,vid)
+    request = GenerateFigure(idempotency_key='synthetic-B' if second else 'synthetic-A',
+        external_processing=dict(confirmed=True, payload_sha256=preview['payload_sha256']),
+        projection_binding=preview['projection_binding'] if bound else None)
+    task = submit(workbench, *args, vid, request)['task']
     # Honest controlled transport: actual local projection supplies both its
     # synthetic manifest and an input-dependent Pillow geometry, never old bytes.
     class LocalPixels(IndependentLineProvider):
@@ -94,7 +98,7 @@ def actual_plot(client, monkeypatch, *, project=None, second=False):
     return dict(project=project,file=file,result=result,config_id=vid,task=task,figure=bundle['figure'],png=provider.png,projection=projection,workbench=workbench)
 
 
-def scenario(client,monkeypatch,*,full_parent=False):
+def scenario(client,monkeypatch,*,full_parent=False,bound=False):
     from app.domain.tasks.execution import run_task
     a=actual_plot(client,monkeypatch)
     path=f'/api/v1/projects/{a["project"]}/manuscripts'
@@ -126,7 +130,7 @@ def scenario(client,monkeypatch,*,full_parent=False):
     assert response.status_code==202,response.text
     run_task(response.json()['task']['id'],1)
     round=client.get(url+'/rounds/'+response.json()['id']).json();path=url+'/rounds/'+round['id']
-    b=actual_plot(client,monkeypatch,project=a['project'],second=True)
+    b=actual_plot(client,monkeypatch,project=a['project'],second=True,bound=bound)
     link=post(client,path+'/task-links',dict(plan_revision=round['revision'],item_id=round['items'][0]['id'],task_id=b['task']['id'],purpose='plot'),'plot-link')
     assert link.status_code==201,link.text
     body=dict(plan_revision=round['revision'],item_id=round['items'][0]['id'],task_link_id=link.json()['id'],expected_current_revision=parent['revision'],supersedes_figure_id=a['figure']['id'],affected_locations=[dict(kind='figure',id=a['figure']['id'])],reason='Explicit synthetic B pixels replace A.')
@@ -140,12 +144,13 @@ def test_figure_adoption_contract_exists_and_new_table_is_scoped():
     assert 'review_figure_adoptions' in metadata.tables
 
 
-def test_actual_synthetic_new_pixels_explicit_adoption_revision_docx_parent_and_history(client,monkeypatch,tmp_path):
+@pytest.mark.parametrize('bound', [True, False], ids=['browser-binding', 'historical'])
+def test_actual_synthetic_new_pixels_explicit_adoption_revision_docx_parent_and_history(client,monkeypatch,tmp_path,bound):
     from app.domain.tasks.execution import run_task
     from app.db.database import database_connection
     from app.maintenance.review_science_audit import audit_review_science
     from zipfile import ZipFile
-    a,b,root,parent,url,path,round,body=scenario(client,monkeypatch,full_parent=True)
+    a,b,root,parent,url,path,round,body=scenario(client,monkeypatch,full_parent=True,bound=bound)
     assert a['result']['statistics']!=b['result']['statistics']
     assert a['projection']['result']['series']!=b['projection']['result']['series']
     assert sha256(a['png']).hexdigest()!=sha256(b['png']).hexdigest()
@@ -283,3 +288,47 @@ def test_old_revision_request_and_preview_survive_0053_upgrade_without_resealing
     assert run_task(exp['task_id'],1)['status']=='succeeded'
     download=client.get(root+'/exports/'+exp['id']).json()['download_url']
     assert client.get(download).status_code==200
+
+def test_review_figure_checks_workbench_receipt_and_bound_materials_once(client, monkeypatch):
+    from copy import deepcopy
+    from app.adapters.storage import ProjectStore
+    from app.core.exceptions import StorageError
+    from app.db.database import database_connection
+    from app.domain.review_rounds.science import ScienceService
+
+    item = actual_plot(client, monkeypatch, bound=True)
+    service = ScienceService(item['workbench'].assets)
+    loads, pngs = [], []
+    original_analysis, original_png = ProjectStore.analysis_result_with_sheet, ProjectStore.figure_png
+
+    def read(self, project, file_id, run_id):
+        loads.append(run_id)
+        return original_analysis(self, project, file_id, run_id)
+
+    def image(self, figure):
+        pngs.append(figure['id'])
+        return original_png(self, figure)
+
+    with database_connection() as db:
+        task = service.store.require_task(db, item['task']['id'])
+        assert 'projection_sha256' in task['input_snapshot']['figure_workbench']
+        for key in ('input_digest', 'projection_sha256'):
+            changed = deepcopy(task)
+            if key == 'input_digest':
+                changed[key] = '0' * 64
+            else:
+                changed['input_snapshot']['figure_workbench'][key] = '0' * 64
+            with pytest.raises(StorageError) as conflict:
+                service.validate_link_task(db, changed)
+            assert conflict.value.code == 'task_source_conflict'
+        with monkeypatch.context() as patch:
+            patch.setattr(ProjectStore, 'analysis_result_with_sheet', read)
+            patch.setattr(ProjectStore, 'figure_png', image)
+            source, analysis, receipt = service.validated_figure(db, item['project'], task, require_current=True)
+    assert source['content'] == item['figure']
+    assert analysis['content'] == item['result']
+    assert receipt['task_id'] == item['task']['id']
+    # Independent checks of the task's input and the adopted image. The
+    # manuscript's analysis reference comes from the same verified bundle.
+    assert loads == [item['result']['id']] * 2
+    assert pngs == [item['figure']['id']]

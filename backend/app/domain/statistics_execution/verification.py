@@ -62,14 +62,37 @@ def require_receipt(assets, project_id, file_id, result, *, allow_legacy=True):
     return True
 
 
+def observation_inputs(assets, project_id, file_id, result):
+    """Workers reconstruct numeric observations before a receipt exists. Readers need the persisted receipt."""
+    from app.domain.analysis_plan.service import checked_plan_inputs
+    inputs = checked_plan_inputs(assets, project_id, file_id, result)
+    if not should_recompute():
+        require_receipt(assets, project_id, file_id, result)
+    return inputs
+
+
 def local_numeric_node(function):
     """Bound one local business node; nested substeps share its earliest deadline."""
     from functools import wraps
     @wraps(function)
     def execute(*args, **kwargs):
-        from app.domain.fixed_statistics_runtime import numeric_execution_scope
-        with numeric_execution_scope(timeout_seconds=60), verification_scope():
-            return function(*args, **kwargs)
+        from app.domain.fixed_statistics_runtime import numeric_cause, numeric_execution_scope
+        from app.domain.regression.common import NumericError
+
+        with numeric_execution_scope(timeout_seconds=60) as scope, verification_scope():
+            try:
+                return function(*args, **kwargs)
+            except NumericError:
+                raise
+            except Exception as error:
+                # A method validator or DB rollback may wrap the failure. Restore
+                # it before leaving this scope so it gets the measured receipt.
+                cause = numeric_cause(error)
+                if cause is not None:
+                    raise NumericError(cause.code, cause.message) from error
+                if scope.remaining_seconds() <= 0:
+                    raise NumericError('numeric_timeout', '统计来源核验期限已到。') from error
+                raise
     return execute
 
 def validate_statistics_receipt(receipt):

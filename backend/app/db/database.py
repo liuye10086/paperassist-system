@@ -31,10 +31,10 @@ from app.core.config import local_config
 
 from app.db.statistics_report_context_schema import TABLE_NAMES as STATISTICS_CONTEXT_TABLES
 
-SCHEMA_HEAD = "0096_statistics_report_context"
+SCHEMA_HEAD = "0098_analysis_task_receipts"
 _APPEND_ONLY_TABLES = frozenset({
     'account_deletions', 'reader_report_narrative_requests',
-    'customer_material_submissions', 'customer_material_submission_files',
+    'customer_material_submissions', 'customer_material_submission_files', 'customer_delivery_publications',
     'bio_report_context_versions', 'bio_report_context_files', 'bio_report_context_requests',
     *STATISTICS_CONTEXT_TABLES, 'statistics_legacy_export_requests',
     'analysis_request_receipts', 'research_finding_versions', 'research_figure_members', 'paper_figure_cancellations',
@@ -224,13 +224,13 @@ def _set_numeric_timeout(connection: Connection, *, capture: bool = False) -> No
 
 
 def _set_schema(connection: Connection, schema: str) -> None:
-    exists = connection.exec_driver_sql(
-        "SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = %s", (schema,),
+    # Bind only an existing namespace for this transaction. Never fall back to public.
+    bound = connection.exec_driver_sql(
+        "SELECT pg_catalog.set_config('search_path', nspname::text, true) "
+        "FROM pg_catalog.pg_namespace WHERE nspname = %s", (schema,),
     ).first()
-    if exists is None:
+    if bound is None:
         raise SchemaVersionError("目标数据库 schema 不存在，请先创建专用 schema 后执行迁移。")
-    # Omitting public prevents accidental reads or writes in a different schema.
-    connection.exec_driver_sql("SELECT pg_catalog.set_config('search_path', %s, true)", (schema,))
 
 
 def _write_lock(connection: Connection, config: DatabaseConfig, *, capture: bool = False) -> None:

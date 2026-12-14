@@ -41,6 +41,8 @@ test('202 receipt is observed as a task and only its exact result is read',async
  render(<StatisticsResults {...props}/>);await act(async()=>{})
  fireEvent.click(screen.getByRole('button',{name:'执行描述统计'}));await act(async()=>{})
  expect(screen.getByText('统计任务正在计算；离开页面不会取消任务。')).toBeTruthy()
+ expect(screen.queryByText(/尚未执行|请重新分析/)).toBeNull()
+ expect(screen.queryByText('正在计算描述统计，请稍候……')).toBeNull()
  expect(screen.queryByRole('table',{name:'描述统计结果'})).toBeNull()
  await act(async()=>{vi.advanceTimersByTime(2000)})
  expect(screen.getByRole('table',{name:'描述统计结果'})).toBeTruthy()

@@ -58,6 +58,7 @@
 .project-results-page .research-sources > ol:empty { display: none; }
 .project-results-page .research-sources > button { margin: 12px 0 0; }
 .research-detail-block { padding: 16px; margin: 16px 0; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.report-disclosure { flex-basis: 100%; margin: 0; }
 .research-detail-block > h4 { margin: 0 0 10px; font-size: 14px; }
 .project-results-page .research-detail-block { max-height: 32rem; overflow: auto; }
 .project-results-page .research-member-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; list-style: none; padding: 0; }

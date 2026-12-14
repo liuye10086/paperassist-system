@@ -79,8 +79,31 @@ def test_config_has_only_safe_local_metadata(client, policy):
     response = client.get('/api/v1/ai/plot-config')
     assert response.status_code == 200
     assert response.json()['configured'] is True
-    assert set(response.json()) == {'configured', 'model', 'message', 'message_code', 'message_params'}
+    assert set(response.json()) == {'configured', 'model', 'message', 'message_code', 'message_params', 'token_cost_limit_micro_usd'}
+    from app.domain.model_usage.contracts import ModelPolicy
+    from app.domain.model_usage.pricing import reserve_micro_usd
+    from app.domain.plot_policy import get_execution_policy
+    frozen = get_execution_policy()
+    assert response.json()['token_cost_limit_micro_usd'] == reserve_micro_usd(
+        ModelPolicy.model_validate(frozen['policy']), frozen['input_token_allowance'])
     assert 'price' not in response.text and 'synthetic-tool' not in response.text
+
+
+def test_plot_estimate_matches_admin_selection_without_any_reservation(client, policy, monkeypatch):
+    from app.domain.admin_configuration import model_consumption
+    from app.domain.model_usage.contracts import ModelPolicy
+    from app.domain.model_usage.pricing import reserve_micro_usd
+    chosen = {**policy, 'input_token_allowance': policy['input_token_allowance'] + 2000000}
+    models = dict(real_calls_enabled=True, plot=dict(execution=chosen))
+    monkeypatch.setattr(model_consumption, 'resolve', lambda db: dict(bundle=dict(models=models)))
+    baseline = persistence_counts()
+    response = client.get('/api/v1/ai/plot-config').json()
+    assert response['token_cost_limit_micro_usd'] == reserve_micro_usd(
+        ModelPolicy.model_validate(chosen['policy']), chosen['input_token_allowance'])
+    models['real_calls_enabled'] = False
+    disabled = client.get('/api/v1/ai/plot-config').json()
+    assert disabled['configured'] is False and disabled['message_code'] == 'model_configuration_disabled'
+    assert persistence_counts() == baseline
 
 
 def test_concurrent_same_source_accepts_one_task(client, cloud, policy):

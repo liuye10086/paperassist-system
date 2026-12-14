@@ -87,6 +87,7 @@ async function openAndPreview() {
   const user = userEvent.setup(); render(<ProjectWorkspace />)
   await user.click(await screen.findByRole('button', { name: '打开项目 药学项目' }))
   await navigate('项目文件')
+  await act(() => vi.dynamicImportSettled())
   await user.click(await screen.findByRole('button', { name: '预览 实验.xlsx' }))
   await screen.findByRole('cell', { name: '777' }); return user
 }

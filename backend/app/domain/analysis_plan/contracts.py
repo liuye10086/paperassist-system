@@ -101,6 +101,8 @@ class AnalysisPlanCreateRequest(StrictModel):
 
 class AnalysisPlanDecisionRequest(StrictModel):
     operation: Literal['approve','revise']
+    run_after_check: bool = Field(default=False, exclude_if=lambda value: not value)
+    run_after_publish: bool = Field(default=False, exclude_if=lambda value: not value)
     expected_task_revision: int = Field(ge=1,lt=2147483647)
     input_version: AnalysisPlanInputVersion
     checkpoint_id: str = Field(min_length=1,max_length=64)
@@ -115,11 +117,17 @@ class AnalysisPlanDecisionRequest(StrictModel):
     @classmethod
     def operation_shape(cls,value):
         if isinstance(value,dict):
+            if value.get('run_after_publish') and value.get('operation') != 'approve':
+                raise ValueError('Only an approval may request execution.')
             version=value.get('input_version')
-            v4=(version.get('workflow_version') if isinstance(version,dict) else getattr(version,'workflow_version',None)) in ('analysis_plan_v4','analysis_plan_v5')
+            workflow = version.get('workflow_version') if isinstance(version,dict) else getattr(version,'workflow_version',None)
+            v4 = workflow in ('analysis_plan_v4','analysis_plan_v5')
+            if value.get('run_after_check') and (workflow != 'analysis_plan_v5' or value.get('operation') != 'revise'
+                    or not value.get('selection') or not value.get('research_request')):
+                raise ValueError('Restart requires an explicit v5 revision of the complete candidate.')
             if 'source_resolution' in value:
                 from app.domain.analysis_plan.requirements import SourceResolution
-                if (version.get('workflow_version') if isinstance(version,dict) else getattr(version,'workflow_version',None))!='analysis_plan_v5':raise ValueError('Source decisions require v5.')
+                if workflow!='analysis_plan_v5':raise ValueError('Source decisions require v5.')
                 SourceResolution.model_validate(value['source_resolution'],strict=True)
                 if 'selection' in value or 'research_request' in value:raise ValueError('Source clarification is independent of research revision.')
             if value.get('operation')=='approve' and ('selection' in value or 'research_request' in value or 'source_resolution' in value):

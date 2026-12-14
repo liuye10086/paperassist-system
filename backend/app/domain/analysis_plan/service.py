@@ -1,5 +1,6 @@
 """Owner-scoped, explicit review generations and immutable approved plans."""
 from datetime import datetime,timezone
+from contextlib import nullcontext
 from uuid import UUID,uuid4,uuid5
 from psycopg.types.json import Jsonb
 from app.adapters.task_store import TaskStore,source_conflict
@@ -103,12 +104,18 @@ def validate_checkpoint(db,task,row):
             _,request,previous=read_decision(db,task,revised['id'])
             expected_selection=request.get('selection',previous['selection']);expected_revision=request['plan_revision']+1
             expected_research=request.get('research_request',previous.get('research_request'))
-            expected_source_resolution=request.get('source_resolution',None if request.get('research_request',previous.get('research_request'))!=previous.get('research_request') else previous.get('source_resolution'))
+            from app.domain.analysis_plan.requirements_service import revised_source_resolution
+            expected_source_resolution = revised_source_resolution(snapshot, previous, request)
         else:
             expected_selection=snapshot['selection'];expected_revision=1
             expected_research=snapshot.get('research_request')
-            expected_source_resolution=None
-        if snapshot['schema_version']==5 and state.get('source_resolution')!=expected_source_resolution:raise ValueError('Source resolution lacks a reviewed decision')
+            from app.domain.analysis_plan.requirements_service import selected_source_resolution
+            expected_source_resolution=selected_source_resolution(snapshot) if snapshot['schema_version']==5 else None
+        if snapshot['schema_version'] == 5:
+            if state.get('source_resolution') != expected_source_resolution:
+                raise ValueError('Source resolution lacks a reviewed decision')
+            if bool(state.get('run_after_recheck')) != bool(revised and request.get('run_after_check')):
+                raise ValueError('Execution intent lacks a revision decision')
         if state['selection']!=expected_selection or state['plan_revision']!=expected_revision:
             raise ValueError('Selection lacks a revision decision')
         if state.get('origin_recommendation_ref')!=snapshot.get('origin_recommendation_ref'): raise ValueError('Origin reference changed')
@@ -143,6 +150,10 @@ def require_approval(db,task,state):
 
 def validate_published(db,task,row):
     """Pure database provenance validation, also reused by the read-only audit."""
+    return _published_plan(db, task, row)[0]
+
+
+def _published_plan(db, task, row):
     snapshot=validate_snapshot(task)
     checkpoint=latest_checkpoint(db,task);state=checkpoint['state_json']
     require_approval(db,task,state)
@@ -156,7 +167,7 @@ def validate_published(db,task,row):
                 or row['sha256']!=request_digest(content) or row['setup_revision']!=snapshot['expected_setup_revision']+1
                 or content!=expected):
             raise ValueError('Published plan differs')
-        return {**content,'sha256':row['sha256']}
+        return {**content,'sha256':row['sha256']}, state
     except (KeyError,TypeError,ValueError) as exc: raise source_conflict() from exc
 
 
@@ -198,7 +209,7 @@ class AnalysisPlanService:
             from app.domain.analysis_recommendation.service import validate_reference
             validate_reference(self.assets,task['project_id'],plan_input_version(task)['source'],SimpleNamespace(
                 recommendation_ref=RecommendationReference.model_validate(state['recommendation_ref']),selection=parse_selection(state['selection'])))
-        if recompute and state['check'] is not None and build_check(sheet,parse_selection(state['selection']),state.get('research_request'),schema_version=validate_snapshot(task)['schema_version'])!=state['check']:
+        if recompute and state['check'] is not None and build_check(sheet,parse_selection(state['selection']),state.get('research_request'),schema_version=validate_snapshot(task)['schema_version'],source=plan_input_version(task)['source'])!=state['check']:
             raise source_conflict()
         return sheet
 
@@ -268,11 +279,11 @@ class AnalysisPlanService:
             **(dict(research_request=state['research_request']) if 'research_request' in state else {}),
             **(dict(recommendation_ref=state['recommendation_ref']) if snapshot['schema_version']==3 else {}))
 
-    def decide(self,task_id,request,key):
+    def decide(self,task_id,request,key,*,db=None):
         require_key(key)
         request=AnalysisPlanDecisionRequest.model_validate(request)
         material=decision_material(request);digest=request_digest(material)
-        with self.store.connection(write=True) as db:
+        with (nullcontext(db) if db is not None else self.store.connection(write=True)) as db:
             task=self.store.require_task(db,task_id);snapshot=validate_snapshot(task)
             if snapshot['schema_version'] not in (3,4,5) and request.selection is not None and request.selection.task_type in ('correlation','group_comparison','regression','roc','survival'):
                 raise StorageError('task_input_invalid','该方法需要新建v3计划，不能改写旧计划。',422)
@@ -309,13 +320,16 @@ class AnalysisPlanService:
                     from app.domain.analysis_recommendation.service import validate_reference
                     validate_reference(self.assets,task['project_id'],snapshot['source'],SimpleNamespace(
                         recommendation_ref=RecommendationReference.model_validate(state['recommendation_ref']),selection=request.selection))
-                if request.source_resolution is not None:
-                    from app.domain.analysis_plan.requirements import SourceResolution
-                    if snapshot['schema_version']!=5 or snapshot['source'] is None:raise StorageError('task_input_invalid','请选择明确来源后再确认。',422)
-                    state['source_resolution']=SourceResolution.model_validate(request.source_resolution,strict=True).model_dump(mode='json')
+                if snapshot['schema_version'] == 5:
+                    from app.domain.analysis_plan.requirements_service import revised_source_resolution
+                    if request.source_resolution is not None and snapshot['source'] is None:
+                        raise StorageError('task_input_invalid','请选择明确来源后再确认。',422)
+                    state['source_resolution'] = revised_source_resolution(snapshot, state, material)
+                    state.pop('run_after_recheck', None)
+                    if request.run_after_check:
+                        state['run_after_recheck'] = True
                 if request.research_request is not None:
-                    if snapshot['schema_version']==5 and material['research_request']!=state['research_request']:state['source_resolution']=None
-                    state['research_request']=material['research_request']
+                    state['research_request'] = material['research_request']
                 state.update(selection=material.get('selection',state['selection']),plan_revision=state['plan_revision']+1,check=None,
                     resolutions={},decision_id=None,result_id=None);next_node='check'
             previous=task['revision']
@@ -333,17 +347,35 @@ class AnalysisPlanService:
             self.store.append_event(db,task,'requeued');self.store.enqueue(db,task)
             return response,202
 
-    def get_plan(self,project,file,id,*,recompute=False):
+    def get_plan(self, project, file, id, *, recompute=False):
+        return self.plan_inputs(project, file, id, recompute=recompute)[0]
+
+    def plan_inputs(self, project, file, id, *, recompute=False):
         with self.store.connection() as db:
-            self.datasets.require_file(db,project,file)
+            record = self.datasets.require_file(db, project, file)
             row=db.execute('SELECT * FROM confirmed_analysis_plans WHERE id=%s AND file_id=%s AND created_by=%s',(id,file,self.store.user_id)).fetchone()
             if not row: raise StorageError('result_not_found','已确认分析计划不存在。',404)
             task=self.store.require_task(db,row['task_id'])
             if task['project_id']!=project: raise source_conflict()
-            result=validate_published(db,task,row)
-            state=latest_checkpoint(db,task)['state_json']
-        self.require_check(task,state,recompute=recompute)
-        return result
+            result, state = _published_plan(db, task, row)
+        sheet = self.require_check(task, state, recompute=recompute)
+        return result, record, sheet
+
+    def history(self, project, file, dataset, page, page_size):
+        """Page one dataset before loading checkpoints. Only details need the full source check."""
+        with self.store.connection() as db:
+            self.datasets.require_file(db, project, file)
+            params = (self.store.user_id, project, file, dataset)
+            where = """user_id=%s AND project_id=%s AND task_type='analysis_plan'
+                AND input_snapshot->'source'->>'file_id'=%s AND input_snapshot->'source'->>'dataset_id'=%s"""
+            total = db.execute("SELECT count(*) AS n FROM tasks WHERE " + where, params).fetchone()['n']
+            rows = db.execute("""SELECT t.*,
+                (SELECT state_json->'plan_revision' FROM task_checkpoints
+                 WHERE task_id=t.id ORDER BY seq DESC LIMIT 1) AS plan_revision
+                FROM tasks t WHERE """ + where + """ ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s""",
+                params + (page_size, (page - 1) * page_size)).fetchall()
+        return dict(items=[dict(task=self.store.public_task(row), plan_revision=row['plan_revision']) for row in rows],
+                    total=total, page=page, page_size=page_size)
 
     def list(self,project,file,page=1,page_size=5):
         if type(page) is not int or not 1<=page<=1000000 or type(page_size) is not int or page_size!=5:
@@ -357,8 +389,12 @@ class AnalysisPlanService:
         return dict(items=[self.get_task(row['id']) for row in rows],total=total,page=page,page_size=page_size)
 
 
-def validate_plan_reference(assets,project_id,file_id,value,*,recompute=False):
-    """Absence is legacy only if this exact revision has no published plan."""
+def validate_plan_reference(assets, project_id, file_id, value, *, recompute=False):
+    return checked_plan_inputs(assets, project_id, file_id, value, recompute=recompute)[0]
+
+
+def checked_plan_inputs(assets, project_id, file_id, value, *, recompute=False):
+    """Return the exact plan, file and sheet checked together for this revision."""
     revision=value.get('setup_revision',value.get('revision'))
     from app.adapters.storage import _storage_connection
     from app.adapters.task_store import DatasetTaskAssets
@@ -374,12 +410,12 @@ def validate_plan_reference(assets,project_id,file_id,value,*,recompute=False):
     if 'analysis_plan' not in value and not row:
         if 'schema_version' in value or 'analysis_context' in value:
             raise source_conflict()
-        return None
+        return None, None, None
     service=AnalysisPlanService(assets)
     try:
         reference=PlanReference.model_validate(value['analysis_plan'],strict=True).model_dump(mode='json')
         if not row or row['id']!=reference['plan_id']: raise ValueError('Reference removed or replaced')
-        plan=service.get_plan(project_id,file_id,reference['plan_id'],recompute=recompute)
+        plan, record, sheet = service.plan_inputs(project_id, file_id, reference['plan_id'], recompute=recompute)
         from app.domain.analysis_plan.context import plan_selection_check
         if (reference!=dict(plan_id=plan['id'],sha256=plan['sha256'],resolutions=plan['resolutions'])
                 or value.get('file_id')!=file_id or value.get('source_sha256')!=plan['source']['source_sha256']
@@ -388,7 +424,7 @@ def validate_plan_reference(assets,project_id,file_id,value,*,recompute=False):
             raise ValueError('Plan differs from execution input')
         from app.domain.analysis_plan.context import validate_result_context
         validate_result_context(value,plan)
-        return plan
+        return plan, record, sheet
     except (KeyError,TypeError,ValueError) as exc: raise source_conflict() from exc
 
 
@@ -402,11 +438,3 @@ def retry_plan_in_transaction(store,db,task,expected_revision):
         _retry_reason='manual_retry',retry_count=0,updated_at=max(datetime.now(timezone.utc),task['updated_at']))
     store.update_task(db,task,expected_revision);store.append_event(db,task,'requeued');store.enqueue(db,task)
     return store.public_task(task)
-
-
-def retry_plan_task(store,task_id,expected_revision):
-    with store.connection(write=True) as db:
-        task=store.require_task(db,task_id)
-        if db.execute("SELECT seq FROM task_events WHERE task_id=%s AND seq=%s AND event_type='requeued' AND reason_code='retry_requested'",(task_id,expected_revision+1)).fetchone():
-            return store.public_task(task)
-        return retry_plan_in_transaction(store,db,task,expected_revision)

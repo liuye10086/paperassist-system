@@ -525,3 +525,23 @@ it('does not warn about analyst impact before an analyst is assigned', async () 
   expect(screen.queryByText('更新后，分析员需要按新需求重新核对。已发布的交付仍可下载。')).toBeNull()
   expect(screen.getByRole('button', { name: '提交需求' })).toBeTruthy()
 })
+
+it('submits explicit Excel goals without asking the customer to choose tests or enter sample records',async()=>{
+  server()
+  const submitted=vi.fn()
+  await open(submitted)
+  fireEvent.click(checkbox(excel))
+  const requested=['配对分析','相关性分析','回归分析','ROC 分析','生存分析']
+  for(const name of requested)fireEvent.click(checkbox(name))
+  click('提交需求')
+  await waitFor(()=>expect(submitted).toHaveBeenCalledOnce())
+  const [write]=writes()
+  expect(write.body.operation).toBe('confirm')
+  expect(write.body.content.scope_items).toMatchObject([{id:'customer.type.excel_statistics'},
+    ...['paired','correlation','regression','roc','survival'].map((key,i)=>({
+      id:'customer.analysis.excel_statistics.'+key,title:excel+' · '+requested[i],
+    }))])
+  expect(write.body.content.sample_information).toBeUndefined()
+  expect(write.body.content.study_species).toBeUndefined()
+  expect(writes()).toHaveLength(1)
+})

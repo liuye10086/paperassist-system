@@ -1134,7 +1134,7 @@ def _wide_logistic_intervals(paper_text, payload):
     return notes
 
 
-def render_sections_v5(draft,payload,*,figure=None,line_reading=False):
+def render_sections_v5(draft,payload,*,figure=None,line_reading=False,boxplot_reading=False):
     from app.domain.artifact_contracts import section_titles
     draft = validate_draft_v5(draft, payload, line_reading=line_reading)
     language_index = 0 if payload['language'] == 'zh-CN' else 1
@@ -1151,6 +1151,9 @@ def render_sections_v5(draft,payload,*,figure=None,line_reading=False):
                 value = _manuscript_span(ref, payload)
                 if value is not None:
                     return value
+            if boxplot_reading:
+                from app.domain.figure_workbench.boxplot_reading import span as boxplot_span
+                return boxplot_span(ref, payload)
             return fact['value'] if payload['language']=='en' and ref.startswith('modeling.coefficients.') else fact['label']+': '+fact['value']
         # Remove only a verified repeated AI-authored metric noun phrase. The
         # full original local label, scope, units and value remain authoritative.

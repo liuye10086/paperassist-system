@@ -1,16 +1,15 @@
 import {STANDARD_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
-import ResearchWorkspace from '../research-results/ResearchWorkspace'
 import ResearchIntake from '../research-intake/ResearchIntake'
 import type { DeliveryKind } from '../research-intake/contracts'
 import {deliveryLabels} from '../research-intake/contracts'
+import {ReportDeliveryContext} from '../analyst/reportDelivery'
 import {AnalysisWritingProvider} from '../manuscripts/AnalysisWritingContext'
-import ProjectLiterature from '../literature/ProjectLiterature'
+import { AnalystDelivery, ProjectLiterature, ProjectResources, ResearchWorkspace } from './projectPanels'
 import { apiFetch } from '../../shared/api/client'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import ProjectDetails from './ProjectDetails'
 import ProjectInfoActions from './ProjectInfoActions'
-import ProjectResources from './ProjectResources'
 import './projectContent.css'
 import ProjectSummary from './ProjectSummary'
 import ProjectTasks from '../tasks/ProjectTasks'
@@ -28,7 +27,6 @@ import { PROJECT_PAGE_SIZE, isProject, isProjectPage, typeNames, type Project } 
 import { apiError, safeError, useI18n } from '../../shared/i18n'
 import AssignedProjectList from '../analyst/AssignedProjectList'
 import AnalystProgress, { AnalystMaterialsRequest } from '../analyst/AnalystProgress'
-import AnalystDelivery from '../analyst/AnalystDelivery'
 import SubmittedRequirement from '../analyst/SubmittedRequirement'
 import useAnalystWorkspace from '../analyst/useAnalystWorkspace'
 import BioAnalysisRuns from '../bioinformatics/BioAnalysisRuns'
@@ -381,6 +379,9 @@ export default function ProjectWorkspace({ analysisOnly = false }: { analysisOnl
         <button type="button" onClick={selection.refresh}>{t("重试项目详情")}</button>
       </div>}
       {project && (!assigned || view === 'project') && <ProjectWritingScope key={`${selection.instance.key}:${project.assignment_revision ?? ''}`} analysisOnly={analysisOnly} project={project} onOpenWriting={()=>selection.selectManuscriptView('materials')}>
+        <ReportDeliveryContext.Provider value={assigned && analyst.value?.requirement &&
+          (section!=='analysis' || !selection.analysisNavigation.entry || selection.analysisNavigation.entry.requirementVersionId===analyst.value.requirement.id)
+          ? {project:project.id, requirement:analyst.value.requirement.id} : null}>
         <div className={projectContentClass || undefined} ref={analystStepTitle ? analystStepRegion : undefined}
           role={analystStepTitle ? 'region' : undefined} aria-label={analystStepTitle ? t(analystStepTitle) : undefined}
           tabIndex={analystStepTitle ? 0 : undefined}>
@@ -437,7 +438,7 @@ export default function ProjectWorkspace({ analysisOnly = false }: { analysisOnl
         <ProjectTasks assigned={assigned} detailView={selection.taskDetailView} onDetailViewChange={selection.selectTaskDetailView} registerLeaveGuard={selection.registerLeaveGuard} onOpenJournals={analysisOnly?undefined:()=>changeSection('journals')} onOpenManuscripts={analysisOnly?undefined:()=>changeSection('manuscripts')} onOpenFiles={() => changeSection('files')} projectId={project.id} active={view === 'project' && section === 'tasks'}
           selectedTaskId={selection.taskId} taskReportReturn={selection.taskReportReturn} onSelectTask={openTask} onBackToResults={assigned && showingTaskResult ? openResults : undefined}
           onOpenLiterature={analysisOnly?undefined:selection.selectLiterature} />
-        <ProjectResources analysisOnly={analysisOnly} assigned={assigned} navigationSequence={navigationSequence} assignmentRevision={assigned ? project.assignment_revision : undefined}
+        <ProjectResources researchTopic={project.research_topic} analysisOnly={analysisOnly} assigned={assigned} navigationSequence={navigationSequence} assignmentRevision={assigned ? project.assignment_revision : undefined}
           analystWorkspace={assigned ? analyst : undefined} headerAction={showingAnalystExecution || showingAnalystResults && section === 'analysis' ? returnToListButton : undefined}
           onBackToResults={showingAnalystResults && section === 'analysis' ? openResults : undefined}
           onDeliveries={() => selection.changeOverviewView('deliveries')} allowNewAnalysis={flow.reason('analysis')===''}
@@ -450,7 +451,7 @@ export default function ProjectWorkspace({ analysisOnly = false }: { analysisOnl
         {section==='overview'&&['requirements','design'].includes(overviewView)&&selection.analysisNavigation.bulkView&&
           <button type="button" onClick={()=>selection.selectAnalysis(bulkRoute('design'))}>{t('返回 Bulk RNA-seq 工作流')}</button>}
         {analysisOnly && <AnalystDelivery projectId={project.id} active={view==='project'&&showingAnalystDelivery}
-          deliveryId={selection.deliveryId} snapshotId={selection.deliverySnapshotId} onSelect={selection.selectDelivery}
+          deliveryId={selection.deliveryId} snapshotId={selection.deliverySnapshotId} reportDelivery={selection.reportDelivery} onSelect={selection.selectDelivery}
           registerLeaveGuard={selection.registerLeaveGuard} workspace={assigned?analyst:undefined}
           onBackToResults={openResults} headerAction={returnToListButton}/>}
         {(!assigned || bulkDesign || overviewView==='design') && <ResearchIntake analysisOnly={analysisOnly} designOnly={assigned} guidedDesign={showingAssignedDesign}
@@ -458,7 +459,7 @@ export default function ProjectWorkspace({ analysisOnly = false }: { analysisOnl
             ? <AnalystMaterialsRequest projectId={project.id} workspace={analyst} sampleSheet/> : undefined}
           onDesignSaved={bulkDesign?()=>setBulkOverviewRevision(value=>value+1):undefined} panelRequest={!bulkDesign&&requirementPanelRequest?.projectId===project.id&&requirementPanelRequest.instanceKey===selection.instance!.key?requirementPanelRequest:undefined} onViewChange={selection.changeOverviewView} onRequirementSaved={flow.acceptServices} continueLabel={writingChoice?.projectId===project.id&&writingChoice.awaitingServices?'保存需求并继续':undefined} onContinue={(services,version)=>{flow.acceptServices(services,version);if(writingChoice?.projectId===project.id&&writingChoice.awaitingServices&&services.includes(writingChoice.kind)){continueWriting(writingChoice.kind)}else if(services.includes('analysis')){setWritingChoice(null);selection.selectAnalysis(selection.analysisNavigation.bulkView?bulkRoute('data'):{view:'overview',fileId:selection.analysisNavigation.fileId})}else if(!analysisOnly){continueWriting(services.includes('sci_draft')?'sci_draft':'thesis_draft')}}} deliveryId={selection.deliveryId} snapshotId={selection.deliverySnapshotId} onDeliverySelect={selection.selectDelivery} projectId={project.id} view={section==='analysis'&&selection.analysisNavigation.bulkView?'design':analysisOnly&&overviewView==='deliveries'?'requirements':overviewView} active={view==='project'&&(bulkDesign||section==='overview'&&['requirements','design',...analysisOnly?[]:['deliveries']].includes(overviewView))} registerLeaveGuard={selection.registerLeaveGuard}/>}
         {!analysisOnly && section === 'artifacts' && <div className="result-next-panel" hidden={!resultNext}><ProjectResultActions projectType={project.project_type} onWriting={continueWriting} onExit={closeProject} onExistingManuscripts={()=>selection.selectManuscriptView('list')} onDeliveries={()=>selection.changeOverviewView('deliveries')}/></div>}
-      </div></ProjectWritingScope>}
+      </div></ReportDeliveryContext.Provider></ProjectWritingScope>}
     </section>}
   </div>
   </WorkspaceShell>

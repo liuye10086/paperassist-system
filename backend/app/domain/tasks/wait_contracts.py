@@ -1,3 +1,4 @@
+from app.domain.bioinformatics.annotation_contracts import BioAnnotationInputVersion
 from app.domain.bioinformatics.single_cell_contracts import SingleCellImportInputVersion,SingleCellAnalysisInputVersion
 from app.domain.bioinformatics.tabular_contracts import BioImportInputVersionV3, BioAnalysisInputVersionV2
 from app.domain.bioinformatics.analysis_contracts import BioAnalysisInputVersion, BioFigureInputVersion
@@ -48,7 +49,7 @@ class ResumeRequest(BaseModel):
     operation: Literal['resume', 'retry']
     wait_id: str | None = Field(min_length=1, max_length=64, pattern=r'^\S+$')
     expected_task_revision: int = Field(strict=True, ge=1, lt=2_147_483_647)
-    input_version: SingleCellImportInputVersion | SingleCellAnalysisInputVersion | BioImportInputVersionV3 | BioAnalysisInputVersionV2 | InsightInputVersion | ResearchInputVersion | BioAnalysisInputVersion | BioFigureInputVersion | BioImportInputVersionV2 | BioImportInputVersion | ReviewDocumentInputVersion | RevisionInputVersion | ReviewInputVersion | AdaptationInputVersion | FormatInputVersion | JournalInputVersion | SchoolTemplateInputVersion | SuggestionInputVersion | ReaderReportInputVersion | WritingInputVersion | ManuscriptInputVersion | AssistanceInputVersion | LiteratureInputVersion | StatisticsInputVersion | CollectionInputVersion | RecommendationInputVersion | AnalysisPlanInputVersion | OcrReviewInputVersion | PreparationInputVersion | DatasetAnalysisInputVersion | StrictInputVersion | ParseInputVersion | StructureInputVersion
+    input_version: SingleCellImportInputVersion | SingleCellAnalysisInputVersion | BioImportInputVersionV3 | BioAnalysisInputVersionV2 | BioAnnotationInputVersion | InsightInputVersion | ResearchInputVersion | BioAnalysisInputVersion | BioFigureInputVersion | BioImportInputVersionV2 | BioImportInputVersion | ReviewDocumentInputVersion | RevisionInputVersion | ReviewInputVersion | AdaptationInputVersion | FormatInputVersion | JournalInputVersion | SchoolTemplateInputVersion | SuggestionInputVersion | ReaderReportInputVersion | WritingInputVersion | ManuscriptInputVersion | AssistanceInputVersion | LiteratureInputVersion | StatisticsInputVersion | CollectionInputVersion | RecommendationInputVersion | AnalysisPlanInputVersion | OcrReviewInputVersion | PreparationInputVersion | DatasetAnalysisInputVersion | StrictInputVersion | ParseInputVersion | StructureInputVersion
 
     @model_validator(mode='after')
     def wait_matches_operation(self):

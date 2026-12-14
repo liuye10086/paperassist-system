@@ -37,12 +37,16 @@ function setup(hash = '', projectType: Project['project_type'] = 'research', rea
 }
 afterEach(() => { cleanup(); vi.clearAllMocks(); window.history.replaceState(null, '', '/') })
 it('opens a fixed historical analysis result when current services only request writing',async()=>{
- setup('#project=p1&section=artifacts','research',true,['sci_draft']);await screen.findByRole('button',{name:'第 4 步：稿件写作'})
- fireEvent.click(screen.getByRole('button',{name:'打开固定历史分析结果'}));expect(window.location.hash).toContain('view=bio-result');expect(window.location.hash).toContain('processed=historical-result');expect(vi.mocked(apiFetch).mock.calls.every(([,init])=>!init?.method)).toBe(true)
- expect(screen.getByLabelText('新分析入口状态').textContent).toBe('false')
+ setup('#project=p1&section=artifacts&view=research-reports','research',true,['sci_draft']);await screen.findByRole('button',{name:'第 4 步：稿件写作'})
+ fireEvent.click(await screen.findByRole('button',{name:'打开固定历史分析结果'}));expect(window.location.hash).toContain('view=bio-result');expect(window.location.hash).toContain('processed=historical-result');expect(vi.mocked(apiFetch).mock.calls.every(([,init])=>!init?.method)).toBe(true)
+ expect((await screen.findByLabelText('新分析入口状态')).textContent).toBe('false')
 })
 it('enables new analysis only after the current saved analysis requirement and materials are ready',async()=>{
- setup('#project=p1','research',true,['analysis']);await screen.findByRole('button',{name:'第 4 步：执行分析'})
+ setup('#project=p1','research',true,['analysis'])
+ const step = await screen.findByRole('button',{name:'第 4 步：执行分析'})
+ await waitFor(() => expect(step).toHaveProperty('disabled', false))
+ expect(screen.queryByLabelText('新分析入口状态')).toBeNull()
+ fireEvent.click(step)
  await waitFor(()=>expect(screen.getByLabelText('新分析入口状态').textContent).toBe('true'))
 })
 it('returns to the exact analysis route after visiting project information',async()=>{

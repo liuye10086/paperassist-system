@@ -1,3 +1,4 @@
+import IllustratedReportStep from '../reports/IllustratedReportStep'
 import { useAnalysisLeaveGuard } from '../analysis/analysisActivityContext'
 import SourceSummary from '../analysis/SourceSummary'
 import { validAnalysisTaskSource, validOptionalSource, type DatasetAnalysisSource } from '../analysis/datasetSource'
@@ -6,7 +7,8 @@ import { apiFetch, onApiSessionChanged } from '../../shared/api/client'
 import { ArtifactRequestError as RequestError, artifactErrorCode, createArtifactSubmission, isArtifactSourceConflict, isArtifactState, isExplicitRejection, type ArtifactSubmission } from '../../shared/api/artifactSubmission'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ExternalSendReview from '../../shared/components/ExternalSendReview'
-import { isArtifactDisclosure, type ArtifactReviewDraft, type ExternalProcessingConfirmation } from '../../shared/api/artifactDisclosure'
+import ArtifactCost, {type ArtifactModel as Config} from '../figures/ArtifactCost'
+import { artifactConfirmation, isArtifactDisclosure, type ArtifactReviewDraft, type ExternalProcessingConfirmation } from '../../shared/api/artifactDisclosure'
 import { WorkflowStage, WorkflowReadStatus } from '../analysis/AnalysisWorkflow'
 import './artifactPanels.css'
 import AnalysisExplanation from '../explanations/AnalysisExplanation'
@@ -19,7 +21,6 @@ type Job = { recovery_mode?:'local_candidate'|'original_response'|'blocked'|null
 type Task = { id: string; status: 'queued' | 'running' | 'waiting_input' | 'waiting_confirmation' | 'succeeded' | 'failed'
   revision: number; reason_code: string | null; error_code: string | null; result_figure_id?: string | null }
 type State = {generation_compatible?:boolean; current_revision: number | null; is_current: boolean; figure: Figure | null; job: Job | null; task?: Task | null }
-type Config = { configured: boolean; model: string | null; message: string; message_code?: string; message_params?: Record<string, string | number> }
 type Props = {artifactVersion?:4;planSha?:string;comparison?:boolean;legacyFallbackAllowed?:boolean; figureKind?:'boxplot'|'scatter'|'correlation_heatmap'|'group_boxplot'|'paired_connected'|'forest'|'roc_curve'|'kaplan_meier';outputLanguage?:'zh-CN'|'en';modern?:boolean; source?: DatasetAnalysisSource; filename?: string; base: string; runId: string; revision: number; canGenerate: boolean; canExportSavedReport?: boolean; disabled: boolean; onBusyChange: (busy: boolean) => void }
 async function rawRequest<T>(url: string, controller: AbortController, init?: RequestInit): Promise<T> {
   let timer = 0
@@ -172,7 +173,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
     return () => { disposed = true; window.clearTimeout(poll); reading.current?.abort(); reading.current = null }
   }, [endpoint, attempt, revision, sessionValid, request])
 
-  async function openReview() {
+  async function readDisclosure(): Promise<ArtifactReviewDraft | undefined> {
     if (!allowed || action.current || preview.current || review) return
     if (hasCurrentFigure) { reload(); return }
     // Freeze the selected predecessor and source revision before previewing.
@@ -185,23 +186,35 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
       if (!active.current || controller.signal.aborted || preview.current !== controller) return
       if (!isArtifactDisclosure(value, 'boxplot') || (source ? (modern ? value.version!==(artifactVersion===4?6:comparison?5:4)||value.summary.figure_kind!==figureKind||value.summary.output_language!==outputLanguage : ![2,3].includes(value.version)) || value.source?.sheet_name !== source.sheet_name || value.source.dataset_version !== source.dataset_version || !!filename && value.source.filename !== filename : value.version !== 1)) throw new Error('图表请求失败，请重新读取图表。')
       if (value.has_saved_result) { reload(); return }
-      setReview({ disclosure: value, body })
+      return { disclosure: value, body }
     } catch (cause) { if (active.current && preview.current === controller) {
       setError(message(cause)); setSourceConflict(isArtifactSourceConflict(cause))
       if (cause instanceof RequestError && [403, 404, 409, 410].includes(cause.status)) { clearReview(); clearSubmission(); setState(previous => previous ? { ...previous, is_current: false } : previous) }
     } } finally { if (preview.current === controller) { preview.current = null; if (active.current) setPreviewing(false) } }
   }
+  async function openReview() {
+    const draft = await readDisclosure()
+    if (draft && active.current) setReview(draft)
+  }
   async function generate(confirmation?: ExternalProcessingConfirmation) {
     const confirming = unconfirmed && submission.current !== null
     if (!(confirming ? ready : resume ? ready && !unknown && !unconfirmed : allowed) || action.current || preview.current) return
-    if (!confirming && !resume && !legacyRecover && !confirmation) { await openReview(); return }
-    if (confirmation && !review) return
-    const identity = confirming ? submission.current : resume ? null : legacyRecover ? createArtifactSubmission({expected_revision:revision,retry:true,expected_predecessor_id:state!.job!.id}) : createArtifactSubmission({ ...review!.body, external_processing: confirmation! })
+    let draft = review
+    if (!confirming && !resume && !legacyRecover && !confirmation) {
+      const fresh = await readDisclosure()
+      if (!fresh || !active.current || action.current) return
+      const checked = artifactConfirmation(fresh.disclosure)
+      if (!checked) { setReview(fresh); return }
+      draft = fresh
+      confirmation = checked
+    }
+    if (confirmation && !draft) return
+    const identity = confirming ? submission.current : resume ? null : legacyRecover ? createArtifactSubmission({expected_revision:revision,retry:true,expected_predecessor_id:state!.job!.id}) : createArtifactSubmission({ ...draft!.body, external_processing: confirmation! })
     setReview(null)
     if (identity) submission.current = identity
     const controller = new AbortController(); action.current = controller
     reading.current?.abort(); reading.current = null
-    setSubmitting(true); setError(''); setSourceConflict(false); setAttempt(value => value + 1)
+    setSubmitting(true); setError(''); setSourceConflict(false)
     try {
       const value = !identity && resume && task
         ? { ...state!, task: await request<Task>(`/api/v1/tasks/${encodeURIComponent(task.id)}/retry`, controller, {
@@ -234,6 +247,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
     <WorkflowStage stage="figure"><section className="boxplot-figure artifact-panel" aria-label={t('OpenAI {figure}',{figure:t(figureLabel)})} aria-busy={loading || busy}>
     <div className="section-heading"><h3>{t(figureLabel)}</h3></div>
     <p className="muted">{t(artifactVersion===4?figureKind==='forest'?'将发送本地系数与区间及确认名称；只核对来源与绘图，不独立重算回归。':'将发送必要匿名结局、评分或随访记录与确认编码，独立核对曲线；不发送 ID。':comparison?'只外发纳入组的必要数值与确认标签；配对连接采用匿名顺序，不发送 ID 名称或值。':figureKind==='boxplot'?'仅将所选数值列、分组列的完整记录及绘图标签发送给 OpenAI。生成会调用收费 API；读取已保存图表与下载不会重新生成。':'只发送已确认字段的共同完整数值、标签、单位和方法用于独立核对与绘图；生成调用收费 API，读取与下载不会重新生成。')}</p>
+    {config?.configured && !hasCurrentFigure && !originalRecovery && <ArtifactCost config={config} plot/>}
     {!config && !configError && <p role="status">{t("正在读取 OpenAI 配置……")}</p>}
     {config && !config.configured && <p className="warning-panel">{t(apiError({ code: config.message_code ?? 'openai_not_configured', params: config.message_params }, '请联系管理员配置 OpenAI API。'))}</p>}
     {configError && <p role="alert" className="error-panel">{t(configError)}</p>}
@@ -255,6 +269,8 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
       {unconfirmed && <button type="button" disabled={!ready} onClick={() => void generate()}>{t('确认上次提交')}</button>}
       {resume ? <button type="button" disabled={!ready || unknown || unconfirmed} onClick={() => void generate()}>{t('继续绘图任务')}</button>
         : legacyBlocked || storageFailure ? null : <button type="button" disabled={!allowed || !!review} onClick={() => void generate()}>{legacyRecover ? t(legacyMode==='local_candidate'?'恢复原绘图候选':'读取原远端响应恢复') : retry ? t("重试生成（再次调用 API）") : figureKind==='boxplot'?t('使用 OpenAI 生成箱线图'):t('使用 OpenAI 生成{figure}',{figure:t(figureLabel)})}</button>}
+      {!hasCurrentFigure && !resume && !originalRecovery && !review &&
+        <button type="button" disabled={!allowed} onClick={() => void openReview()}>{t('查看或修改外发名称')}</button>}
       <button type="button" disabled={loading || submitting || explanationBusy} onClick={reload}>{t("重新读取图表")}</button>
     </div>
     {previewing && <div className="external-send-review" aria-busy="true"><p role="status">{t('正在核对发送资料……')}</p><button type="button" onClick={clearReview}>{t('取消')}</button></div>}
@@ -292,10 +308,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
           <div className="section-heading"><h3>{t("分析解释与论文表述")}</h3></div>
           <p>{t('请先生成并保存{figure}，再生成分析解释。',{figure:t(figureLabel)})}</p>
         </section></WorkflowStage>
-        <WorkflowStage stage="report"><section className="word-report artifact-panel">
-          <div className="section-heading"><h3>{t("Word 分析报告导出")}</h3></div>
-          <p>{t("请先完成图表和分析解释，再生成 Word 报告。")}</p>
-        </section></WorkflowStage>
+        <IllustratedReportStep next="figure"/>
       </>}
   </>
 }

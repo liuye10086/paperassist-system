@@ -46,9 +46,15 @@ def _linux_science(tmp_path,payload,output,mode,image):
     request = tmp_path / (mode+'-request.json')
     receipt = tmp_path / (mode+'-receipt.json')
     request.write_text(json.dumps(translate({**payload,'mode':mode,'output_directory':str(output)})),encoding='utf-8')
-    module = 'single_cell' if mode=='import_single_cell' else 'pipeline'
-    entry = 'import_counts' if mode=='import_single_cell' else 'run'
-    code = f"import json; from pathlib import Path; from app.adapters.bio_engine.{module} import {entry}; p=json.loads(Path('/data/{request.name}').read_text()); r={entry}(p); Path('/data/{receipt.name}').write_text(json.dumps(r,allow_nan=False))"
+    # Import the worker first so it preloads the pinned native libraries before hashlib.
+    entry = 'import_counts' if mode=='import_single_cell' else 'run_analysis'
+    code = (
+        f"from app.adapters.bio_engine.worker import {entry}\n"
+        "import json\nfrom pathlib import Path\n"
+        f"p=json.loads(Path('/data/{request.name}').read_text())\n"
+        f"r={entry}(p)\n"
+        f"Path('/data/{receipt.name}').write_text(json.dumps(r,allow_nan=False))"
+    )
     subprocess.run(['docker','run','--rm','--network','none','--mount',f'type=bind,source={root},target=/workspace,readonly',
                     '--mount',f'type=bind,source={tmp_path},target=/data','--workdir','/workspace','--env','PYTHONPATH=/workspace',
                     '--entrypoint','/opt/paperassist-bio/bin/python',image,'-c',code],check=True,capture_output=True,text=True,timeout=180)

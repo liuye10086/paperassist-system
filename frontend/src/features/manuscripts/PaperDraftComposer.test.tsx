@@ -62,12 +62,12 @@ function props(kind: 'research' | 'narrative_review' | 'thesis') {
     onOpenGenerated: vi.fn(), onRefresh: vi.fn(), onOpenSchoolTemplate: vi.fn()}
 }
 const action = (name: string) => screen.getByRole('button', {name})
-const consent = () => screen.getByRole('checkbox', {name: /接受本次写作费用/})
+const consent = () => screen.queryByRole('checkbox', {name: /接受本次写作费用/})
 async function selectReference() {
   fireEvent.click(await screen.findByRole('checkbox', {name: new RegExp(quote)}))
 }
 function generate() {
-  fireEvent.click(consent())
+  expect(consent()).toBeNull()
   fireEvent.click(action('生成正文初稿'))
 }
 beforeEach(() => {
@@ -76,14 +76,14 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); setLocale('zh-CN') })
 
-it('generates an SCI review from the checked abstract and saved project plan after one final consent', async () => {
+it('generates an SCI review from the checked abstract and saved project plan without a separate confirmation', async () => {
   const api = serve(), page = props('narrative_review')
   render(<PaperDraftComposer {...page} />)
-  fireEvent.click(consent())
+  expect(consent()).toBeNull()
   expect(action('生成正文初稿').matches(':disabled')).toBe(true)
   expect(screen.queryByRole('textbox', {name: '主要结果'})).toBeNull()
   await selectReference()
-  expect(consent()).toHaveProperty('checked', false)
+  expect(consent()).toBeNull()
   expect(submit).not.toHaveBeenCalled()
   generate()
   await waitFor(() => expect(page.onOpenGenerated).toHaveBeenCalledWith('m1', 1, liveRequest.id))
@@ -100,7 +100,7 @@ it('enables an SCI research draft once its reported result is connected to the s
   const api = serve(), page = props('research')
   render(<PaperDraftComposer {...page} />)
   fireEvent.change(screen.getByRole('textbox', {name: '主要结果'}), {target: {value: 'Seven samples passed.'}})
-  fireEvent.click(consent())
+  expect(consent()).toBeNull()
   expect(action('生成正文初稿').matches(':disabled')).toBe(true)
   fireEvent.change(screen.getByRole('combobox', {name: '这项结果来自哪个文件？'}), {target: {value: 'doc1'}})
   generate()
@@ -118,7 +118,7 @@ it('requires a confirmed school template and a writable chapter, then carries it
   const view = render(<PaperDraftComposer {...page} candidates={{...page.candidates, thesis: {...ready, ready: false}}} />)
   fireEvent.click(action('确认学校模板'))
   expect(page.onOpenSchoolTemplate).toHaveBeenCalledOnce()
-  fireEvent.click(consent())
+  expect(consent()).toBeNull()
   expect(action('生成正文初稿').matches(':disabled')).toBe(true)
   view.rerender(<PaperDraftComposer {...page} />)
   expect(action('生成正文初稿').matches(':disabled')).toBe(true)
@@ -147,7 +147,7 @@ it.each([false, true])('restores an uncertain submission without a model call an
   first.unmount()
   render(<PaperDraftComposer {...page} />)
   await screen.findByRole('checkbox', {name: new RegExp(quote)})
-  expect(consent()).toHaveProperty('checked', false)
+  expect(consent()).toBeNull()
   expect(action('用原请求继续').matches(':disabled')).toBe(true)
   expect(submit).toHaveBeenCalledTimes(1)
   expect(writes()).toHaveLength(2)
@@ -161,7 +161,7 @@ it.each([false, true])('restores an uncertain submission without a model call an
   } else {
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(writes()).toHaveLength(2)
-    fireEvent.click(consent())
+    expect(consent()).toBeNull()
     fireEvent.click(action('用原请求继续'))
     await waitFor(() => expect(page.onOpenGenerated).toHaveBeenCalledWith('m1', 1, liveRequest.id))
     expect(submit.mock.calls.map(([input]) => input.attemptKey)).toEqual([attempt, attempt])
@@ -182,7 +182,7 @@ it('unlocks the form after the server rejects the selected excerpt before writin
   view.unmount()
   render(<PaperDraftComposer {...page} />)
   await screen.findByRole('checkbox', {name: new RegExp(quote)})
-  expect(action('生成正文初稿').matches(':disabled')).toBe(true)
+  expect(action('生成正文初稿').matches(':disabled')).toBe(false)
   generate()
   await waitFor(() => expect(submit).toHaveBeenCalledOnce())
 })
@@ -201,6 +201,6 @@ it('allows recovery after the active view temporarily closes during submission',
   await act(async () => {})
   view.rerender(<PaperDraftComposer {...page} />)
   expect(submit).toHaveBeenCalledOnce()
-  expect(consent().matches(':disabled')).toBe(false)
+  expect(consent()).toBeNull()
   expect(action('查看提交结果').matches(':disabled')).toBe(false)
 })

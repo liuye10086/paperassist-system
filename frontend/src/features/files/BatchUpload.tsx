@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n, apiError } from '../../shared/i18n';
 import { onApiSessionChanged } from '../../shared/api/client';
 import { useDocumentVisible } from '../tasks/useDocumentVisible';
+import { pollTaskRead, reconnectMessage } from '../tasks/taskApi';
 import { batchRequest, isBatch, mergeBatch, uploadQueue, uploadStatusLabels, validateFile, validateSelection, type BatchItem, type UploadBatch, type BatchPage } from './batchUploadApi';
 import { formatFileSize } from './fileSize';
 import { UploadBatchCard, UploadFileRow, UploadHistory, type MaterialHistory } from './UploadHistory';
@@ -53,6 +54,7 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
     useDraftLeaveGuard(registerLeaveGuard, selection.length > 0, busy);
     const mounted = useRef(true);
     const controllers = useRef(new Set<AbortController>());
+    const stopPolling = useRef<(() => void) | null>(null);
     const files = useRef(new Map<string, File>());
     const snapshots = useRef(new Map<string, UploadBatch>());
     const registration = useRef<{
@@ -72,6 +74,7 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
     tracked.current = trackedItems;
     const stop = useCallback(() => {
         mounted.current = false;
+        stopPolling.current?.();
         controllers.current.forEach(c => c.abort());
         controllers.current.clear();
         files.current.clear();
@@ -123,8 +126,11 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
         });
         // Detail reads only update visible entries; a page response owns membership.
         setBatches(current => current.map(b => b.id === batch.id ? merged : b));
+        // Historical pages are snapshots, not project changes. A restored tracked
+        // item can still finish an earlier upload on the first read.
         if ((!previous || merged.revision > previous.revision) && merged.items.some(i => i.file_id)) {
             const owned = tracked.current ? new Set(tracked.current.ids) : sessionItems.current;
+            if (!previous && !merged.items.some(item => owned.has(item.id))) return merged;
             const parsed = merged.items.filter(item => owned.has(item.id) && item.status === 'parsed' && item.file_id);
             const ids = parsed.map(item => item.file_id!);
             if (tracked.current) changed.current(ids, parsed);
@@ -140,38 +146,21 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
     useEffect(() => {
         if (!active || !visible || !mounted.current)
             return;
-        let alive = true;
-        let timer = 0;
-        const pending = controllers.current;
-        const controller = new AbortController();
-        controllers.current.add(controller);
-        async function load() {
-            try {
-                const result = await batchRequest(`${base}?page=${page}&page_size=5`, controller, onUnavailable, (v): v is BatchPage => {
-                    const p = v as BatchPage;
-                    return !!p && Array.isArray(p.items) && p.items.every(b => isBatch(b, projectId)) && p.page === page && p.page_size === 5 && Number.isSafeInteger(p.total) && p.total >= 0;
-                });
-                if (!alive || controller.signal.aborted)
-                    return;
+        stopPolling.current = pollTaskRead(
+            controller => batchRequest(`${base}?page=${page}&page_size=5`, controller, onUnavailable, (v): v is BatchPage => {
+                const p = v as BatchPage;
+                return !!p && Array.isArray(p.items) && p.items.every(b => isBatch(b, projectId)) && p.page === page && p.page_size === 5 && Number.isSafeInteger(p.total) && p.total >= 0;
+            }),
+            result => {
                 setTotal(result.total);
                 const currentPage = result.items.map(accept);
                 setBatches(currentPage);
                 setLoadError('');
-                if (currentPage.some(b => b.items.some(i => ['pending', 'queued', 'parsing'].includes(i.status))))
-                    timer = window.setTimeout(() => void load(), 5000);
-            }
-            catch {
-                if (alive && !controller.signal.aborted)
-                    setLoadError('批次状态读取失败，请重试。');
-            }
-        }
-        void load();
-        return () => {
-            alive = false;
-            controller.abort();
-            pending.delete(controller);
-            window.clearTimeout(timer);
-        };
+                return currentPage.some(b => b.items.some(i => ['pending', 'queued', 'parsing'].includes(i.status)));
+            },
+            (_cause, reconnecting) => setLoadError(reconnecting ? reconnectMessage : '批次状态读取失败，请重试。'),
+        );
+        return stopPolling.current;
         // Revisions guard snapshots. Each page has one sequential poll.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [base, projectId, active, visible, page, refresh, onUnavailable]);
@@ -364,7 +353,7 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
             {!customerView && uploadButton}
             {showRefresh && <button type="button" onClick={() => setRefresh(v => v + 1)}>{t('重新读取批次')}</button>}
         </div>}
- {selection.length > 10 && <p role="alert">{t('每批最多选择 10 个文件。')}</p>}{error && <p role="alert">{t(error)}</p>}{loadError && <p role="alert">{t(loadError)}</p>}
+ {selection.length > 10 && <p role="alert">{t('每批最多选择 10 个文件。')}</p>}{error && <p role="alert">{t(error)}</p>}{loadError && <p role={loadError === reconnectMessage ? 'status' : 'alert'}>{t(loadError)}</p>}
         {materialHistory ? <UploadHistory projectId={projectId} history={materialHistory} batchPagination={batchPagination}
             emptyBatches={!loadError && total === 0} onRefresh={() => setRefresh(value => value + 1)}>{batchCards}</UploadHistory>
             : visibleBatches.length > 0 && <section className="upload-batch-history" aria-label={historyTitle}>

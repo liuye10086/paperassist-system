@@ -311,6 +311,36 @@ def test_reviewed_study_numbers_use_authoritative_school_science_context(record_
     reviewed,_=finish(candidate,raw,snapshot,body,None,{},'review',school_bundle=bundle)
     assert reviewed['school_content_report']['can_publish'] is True
 
+def test_rebuilt_school_review_preserves_the_frozen_table_check_version():
+    from app.domain.manuscript_writing.live_review_candidate import body_digest, finish
+    snapshot,bundle,output,_ = fixture()
+    base = snapshot['base_snapshot']
+    base['thesis_context']['thesis_type'] = 'empirical'
+    base['thesis_result_tables'] = {'run': [dict(columns=['Record', 'Width'], rows=[['R01','7.55']])]}
+    bundle = build_bundle(base,snapshot['input'],execution_contract=contract(
+        schema_version=3,school_chapter_plan_version=10)) | {'id':bundle['id']}
+    raw = compose_live_candidate(output,snapshot,bundle,'call','synthetic_fixture')
+    candidate = deepcopy(raw)
+    result = next(s for s in candidate['sections'] if s['purpose']=='results')['paragraphs'][0]
+    context = next(k for k,v in bundle['local_manifest']['numeric_context'].items() if v['origin']=='source_table')
+    binding = dict(occurrence=0,kind='context',source_alias=context,fact_path='/rows/0/1',value='7.55',evidence_id=None)
+    result.update(text='Observed width was 7.55.',source_ids=['run'],numeric_bindings=[binding])
+    body = dict(consistency=dict(body_sha256=body_digest(candidate)),
+                paragraphs=[dict(paragraph_id=result['id'],corrected_text=result['text'])])
+    def rebuild(**options):
+        return finish(deepcopy(candidate),raw,snapshot,body,None,{},'review',school_bundle=bundle,**options)
+    current,report = rebuild()
+    assert current['school_content_report']['can_publish'] is True
+    assert report['source_table_validation_version']==1
+    previous,old_report = rebuild(source_table_checks=False)
+    assert 'source_table_validation_version' not in old_report
+    assert previous['school_content_report']['can_publish'] is False
+    assert any(i['category']=='numeric' and i['severity']=='error' for i in previous['school_content_report']['issues'])
+    for frozen in [report,old_report]:
+        assert rebuild(source_table_checks=frozen.get('source_table_validation_version')==1)==(
+            (current,report) if frozen is report else (previous,old_report))
+
+
 def test_school_contract_requires_explicit_numeric_two():
     from app.domain.manuscript_writing.frozen import validate
     value=contract(schema_version=3)

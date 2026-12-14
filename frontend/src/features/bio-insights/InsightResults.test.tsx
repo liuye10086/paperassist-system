@@ -69,7 +69,7 @@ it('identifies descriptive composition, donor n and cell n while preserving the 
  expect(screen.getByText('分母细胞 n = 120 · donor × condition 单元数 = 4')).toBeTruthy()
  expect(screen.getByRole('columnheader',{name:'分子组供者 n'})).toBeTruthy()
  expect(screen.getByRole('columnheader',{name:'分子组细胞 n'})).toBeTruthy()
- expect(screen.getByRole('button',{name:'准备详细报告'})).toHaveProperty('disabled',false)
+ expect(screen.getByRole('button',{name:'查看报告材料与费用'})).toHaveProperty('disabled',false)
  expect(screen.queryByRole('link',{name:'下载 Word 分析报告'})).toBeNull()
 })
 

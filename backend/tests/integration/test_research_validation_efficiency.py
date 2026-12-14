@@ -6,6 +6,49 @@ import pytest
 from tests.api.test_research_findings import client, selected_cell
 
 
+def test_figure_loads_one_checked_sheet_and_rechecks_the_next_read(client, monkeypatch):
+    from app.core.exceptions import StorageError
+    from app.db.database import DatabaseConnection
+    from app.domain.dataset_preparation.service import DatasetPreparationService
+    from app.domain.datasets.service import DatasetService
+    from app.domain.figure_workbench.sources import load_source
+    from tests.api.test_review_figure_adoptions import actual_plot
+
+    case = actual_plot(client, monkeypatch)
+    assets, project, result = case['workbench'].assets, case['project'], case['result']
+    file_id, dataset_id = result['file_id'], result['source']['dataset_id']
+    prepared, raw, reads = [], [], []
+    load_prepared = DatasetPreparationService.load_version
+    load_raw = DatasetService.dataset
+    query = DatabaseConnection.execute
+
+    def prepared_version(self, project, file, identifier):
+        prepared.append(identifier)
+        return load_prepared(self, project, file, identifier)
+
+    def raw_version(self, project, file, identifier):
+        raw.append(identifier)
+        return load_raw(self, project, file, identifier)
+
+    def track(db, sql, *args, **kwargs):
+        reads.append(sql)
+        return query(db, sql, *args, **kwargs)
+
+    with monkeypatch.context() as capture:
+        capture.setattr(DatasetPreparationService, 'load_version', prepared_version)
+        capture.setattr(DatasetService, 'dataset', raw_version)
+        capture.setattr(DatabaseConnection, 'execute', track)
+        saved, sheet = load_source(assets, project, file_id, result['id'])
+    assert saved == result and sheet.name == result['source']['sheet_name']
+    assert prepared == [dataset_id] and len(raw) == 1 and raw[0] != dataset_id, (len(prepared), len(raw), len(reads))
+
+    with assets.connection(write=True) as db:
+        db.execute('UPDATE files SET filename=%s WHERE id=%s', ('different-name.xlsx', file_id))
+    with pytest.raises(StorageError) as rejected:
+        load_source(assets, project, file_id, result['id'])
+    assert rejected.value.status == 409
+
+
 def report_service(project):
     from app.adapters.storage import ProjectStore
     from app.core.config import get_data_dir

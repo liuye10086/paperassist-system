@@ -1,8 +1,8 @@
 import {useState} from 'react'
 import {cleanup,fireEvent,render,screen} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
-import QpcrSetup,{defaultQpcrConfig} from './QpcrSetup'
-import {buildPlan,planIssues} from './state'
+import QpcrSetup from './QpcrSetup'
+import {buildPlan,planIssues,defaultQpcrConfig} from './state'
 import type {Source,Config} from './contracts'
 afterEach(cleanup)
 const source:Source={source_kind:'original_file',source_id:'file1',sha256:'a'.repeat(64),role:'table',locator:{kind:'object',parse_version_id:'parse1'}}

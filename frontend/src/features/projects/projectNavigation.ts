@@ -1,3 +1,4 @@
+import type {ReportDelivery} from '../analyst/reportDelivery'
 import {isInsightView} from '../bio-insights/state';
 import type { ProjectSection, WorkspaceView } from './WorkspaceShell';
 import { isTaskId } from '../tasks/taskTypes';
@@ -30,6 +31,7 @@ export type NavigationRoute = {
     writingDeliveryId?: string;
     deliveryId?:string;
     deliverySnapshotId?:string;
+    reportDelivery?:ReportDelivery;
     manuscriptView: ManuscriptView;
     journalView: JournalView;
     schoolTemplateNavigation: SchoolTemplateNavigation;
@@ -69,7 +71,7 @@ export function parseNavigation(hash: string): NavigationRoute | null {
     if (!['overview', 'files', 'analysis', 'artifacts', 'tasks', 'literature', 'manuscripts', 'reviews', 'school-templates', 'journals'].includes(section))
         return null;
     r.section = section as ProjectSection;
-    const keys: Record<string, string[]> = { overview: ['view','delivery','snapshot'], analysis:['requirement','scope','intent','planId','planVersionId','runId','resultVersionId','resourceVersionId','view','file','import','dataset','version','setup','run','processed','tab','annotationSet','annotationVersion','figure','findingSet','findingVersion','bulkPanel','bulkView','from','reportContext','reportTask'], artifacts:['view','artifact','kind','page','reportReturn'], files: ['view','file','quality','import','dataset','version','setup','run','processed','tab','annotationSet','annotationVersion','figure'], tasks: ['view','task','reportReturn'], literature: ['search','view','reference'], manuscripts: ['view','manuscript', 'revision','candidate','sourceKind','sourceId','sourceSet','writingDelivery'], reviews: ['view','item','round', 'reviewManuscript', 'reviewRevision', 'reviewRun', 'reviewDocument'], journals: ['view','adaptation'], 'school-templates':['view','template'] };
+    const keys: Record<string, string[]> = { overview: ['view','delivery','snapshot','report','word','sheet','forRequirement'], analysis:['requirement','scope','intent','planId','planVersionId','runId','resultVersionId','resourceVersionId','view','file','import','dataset','version','setup','run','processed','tab','annotationSet','annotationVersion','figure','findingSet','findingVersion','bulkPanel','bulkView','from','reportContext','reportTask'], artifacts:['view','artifact','kind','page','reportReturn'], files: ['view','file','requirement','scope','quality','import','dataset','version','setup','run','processed','tab','annotationSet','annotationVersion','figure'], tasks: ['view','task','reportReturn'], literature: ['search','view','reference'], manuscripts: ['view','manuscript', 'revision','candidate','sourceKind','sourceId','sourceSet','writingDelivery'], reviews: ['view','item','round', 'reviewManuscript', 'reviewRevision', 'reviewRun', 'reviewDocument'], journals: ['view','adaptation'], 'school-templates':['view','template'] };
     if ([...p.keys()].some(k => !['project', 'section', ...(keys[section] ?? [])].includes(k)))
         return null;
     const id = (key: string) => !p.has(key) || validId(p.get(key)!);
@@ -79,6 +81,13 @@ export function parseNavigation(hash: string): NavigationRoute | null {
             return null;
         r.overviewView = (p.get('view') ?? 'tasks') as OverviewView;
         if (!id('delivery') || !id('snapshot') || (p.has('delivery') || p.has('snapshot')) && r.overviewView!=='deliveries' || p.has('snapshot')&&!p.has('delivery'))return null;
+        const reportKeys = ['report','word','forRequirement'];
+        if (p.has('sheet') || reportKeys.some(k => p.has(k))) {
+            if (r.overviewView!=='deliveries' || p.has('delivery') || !reportKeys.every(k=>p.has(k)&&id(k))
+                || !id('sheet') || p.get('sheet')===p.get('word')) return null;
+            r.reportDelivery={report:p.get('report')!, word:p.get('word')!, forRequirement:p.get('forRequirement')!};
+            if (p.has('sheet')) r.reportDelivery.sheet=p.get('sheet')!;
+        }
         if(p.has('delivery'))r.deliveryId=p.get('delivery')!;
         if(p.has('snapshot'))r.deliverySnapshotId=p.get('snapshot')!;
     }
@@ -102,12 +111,19 @@ export function parseNavigation(hash: string): NavigationRoute | null {
         r.literatureSearchId = p.get('search') ?? '';
         r.literatureNavigation = {view:view as LiteratureNavigation['view'],referenceId:p.get('reference') ?? ''};
     }
+    const requirement = p.get('requirement'), scope = p.get('scope');
+    if ((requirement !== null || scope !== null) && (!requirement || !validId(requirement) ||
+        !scope || scope.length > 160 || !/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(scope))) return null;
+    const entry = requirement && scope ? {requirementVersionId:requirement, scopeItemId:scope} : undefined;
     if (section === 'files') {
         const view = p.get('view') ?? 'list';
         if (!['list','upload','detail','preview','quality'].includes(view) || !id('file') || (view !== 'quality' && ['detail','preview'].includes(view) !== p.has('file')))
             return null;
         r.resourceNavigation = {view:view as ResourceNavigation['view'],fileId:p.get('file') ?? ''};
-        if (view === 'quality' && p.has('quality')) {
+        if (entry) {
+            if (view !== 'quality' || !p.has('file') || [...p.keys()].some(k => !['project','section','view','file','requirement','scope'].includes(k))) return null;
+            r.resourceNavigation.tableEntry = entry;
+        } else if (view === 'quality' && p.has('quality')) {
             const bioView = p.get('quality')!;
             if (!['bio-datasets','bio-import','bio-dataset','bio-analysis-setup','bio-analysis','bio-result','bio-annotation','bio-figure'].includes(bioView) || p.has('file')) return null;
             const nested = new URLSearchParams(p);
@@ -119,7 +135,7 @@ export function parseNavigation(hash: string): NavigationRoute | null {
     }
     if (section === 'analysis') {
         const view = p.get('view') ?? 'overview';
-        if(p.has('requirement')!==p.has('scope') || !id('requirement') || p.has('scope')&&!/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(p.get('scope')!) || (p.get('scope')?.length??0)>160 || p.has('intent')&&(!p.has('requirement')||!(analysisEntryIntents as readonly string[]).includes(p.get('intent')!)))return null;
+        if(p.has('intent')&&(!entry||!(analysisEntryIntents as readonly string[]).includes(p.get('intent')!)))return null;
         if (!(analysisViews as readonly string[]).includes(view) || !id('file')) return null;
         if (p.has('from') && (!supportsResultOrigin(view) || p.get('from')!=='results')) return null;
         const bulkPanel = p.get('bulkPanel')
@@ -150,7 +166,7 @@ export function parseNavigation(hash: string): NavigationRoute | null {
         r.analysisNavigation = {view:view as AnalysisNavigation['view'],fileId:p.get('file') ?? ''};
         if(p.has('from'))r.analysisNavigation.fromResults=true;
         if(p.has('findingSet')){r.analysisNavigation.findingSetId=p.get('findingSet')!;r.analysisNavigation.findingVersionId=p.get('findingVersion')!;}
-        if(p.has('requirement'))r.analysisNavigation.entry={requirementVersionId:p.get('requirement')!,scopeItemId:p.get('scope')!};
+        if(entry)r.analysisNavigation.entry=entry;
         if(p.has('intent'))r.analysisNavigation.intent=p.get('intent')! as AnalysisNavigation['intent'];
         if(isBulkPanel(bulkPanel))r.analysisNavigation.bulkPanel=bulkPanel
         if(isBulkWorkflowView(bulkView))r.analysisNavigation.bulkView=bulkView
@@ -221,7 +237,18 @@ export function serializeNavigation(r: NavigationRoute): string {
         p.set('section', r.section);
     if (r.section === 'overview' && r.overviewView !== 'tasks')
         p.set('view', r.overviewView);
-    if(r.section==='overview'&&r.overviewView==='deliveries'&&r.deliveryId){p.set('delivery',r.deliveryId);if(r.deliverySnapshotId)p.set('snapshot',r.deliverySnapshotId);}
+    if (r.section==='overview' && r.overviewView==='deliveries') {
+        if (r.deliveryId) {
+            p.set('delivery',r.deliveryId);
+            if (r.deliverySnapshotId) p.set('snapshot',r.deliverySnapshotId);
+        } else if (r.reportDelivery) {
+            const {report,word,sheet,forRequirement} = r.reportDelivery;
+            p.set('report',report);
+            p.set('word',word);
+            if (sheet) p.set('sheet',sheet);
+            p.set('forRequirement',forRequirement);
+        }
+    }
     if (r.section === 'tasks') {
         if (r.taskId && r.taskDetailView !== 'overview') p.set('view',r.taskDetailView);
         if(r.taskId&&r.taskReportReturn)p.set('reportReturn',reportReturn(r.taskReportReturn));
@@ -235,7 +262,14 @@ export function serializeNavigation(r: NavigationRoute): string {
                 const nested = new URLSearchParams(serializeNavigation({...homeRoute(),workspaceView:'project',projectId:r.projectId,section:'analysis',analysisNavigation:r.resourceNavigation.bio}).slice(1));
                 nested.delete('project'); nested.delete('section');
                 for (const [key,value] of nested) p.set(key === 'view' ? 'quality' : key, value);
-            } else if (r.resourceNavigation.fileId) p.set('file',r.resourceNavigation.fileId);
+            } else if (r.resourceNavigation.fileId) {
+                const {fileId, tableEntry} = r.resourceNavigation;
+                p.set('file', fileId);
+                if (tableEntry) {
+                    p.set('requirement', tableEntry.requirementVersionId);
+                    p.set('scope', tableEntry.scopeItemId);
+                }
+            }
         }
     }
     if (r.section === 'literature') {

@@ -2,9 +2,10 @@
 import re
 
 from app.adapters.bio_reader_narrative import MAX_NARRATIVE_FIELD_CHARS
+from app.domain.comparison.measurements import long_pair
 
 from .narrative import clean, localized, method_name, number
-from .tables import SECTIONS
+from .tables import result_sheet_name
 
 
 # A method named in the question identifies the type of answer requested, never
@@ -108,6 +109,10 @@ def _group_result(result, language, pair, *, part='full'):
     estimate = stats['estimate']
     paired = result['selection'].get('design') == 'paired'
     names = [clean(g['label']) for g in groups]
+    if long_pair(result['selection']):
+        # A numeric visit code is a label, not a measured value.
+        prefix = localized(language, '时点 ', 'visit ')
+        names = [prefix + name if re.fullmatch(r'[+-]?\d+(?:\.\d+)?', name) else name for name in names]
     median = estimate.get('name') == 'rank_biserial' or stats.get('method') == 'kruskal_wallis'
     field = 'median' if median else 'mean'
     statistic = localized(language, '中位数' if median else '均值', 'median' if median else 'mean')
@@ -270,7 +275,7 @@ def _adjusted_group_terms(model, required, comparisons, focus, pair):
     return terms if len(terms) == 1 else []
 
 
-def _model_result(result, language, focus, pair):
+def _model_result(result, language, focus, pair, *, document_links=False):
     stats = result['statistics']
     variables = {v['column']: v for v in result.get('variables', [])}
     terms = [term for term in stats['coefficients'] if term['column'] is not None]
@@ -287,6 +292,9 @@ def _model_result(result, language, focus, pair):
         chosen = [term for term in levels if _mentions(focus, term['level']['value'])]
         terms = chosen or terms
     if len(terms) > 3:
+        if document_links:
+            return lead + localized(language, f'模型共估计 {len(terms)} 项相关效应。各项估计与区间收录在配套的 Excel 结果文件中。',
+                                    f'The accompanying Excel file lists estimates and intervals for the {len(terms)} terms.')
         return lead + localized(language, f'各变量的 {len(terms)} 项效应及其区间见系数表。',
                                 f'The worksheet presents the {len(terms)} term estimates and their intervals.')
     return lead + ' '.join(_coefficient(result, term, variables, language) for term in terms)
@@ -343,12 +351,12 @@ def _roc_result(result, language):
     return text + localized(language, '较低分数对应阳性。', ' Lower scores indicate the positive class.')
 
 
-def _answer(result, language, focus, pair, *, scoped_reporting=False):
+def _answer(result, language, focus, pair, *, scoped_reporting=False, document_links=False):
     kind = _kind(result)
     if kind == 'group_comparison':
         return _group_result(result, language, pair)
     if kind == 'regression':
-        return _model_result(result, language, focus, pair)
+        return _model_result(result, language, focus, pair, document_links=document_links)
     if kind == 'descriptive':
         name = clean(result.get('numeric_name'))
         overall = result['overall']
@@ -370,18 +378,36 @@ def _answer(result, language, focus, pair, *, scoped_reporting=False):
     if kind == 'correlation':
         return _correlation_result(result, language, focus)
     if kind == 'roc':
+        if document_links:
+            from .reader_text import roc_summary
+            return roc_summary(result, language)
         return _roc_result(result, language)
     return _survival_result(result, language)
 
 
-def _reference(result, position, figures, language):
+def _reference(result, position, figures, language, *, context_schema_version):
     keys = ['statistics'] if 'statistics' in result else ['overall']
-    if _kind(result) == 'group_comparison':
+    kind = _kind(result)
+    if kind == 'group_comparison':
         keys.insert(0, 'groups')
-    elif _kind(result) == 'descriptive' and result.get('check', {}).get('excluded_count'):
+    elif kind == 'descriptive' and result.get('check', {}).get('excluded_count'):
         keys.append('check')
-    sheets = [localized(language, f'“分析{position:02d} {SECTIONS[key][0]}”',
-                         f'“Run {position:02d} {SECTIONS[key][1]}”') for key in keys]
+    if context_schema_version >= 9:
+        if kind == 'regression':
+            keys.append('variables')
+        elif kind == 'roc':
+            keys.append('selection')
+        elif kind == 'descriptive' and figures and result.get('groups'):
+            keys.append('groups')
+        keys = [key for key in keys if result.get(key) is not None]
+    sheets = [f'“{result_sheet_name(key, position, language)}”' for key in keys]
+    if context_schema_version >= 7:
+        label = localized(language, '详见配套 Excel 文件中的' + '、'.join(sheets) + '。',
+                          'See ' + ' and '.join(sheets) + ' in the accompanying Excel file.')
+        if figures:
+            label = localized(language, '见图 ' + '、'.join(figures) + '。', 'See ' +
+                              ('Figure ' if len(figures) == 1 else 'Figures ') + ', '.join(figures) + '. ') + label
+        return label
     reference = localized(language, '见工作表' + '、'.join(sheets),
                           ('See worksheet ' if len(sheets) == 1 else 'See worksheets ') + ' and '.join(sheets))
     if figures:
@@ -390,7 +416,7 @@ def _reference(result, position, figures, language):
     return reference + localized(language, '。', '.')
 
 
-def _supporting_result(result, language, pair):
+def _supporting_result(result, language, pair, *, context_schema_version):
     """Give the body a complementary role when the abstract already interprets this estimate."""
     kind = _kind(result)
     if kind == 'group_comparison':
@@ -409,7 +435,17 @@ def _supporting_result(result, language, pair):
     n = stats['n']
     if kind == 'regression':
         variables = {v['column']: clean(v['name']) for v in result['variables']}
-        covariates = [variables[c['column']] for c in result['selection'].get('covariates', []) if c['column'] in variables]
+        selected = result['selection'].get('covariates', [])
+        covariates = [variables[c['column']] for c in selected if c['column'] in variables]
+        if context_schema_version >= 10 and len(covariates) == len(selected) and covariates:
+            # Count predictor columns, not the intercept or dummy-coded coefficients.
+            if len(covariates) == 1:
+                return localized(language,
+                    f'回归纳入 {n} 条记录。{covariates[0]} 是唯一预测变量，没有调整其他变量。',
+                    f'The regression used {n} records. {covariates[0]} was the only predictor. No other variables were adjusted for.')
+            return localized(language,
+                f'回归纳入 {n} 条记录，模型包含{"、".join(covariates)}共 {len(covariates)} 个预测变量。各项系数在模型中其余预测变量固定时解释。',
+                f'The regression used {n} records and {len(covariates)} predictors ({", ".join(covariates)}). Each coefficient holds the remaining predictors fixed.')
         if covariates:
             return localized(language, f'回归基于 {n} 条记录拟合，模型包含{"、".join(covariates)}。每项系数均按该模型中的协变量解释。',
                              f'The model was fitted to {n} records using {", ".join(covariates)}. Each coefficient is interpreted within this covariate specification.')
@@ -498,8 +534,10 @@ def _sample_scope(result, descriptions, language, position):
     return text
 
 
-def report_findings(results, items, language, report_question, *, scoped_reporting=False):
+def report_findings(results, items, language, report_question, *, context_schema_version=3):
     """Keep the run/figure numbering of the actual workbook, independent of summary order."""
+    scoped_reporting = context_schema_version >= 6
+    document_links = context_schema_version >= 7
     question = _main_question(clean((report_question or {}).get('question')))
     comparisons = clean((report_question or {}).get('comparisons'))
     focus = question + ' ' + comparisons
@@ -527,7 +565,8 @@ def report_findings(results, items, language, report_question, *, scoped_reporti
     lines, brief, summaries, references = [], [], [], []
     descriptions = [r for r in results if _kind(r) == 'descriptive'] if scoped_reporting else []
     for i, result in enumerate(results, 1):
-        reference = _reference(result, i, positions.get(result['id'], []), language)
+        reference = _reference(result, i, positions.get(result['id'], []), language,
+                               context_schema_version=context_schema_version)
         if result['id'] in adjusted:
             names = localized(language, '、'.join(adjustments), ' and '.join(adjustments))
             n = result['statistics']['n']
@@ -535,7 +574,7 @@ def report_findings(results, items, language, report_question, *, scoped_reporti
             variables = {v['column']: v for v in result['variables']}
             line += _coefficient(result, adjusted[result['id']], variables, language)
         else:
-            line = _answer(result, language, focus, pair, scoped_reporting=scoped_reporting)
+            line = _answer(result, language, focus, pair, scoped_reporting=scoped_reporting, document_links=document_links)
         declaration = result.get('analysis_context', {}).get('plan', {}).get('research_request', {})
         unit = clean(declaration.get('observation_unit'))
         if unit and len(unit) <= 160:
@@ -571,9 +610,19 @@ def report_findings(results, items, language, report_question, *, scoped_reporti
             scope = _sample_scope(result, descriptions, language, i+1)
             if i not in summarized and not scope:
                 continue
-            evidence = (_supporting_result(result, language, pair) if i in summarized
+            evidence = (_supporting_result(result, language, pair, context_schema_version=context_schema_version) if i in summarized
                         else lines[i].removesuffix(' ' + references[i]))
-            lines[i] = ' '.join(text for text in (evidence, scope, references[i]) if text)
+            if document_links and i in summarized and _kind(result) == 'roc':
+                from .reader_text import roc_ranking
+                evidence = roc_ranking(result, language)
+            ref = references[i]
+            if document_links and i in summarized and positions.get(result['id']):
+                # The compact Word table omits quartiles, per-group estimates and model terms.
+                if context_schema_version >= 9:
+                    ref = _reference(result, i+1, [], language, context_schema_version=context_schema_version)
+                else:
+                    ref = localized(language, f'原值见“原值核对表”中的分析 {i+1}。', f'See Analysis {i+1} in Source values.')
+            lines[i] = ' '.join(text for text in (evidence, scope, ref) if text)
     # Give focal estimates the available space before shortening ancillary entries.
     length = len('\n\n'.join(lines))
     if length > MAX_NARRATIVE_FIELD_CHARS:

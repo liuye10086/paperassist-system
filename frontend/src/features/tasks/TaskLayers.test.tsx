@@ -44,6 +44,24 @@ it('shows only the selected detail view and reads events and usage on demand', a
   expect(screen.queryByRole('region', { name: '执行记录' })).toBeNull()
 })
 
+it('shows restricted recommendation usage on demand for the owner only', async () => {
+  const input = { ...reviewFixture.input_version, kind: 'analysis_recommendation', workflow_version: 'analysis_recommendation_v1' }
+  const task = { ...reviewFixture.task, origin: 'unified', task_type: 'analysis_recommendation', input_version: input }
+  const workspace = { ...workspaceFixture, task, wait: null, allowed_actions: [],
+    source: { ...workspaceFixture.source, analysis_run_id: null, dataset_source: reviewFixture.source } }
+  const usage = { ...usageFixture, items: [{ ...usageFixture.items[0], task_type: 'analysis_recommendation' }] }
+  const fetch = vi.fn(async (url: string) => Response.json(url.endsWith('/workspace') ? workspace : usage))
+  vi.stubGlobal('fetch', fetch)
+  const props = { projectId: task.project_id, taskId: task.id, onChanged: vi.fn(), onViewChange: vi.fn() }
+  const view = render(<TaskDetail {...props} view="overview" allowUsage={false} />)
+  await screen.findByText('实验.xlsx')
+  expect(screen.queryByRole('button', { name: '用量' })).toBeNull()
+  expect(fetch.mock.calls.every(([url]) => url.endsWith('/workspace'))).toBe(true)
+  view.rerender(<TaskDetail {...props} view="usage" allowUsage />)
+  await screen.findByText('任务内部估算')
+  expect(fetch.mock.calls.filter(([url]) => url.includes('/model-usage'))).toHaveLength(1)
+})
+
 it('keeps plan drafts across task switches, list navigation and inactive project views', async () => {
   const plan = { ...reviewFixture.task, origin: 'unified' }
   const workspace = { ...workspaceFixture, task: plan, wait: null, allowed_actions: [], source: { ...workspaceFixture.source, analysis_run_id: null, dataset_source: reviewFixture.source } }

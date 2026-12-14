@@ -15,10 +15,12 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { onApiSessionChanged } from '../../shared/api/client'
 import { apiError,safeError, useI18n } from '../../shared/i18n'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
+import CustomerDownloadLink from '../customer/CustomerDownloadLink'
 import { taskRequest,TaskRequestError } from '../tasks/taskApi'
 import {isWorkspace,isTask,sameInputVersion,type TaskWorkspace,type TaskView} from '../tasks/taskTypes'
 import { useDocumentVisible } from '../tasks/useDocumentVisible'
-import { isWordExport, manuscriptBase, validExport, type ManuscriptExport, type ManuscriptVersion } from './manuscriptTypes'
+import { artifactErrorCode } from '../../shared/api/artifactSubmission'
+import { isWordExport, reviewedWordDigest, manuscriptBase, validExport, type ManuscriptExport, type ManuscriptVersion } from './manuscriptTypes'
 import PaperPlanSummary from './PaperPlanSummary'
 import VersionLabel from '../../shared/VersionLabel'
 // `autoStart`: the customer's adopted current version; its Word is generated once when it has none (B03).
@@ -45,8 +47,9 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
  const hasFront=validFrontMatter(version.snapshot.thesis_context?.confirmation?.front_matter)
  const reviewedSchoolOptions=customerThesis&&school&&version.snapshot.writing_provenance?.language_review_id
   ?version.snapshot.writing_provenance.school_export_options as SchoolExportOptions|undefined:undefined
- const reviewedSchoolWord=!!reviewedSchoolOptions&&!!version.snapshot.writing_provenance?.school_final_render&&
-  typeof version.snapshot.writing_provenance.school_docx_sha256==='string'
+ const signedDigest=reviewedSchoolOptions ? reviewedWordDigest(version) : undefined
+ const reviewedSchoolWord=!!signedDigest
+ const [damagedWord,setDamagedWord]=useState('')
  const initialOptions=():SchoolExportOptions=>version.snapshot.review_school_layout?.options??({
   manual_fields:{author:'',student_id:'',department:'',major:'',class_name:'',supervisor:'',submission_date:''},
   manual_chapters:[],english_title:'',keywords:[],include_toc:true,toc_depth:3,...(hasFront?{field_values:{}}:{}),
@@ -65,7 +68,7 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
  const request=useRef<AbortController|null>(null),mounted=useRef(true),key=useRef<string>(crypto.randomUUID())
  const base=`${manuscriptBase(projectId)}/${encodeURIComponent(manuscriptId)}/versions/${version.revision}/exports`
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;request.current?.abort()}},[])
- useEffect(()=>onApiSessionChanged(()=>{request.current?.abort();setSessionValid(false);setItems([]);setPresentation(null);setOutputPreview(null);setSchoolPlan(null);setSchoolOptions({manual_fields:{author:'',student_id:'',department:'',major:'',class_name:'',supervisor:'',submission_date:''},manual_chapters:[],english_title:'',keywords:[],include_toc:true,toc_depth:3,...(hasFront?{field_values:{}}:{})});setError('');setActionError('');setMigrationTarget('')}),[hasFront])
+ useEffect(()=>onApiSessionChanged(()=>{request.current?.abort();setSessionValid(false);setItems([]);setPresentation(null);setOutputPreview(null);setSchoolPlan(null);setError('');setActionError('');setMigrationTarget('')}),[])
  useEffect(()=>{if(!active||!visible||!sessionValid)return;let live=true,timer=0;const controller=new AbortController()
  async function load(){try{const data=await taskRequest(base,controller,(v):v is {items:ManuscriptExport[]}=>!!v&&typeof v==='object'&&'items'in v&&Array.isArray(v.items)&&v.items.every(e=>validExport(e,projectId,manuscriptId)&&e.version_id===version.id),readFailed);if(!live||controller.signal.aborted)return;setItems(data.items);setLoaded(true);setError('');if(data.items.some(e=>e.status==='queued'||e.status==='running'))timer=window.setTimeout(()=>void load(),3000)}catch(cause){if(live)setError(safeError(cause,readFailed))}}
  void load();return()=>{live=false;controller.abort();window.clearTimeout(timer)}},[base,projectId,manuscriptId,attempt,visible,sessionValid,active,version.id,readFailed])
@@ -121,7 +124,7 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
     const result=await taskRequest(fixed.url,controller,(v):v is ManuscriptExport=>validExport(v,projectId,manuscriptId)&&v.version_id===version.id,unconfirmed,{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':fixed.key},body:fixed.body})
     if(mounted.current&&!controller.signal.aborted)setItems(old=>[result,...old.filter(e=>e.id!==result.id)])
    }
-   if(mounted.current&&!controller.signal.aborted){intent.complete();key.current=school||presentation||retry||fixed.key.startsWith('auto-word-')?crypto.randomUUID():fixed.key;setCleanOptions(JSON.stringify(schoolOptions));setAttempt(a=>a+1)}
+   if(mounted.current&&!controller.signal.aborted){intent.complete();key.current=crypto.randomUUID();setCleanOptions(JSON.stringify(schoolOptions));setAttempt(a=>a+1)}
   }catch(cause){if(mounted.current){
    // The refusal of an old-template version is definite, so the request is released instead of shown as unconfirmed.
    if(await templateChanged(cause,controller)){if(mounted.current)intent.complete();return}
@@ -133,6 +136,9 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
  // Word as current, together with any newer attempt still running or failed; every other row is "earlier".
  const awaitingPublication=customer&&autoStart&&identifiedItems.length===0&&version.status!=='published'
  const currentIndex=identifiedItems.findIndex(item=>item.status==='succeeded')
+ const signedWord=reviewedSchoolWord&&identifiedItems[currentIndex]?.sha256===signedDigest ? identifiedItems[currentIndex] : undefined
+ const repair=signedWord?.id===damagedWord
+ const reuse=signedWord&&!repair
  const currentItems=currentIndex<0?identifiedItems.slice(0,1):identifiedItems.slice(0,currentIndex+1)
  const earlierItems=items.filter(item=>!currentItems.includes(item))
  // Generated once per mount for an adopted, published version that has no Word yet. The key is the version, so a
@@ -159,11 +165,18 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
  // its stored file name; no retry, layout derivation or language-confirmation reuse.
  // Customer rows: the version label carries the time the version was saved; the Word's own generation time follows.
  const generatedAt=(iso:string)=>{const time=new Date(iso);return Number.isNaN(time.getTime())?null:t('（生成于 {time}）',{time:time.toLocaleString(locale,{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})})}
- const exportRow=(item:ManuscriptExport,index:number)=>{const legacyBlind=historicalBlind(item.presentation?.binding);return <div key={item.id} className="manuscript-export"><strong>{customer?<><VersionLabel revision={version.revision} savedAt={version.created_at} current={item===identifiedItems[currentIndex]}/>{generatedAt(item.created_at)}</>:t('DOCX 导出 {number}',{number:items.length-index})}</strong> · <span role={item.status==='queued'||item.status==='running'?'status':undefined}>{t({queued:'待执行',running:'运行中',succeeded:'已完成',failed:'执行失败'}[item.status])}</span>{legacyBlind&&<> · <span className="status-badge">{t('历史盲审稿')}</span></>}
+ const exportRow=(item:ManuscriptExport,index:number)=>{const legacyBlind=historicalBlind(item.presentation?.binding)
+  const Download=customer&&item===identifiedItems[currentIndex]?CustomerDownloadLink:ProjectDownloadLink
+  return <div key={item.id} className="manuscript-export"><strong>{customer?<><VersionLabel revision={version.revision} savedAt={version.created_at} current={item===identifiedItems[currentIndex]}/>{generatedAt(item.created_at)}</>:t('DOCX 导出 {number}',{number:items.length-index})}</strong> · <span role={item.status==='queued'||item.status==='running'?'status':undefined}>{t({queued:'待执行',running:'运行中',succeeded:'已完成',failed:'执行失败'}[item.status])}</span>{legacyBlind&&<> · <span className="status-badge">{t('历史盲审稿')}</span></>}
  {item.presentation&&!legacyBlind&&!customer&&<p>{t(item.presentation.binding.language_view==='en'?'英文':item.presentation.binding.language_view==='zh-CN'?'中文':'中英逐段对照')} · {t('已保存输出配置')}</p>}
- {item.status==='succeeded'&&item.download_url&&<><ProjectDownloadLink href={item.download_url} filename={(legacyBlind||customer)&&item.filename?item.filename:customer
+ {item.status==='succeeded'&&item.download_url&&<><Download href={item.download_url}
+  onHttpError={item===signedWord?(_,body)=>{
+   const code=artifactErrorCode(body)
+   if(code==='report_missing'||code==='report_changed')setDamagedWord(item.id)
+  }:undefined}
+  filename={(legacyBlind||customer)&&item.filename?item.filename:customer
   ? downloadName+'.docx'
-  : `manuscript-v${version.revision}.docx`}>{t(customer?'下载这份 Word':'下载 DOCX')}</ProjectDownloadLink>{!customer&&!legacyBlind&&item.sha256&&<>{item.school?.plan.toc.enabled?<p className="muted">{t('学校目录已完成排版，请直接下载 Word。')}</p>:<LayoutExports registerLeaveGuard={leaveRegister} projectId={projectId} sourceKind="manuscript_export" sourceId={item.id} sourceSha256={item.sha256} sourceLabel={t('稿件 v{revision} · DOCX 导出 {number}',{revision:version.revision,number:items.length-index})} active={active&&sessionValid} onOpenTask={onOpenTask}/>}</>}</>}
+  : `manuscript-v${version.revision}.docx`}>{t(customer?'下载这份 Word':'下载 DOCX')}</Download>{!customer&&!legacyBlind&&item.sha256&&<>{item.school?.plan.toc.enabled?<p className="muted">{t('学校目录已完成排版，请直接下载 Word。')}</p>:<LayoutExports registerLeaveGuard={leaveRegister} projectId={projectId} sourceKind="manuscript_export" sourceId={item.id} sourceSha256={item.sha256} sourceLabel={t('稿件 v{revision} · DOCX 导出 {number}',{revision:version.revision,number:items.length-index})} active={active&&sessionValid} onOpenTask={onOpenTask}/>}</>}</>}
  {customer&&item.status==='failed'?<p className="error-panel">{t(onOpenTask&&!legacyBlind?'这一版 Word 没有生成成功。请先查看任务结果。':'这一版 Word 没有生成成功。')}</p>:item.error_code&&<div className="error-panel">{t(apiError({code:item.error_code},'导出失败，请查看导出任务中的处理说明或重试。'))}{!customer&&<details><summary>{t('高级诊断信息')}</summary><span>{item.error_code}</span></details>}</div>}
  {item.school&&<SchoolExportDetails plan={item.school.plan} report={item.school.report} fieldUpdate={item.school.field_update} customerView={customerThesis}/>}
  {item.presentation&&!(customer&&legacyBlind)&&<PresentationExportDetails customerView={customer} figures={[...version.snapshot.results_groups.flatMap(group=>group.figures),...(versions?.find(v=>v.id===item.presentation?.binding.peer_version_id)?.snapshot.results_groups.flatMap(group=>group.figures)??[])]} value={item.presentation}/>}
@@ -174,8 +187,9 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
   setPresentation(value);setOutputPreview(null)
   if(value?.config.school)setCleanOptions(JSON.stringify(value.config.school.options))
  }
- return <section className="manuscript-panel" aria-label={t(customer?'Word':'DOCX 导出')}><h4>{customer?wordTitle:t('DOCX 导出')}</h4>{!customer&&<p><a href={deliveryHref(projectId,(version.snapshot as unknown as {research_bridge?:{delivery_id?:string}}).research_bridge?.delivery_id)}>{t('进入当前项目交付登记（选择已有成果）')}</a></p>}{!revisedResult&&<p className="muted">{t(school?customer?'稿件和 Word 分别保存，重新生成 Word 不会改动稿件。':'学校稿与 DOCX 分别保存状态。':version.snapshot.sections?(customer?'Word 按所选固定版本导出正文、图表和引用。':'完整稿与 DOCX 分别保存状态。导出七部分、图表、实际引用和待办。'):customer?'Word 按所选固定版本导出写作材料、图表和引用。':'事实稿与 DOCX 分别保存状态。仅导出两章、图表、实际引用和待办。')}</p>}
+ return <section className="manuscript-panel" aria-label={t(customer?'Word':'DOCX 导出')}><h4>{customer?wordTitle:t('DOCX 导出')}</h4>{!customer&&<p><a href={deliveryHref(projectId,(version.snapshot as unknown as {research_bridge?:{delivery_id?:string}}).research_bridge?.delivery_id)}>{t('进入当前项目交付登记（选择已有成果）')}</a></p>}{!revisedResult&&<p className="muted">{t(reuse?'这份 Word 与正式审核时的文件一致，可直接下载。':school?customer?'稿件和 Word 分别保存，重新生成 Word 不会改动稿件。':'学校稿与 DOCX 分别保存状态。':version.snapshot.sections?(customer?'Word 按所选固定版本导出正文、图表和引用。':'完整稿与 DOCX 分别保存状态。导出七部分、图表、实际引用和待办。'):customer?'Word 按所选固定版本导出写作材料、图表和引用。':'事实稿与 DOCX 分别保存状态。仅导出两章、图表、实际引用和待办。')}</p>}
  {!customer&&<p>{t(school?'毕业论文 Word · 版本 {number}':version.snapshot.sections?'完整稿 Word · 版本 {number}':'事实稿 Word · 版本 {number}',{number:version.revision})}</p>}
+ {customer&&currentItems.map(item=>exportRow(item,items.indexOf(item)))}
  {paperPlan&&<PaperPlanSummary plan={paperPlan} heading="本版 Word 使用的章节与图表" filesOnly
   migration={customerThesis&&version.snapshot.thesis_context&&version.snapshot.school_change_provenance?.kind==='template_migration'
    ?{chapters:version.snapshot.thesis_context.chapters,mappings:version.snapshot.school_change_provenance.mappings}:undefined}/>}
@@ -186,16 +200,18 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
  {sessionValid&&loaded&&!error&&!intent.pending&&identifiedItems.length===0&&!awaitingPublication&&!(customer&&busy)&&<p>{t(revisedResult?'修订稿尚未生成 Word。':'当前版本尚未生成 Word。')}</p>}
  {sessionValid&&loaded&&!error&&(pending||customer&&busy&&!intent.pending&&identifiedItems.length===0)&&<p role={customer?'status':undefined}>{t(customer?'正在准备这一版的 Word……':'Word 正在生成，请等待任务完成。')}</p>}
  {sessionValid&&intent.pending&&(customer?!busy&&<div className="warning-panel"><p>{t('暂时无法确定这次提交是否成功。请先查看提交结果。')}</p><button type="button" onClick={()=>void submit(undefined,true)}>{t('查看提交结果')}</button></div>:<div className="warning-panel"><p>{t('Word 提交结果待核对，原请求和固定输入已保留。')}</p><p>{t('先刷新已有记录；列表不能确认原请求时，可显式用原请求重试。')}</p><button type="button" disabled={busy} onClick={()=>void submit(undefined,true)}>{t('用原请求重试 Word')}</button></div>)}
- {customer?<>{currentItems.map(item=>exportRow(item,items.indexOf(item)))}{earlierItems.length>0&&<section aria-label={t('之前生成的 Word')}><h5>{t('之前生成的 Word')}</h5>{earlierItems.map(item=>exportRow(item,items.indexOf(item)))}</section>}</>:items.map(exportRow)}
+ {customer?earlierItems.length>0&&<section aria-label={t('之前生成的 Word')}><h5>{t('之前生成的 Word')}</h5>{earlierItems.map(item=>exportRow(item,items.indexOf(item)))}</section>:items.map(exportRow)}
  {versions&&<fieldset disabled={busy||!!intent.pending||!sessionValid}><ManuscriptPresentation projectId={projectId} manuscriptId={manuscriptId} version={version} versions={versions} exports={items} active={active&&sessionValid} schoolOptions={school?schoolOptions:undefined} onSchoolOptions={value=>{setSchoolOptions(value);setCleanOptions(JSON.stringify(value));setSchoolPlan(null)}} onSelect={selectPresentation}/></fieldset>}
  {!customerThesis&&presentation&&<fieldset disabled={busy||pending||!!intent.pending||!sessionValid}><legend>{t('固定配置导出选项')}</legend><p>{t('配置版本 {number}',{number:presentation.revision})} · {t('已保存')}</p><label>{t('输出语言视图')}<select disabled={!!presentation.config.language_review} value={languageView} onChange={e=>{setOutputPreview(null);if(e.target.value!==languageView)key.current=crypto.randomUUID();setLanguageView(e.target.value as PresentationBinding['language_view'])}}><option value="zh-CN">{t('中文')}</option><option value="en">{t('英文')}</option><option value="zh-CN-en">{t('中英逐段对照')}</option></select></label><p>{t('导出固定所选保存配置；编辑草稿需另存新版本。')}</p>{presentation.config.language_review&&<p>{t('本配置语言确认绑定当前语言；其他语言视图须移除确认后另存配置。')}</p>}<button type="button" onClick={()=>void previewOutput()}>{t('预览固定输出')}</button></fieldset>}
  {outputPreview&&<PresentationOutput value={outputPreview}/>}
  {school&&sessionValid&&(reviewedSchoolWord?<ReviewedSchoolOptions snapshot={version.snapshot}/>:<SchoolExportPanel headingRef={customerThesis?optionsHeading:undefined} version={version} value={schoolOptions} readOnly={!!reviewedSchoolOptions} customerView={customerThesis} revisedResult={revisedResult}
   onChange={value=>{if(!activePresentation&&JSON.stringify(value)!==JSON.stringify(schoolOptions))key.current=crypto.randomUUID();setSchoolOptions(value);setSchoolPlan(null)}}
   onPreview={()=>void preview()} busy={busy} disabled={pending||!!intent.pending||version.status!=='published'} plan={schoolPlan}/>)}
- <div className="manuscript-actions"><button type="button" disabled={busy||pending||!!intent.pending||version.status!=='published'||!sessionValid||
+ <div className="manuscript-actions">
+  {!reuse&&<button type="button" disabled={busy||pending||!!intent.pending||version.status!=='published'||!sessionValid||
   ((customerThesis||!activePresentation)&&schoolPlan?.report.can_export===false)||activePresentation?.can_export===false}
-  onClick={()=>void submit()}>{t(busy?'正在提交……':customer?identifiedItems.length?'重新生成 Word':'生成 Word':'生成 DOCX')}</button><button type="button" disabled={busy||!sessionValid} onClick={()=>setAttempt(a=>a+1)}>{t(customer?'刷新 Word 状态':'刷新 DOCX 状态')}</button></div>
+  onClick={()=>void submit()}>{t(busy?'正在提交……':repair?'恢复正式稿 Word':customer?identifiedItems.length?'重新生成 Word':'生成 Word':'生成 DOCX')}</button>}
+  <button type="button" disabled={busy||!sessionValid} onClick={()=>setAttempt(a=>a+1)}>{t(customer?'刷新 Word 状态':'刷新 DOCX 状态')}</button></div>
  {migrationTarget&&<div role="alert" className="warning-panel"><p>{t('这一版用的是之前的学校模板。已下载的 Word 保持原样；要按新模板导出，需要先把稿件迁移到新模板。')}</p>{onOpenMigration&&<button type="button" onClick={()=>onOpenMigration(manuscriptId,version.revision,migrationTarget)}>{t('迁移到新模板')}</button>}</div>}
  {actionError&&<p role="alert" className="error-panel">{t(actionError)}</p>}{error&&<p role="alert" className="error-panel">{t(error)}</p>}{!sessionValid&&<p role="alert">{t('会话已失效，请重新登录。')}</p>}
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useI18n } from '../../shared/i18n'
 import { isIssuePage, profileBase, profileRequest } from './profileApi'
-import { type IssueKind, type IssueItem, type IssuePage, type Profile } from './profileTypes'
+import type { IssueKind, IssueItem, IssuePage, Profile } from './profileTypes'
 import { issueLabels, typeLabels } from './profileLabels'
 import LocationPreview from './LocationPreview'
 

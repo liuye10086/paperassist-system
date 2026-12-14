@@ -96,7 +96,7 @@ class BioReaderReportService(ResearchResultsStore):
             **({'report_question': reader_question(question)} if question else {}),
             **({'workbook_limited': True} if content.get('workbook_limited') else {}))
 
-    def checked(self, db, project, identifier, *, phase, progress=None):
+    def checked(self, db, project, identifier, *, phase, progress=None, export=None):
         from app.domain.research_results.sources import ResearchSourceReader
         row = self.require(db, 'bio_report_context_versions', project, identifier)
         content = self.verify_content(row)
@@ -111,8 +111,12 @@ class BioReaderReportService(ResearchResultsStore):
                 raise invalid()
         if content.get('annotation'):
             self.annotation_view(db, project, content['annotation'])
-        for blob in [*content['table_blobs'], *(figure['blob'] for figure in content['figures'])]:
-            self.read_blob(db, project, blob)
+        if export is None:
+            for blob in [*content['table_blobs'], *(figure['blob'] for figure in content['figures'])]:
+                self.read_blob(db, project, blob)
+        else:
+            # Build directly from read_blob, which verifies both size and SHA-256.
+            export.update(self._export_content(db, project, content))
         return row, content
 
     def annotation_view(self, db, project, fixed):
@@ -152,8 +156,8 @@ class BioReaderReportService(ResearchResultsStore):
             raise invalid()
         return raw
 
-    def source_value(self, db, project, identifier, *, phase, progress=None):
-        row, content = self.checked(db, project, identifier, phase=phase, progress=progress)
+    def source_value(self, db, project, identifier, *, phase, progress=None, export=None):
+        row, content = self.checked(db, project, identifier, phase=phase, progress=progress, export=export)
         scientific = deepcopy(content['scientific'])
         scientific.update(facts=content['facts'], methods=content['methods'], limitations=content['limitations'],
                           warnings=content['warnings'], gaps=content['gaps'], context_id=identifier)
@@ -169,7 +173,11 @@ class BioReaderReportService(ResearchResultsStore):
                     source_file_ids=content['source_file_ids'], content=scientific)
 
     def export_material(self, db, project, identifier, *, phase, progress=None):
-        _, content = self.checked(db, project, identifier, phase=phase, progress=progress)
+        export = {}
+        self.checked(db, project, identifier, phase=phase, progress=progress, export=export)
+        return export
+
+    def _export_content(self, db, project, content):
         images, files = [], []
         for ordinal, figure in enumerate(content['figures'], 1):
             raw = self.read_blob(db, project, figure['blob'])

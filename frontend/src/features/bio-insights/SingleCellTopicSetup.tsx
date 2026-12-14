@@ -5,12 +5,8 @@ import {onApiSessionChanged} from '../../shared/api/client'
 import {ConfigField,ConfigList,Field,Toggle,type ConfigProps} from './InsightShared'
 import {readFixedObservations} from './observations'
 import {strings,text} from './state'
-import type {Config,Observation} from './contracts'
+import type {Observation} from './contracts'
 
-export const defaultSingleCellTopic=(processedId=''):Config=>({kind:'integration',schema_version:2,method:'slingshot',processed_source_id:processedId,
- annotation_source_id:null,label_ids:[],labels_confirmed:false,label_basis:'',cluster_ids:[],condition_values:[],output_language:'zh-CN',seed:0,purpose:'',
- representation:'pca',n_components:10,root_cluster:null,root_basis:'',gene_ids:[],tf_ids:[],tf_basis:'',n_trees:100,stability_seed:1,
- communication_mode:'per_donor',lr_resource_id:'human-demo-literature-v1',lr_ids:[],n_boot:100,min_cells:10})
 
 export default function SingleCellTopicSetup({projectId,config,onChange,sources}:ConfigProps&{projectId:string}){
  const {t}=useI18n()

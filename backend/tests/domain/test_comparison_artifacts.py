@@ -360,3 +360,159 @@ def test_comparison_visible_facts_and_word_use_localized_algorithm_effect_and_bo
     text='\n'.join(p.text for p in document.paragraphs).split('Appendix B' if language=='en' else '附录 B')[0]
     assert label[0 if language=='zh-CN' else 1] in text
     assert not any(token in text for token in forbidden)
+
+def long_comparison(language='en'):
+    value, groups = comparison_result(language, 'paired')
+    ordered = ['Visit 1', 'Baseline']
+    value['selection'].update(before_column=None, after_column=None, numeric_column='C',
+                              data_roles=dict(structure='paired_long',individual_id='A',time='B',
+                                              endpoint='C',time_order=ordered))
+    value['analysis_context']['plan']['check'] = {'data_check': {'selected_fields':[
+        {'letter':'A','name':'PRIVATE ID'}, {'letter':'B','name':'PRIVATE TIME'}, {'letter':'C','name':'Score'}]}}
+    value['variables'] = [dict(column='C',name=label,unit='cm') for label in ordered]
+    for group,label in zip(value['groups'],ordered):
+        group['label'] = label
+    value['row_audit'].update(included_rows=[2,3,4,5,6,7],group_rows=[[3,5,7],[2,4,6]],
+                              excluded_rows=[dict(row=8,coordinates=['C8'],reason='incomplete_pair')])
+    value['check'].update(row_count=7,valid_count=6,excluded_count=1)
+    return value,groups
+
+
+def test_long_pair_disclosure_and_plot_share_one_endpoint_and_two_distinct_reviewed_times():
+    from app.domain.external_processing import disclosure,freeze_confirmation
+    from app.domain.external_material import explanation_material
+    from app.core.exceptions import StorageError
+    value,groups=long_comparison()
+    snapshot={'result':value,'file':{'id':'file','filename':'source.xlsx'},'output_language':'en'}
+    preview=disclosure(snapshot,'boxplot','owner')
+    assert preview['summary']['valid_count']==3
+    assert preview['summary']['paired_direction']=='first_minus_second'
+    assert preview['summary']['variables']==[dict(column='C',name='Score',unit='cm')]
+    assert preview['summary']['variable_count']==1
+    labels={item['key']:item['value'] for item in preview['labels']}
+    assert labels=={'field:C':'Score','unit:C':'cm','group:0':'Visit 1','group:1':'Baseline'}
+    request=dict(version=preview['version'],confirmed=True,source_digest=preview['source_digest'],labels=labels)
+    with pytest.raises(StorageError):
+        freeze_confirmation(snapshot,'boxplot','owner',{**request,'labels':{**labels,'group:1':'Visit 1'}})
+    with pytest.raises(StorageError):
+        freeze_confirmation(snapshot,'boxplot','owner',{**request,'labels':{**labels,'field:A':'Pair ID'}})
+    labels.update({'group:0':'Follow-up','group:1':'Start','field:C':'Length'})
+    external=freeze_confirmation(snapshot,'boxplot','owner',request)
+    outgoing,expected=worker_material(value,groups,external=external)
+    assert outgoing['paired_values']==[list(pair) for pair in zip(*groups)]
+    assert outgoing['plot_config']['paired_direction']=='first_minus_second'
+    from app.domain.external_material import plot_instructions, explanation_instructions
+    plot_prompt = plot_instructions(external, value)
+    assert '[first,second]' in plot_prompt and 'first minus second' in plot_prompt
+    assert 'before-after' not in plot_prompt
+    assert expected['paired_summary']['n_pairs']==3 and expected['paired_summary']['difference']['mean']==pytest.approx(-2)
+    assert expected['variables']==[dict(column='C',name='Length',unit='cm')]
+    assert 'Follow-up - Start' in expected['caption']
+    assert 'PRIVATE' not in repr(outgoing) and 'Visit 1' not in repr(outgoing)
+    figure=dict(id='figure',title='Figure 1',figure_number=1,sha256='c'*64,language='en',
+                engine={'id':'openai_comparison_plot_v3'},external_processing=external)
+    snapshot['figure']=figure
+    sent=disclosure(snapshot,'explanation','owner')
+    approved=freeze_confirmation(snapshot,'explanation','owner',dict(version=sent['version'],confirmed=True,
+        source_digest=sent['source_digest'],labels={entry['key']:entry['value'] for entry in sent['labels']}))
+    explanation_prompt = explanation_instructions(approved, value)
+    assert 'comparison.direction' in explanation_prompt and 'before-after' not in explanation_prompt
+    _,outbound=explanation_material(value,figure,approved)
+    assert outbound['facts']['comparison.direction']['raw']=='Follow-up - Start'
+    assert outbound['facts']['data.valid']['raw']==3
+    assert not any(word in repr(outbound) for word in ('PRIVATE','Visit 1','Baseline','Score','pair_id_column','row_audit','paired_values'))
+
+
+@pytest.mark.parametrize('language',['zh-CN','en'])
+def test_long_pairs_word_facts_and_summary_use_matches_and_the_chosen_visit_order(language):
+    from app.domain.comparison_facts import build_payload
+    from app.domain.statistics_reader_reports.narrative import observations
+    from app.adapters.report_docx import build_report
+    from tests.adapters.test_analysis_plot_response import png
+    value,_=long_comparison(language)
+    figure=dict(id='figure',sha256='c'*64,title='Figure 1',figure_number=1,
+                caption='Checked observations',engine={'id':'openai_comparison_plot_v3'})
+    facts=build_payload(value,figure)['facts']
+    assert (facts['data.total']['raw'],facts['data.valid']['raw'],facts['data.excluded']['raw'])==(7,3,1)
+    assert facts['comparison.direction']['raw']=='Visit 1 - Baseline'
+    assert 'incomplete_pair' not in facts['data.exclusions']['raw']
+    assert ('Long-format' if language=='en' else '长表') in facts['method.summary']['raw']
+    assert ('Wide-format' if language=='en' else '宽表') not in facts['method.summary']['raw']
+    text=observations(value,language)
+    assert ('3 complete pairs' if language=='en' else '3 个完整配对') in text
+    assert 'Visit 1 − Baseline' in text
+    explanation=dict(id='explanation',language=language,engine={'id':'analysis_explanation_v3'},sections=[],
+                     limitations=[],verification={'note':'Checked'},provenance={'input_sha256':'d'*64})
+    saved=dict(project=dict(id='project',name='Research',research_topic='LOCAL'),result=value,figure=figure,explanation=explanation)
+    report=dict(id='report',created_at='2026',engine={'id':'word_analysis_report_v3'},input_sha256='e'*64)
+    doc=Document(BytesIO(build_report(saved,report,png())))
+    paragraphs='\n'.join(p.text for p in doc.paragraphs)
+    assert ('3 complete pairs' if language=='en' else '3 个完整对') in paragraphs
+    assert 'incomplete_pair' not in paragraphs
+    assert '6 complete pairs' not in paragraphs and '6 个完整对' not in paragraphs
+
+
+def test_long_pair_report_material_only_uses_the_exact_matched_rows_in_order():
+    from types import SimpleNamespace
+    from app.domain.statistics_reader_reports.paired_evidence import paired_readings
+    value,groups=long_comparison()
+    plot=dict(group_rows=deepcopy(value['row_audit']['group_rows']),groups=groups)
+    pair=SimpleNamespace(content=dict(result=value,frozen_plot=plot))
+    reading,=paired_readings([pair],'en')
+    assert reading['original_columns']=={'time':'B','endpoint':'C'}
+    assert reading['time_order']==['Visit 1','Baseline']
+    assert reading['first_minus_second']==dict(pairs=3,positive=0,negative=3,zero=0,minimum=-3.,maximum=-1.,
+                                                worksheet='Run 01 Saved plot data')
+    assert 'pair_id_column' not in repr(reading)
+    plot['group_rows'][0].reverse()
+    assert 'first_minus_second' not in paired_readings([pair],'en')[0]
+
+@pytest.mark.parametrize(('language', 'excluded', 'zero'), [
+    ('en', 'Pairs excluded for a zero difference', 'Complete pairs with zero difference'),
+    ('zh-CN', '因差值为零排除的配对数', '零差值完整对数'),
+])
+def test_paired_t_zero_count_means_no_exclusions_not_no_equal_measurements(language, excluded, zero):
+    from app.domain.comparison_facts import build_payload
+    from app.domain.comparison.kernel import compute_comparison
+    from app.domain.statistics_reader_reports.tables import result_tables
+    from types import SimpleNamespace
+    figure = dict(title='Comparison', figure_number=1, id='figure', sha256='a' * 64)
+    groups = [[5., 4., 7., 4., 6., 4.], [5., 2., 6., 4., 2., 1.]]
+    for method in ('paired_t', 'wilcoxon'):
+        result, _ = comparison_result(language, 'paired', method)
+        result['statistics'] = compute_comparison(groups, method=method)
+        data = build_payload(result, figure)['facts']['comparison.zero_count']
+        if method == 'paired_t':
+            assert data['raw'] == 0 and data['label'] == excluded
+            source = SimpleNamespace(content=dict(result=result), source_id=result['id'])
+            _, tsv = next(result_tables(source, 1, language))
+            assert excluded in tsv.decode()
+            assert excluded not in next(result_tables(source, 1, language, context_schema_version=13))[1].decode()
+        else:
+            assert data['raw'] == 2 and data['label'] == zero
+
+
+def test_paired_t_archived_evidence_only_verifies_the_exact_saved_fact_label():
+    from app.domain.artifact_contracts import figure_metadata, explanation_metadata
+    from app.domain.external_material import explanation_material
+    from app.domain.explanation_content import render_explanation
+    from app.domain.reports import validate_sources
+    from app.core.exceptions import StorageError
+
+    value, groups = comparison_result('en', 'paired')
+    external = confirmation(value)
+    _, expected = worker_material(value, groups, external=external)
+    figure = {**figure_metadata(value, expected, {'model':'synthetic'}, external=external), 'id':'figure','sha256':'c'*64}
+    checked = confirmation(value, 'explanation', figure)
+    local, outbound = explanation_material(value, figure, checked)
+    key = 'comparison.zero_count'
+    assert outbound['facts'][key]['label'] == 'Pairs excluded for a zero difference'
+    local['facts'][key]['label'] = 'Complete pairs with zero difference'
+    draft = {section:'Based on '+', '.join('{{'+ref+'}}' for ref in refs)+'.'
+             for section, refs in local['required_references'].items()}
+    provenance = dict(model='synthetic', external_processing=checked)
+    saved = explanation_metadata(value, figure, render_explanation(draft, local), local, provenance)
+    validate_sources(value, figure, saved)
+    next(item for item in saved['sections'][3]['evidence'] if item['key'] == key)['value'] = '7'
+    with pytest.raises(StorageError):
+        validate_sources(value, figure, saved)

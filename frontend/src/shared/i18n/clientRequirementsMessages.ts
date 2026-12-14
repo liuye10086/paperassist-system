@@ -316,7 +316,7 @@ export const clientRequirementsMessages:Record<string,string> = {
   "结构核对不确认供体、切片或重复关系，请在实验设计中补充。": "Structural review does not confirm donors, sections or replicate relationships. Complete these in study design.",
   "当前能力": "Available capabilities",
   "可确认并发布结构；生信分析流程未开放。H5 原件保存不表示内部已核对。": "Review and publish structures. Biological analysis is unavailable; saved H5 files have not been internally verified.",
-  "接受此数据集及结构核对结果；后续设计、质控和方法须另行确认。": "Accept this dataset and its structural checks. Design, quality control and methods require separate confirmation.",
+  "发布此版本只确认文件结构和样本映射。研究设计和分析方法仍需核对。": "Publishing this version confirms the file structure and sample mapping. Review the study design and analysis methods separately.",
   "确认并发布数据集版本": "Confirm and publish dataset version",
   "候选尚未就绪，请查看任务状态。": "Candidate is not ready. Check the task status.",
   "确认结果待核对，请重新读取原导入。": "Confirmation is unverified. Reload the original import.",

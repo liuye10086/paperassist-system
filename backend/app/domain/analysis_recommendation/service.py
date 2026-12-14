@@ -110,9 +110,27 @@ class RecommendationService:
             except StorageError as exc:
                 if exc.code not in ('recommendation_not_configured','explanation_not_configured'):raise
                 policy=None
+            # A refresh or another tab uses a different HTTP key. Match the full
+            # approved material (including aliases) inside the serialized write.
+            previous = db.execute("""
+                SELECT * FROM tasks
+                WHERE project_id=%s AND user_id=%s AND task_type='analysis_recommendation'
+                  AND input_digest=%s AND (status IN ('queued','running','waiting_input',
+                      'waiting_confirmation','succeeded') OR reason_code='submission_unknown')
+                ORDER BY created_at DESC LIMIT 1
+            """, (project, self.store.user_id, digest)).fetchone()
+            if previous:
+                if previous['status'] != 'succeeded':
+                    return self.store.reuse_request(db, previous, key), 200
+                if previous['input_snapshot']['recommendation_policy'] == policy:
+                    saved = self.get(previous['id'])
+                    if saved['recommendation']:
+                        return self.store.reuse_request(db, previous, key), 200
             now=datetime.now(timezone.utc)
             snapshot=dict(schema_version=raw.get('schema_version',1),project_id=project,filename=record['filename'],source=preview['source'],
                 request=raw,payload=payload,external_processing=external,recommendation_policy=policy,require_explanation=True)
+            if raw.get('schema_version') == 5:
+                snapshot['prompt_revision'] = 2
             task=dict(id=str(uuid4()),project_id=project,user_id=self.store.user_id,task_type='analysis_recommendation',
                 idempotency_key=key,input_digest=digest,input_snapshot=snapshot,workflow_version=request_version(raw),status='queued',
                 phase='plan',revision=1,current_attempt=0,reason_code=None,created_at=now,updated_at=now)
@@ -137,7 +155,7 @@ class RecommendationService:
             row=db.execute('SELECT * FROM task_checkpoints WHERE task_id=%s ORDER BY seq DESC LIMIT 1',(task_id,)).fetchone()
             result=row['state_json'].get('recommendation') if row else None
             if result:
-                from app.domain.analysis_recommendation.policy import instructions_for
+                from app.domain.analysis_recommendation.policy import snapshot_instructions
                 from app.domain.admin_configuration.model_consumption import task_instructions
                 from app.domain.model_usage.gateway import input_digest
                 try:
@@ -153,7 +171,7 @@ class RecommendationService:
                 if (task['status']!='succeeded' or row['node']!='done' or result['sha256']!=request_digest(material)
                         or not call or call['provider_status']!='completed'
                         or call['call_key']!=call_key(snapshot['request'])
-                        or call['input_digest']!=input_digest(instructions=task_instructions(db,task,instructions_for(snapshot['payload']),'recommendation'),payload=snapshot['payload'])
+                        or call['input_digest']!=input_digest(instructions=task_instructions(db,task,snapshot_instructions(snapshot),'recommendation'),payload=snapshot['payload'])
                         or result['task_id']!=task_id or result['model_call_id']!=call['id'] or not call['provider_response_id']):
                     raise source_conflict()
         return dict(task=self.store.public_task(task),source=snapshot['source'],input_version=input_version(task),

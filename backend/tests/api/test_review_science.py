@@ -31,7 +31,7 @@ def mock_local_summary(values, **kwargs):
     return dict(n=len(values), mean=5.0, std=2.0, min=1.0, q1=3.0, median=5.0, q3=7.0, max=9.0, iqr=4.0, warnings=[])
 
 
-def queued_analysis(client, monkeypatch):
+def analysis_intent(client, monkeypatch):
     from tests.api.test_manuscript_review_v2_bridge import published
     from tests.helpers.analysis_plan import confirmed_sample
     from app.domain.tasks.execution import run_task
@@ -53,6 +53,11 @@ def queued_analysis(client, monkeypatch):
     round = client.get(url + '/rounds/' + response.json()['id']).json()
     path = url + '/rounds/' + round['id']
     body = dict(plan_revision=round['revision'], item_id=round['items'][0]['id'], file_id=file['id'], expected_setup_revision=1)
+    return url, path, round, base, file_path, body
+
+
+def queued_analysis(client, monkeypatch):
+    url, path, round, base, file_path, body = analysis_intent(client, monkeypatch)
     response = client.post(path + '/statistics-tasks', json=body, headers={'Idempotency-Key': 'science-statistics'})
     assert response.status_code == 202, response.text
     return url, path, round, base, file_path, response.json(), body

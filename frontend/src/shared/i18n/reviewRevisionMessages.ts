@@ -1,4 +1,6 @@
 export const reviewRevisionMessages:Record<string,string>={
+ '正在读取送审稿和返回的 Word……':'Loading the submitted manuscript and the returned Word file…',
+ '确认回复并生成 Word':'Confirm reply and generate Word',
  '新图采用需要外置编号和固定配置/投影；请使用图表工作台的新图，旧箱线图仍可关联及历史读取。':'New figure adoption needs external numbering and frozen configuration/projection. Use a saved figure from the figure workbench; legacy boxplots remain linkable and readable in history.',
  '采用成功的新图':'Adopt a successful saved figure','采用的成功绘图任务':'Successful plot task to adopt','明确替代的固定旧图':'Fixed old figure to replace','采用新图的理由':'Reason for figure adoption','保存新图采用关系':'Save figure adoption','本批采用的新图':'Figures adopted in this batch','本批采用新图':'Adopt this new figure','新图已固定；需在具体修改中选择采用并另存新稿。':'The new figure is fixed. Explicitly select it in the revision and save a new manuscript.',
 

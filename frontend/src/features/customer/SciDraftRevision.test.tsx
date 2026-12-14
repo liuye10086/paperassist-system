@@ -59,7 +59,7 @@ function server(lost = false, original: LiveRequest = parent) {
       const request = records.find(item => item.id === (endpoint.startsWith('draft-reader?') ? url.split('/').at(-2) : endpoint))
       if (request && endpoint.startsWith('draft-reader?')) {
         const detail = draftDetail(request.id, request.input.revision_of_request_id ?? null)
-        const scoped = {...detail, target_sections:request.input.target_sections}
+        const scoped = {...detail, target_sections:request.input.target_sections, writing_call_estimate_micro_usd:170000}
         if ('draft_advice' in request.input && request.input.draft_advice === true) {
           return Response.json({...scoped, draft:null, changes:[], can_revise:false, draft_advice:true,
             advice:'先概括主要结论，再保留一句局限说明。'})
@@ -139,9 +139,9 @@ it('uses the shared thesis chat to upload, revise chapters, ask advice and follo
   fireEvent.click(screen.getByRole('button', {name:'多选章节'}))
   expect(screen.queryByRole('checkbox', {name:'选择 Reference list'})).toBeNull()
   fireEvent.click(screen.getByRole('checkbox', {name:'选择 Study conclusions'}))
-  function send(message: string) {
+  function send(message: string, name = '发送修改意见') {
     fireEvent.change(screen.getByRole('textbox', {name:'修改意见'}), {target:{value:message}})
-    fireEvent.click(screen.getByRole('button', {name:'发送修改意见'}))
+    fireEvent.click(screen.getByRole('button', {name}))
   }
   send('Explain the selected school chapters.')
   await screen.findByRole('heading', {name:'Revised draft w2'})
@@ -149,7 +149,7 @@ it('uses the shared thesis chat to upload, revise chapters, ask advice and follo
     target_sections:[methods.id, conclusion.id]})
 
   fireEvent.click(screen.getByRole('button', {name:'取消多选'}))
-  send('研究方法怎么写？')
+  send('研究方法怎么写？', '获取评审建议')
   await screen.findByText('先概括主要结论，再保留一句局限说明。')
   expect(api.input()).toMatchObject({revision_of_request_id:'w2', schema_version:3, draft_advice:true, target_sections:[methods.id]})
   expect(screen.getByRole('heading', {name:'Revised draft w2'})).toBeTruthy()
@@ -216,6 +216,8 @@ it('sends SCI feedback directly and bases the next message on the completed revi
   expect(screen.getByText('全文（按意见文件）')).toBeTruthy()
   fireEvent.change(box, {target: {value: 'Clarify the control group.'}})
   expect(api.posts).toEqual(['draft-feedback'])
+  expect(screen.getByText(/OpenAI.*US\$0\.17/)).toBeTruthy()
+  expect(screen.getByText('查看发送范围和费用说明').closest('details')?.open).toBe(false)
   expect(screen.queryByRole('checkbox')).toBeNull()
   const send = screen.getByRole('button', {name:'发送修改意见'})
   expect(send).toHaveProperty('disabled', false)
@@ -283,14 +285,110 @@ it('follows the preview midpoint and lets one button start and cancel multi-sele
   expect(api.input()).toMatchObject({target_sections:['discussion', 'conclusion'], instructions:'Clarify these sections.'})
 })
 
+it.each(['请评审讨论', '请把讨论评审一下', '请审阅讨论', '请审核讨论', '请检查讨论的逻辑', '请评价讨论', '请把讨论检查一下，只给建议，不改正文',
+  'Review the discussion', 'Feedback only on the discussion, do not rewrite it.'])('treats a review request as advice, never a rewrite (%s)', message => {
+  expect(resolveDraftChat(message, [{id:'title',heading:'Title'},{id:'discussion',heading:'Discussion'}], {active:'title'}))
+    .toMatchObject({kind:'advice',sectionIds:['discussion']})
+})
+
+it('distinguishes an absent review section, the whole document and a request to apply advice', () => {
+  const sections = [{id:'title',heading:'Title'},{id:'discussion',heading:'Discussion'}]
+  const scope = {active:'title', previous:['discussion']}
+  expect(resolveDraftChat('评审摘要', sections, scope)).toMatchObject({kind:'advice',sectionIds:[]})
+  expect(resolveDraftChat('请评审全文', sections, scope)).toMatchObject({kind:'advice',sectionIds:['title','discussion']})
+  expect(resolveDraftChat('请按评审建议修改', sections, scope)).toMatchObject({kind:'revision',sectionIds:['discussion'],inherited:true})
+  expect(resolveDraftChat('请按评审建议修改讨论', sections, scope)).toMatchObject({kind:'revision',sectionIds:['discussion'],inherited:true})
+  expect(resolveDraftChat('请按评审建议修改标题', sections, scope)).toMatchObject({kind:'revision',sectionIds:['title'],inherited:false})
+  expect(resolveDraftChat('只审阅讨论，不要改写正文', sections, {...scope, fromFile:true, selected:['discussion']})).toMatchObject({kind:'advice',sectionIds:['discussion']})
+  expect(resolveDraftChat('请修改讨论中的评审标准', sections, scope)).toMatchObject({kind:'revision',sectionIds:['discussion']})
+})
+
+it('shows a review action before charging, then applies only the reviewed sections when explicitly asked', async () => {
+  const api = server()
+  const view = render(<SciDraftRevision {...props}/>)
+  await screen.findByRole('heading', {name:'Original draft'})
+  const field = screen.getByRole('textbox', {name:'修改意见'})
+  fireEvent.change(field, {target:{value:'请评审讨论'}})
+  const review = screen.getByRole('button', {name:'获取评审建议'})
+  expect(screen.getByText(/评审问题、原稿/).textContent).toContain('US$0.17')
+  expect(screen.getByText('评审只给建议，不改动原稿。')).toBeTruthy()
+  expect(screen.queryByRole('button', {name:'发送修改意见'})).toBeNull()
+  expect(api.posts).toEqual([])
+  fireEvent.click(review)
+  fireEvent.click(review)
+  await screen.findByText('先概括主要结论，再保留一句局限说明。')
+  expect(api.posts).toEqual(['writing-previews','writing-authorizations','writing-requests'])
+  expect(api.input()).toMatchObject({revision_of_request_id:'w1',draft_advice:true,target_sections:['discussion'],instructions:'请评审讨论'})
+  expect(screen.getByRole('link',{name:'下载 Word'}).getAttribute('href')).toContain('/writing-requests/w1/')
+  view.unmount()
+  render(<SciDraftRevision {...props}/>)
+  await screen.findByRole('heading', {name:'Original draft'})
+  await screen.findByText('先概括主要结论，再保留一句局限说明。')
+  fireEvent.click(screen.getByRole('heading', {name:'Conclusion'}))
+  const apply = screen.getByRole('button', {name:'按建议修改 Discussion'})
+  expect(screen.queryByRole('button', {name:'发送修改意见'})).toBeNull()
+  expect(screen.getByText('目前修改范围：').parentElement?.textContent).toContain('Discussion')
+  expect(screen.getByRole('heading', {name:'Discussion'}).closest('section')!.hasAttribute('data-sci-revision-selected')).toBe(true)
+  expect(api.posts.filter(post=>post==='writing-requests')).toHaveLength(1)
+  fireEvent.click(apply)
+  fireEvent.click(apply)
+  await screen.findByRole('heading', {name:'Revised draft w3'})
+  expect(api.input()).toMatchObject({revision_of_request_id:'w1',target_sections:['discussion']})
+  expect(api.input()).not.toHaveProperty('draft_advice')
+  expect(api.input().instructions).toContain('先概括主要结论，再保留一句局限说明。')
+  expect(screen.getByRole('link',{name:'下载 Word'}).getAttribute('href')).toContain('/writing-requests/w3/')
+  expect(api.posts.filter(post=>post==='writing-requests')).toHaveLength(2)
+})
+
+it('does not offer to apply an advice receipt for another chapter', async () => {
+  const api = server()
+  const fallback = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const response = await fallback(url, init)
+    if (!url.includes('/w2/draft-reader?')) return response
+    return Response.json({...await response.json(),target_sections:['title']})
+  }))
+  render(<SciDraftRevision {...props}/>)
+  await screen.findByRole('heading', {name:'Original draft'})
+  fireEvent.change(screen.getByRole('textbox', {name:'修改意见'}), {target:{value:'请评审讨论'}})
+  fireEvent.click(screen.getByRole('button', {name:'获取评审建议'}))
+  await screen.findByRole('alert')
+  expect(screen.queryByText('先概括主要结论，再保留一句局限说明。')).toBeNull()
+  expect(screen.queryByRole('button', {name:/按建议修改/})).toBeNull()
+  expect(screen.getByRole('heading', {name:'Original draft'})).toBeTruthy()
+  expect(api.posts.filter(post=>post==='writing-requests')).toHaveLength(1)
+})
+
+it('can request advice without composing a prompt, using the latest revision as source', async () => {
+  const api = server()
+  render(<SciDraftRevision {...props}/>)
+  await screen.findByRole('heading', {name:'Original draft'})
+  fireEvent.change(screen.getByRole('textbox', {name:'修改意见'}), {target:{value:'重写结论'}})
+  fireEvent.click(screen.getByRole('button', {name:'发送修改意见'}))
+  await screen.findByRole('heading', {name:'Revised draft w2'})
+  fireEvent.click(within(screen.getByRole('region', {name:'稿件预览'})).getByRole('heading', {name:'Discussion'}))
+  expect(screen.queryByRole('button', {name:'发送修改意见'})).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:'获取评审建议'}))
+  await screen.findByText('先概括主要结论，再保留一句局限说明。')
+  expect(api.input()).toMatchObject({revision_of_request_id:'w2',target_sections:['discussion'],draft_advice:true})
+  expect(api.input().instructions).toContain('请评审所选内容')
+  fireEvent.click(screen.getByRole('button', {name:'多选章节'}))
+  expect(screen.queryByRole('button', {name:'按建议修改 Discussion'})).toBeNull()
+  expect(screen.getByRole('button', {name:'获取评审建议'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('checkbox', {name:'选择 Conclusion'}))
+  expect(screen.getByRole('checkbox', {name:'选择 Conclusion'})).toHaveProperty('checked', true)
+  expect(screen.getByRole('heading', {name:'Revised draft w2'})).toBeTruthy()
+  expect(api.posts.filter(post=>post==='writing-requests')).toHaveLength(2)
+})
+
 it('routes named chapters, follow-ups and advice through the correct draft and scope', async () => {
   const api = server()
   render(<SciDraftRevision {...props}/>)
   await screen.findByRole('heading', {name:'Original draft'})
   const preview = within(screen.getByRole('region', {name:'稿件预览'}))
-  function send(message: string) {
+  function send(message: string, name = '发送修改意见') {
     fireEvent.change(screen.getByRole('textbox', {name:'修改意见'}), {target:{value:message}})
-    fireEvent.click(screen.getByRole('button', {name:'发送修改意见'}))
+    fireEvent.click(screen.getByRole('button', {name}))
   }
   send('重写结论')
   await screen.findByRole('heading', {name:'Revised draft w2'})
@@ -301,7 +399,7 @@ it('routes named chapters, follow-ups and advice through the correct draft and s
   await screen.findByRole('heading', {name:'Revised draft w3'})
   expect(api.input()).toMatchObject({revision_of_request_id:'w2', target_sections:['conclusion']})
   fireEvent.click(preview.getByRole('heading', {name:'Discussion'}))
-  send('这段有什么问题？')
+  send('这段有什么问题？', '获取评审建议')
   await screen.findByText('先概括主要结论，再保留一句局限说明。')
   expect(api.input()).toMatchObject({revision_of_request_id:'w3', draft_advice:true, target_sections:['discussion']})
   expect(screen.getByRole('heading', {name:'Revised draft w3'})).toBeTruthy()

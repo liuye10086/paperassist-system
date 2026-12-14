@@ -2,6 +2,7 @@
 from app.domain.dataset_processing import analysis_stage_text, retained_fact_labels
 from collections import Counter
 from app.domain.artifact_contracts import artifact_language
+from app.domain.comparison.measurements import PAIRED_T_EXCLUSIONS, ZERO_PAIRS, comparison_count, long_pair
 
 METHODS={
     'welch_t':('Welch 独立样本 t 检验','Welch independent-samples t test'),
@@ -26,6 +27,7 @@ REASONS={
     'omnibus_no_interval':('总体检验没有单一效应区间','An omnibus test has no single effect interval'),
     'rank_interval_not_implemented':('本批未实现秩效应的置信区间','Rank-effect confidence intervals are not implemented in this batch')}
 EXCLUSIONS={
+    'incomplete_pair':('缺少另一时点或终点值，整对排除','incomplete pair excluded because a visit or endpoint was missing'),
     'selected_missing':('所选字段缺失，按完整记录或完整对排除','selected-field missingness, exclusion by complete record or complete pair'),
     'missing_measurement':('测量缺失','missing measurement'),
     'missing_numeric':('结局缺失','missing outcome'),
@@ -70,8 +72,12 @@ def assumptions_summary(result,language):
 def method_summary(result,language):
     stats=result['statistics']; inference=stats['inference']; design=stats['design']
     text=local(METHODS[stats['method']],language)+'. '
-    text+=local(('使用已确认参与组的完整记录，保持组顺序；未插补、去重或剔除离群值。','Complete observations from confirmed participating groups retain group order; no imputation, deduplication or outlier removal.'),language)+' '
-    if design=='paired': text+=local(('宽表按唯一且非缺失的配对 ID 确认同一观察单位，单侧测量缺失时整对排除。差值为第一测量减第二测量；有效 n 为完整对数。','Wide-format pairs are verified by unique nonmissing local IDs. A missing measurement excludes its entire pair. Difference is the first measurement minus the second; effective n counts complete pairs.'),language)+' '
+    if long_pair(result['selection']):
+        text += local(('统计阶段未新增插补、去重或自动剔除离群值。长表按同一个体的两个预设时点配对。缺少任一时点或终点值时排除整对，按第一个所选时点减第二个所选时点计算差值。有效 n 为完整对数。',
+                       'The analysis applies no additional imputation, deduplication or outlier removal. Long-format measurements are matched by individual at two prespecified visits. A missing visit or endpoint excludes the entire pair. The first selected visit minus the second defines the difference. Effective n counts complete pairs.'), language) + ' '
+    else:
+        text+=local(('使用已确认参与组的完整记录，保持组顺序；未插补、去重或剔除离群值。','Complete observations from confirmed participating groups retain group order; no imputation, deduplication or outlier removal.'),language)+' '
+        if design=='paired': text+=local(('宽表按唯一且非缺失的配对 ID 确认同一观察单位，单侧测量缺失时整对排除。差值为第一测量减第二测量；有效 n 为完整对数。','Wide-format pairs are verified by unique nonmissing local IDs. A missing measurement excludes its entire pair. Difference is the first measurement minus the second; effective n counts complete pairs.'),language)+' '
     text+=local(('总体检验采用对应 F/H 分布上尾。','The omnibus test uses the corresponding F/H upper tail.'),language) if inference['alternative']=='omnibus' else local(('检验固定双侧。','Tests are fixed two-sided.'),language)
     if stats['method']=='mann_whitney_u': text+=' '+local(('秩双列相关为 2U/(n第一组×n第二组)−1；方向为第一组相对第二组，不是均值或中位数差。','Rank-biserial effect is 2U/(n first group × n second group)−1, oriented first versus second; it is not a mean or median difference.'),language)
     elif stats['method']=='wilcoxon': text+=' '+local(('绝对差值并列采用平均秩；零差值仅从符号秩中排除，仍计入完整对。秩双列相关为 (R正−R负)/(R正+R负)，方向为第一测量减第二测量。','Absolute-difference ties use average ranks; zero differences are excluded only from signed ranks and remain included pairs. Rank-biserial effect is (Rplus−Rminus)/(Rplus+Rminus), oriented first minus second measurement.'),language)
@@ -123,7 +129,10 @@ def build_payload(result,figure):
     add('figure.number',('图号','Figure number'),figure['figure_number']); add('figure.title',('图标题','Figure title'),figure['title'])
     add('method.summary',('分析方法','Analysis method'),method_summary(result,language))
     add('comparison.assumptions',('用户声明的前提','User-declared assumptions'),assumptions_summary(result,language))
-    for key,source,labels in [('total','row_count',('原始行数','Source rows')),('valid','valid_count',('完整对数','Complete pairs') if stats['design']=='paired' else ('纳入观察数','Included observations')),('excluded','excluded_count',('排除原始行数','Excluded source rows'))]: add('data.'+key,labels,result['check'][source])
+    add('data.total', ('原始行数','Source rows'), result['check']['row_count'])
+    add('data.valid', ('完整对数','Complete pairs') if stats['design']=='paired' else ('纳入观察数','Included observations'),
+        comparison_count(result))
+    add('data.excluded', ('排除原始行数','Excluded source rows'), result['check']['excluded_count'])
     reasons=Counter(row['reason'] for row in result.get('row_audit',{}).get('excluded_rows',[]))
     exclusion='; '.join(local(EXCLUSIONS.get(reason,('排除原因：'+reason,'Exclusion reason: '+reason)),language)+f': {count}' for reason,count in sorted(reasons.items())) or local(('无排除记录','No excluded records'),language)
     add('data.exclusions',('排除口径','Exclusion basis'),exclusion)
@@ -141,7 +150,8 @@ def build_payload(result,figure):
     add('comparison.inference_summary',('推断算法配置','Inferential algorithm configuration'),inference_text(stats,language))
     add('comparison.confidence_interval',('置信区间','Confidence interval'),interval_text(stats['confidence_interval'],language))
     add('comparison.decision',('预设阈值判断','Prespecified threshold decision'),decision(stats['p_value']['value'],language))
-    add('comparison.zero_count',('零差值完整对数','Complete pairs with zero difference'),stats['inference']['zero_count'])
+    add('comparison.zero_count', PAIRED_T_EXCLUSIONS if stats['method'] == 'paired_t' else ZERO_PAIRS,
+        stats['inference']['zero_count'])
     add('comparison.family.policy',('比较族校正','Comparison-family adjustment'),'Holm' if stats['family']['policy']=='all_pairs_holm' else local(('仅主要检验，无组对比较族','Primary test only, no pairwise family'),language))
     add('comparison.family.size',('预声明组对比较数','Predeclared pair comparisons'),stats['family']['size'])
     add('comparison.family.alpha',('显著性阈值','Significance threshold'),stats['family']['alpha'])

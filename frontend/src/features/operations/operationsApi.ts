@@ -22,6 +22,11 @@ export type Account = {
   updated_at: number
   allowed_actions: string[]
 }
+export function matchesAccountReceipt(receipt: Partial<Account>, id: string, revision: number, role: string | null, active: boolean) {
+  return receipt.id === id && receipt.admin_revision === revision + 1
+    && receipt.role === role && receipt.active === active
+    && receipt.review_status === (role === null ? 'rejected' : 'approved')
+}
 export type RegistrationSummary = {
   user_id: string
   email: string

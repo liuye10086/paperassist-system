@@ -68,7 +68,8 @@ class ComparisonSelection(RoleSelection, StrictModel):
         methods={'independent':('welch_t','mann_whitney_u'),'paired':('paired_t','wilcoxon'),'multiple':('welch_anova','kruskal_wallis')}
         if self.method not in methods[self.design]: raise ValueError('Method does not match design.')
         if self.design=='paired' and self.data_roles and self.data_roles.structure=='paired_long':
-            if (self.numeric_column!=self.data_roles.endpoint or self.pair_id_column!=self.data_roles.individual_id
+            if (len({self.numeric_column, self.pair_id_column, self.data_roles.time}) != 3
+                or self.numeric_column!=self.data_roles.endpoint or self.pair_id_column!=self.data_roles.individual_id
                 or any(c is not None for c in (self.group_column,self.before_column,self.after_column))
                 or self.groups or self.missing_policy!='complete_pairs' or self.posthoc!='none'):
                 raise ValueError('Long paired roles do not match explicit endpoint and individual.')

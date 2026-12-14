@@ -1,6 +1,6 @@
 import {useRef} from 'react'
 import {manuscriptBase} from './manuscriptTypes'
-import {canonicalJson,listOf,requestUsesGroup,validAuthorization,validLiveRequest,wireDigest,type Authorization,type Bundle,type Grant,type LiveRequest} from './writingLiveTypes'
+import {canonicalJson,listOf,matchesWritingGrant,matchesWritingRequest,requestUsesGroup,validAuthorization,validLiveRequest,wireDigest,type Authorization,type Bundle,type Grant,type LiveRequest} from './writingLiveTypes'
 import type {useWritingOperation} from './useWritingOperation'
 
 type Operation=ReturnType<typeof useWritingOperation>
@@ -14,10 +14,8 @@ export async function intactBundle(bundle:Bundle){
  try{return await wireDigest(bundle.wire_json)===bundle.bundle_sha256&&new TextEncoder().encode(bundle.wire_json).length===bundle.wire_bytes}catch{return false}
 }
 
-// One confirmation for customer writing (D5). The calls and bodies are the same as the internal step-by-step flow:
-// an authorization bound to exactly [{bundle_id,bundle_sha256}] with confirmed:true, then the unchanged
-// writing request. Both POSTs go through the scoped operation, so an unknown result survives a reload and blocks
-// any further submission until the customer checks it.
+// A single click authorizes the exact digest and starts one writing request.
+// The scoped operation preserves uncertain submissions for recovery after reload.
 export default function useCustomerWritingSubmit({op,projectId,manuscriptId,items,onRequest,onRefresh}:{op:Operation;projectId:string;manuscriptId:string;items:LiveRequest[];onRequest:(request:LiveRequest)=>void;onRefresh:()=>Promise<boolean>}){
  const running=useRef(false)
  const authUrl=authorizationsUrl(projectId),requestUrl=`${manuscriptBase(projectId)}/${encodeURIComponent(manuscriptId)}/writing-requests`
@@ -34,7 +32,7 @@ export default function useCustomerWritingSubmit({op,projectId,manuscriptId,item
   return null
  }
  async function submit(bundle:Bundle){
-  if(running.current||op.busy||op.pending||!op.valid)return
+  if(running.current||op.busy||op.pending&&!op.pending.url.endsWith('/writing-previews')||!op.valid)return
   running.current=true
   try{
    if(!await intactBundle(bundle)){op.setError(materialsChanged);return}
@@ -42,13 +40,14 @@ export default function useCustomerWritingSubmit({op,projectId,manuscriptId,item
    if(!list)return
    let chosen=reusable(list.items,bundle)
    if(!chosen){
-    const created=await op.run(authUrl,(v):v is Authorization=>validAuthorization(v,projectId),{schema_version:2,confirmed:true,tasks:[{logical_task_id:'task-1',bundles:[{bundle_id:bundle.id,bundle_sha256:bundle.bundle_sha256}]}]},{freshAfterSuccess:true})
+    const tasks=[{logical_task_id:'task-1',bundles:[{bundle_id:bundle.id,bundle_sha256:bundle.bundle_sha256}]}]
+    const created=await op.run(authUrl,(v):v is Authorization=>validAuthorization(v,projectId),{schema_version:2,confirmed:true,tasks},{freshAfterSuccess:true})
     if(!created)return
-    const grant=created.manifest.tasks.find(g=>singleBundle(g,bundle))
-    if(created.status!=='active'||!grant){op.setError(materialsChanged);return}
-    chosen={auth:created,logical:grant.logical_task_id}
+    if(!matchesWritingGrant(created,bundle,tasks)){op.setError(materialsChanged);return}
+    chosen={auth:created,logical:tasks[0].logical_task_id}
    }
-   const result=await op.run(requestUrl,(v):v is LiveRequest=>validLiveRequest(v,projectId,manuscriptId),{schema_version:2,bundle_id:bundle.id,bundle_sha256:bundle.bundle_sha256,authorization_id:chosen.auth.id,logical_task_id:chosen.logical})
+   const execution={bundle_id:bundle.id,bundle_sha256:bundle.bundle_sha256,authorization_id:chosen.auth.id,logical_task_id:chosen.logical}
+   const result=await op.run(requestUrl,(v):v is LiveRequest=>validLiveRequest(v,projectId,manuscriptId)&&matchesWritingRequest(v,bundle,execution),{schema_version:2,...execution})
    if(result)onRequest(result)
   }finally{running.current=false}
  }

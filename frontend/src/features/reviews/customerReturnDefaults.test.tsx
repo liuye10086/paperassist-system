@@ -234,6 +234,24 @@ describe.each(['sci','thesis'] as const)('customer return after a refresh (%s)',
   fireEvent.click(await screen.findByRole('button',{name:'模拟重读已解析批次'}))
   await within(await screen.findByRole('region',{name:panelName(projectType)})).findByText(/合成导师返回\.docx · 已带入/)
  })
+ it('does not show an empty manuscript selector or a premature file choice while loading the return context',async()=>{
+  let finish!:(response:Response)=>void
+  const pending = new Promise<Response>(resolve=>{finish=resolve})
+  vi.stubGlobal('fetch',vi.fn((url:string)=>{
+   if(url.endsWith('/continuation-context'))return pending
+   throw new Error('unexpected read: '+url)
+  }))
+  render(<ReturnContinuationPanel projectId="p1" projectType={projectType} round={makeRound(projectType) as never}
+   documents={[oldDocument,newDocument] as never} recentFileIds={[newDocument.file_id]} active expanded customer
+   onPrepareNext={vi.fn()} onOpenTask={vi.fn()}/>)
+  expect(panel().querySelectorAll('select')).toHaveLength(0)
+  expect(panel().textContent).not.toContain('合成导师返回.docx · 已带入')
+  await act(async()=>{finish(Response.json(continuation))})
+  await within(panel()).findByText(/合成导师返回\.docx · 已带入/)
+  expect(panel().querySelectorAll('select')).toHaveLength(0)
+  expect(panel().textContent).toContain('（已带入）')
+ })
+
  it('keeps the just-uploaded Word after a remount, per account and round',async()=>{
   setApiSession('csrf','customer-a')
   const {state}=mockApi(projectType)

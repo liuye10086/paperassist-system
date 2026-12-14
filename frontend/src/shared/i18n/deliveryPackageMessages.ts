@@ -1,6 +1,17 @@
 // English for research-intake/DeliveryPackagePanel.tsx (B05 task 16). American spelling.
 // Blind review left the product on 2026-11-19; its labels only describe earlier snapshots.
 export const deliveryPackageMessages:Record<string,string>={
+ '事实 {numbers}':'Facts {numbers}',
+ '研究成果':'Research findings',
+ '来源 {number}':'Source {number}',
+ '正在保存 ZIP':'Saving ZIP',
+ 'ZIP 已生成':'ZIP ready',
+ '再次分发':'Redistribution',
+ '分图标签':'Panel labels',
+ '主张强度':'Claim strength',
+ '审核决定':'Review decision',
+ '质量检查':'Quality checks',
+ '适用范围':'Scope',
  // Stage, delivery type, member format, review copy and language labels.
  '首次交付':'First delivery',
  '修订交付':'Revised delivery',

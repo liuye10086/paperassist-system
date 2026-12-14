@@ -14,7 +14,6 @@ from app.domain.analysis_plan.references import PlannedAnalysisSource
 from app.domain.analysis_plan.context import ModernAnalysisContext, result_context
 from app.domain.comparison.contracts import ComparisonSelection, ComparisonStatistics, RowAudit, Variable, StrictModel, ENGINE
 from app.domain.comparison.checks import selected_records
-from app.domain.dataset_analysis import load_dataset
 
 
 class DescriptiveSummary(StrictModel):
@@ -83,31 +82,24 @@ def group_summaries(groups, labels):
     return [dict(label=label,statistics=summarize(values)) for label,values in zip(labels,groups)]
 
 
-def load_comparison_input(assets,project_id,file_id,result):
-    from app.domain.analysis_plan.service import validate_plan_reference
+def load_comparison_input(assets, project_id, file_id, result):
+    from app.domain.statistics_execution.verification import observation_inputs
+    return comparison_observations(result, *observation_inputs(assets, project_id, file_id, result))
+
+
+def comparison_observations(result, plan, record, sheet):
     from app.domain.comparison.kernel import ComparisonError
     from app.domain.fixed_statistics import compare_bounded as compute_comparison
     try:
-        if assets.owner_id is None:
-            # Trusted local recovery must reconstruct with the exact file owner's scope.
-            from app.adapters.task_store import DatasetTaskAssets
-            with assets.connection() as db:
-                owner=db.execute('''SELECT p.owner_id FROM projects p JOIN files f ON f.project_id=p.id
-                    WHERE p.id=%s AND f.id=%s''',(project_id,file_id)).fetchone()
-            if not owner:raise ValueError('Trusted recovery file identity missing.')
-            assets=DatasetTaskAssets(owner['owner_id'],assets.db_config,assets.directory)
         ComparisonResult.model_validate(result,strict=True)
-        plan=validate_plan_reference(assets,project_id,file_id,result)
         if plan is None or plan['schema_version'] not in (3,4,5) or plan['selection']['task_type']!='group_comparison':raise ValueError('Comparison requires its confirmed v3 plan.')
-        record,_,sheet=load_dataset(assets,project_id,file_id,result['source']['dataset_id'],expected_source=result['source'])
         chosen=ComparisonSelection.model_validate(plan['selection'],strict=True)
         groups,variables,audit,labels=selected_records(sheet,chosen)
-        from app.domain.statistics_execution.verification import should_recompute, require_receipt
+        from app.domain.statistics_execution.verification import should_recompute
         if should_recompute():
             computed=compute_comparison(groups,method=chosen.method,posthoc=chosen.posthoc,cache_identity=result['source'])
             summaries=group_summaries(groups,labels)
         else:
-            require_receipt(assets,project_id,file_id,result)
             computed=result['statistics']; summaries=result['groups']
         if (not statistics_match(result['statistics'],computed) or not statistics_match(result['groups'],summaries,summaries=True)
                 or result['variables']!=variables or result['row_audit']!=audit or result['engine']['id']!=ENGINE or result['filename']!=record['filename']):
@@ -120,16 +112,16 @@ def load_comparison_input(assets,project_id,file_id,result):
 def execute(project_id,file_id,request,store,settings):
     from app.domain.statistics_execution.verification import require_worker
     require_worker()
-    from app.domain.analysis_plan.service import validate_plan_reference
+    from app.domain.analysis_plan.service import checked_plan_inputs
     from app.domain.comparison.kernel import ComparisonError
     from app.domain.fixed_statistics import compare_bounded as compute_comparison
     saved=store.analysis_setup(project_id,file_id)
     if saved is None or saved['revision']!=request.expected_revision:raise StorageError('setup_conflict','分析配置已变化，请重新读取。',409)
-    plan=validate_plan_reference(store,project_id,file_id,saved)
+    plan, record, sheet = checked_plan_inputs(store, project_id, file_id, saved)
     if plan is None or plan['schema_version'] not in (3,4,5) or plan['selection']['task_type']!='group_comparison':raise StorageError('task_source_conflict','比较分析须经独立计划批准。',409)
     cached=store.analysis_run(project_id,file_id,request.expected_revision,ENGINE)
     if cached is not None:return cached
-    record,source,sheet=load_dataset(store,project_id,file_id,plan['source']['dataset_id'],expected_source=plan['source'])
+    source = plan['source']
     chosen=ComparisonSelection.model_validate(plan['selection'],strict=True)
     groups,variables,audit,labels=selected_records(sheet,chosen)
     started=datetime.now(timezone.utc).isoformat()

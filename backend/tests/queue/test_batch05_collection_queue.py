@@ -21,7 +21,7 @@ from app.adapters.figure_workbench_store import read_bundle
 from app.domain.external_processing import digest
 from tests.api.test_analysis import client
 from tests.integration.test_batch05_figure_store import source
-from tests.integration.test_batch05_figure_execution import frozen_policy,IndependentLineProvider
+from tests.integration.test_batch05_figure_execution import frozen_policy,IndependentLineProvider,freeze_historical_contract
 from tests.integration.test_b07_repair_versions import SyntheticSentenceProvider
 from tests.integration.test_batch06_pipeline import checked_policy
 from tests.queue.test_real_worker import worker_stack
@@ -48,7 +48,7 @@ pytestmark=pytest.mark.skipif(os.environ.get('PAPERASSIST_RUN_QUEUE_TESTS')!='1'
 
 
 @pytest.fixture
-def batch05_stack(postgres_schema,tmp_path):
+def isolated_worker_stack(postgres_schema,tmp_path):
     assert postgres_schema.url.database=='paperassist_system_test'
     test_id=postgres_schema.schema.removeprefix('pa_test_')
     stack=worker_stack.prepare(PROJECT_ROOT,local_config(),test_id=test_id,assets=tmp_path/'data')
@@ -80,7 +80,7 @@ def override_file(tmp_path):
 
 def start(stack,override):
     worker_stack.compose(stack,['--file',str(override),'up','-d','--wait','--wait-timeout','90'],timeout=180)
-    assert {c['service'] for c in worker_stack.owned_containers(stack) if c['health']=='healthy'}=={'worker','dispatcher','rabbitmq'}
+    assert {c['service'] for c in worker_stack.owned_containers(stack) if c['health']=='healthy'}=={'worker','dispatcher','rabbitmq','pdf-renderer'}
 
 
 def until(check,timeout=150):
@@ -103,45 +103,78 @@ def succeeded(repository,project,collection_id,request_id):
     return request if request['status']=='succeeded' else None
 
 
-def synthetic_figure(workbench,project,result,config_id,monkeypatch):
+def consume_artifact(task, offline_worker, execute, provider):
+    # Source verification recalculates the underlying statistics. Hosts without
+    # the Linux sandbox use the locked worker and an isolated HTTP transport.
+    for _ in range(5):
+        if offline_worker:
+            offline_worker('import batch08_artifact_bootstrap; '
+                           'from app.domain.tasks.execution import run_task; '
+                           'run_task(sys.argv[1], int(sys.argv[2]))',
+                           task['id'], str(task['revision']), artifact_transport=True)
+            with database_connection() as db:
+                task = db.execute("""SELECT id, revision, status, error_code, result_figure_id
+                    FROM tasks WHERE id=%s""", (task['id'],)).fetchone()
+        else:
+            task = execute(task['id'], task['revision'], provider_factory=lambda: provider)
+        assert task is not None
+        if task['status'] not in ('running', 'queued'):
+            break
+    assert task['status'] == 'succeeded', task
+    return task
+
+
+def synthetic_figure(workbench,project,result,config_id,monkeypatch,offline_worker=None):
     args=(project,result['file_id'],result['id'],config_id)
     monkeypatch.setattr('app.domain.figure_workbench.tasks.policy_for',frozen_policy)
     preview=workbench.external_preview(*args)
     task=submit(workbench,*args,GenerateFigure(idempotency_key='queue-source-figure',external_processing={'confirmed':True,'payload_sha256':preview['payload_sha256']}))['task']
-    provider=VersionedIndependentLineProvider(result,pending=False)
-    for _ in range(5):
-        task=run_figure_workbench_task(task['id'],task['revision'],provider_factory=lambda:provider)
-        assert task is not None
-        if task['status'] in ('succeeded','failed'):break
-    assert task['status']=='succeeded',task
+    provider = None if offline_worker else VersionedIndependentLineProvider(result, pending=False)
+    task = consume_artifact(task, offline_worker, run_figure_workbench_task, provider)
     return read_bundle(workbench.assets,project,task['result_figure_id'])
 
 
-def synthetic_explanation(workbench,project,result,config_id,bundle,monkeypatch):
+def synthetic_explanation(workbench,project,result,config_id,bundle,monkeypatch,offline_worker=None):
     monkeypatch.setattr('app.domain.figure_workbench.tasks.policy_for',checked_policy)
     task=submit(workbench,project,result['file_id'],result['id'],config_id,GenerateFigure(idempotency_key='queue-source-explanation',
         external_processing={'confirmed':True,'payload_sha256':digest(build_payload(bundle))}),figure_id=bundle['figure']['id'])['task']
-    provider=SyntheticSentenceProvider()
-    task=run_figure_explanation_task(task['id'],task['revision'],provider_factory=lambda:provider)
-    assert task is not None and task['status']=='succeeded',task
-    return task
+    provider = None if offline_worker else SyntheticSentenceProvider()
+    return consume_artifact(task, offline_worker, run_figure_explanation_task, provider)
 
 
-def test_collection_wait_restart_compensation_and_word_crash_publish_once(client,batch05_stack,tmp_path,monkeypatch):
-    stack=batch05_stack;override=override_file(tmp_path)
-    workbench,project,result=source(client)
-    args=(project,result['file_id'],result['id'])
-    configured=workbench.save(*args,SaveConfiguration(config={'figure_kind':'line','language':'en','projection':{'x_column':'A','y_column':'C'}}))
-    assert configured['version']['figure_contract']==3
-    config_id=configured['version']['id'];check=check_projection(workbench,*args,config_id)
-    confirm_projection(workbench,*args,config_id,ConfirmProjection(input_sha256=check['input_sha256'],approved=True))
+def prepare_line(client, offline_statistics, *, contract_version=4):
+    from app.domain.figure_workbench.projection_execution import run_projection_task
+
+    def execute(task_id, revision):
+        if offline_statistics:
+            return offline_statistics(client, task_id)
+        return run_projection_task(task_id, revision)
+
+    workbench, project, result = source(client, wait_for_task=offline_statistics)
+    args = project, result['file_id'], result['id']
+    configured = workbench.save(*args, SaveConfiguration(config={
+        'figure_kind': 'line', 'language': 'en', 'projection': {'x_column': 'A', 'y_column': 'C'}}))
+    assert configured['version']['figure_contract'] == 4
+    version = configured['version']['id']
+    freeze_historical_contract(version, contract_version)
+    check = check_projection(workbench, *args, version, run=execute)
+    confirm_projection(workbench, *args, version,
+                       ConfirmProjection(input_sha256=check['input_sha256'], approved=True), run=execute)
+    return workbench, project, result, version
+
+
+def test_collection_wait_restart_compensation_and_word_crash_publish_once(
+        client, isolated_worker_stack, tmp_path, monkeypatch, offline_statistics, offline_worker):
+    stack = isolated_worker_stack
+    override = override_file(tmp_path)
+    workbench, project, result, config_id = prepare_line(client, offline_statistics)
     repository=CollectionStore(workbench.assets)
     state=repository.create(project,CollectionRequest(title='Linux queue report',language='en',items=[{'figure_config_version_id':config_id}]),'queue-collection')
-    assert state['versions'][0]['items'][0]['dependency_engine']=='figure_explanation_v2'
+    assert state['versions'][0]['items'][0]['dependency_engine']=='figure_explanation_v5'
     collection_id=state['id'];version_id=state['current_version_id'];request_id=state['versions'][0]['requests'][0]['id']
     assert build_state(repository,project,collection_id,request_id)['missing']==[{'figure_config_version_id':config_id,'kind':'figure'}]
     with database_connection() as db:
-        assert db.execute("SELECT count(*) AS n FROM task_attempts a JOIN tasks t ON t.id=a.task_id WHERE t.task_type='figure_projection'").fetchone()['n']==0
+        assert db.execute("SELECT count(*) AS n FROM task_attempts a JOIN tasks t ON t.id=a.task_id WHERE t.task_type='figure_projection'").fetchone()['n']==2
         assert db.execute("SELECT count(*) AS n FROM tasks WHERE task_type='collection_word_report'").fetchone()['n']==0
     start(stack,override)
     # Real dispatcher is alive; waiting does not occupy its sole worker.
@@ -149,8 +182,8 @@ def test_collection_wait_restart_compensation_and_word_crash_publish_once(client
     worker_stack.stop(stack);start(stack,override)
     assert build_state(repository,project,collection_id,request_id)['missing'][0]['kind']=='figure'
     worker_stack.stop(stack)
-    bundle=synthetic_figure(workbench,project,result,config_id,monkeypatch)
-    assert bundle['figure']['engine']['id']=='openai_figure_workbench_v3'
+    bundle=synthetic_figure(workbench,project,result,config_id,monkeypatch,offline_worker)
+    assert bundle['figure']['engine']['id']=='openai_figure_workbench_v4'
     assert [point['y'] for point in bundle['figure']['statistics']['series'][0]['points']]==[9.,8.,7.,6.]
     start(stack,override)
     until(lambda:build_state(repository,project,collection_id,request_id)['missing']==[{'figure_id':bundle['figure']['id'],'kind':'explanation'}],timeout=60)
@@ -158,11 +191,9 @@ def test_collection_wait_restart_compensation_and_word_crash_publish_once(client
     worker_stack.stop(stack);start(stack,override)
     assert build_state(repository,project,collection_id,request_id)['missing'][0]['kind']=='explanation'
     worker_stack.stop(stack)
-    # Simulate the publication/advancement process gap: publisher is local synthetic,
-    # and the stopped real dispatcher is the only component allowed to enqueue Word.
-    with monkeypatch.context() as gap:
-        gap.setattr('app.domain.report_collections.service.advance_pending',lambda **kwargs:0)
-        explained=synthetic_explanation(workbench,project,result,config_id,bundle,gap)
+    # The real dispatcher is stopped. Publishing the explanation alone must
+    # leave the collection waiting until dispatch restarts.
+    synthetic_explanation(workbench,project,result,config_id,bundle,monkeypatch,offline_worker)
     assert build_state(repository,project,collection_id,request_id)['task_id'] is None
     start(stack,override)
     first=until(lambda:succeeded(repository,project,collection_id,request_id))
@@ -189,7 +220,16 @@ def test_collection_wait_restart_compensation_and_word_crash_publish_once(client
         assert db.execute('SELECT count(*) AS n FROM task_outbox WHERE task_id=%s AND published_at IS NOT NULL',(second['task_id'],)).fetchone()['n']>=2
     assert repository.download(project,collection_id,first_meta['id'])[1]==first_bytes
     assert recovered['report']['id']!=first_meta['id']
-    assert len(list((tmp_path/'data'/'collection_reports').glob('*.docx')))==2
+    from tests.integration.test_reports import stored_report_path
+    from tests.queue.report_artifacts import stored_documents
+    second_meta, second_bytes = repository.download(project, collection_id, recovered['report']['id'])
+    documents = stored_documents(tmp_path / 'data')
+    assert len(documents) == 2
+    assert documents == {stored_report_path(m, collection=True) for m in (first_meta, second_meta)}
+    assert hashlib.sha256(second_bytes).hexdigest() == second_meta['sha256']
+    with database_connection() as db:
+        # Publication and retry must not start another projection.
+        assert db.execute("SELECT count(*) AS n FROM task_attempts a JOIN tasks t ON t.id=a.task_id WHERE t.task_type='figure_projection'").fetchone()['n'] == 2
     worker_stack.stop(stack);start(stack,override)
     assert repository.export(project,collection_id,version_id,'queue-explicit-2')['report']['id']==recovered['report']['id']
     assert repository.download(project,collection_id,first_meta['id'])[1]==first_bytes
@@ -200,7 +240,7 @@ def test_collection_wait_restart_compensation_and_word_crash_publish_once(client
     evidence={'schema':stack.environment['PAPERASSIST_DB_SCHEMA'],'project':stack.project,'collection_id':collection_id,
         'first_request':first['id'],'first_task':first['task_id'],'first_report':first_meta['id'],'first_sha256':first_meta['sha256'],
         'second_request':second['id'],'second_task':second['task_id'],'second_report':recovered['report']['id'],
-        'second_attempts':2,'model_calls':2,'word_model_calls':0,'projection_worker_attempts':0,'linux_events':events,
-        'figure_engine':bundle['figure']['engine']['id'],'explanation_engine':'figure_explanation_v2','provider_mode':'host synthetic source assets; Linux local Word only','volumes_preserved':True}
+        'second_attempts':2,'model_calls':2,'word_model_calls':0,'projection_worker_attempts':2, 'projection_recomputations_during_publication':0,'linux_events':events,
+        'figure_engine':bundle['figure']['engine']['id'],'explanation_engine':'figure_explanation_v5','provider_mode':'host synthetic source assets; Linux local Word only','volumes_preserved':True}
     (evidence_directory()/'queue-evidence.json').write_text(json.dumps(evidence,indent=2),encoding='utf-8')
     print('BATCH05_REAL_QUEUE_VERIFIED '+json.dumps({'schema':evidence['schema'],'reports':2,'recovery_attempts':2,'word_model_calls':0}),flush=True)

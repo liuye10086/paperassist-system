@@ -10,9 +10,8 @@ from app.core.exceptions import StorageError
 DEPENDENCIES={'models':('prompts',),'prompts':('models',)}
 
 
-def domain_errors(domain,bundle):
+def domain_errors(domain,bundle,installed):
     value=bundle[domain];errors=[]
-    baseline,_=catalog.defaults()
     if domain=='models':
         from app.domain.explanation_policy import validate_execution_policy as explanation
         from app.domain.analysis_recommendation.policy import validate_execution_policy as recommendation
@@ -35,7 +34,7 @@ def domain_errors(domain,bundle):
                     raise ValueError('Unsupported literature contract')
             except (ValueError,TypeError,StorageError):
                 errors.append(name+'_incompatible_policy')
-            ceiling=baseline['models'][name]
+            ceiling=installed['model_baseline'][name]
             if name=='literature' and ceiling and policy!=ceiling['execution']['policy']:
                 errors.append('literature_fixed_provider_policy')
             if ceiling:
@@ -48,14 +47,13 @@ def domain_errors(domain,bundle):
                 errors.append(name+'_deployment_policy_missing')
             if entry['price_status']=='synthetic' and entry['price_source']!='synthetic_fixture':errors.append(name+'_price_provenance_mismatch')
             if entry['price_status']=='unverified' and entry['price_verified_on'] is not None:errors.append(name+'_unverified_price_date')
-        if value['credential']!=baseline['models']['credential']:errors.append('credential_not_registered')
+        if value['credential']!=installed['model_baseline']['credential']:errors.append('credential_not_registered')
     elif domain=='ncbi':
-        if value['identity']!=baseline['ncbi']['identity']:errors.append('identity_not_registered')
-        if value['enabled'] and not catalog.ncbi_transport_enabled():errors.append('ncbi_transport_disabled')
+        if value['identity']!=installed['ncbi_identity']:errors.append('identity_not_registered')
+        if value['enabled'] and not installed['ncbi_transport_enabled']:errors.append('ncbi_transport_disabled')
     elif domain=='basic':
-        from app.workers.config import concurrency_ceiling
         for field in value:
-            ceiling=concurrency_ceiling() if field=='worker_concurrency' else baseline[domain][field]
+            ceiling=installed['basic_ceiling'][field]
             if value[field]>ceiling:errors.append(field+'_exceeds_deployment')
     elif domain=='journals':
         if value['default_count']>value['max_count']:errors.append('default_count_exceeds_max_count')
@@ -66,7 +64,9 @@ def domain_errors(domain,bundle):
 
 
 def validate(db,version,user_id):
-    capability=catalog.capability_version();domains={}
+    # Each check must use the exact deployment values covered by this evidence.
+    installed=catalog.capabilities()
+    capability=catalog.capability_version(installed);domains={}
     for domain in catalog.DOMAINS:
         scope=(domain,)+DEPENDENCIES.get(domain,())
         basis=catalog.digest({name:version['bundle'][name] for name in scope})
@@ -76,7 +76,7 @@ def validate(db,version,user_id):
               AND result->'domains'->%s->>'status'='passed'
             ORDER BY created_at DESC,id DESC LIMIT 1''',
             (catalog.VALIDATOR_VERSION,capability,domain,basis,domain)).fetchone()
-        errors=[] if previous else domain_errors(domain,version['bundle'])
+        errors=[] if previous else domain_errors(domain,version['bundle'],installed)
         domains[domain]=dict(status='failed' if errors else 'passed',errors=errors,
             mode='reused' if previous else 'validated',basis_sha256=basis,
             reused_validation_id=previous['id'] if previous else None,scope=list(scope))

@@ -11,7 +11,7 @@ import './sciFigures.css'
 
 type SciPlacement = {figure_id: string; chapter_id: string; caption: string; title?: string}
 type ResourceFigure = {id: string; title: string; preview_url: string}
-type SciResources = {
+export type SciResources = {
   revision: number
   template_id: string | null
   chapters: {id: string; label: string}[]
@@ -73,7 +73,7 @@ export default function CustomerSciResources(props: Props) {
   const dirty = !samePlacements(chosen, planned)
   const locked = !!busy || !initial.valid || thesis && initial.loading
   const saveDisabled = locked || !current?.template_id || invalid || conflict
-  const figureDrag = useSciListDrag({
+  const {listRef, sorting, row:dragRow, handle:dragHandle} = useSciListDrag({
     items: chosen,
     id: item => item.figure_id,
     locked,
@@ -185,8 +185,8 @@ export default function CustomerSciResources(props: Props) {
         </div>}
         {invalid && <p role="alert" className="error-panel">{t('请为失效的图件配置重新指定章节，或设为未选用。')}</p>}
         {rowIds.length > 0 && <div className="sci-resource-editor" data-preview={!!preview || undefined}>
-          <ol className="sci-resource-list sci-sortable-list" role="list" ref={figureDrag.listRef}
-            data-sorting={figureDrag.sorting || undefined}>
+          <ol className="sci-resource-list sci-sortable-list" role="list" ref={listRef}
+            data-sorting={sorting || undefined}>
             {rowIds.map((id, index) => {
               const figure = figureById.get(id)
               const name = figure?.title ?? t('原配图 {number}（已不可用）', {number:index + 1})
@@ -203,7 +203,7 @@ export default function CustomerSciResources(props: Props) {
                   aria-label={t('预览 {name}', {name})} onClick={() => setPreviewId(previewId === id ? '' : id)}>{t('预览')}</button>
               const grip = canSort && <button type="button" className="button-quiet sci-resource-grip"
                 aria-label={t('拖动 {heading}', {heading:name})} title={t('拖动排序，或按方向键 ↑/↓')}
-                aria-keyshortcuts={locked ? undefined : 'ArrowUp ArrowDown'} {...figureDrag.handle(position)}>
+                aria-keyshortcuts={locked ? undefined : 'ArrowUp ArrowDown'} {...dragHandle(position)}>
                 <WorkspaceIcon name="menu" />
               </button>
               const fields = <>
@@ -225,7 +225,7 @@ export default function CustomerSciResources(props: Props) {
                     value={placement.caption} onChange={event => update({...placement, caption:event.target.value})} />
                 </label>}
               </>
-              return <li className="sci-resource-card" key={id} {...(position >= 0 ? figureDrag.row(position) : {})}>
+              return <li className="sci-resource-card" key={id} {...(position >= 0 ? dragRow(position) : {})}>
                 <header className="sci-resource-card-heading">
                   <h3>{name}</h3>
                   {(previewButton || grip) && <div className="sci-resource-card-actions">{previewButton}{grip}</div>}

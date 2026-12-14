@@ -1,5 +1,5 @@
 import { STANDARD_REQUEST_TIMEOUT_MS } from '../../shared/api/requestTimeouts'
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { apiFetch, captureApiSession } from '../../shared/api/client'
 import type { Project } from './projectTypes'
 import { apiError, safeError, useI18n } from '../../shared/i18n'
@@ -17,11 +17,17 @@ const fields = [
 ] as const
 const initialDraft = (value: string): FieldDraft => ({ saved: value, value, error: '', uncertain: false })
 
-export default function ProjectDetails({ project, onUpdated, showHeading = true, showLanguage = true, renderHeader, registerLeaveGuard }: {
+type Props = {
   project: Project; onUpdated: (project: Project) => void; showHeading?: boolean
   showLanguage?: boolean
   renderHeader?: (language: ReactNode) => ReactNode; registerLeaveGuard?: RegisterLeaveGuard
-}) {
+}
+
+export default function ProjectDetails(props: Props) {
+  return <ProjectFields key={props.project.id} {...props} />
+}
+
+function ProjectFields({ project, onUpdated, showHeading = true, showLanguage = true, renderHeader, registerLeaveGuard }: Props) {
   const { t } = useI18n()
   const [drafts, setDrafts] = useResearchDraft<Record<Field, FieldDraft>>(project.id, 'project-information', () => ({ name: initialDraft(project.name), research_topic: initialDraft(project.research_topic) }))
   const [busy, setBusy] = useState<{ field: Field; kind: 'save' | 'read' } | null>(null)
@@ -31,16 +37,19 @@ export default function ProjectDetails({ project, onUpdated, showHeading = true,
   const uncertain = fields.some(({ key }) => drafts[key].uncertain)
   useDraftLeaveGuard(registerLeaveGuard, fields.some(({ key }) => drafts[key].value !== drafts[key].saved), busy !== null || uncertain)
 
-  useEffect(() => {
+  const syncSavedFields = useEffectEvent((savedFields: Record<Field, string>) => {
+    if (fields.every(({ key }) => drafts[key].saved === savedFields[key])) return
     setDrafts(previous => {
       let next = previous
       for (const { key } of fields) {
-        const old = previous[key], saved = project[key]
+        const old = previous[key], saved = savedFields[key]
         if (old.saved !== saved) next = { ...next, [key]: { ...old, saved, value: old.value === old.saved ? saved : old.value } }
       }
       return next
     })
-  }, [project.name, project.research_topic])
+  })
+  const { name, research_topic } = project
+  useEffect(() => { syncSavedFields({ name, research_topic }) }, [name, research_topic])
 
   useEffect(() => () => {
     if (request.current) {
@@ -71,22 +80,42 @@ export default function ProjectDetails({ project, onUpdated, showHeading = true,
         ? { uncertain: true, error: '保存请求超时，请先重新读取项目，核对服务端是否已保存。' }
         : { error: '项目读取超时，请稍后重试并核对保存结果。' })
     }, STANDARD_REQUEST_TIMEOUT_MS)
-    try {
-      const response = await apiFetch('/api/v1/projects/' + encodeURIComponent(project.id), {
+    const url = '/api/v1/projects/' + encodeURIComponent(project.id)
+    let needsCheck = kind === 'save'
+    async function send(write: boolean): Promise<Project> {
+      checkSession()
+      const response = await apiFetch(url, {
         signal: current.controller.signal,
-        ...(kind === 'save' ? { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [field]: value }) } : {}),
+        ...(write ? { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [field]: value }) } : { cache: 'no-store' }),
       })
-      const data = await response.json(); checkSession()
-      if (!response.ok) {
-        if(kind==='save'&&response.status>=400&&response.status<500) change(field,{uncertain:false})
-        throw new Error(apiError(data, kind === 'save' ? '保存修改失败，请稍后重试。' : '项目读取失败，请稍后重试。'))
-      }
+      if (write && response.status >= 400 && response.status < 500 && response.status !== 408) needsCheck = false
+      const data = await response.json()
+      checkSession()
+      if (!response.ok) throw new Error(apiError(data, write ? '保存修改失败，请稍后重试。' : '项目读取失败，请稍后重试。'))
       if (!data || data.id !== project.id || typeof data.name !== 'string' || typeof data.research_topic !== 'string') throw new Error('项目响应格式不正确，请重新读取项目。')
+      return data
+    }
+    const message = (cause: unknown) => cause instanceof TypeError ? '无法连接后端，请稍后重试。' : safeError(cause, '项目请求失败，请稍后重试。')
+    try {
+      let data: Project
+      let failure = ''
+      try {
+        data = await send(kind === 'save')
+      } catch (cause) {
+        if (!needsCheck || current.controller.signal.aborted || (cause instanceof DOMException && cause.name === 'AbortError')) throw cause
+        // A lost receipt warrants one verification GET within the same deadline, never a second write.
+        failure = message(cause)
+        data = await send(false)
+      }
       if (request.current !== current || current.controller.signal.aborted) return
-      change(field, initialDraft(data[field])); onUpdated(data)
+      const saved = data[field]
+      const draft = drafts[field].value
+      const unsaved = (kind === 'read' || !!failure) && draft.trim() !== saved
+      change(field, unsaved ? { ...initialDraft(saved), value: draft, error: failure } : initialDraft(saved))
+      if (!failure || data.updated_at !== project.updated_at || fields.some(({ key }) => data[key] !== project[key])) onUpdated(data)
     } catch (cause) {
       if (request.current !== current || current.controller.signal.aborted) return
-      change(field, { ...(kind==='save'?{uncertain:false}:{}), error: cause instanceof TypeError ? '无法连接后端，请稍后重试。' : safeError(cause, '项目请求失败，请稍后重试。') })
+      change(field, { error: message(cause), uncertain: kind === 'read' || needsCheck })
     } finally {
       window.clearTimeout(current.timeout)
       if (request.current === current) { request.current = null; setBusy(null) }

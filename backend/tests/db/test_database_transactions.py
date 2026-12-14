@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import event, inspect
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.database import SCHEMA_HEAD, SchemaVersionError, database_connection, ensure_schema_current, migrate_database
@@ -18,6 +18,33 @@ def insert_project(database, project_id="project", name="before"):
         "VALUES (%s, %s, %s, %s, %s, %s)",
         (project_id, name, "topic", "sci", "2026-01-01", "2026-01-01"),
     )
+
+
+def test_schema_binding_is_transaction_local_and_rejects_missing_schema(postgres_schema):
+    from uuid import uuid4
+    from app.db.database import DatabaseConfig, get_engine
+
+    engine = get_engine(postgres_schema)
+    bindings = []
+
+    def record(_connection, _cursor, statement, *_):
+        if "pg_catalog.pg_namespace" in statement or "set_config('search_path'" in statement:
+            bindings.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        with database_connection(config=postgres_schema) as db:
+            assert db.execute("SHOW search_path").fetchone()["search_path"] == postgres_schema.schema
+            ensure_schema_current(db)
+        assert len(bindings) == 1
+        missing = DatabaseConfig('test', postgres_schema.url, 'pa_test_' + uuid4().hex)
+        with pytest.raises(SchemaVersionError, match="schema 不存在"):
+            with database_connection(config=missing):
+                pytest.fail("a missing schema must never fall through to another schema")
+        with database_connection(config=postgres_schema) as db:
+            assert db.execute("SELECT current_schema() AS name").fetchone()["name"] == postgres_schema.schema
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
 
 
 def test_read_connections_are_read_only_repeatable_snapshots(postgres_schema):

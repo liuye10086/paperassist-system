@@ -1,12 +1,14 @@
+import re
 from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
 
 from app.domain.statistics_reader_reports.findings import report_findings
-from app.domain.statistics_reader_reports.narrative import build_reader_output
+from app.domain.statistics_reader_reports.narrative import CURRENT_CONTEXT_SCHEMA, build_reader_output
 from app.domain.statistics_reader_reports.narrative import figure_output, projection_quality
 from app.domain.statistics_reader_reports.paired_evidence import paired_readings
+from app.domain.statistics_reader_reports.tables import result_tables
 
 
 def test_paired_observations_use_matched_source_rows_and_report_missing_cells():
@@ -61,6 +63,70 @@ def descriptive():
             'check': {'row_count': 471, 'valid_count': 22, 'excluded_count': 449}}
 
 
+def report_inputs(kind):
+    from tests.domain.test_explanation_v5 import find
+
+    if kind == 'group_boxplot':
+        result = comparison()
+        result['check'] = dict(row_count=10, valid_count=10, excluded_count=0)
+        figure = dict(figure_kind=kind, title='Width', series=[
+            dict(label='A', n=5, q1=2, median=4, q3=5), dict(label='B', n=5, q1=5, median=6, q3=8)])
+    else:
+        bundle = find(kind)
+        result, figure = bundle['result'], bundle['figure']
+    source = SimpleNamespace(content=dict(result=result, execution_verification='verified'), source_id=result['id'])
+    sections = [dict(key=key, text='Saved source text.', evidence=[]) for key in ('methods', 'results', 'interpretation')]
+    item = dict(figure=figure, result=result, explanation=dict(sections=sections), user_caption='A saved caption.')
+    return source, item
+
+
+@pytest.mark.parametrize('language', ['zh-CN', 'en'])
+@pytest.mark.parametrize('kind', ['boxplot', 'group_boxplot', 'scatter', 'forest', 'roc_curve', 'kaplan_meier'])
+def test_illustrated_findings_link_the_actual_full_result_sheets(language, kind):
+    source, item = report_inputs(kind)
+    saved = deepcopy(item)
+    old = build_reader_output(language, [source], [item], context_schema_version=8)
+    current = build_reader_output(language, [source], [item], context_schema_version=CURRENT_CONTEXT_SCHEMA)
+    pointer = '原值核对表' if language == 'zh-CN' else 'Source values'
+    assert pointer in old['narrative']['key_findings']
+    body = current['narrative']['key_findings']
+    assert pointer not in body
+    actual = {meta['key']: data.decode() for meta, data in result_tables(source, 1, language)}
+    for text in (body, current['narrative']['abstract']):
+        names = re.findall(r'“((?:分析|Run )\d\d [^”]+)”', text)
+        assert names and all(name in actual for name in names)
+        assert 'Excel' in text
+    cited = '\n'.join(data for name, data in actual.items() if name in body)
+    if kind == 'boxplot':
+        for key in ('q1', 'q3'):
+            assert f"\t{item['result']['overall'][key]}\t" in cited
+    elif kind == 'group_boxplot':
+        assert all(f'\t{value}\t' in cited for value in (3.8, 6.6, 0.146802))
+    elif kind == 'forest':
+        assert 'Exposure' in body and '\tExposure\t' in cited
+    assert item == saved
+    assert build_reader_output(language, [source], [item], context_schema_version=8) == old
+
+
+@pytest.mark.parametrize('language', ['zh-CN', 'en'])
+@pytest.mark.parametrize('kind', ['boxplot', 'group_boxplot'])
+def test_boxplot_boundaries_distinguish_descriptive_observations_from_tests(language, kind):
+    _, item = report_inputs(kind)
+    if kind == 'group_boxplot':
+        item['result']['statistics']['confidence_interval'].update(low=None, high=None)
+    old = figure_output(item, 1, language, context_schema_version=8)
+    current = figure_output(item, 1, language, context_schema_version=CURRENT_CONTEXT_SCHEMA)
+    claim = '推断结果' if language == 'zh-CN' else 'inferential estimates'
+    assert claim in old['limitations'] and claim not in current['limitations']
+    if kind == 'boxplot':
+        assert ('未进行显著性检验' if language == 'zh-CN' else 'No significance test') in current['limitations']
+    else:
+        assert ('置信区间见结果表' if language == 'zh-CN' else 'confidence intervals are in') not in current['reading']
+        assert ('组间检验' if language == 'zh-CN' else 'group comparison') in current['limitations']
+    assert 'A saved caption.' in current['interpretation']
+    assert current['observations'] == old['observations']
+
+
 def same_sheet_runs():
     dist, group = descriptive(), comparison()
     for result in (dist, group):
@@ -85,7 +151,7 @@ def test_summary_answers_the_question_while_body_explains_which_records_informed
                   language=language, report_question={'question':question})
     old_abstract, old_body = report_findings(**kwargs)
     assert old_abstract in old_body
-    abstract, body = report_findings(**kwargs, scoped_reporting=True)
+    abstract, body = report_findings(**kwargs, context_schema_version=6)
     assert all(value in abstract for value in ('Width','10','-2.8','-6.83452','1.23452',null))
     assert abstract not in body and '0.146802' not in abstract
     assert all(value in body for value in ('3.8','6.6','0.146802','17','10',scope,precision))
@@ -106,7 +172,7 @@ def test_same_counts_on_other_sources_or_conditional_descriptions_cannot_establi
     else:
         dist['selection']['group_column'] = 'D'
     abstract, body = report_findings([dist, group], [], 'en', {'question':'How do the groups differ?'},
-                                     scoped_reporting=True)
+                                     context_schema_version=6)
     assert '7 observations' not in body and '7 observations' not in abstract
     assert '-2.8' in abstract and '6.6' in body
 
@@ -119,7 +185,7 @@ def test_same_measure_sample_scope_applies_to_a_non_welch_result():
                  variables=[{'column':'A','name':'Width'},{'column':'D','name':'Distance'}],
                  statistics={'n':13,'coefficients':[{'column':'D','term':'Distance','beta':-.54,'ci_low':-.81,'ci_high':-.27}]})
     abstract, body = report_findings([dist, model], [], 'en', {'question':'What is the regression coefficient for Distance?'},
-                                    scoped_reporting=True)
+                                    context_schema_version=6)
     assert all(n in abstract for n in ('-0.54','-0.81','-0.27','Distance'))
     assert abstract not in body and all(n in body for n in ('17','13','4 observations','precision'))
 
@@ -131,13 +197,13 @@ def test_only_rows_with_known_group_exclusions_are_named_in_the_descriptive_only
                      dict(row=19, coordinates=['B19'], reason='selected_missing')])
     group['row_audit'] = {'excluded_rows':excluded}
     args = ([dist, group], [], 'en', {'question':'How do the groups differ in Width?'})
-    _, body = report_findings(*args, scoped_reporting=True)
+    _, body = report_findings(*args, context_schema_version=6)
     assert '6 belonged to other groups' in body and '1 had no group label' in body
     assert 'Run 02 Record audit' in body
     # The group filter runs before the numeric check: an unselected group record
     # might also have a missing measurement. Counts alone cannot label all six.
     dist['overall']['n'] = 16
-    _, body = report_findings(*args, scoped_reporting=True)
+    _, body = report_findings(*args, context_schema_version=6)
     assert '6 belonged to other groups' not in body
 
 
@@ -148,7 +214,7 @@ def test_new_report_does_not_repeat_all_three_group_means_for_an_omnibus_questio
     group['statistics'].update(method='welch_anova', sample_sizes=[5,5,8],
                                estimate={'value':None, 'name':None}, p_value={'value':.031})
     abstract, body = report_findings([group], [], 'en', {'question':'Do the groups differ on Width?'},
-                                     scoped_reporting=True)
+                                     context_schema_version=6)
     assert '0.031' in abstract and 'omnibus' in abstract
     assert '8.14' not in abstract and '8.14' in body and abstract not in body
 
@@ -161,7 +227,7 @@ def test_records_in_a_third_selected_group_remain_part_of_the_holm_family():
         pairwise=[dict(left_index=0,right_index=2,estimate={'name':'mean_difference','value':-4.2},
                        confidence_interval={'low':-7,'high':-1,'level':.95}, method='welch_t',adjusted_p_value=.028)])
     abstract, body = report_findings([dist, group], [], 'en', {'question':'Do group A and group C differ on Width?'},
-                                     scoped_reporting=True)
+                                     context_schema_version=6)
     assert 'Holm' in abstract
     assert '14' in body and '3 observations' in body and '9 observations' in body and 'Holm' in body
     assert 'other 8 observations' not in body
@@ -174,7 +240,7 @@ def test_exploratory_matrix_scope_describes_complete_rows_without_claiming_infer
                   variables=[{'column':'A','name':'Width'},{'column':'B','name':'Depth'}],
                   statistics={'n':9,'mode':'matrix','matrix':[[1,.5],[.5,1]]})
     abstract, body = report_findings([dist, matrix], [], 'zh-CN', {'question':'Width 和 Depth 相关吗？'},
-                                     scoped_reporting=True)
+                                     context_schema_version=6)
     assert '9 条' in body and '相关矩阵' in body and '本次推断' not in body
 
 
@@ -460,3 +526,87 @@ def test_adjusted_group_difference_requires_both_the_adjuster_and_group_contrast
                   else 'Do the two groups differ in mean Width? Regression adjusted for Age is secondary.')
     primary, _ = report_findings([crude, model], [], language, {'question': supplement})
     assert '-2.8' in primary and '1.38' not in primary
+
+@pytest.mark.parametrize('language, single, multiple', [
+    ('zh-CN', '唯一预测变量', '2 个预测变量'), ('en', 'only predictor', '2 predictors')])
+def test_reader_distinguishes_predictors_from_coefficients_and_keeps_frozen_text(language, single, multiple):
+    result = dict(id='r', result_type='regression', variables=[
+        {'name': 'Dose', 'column': 'A'}, {'name': 'Age', 'column': 'B'}, {'name': 'Weight', 'column': 'C'}],
+        selection={'method': 'ols', 'outcome_column': 'C', 'covariates': [{'column': 'A', 'type': 'categorical'}]},
+        statistics=dict(n=67, coefficients=[
+            {'column':'A','term':'mid','level':{'value':'Medium'},'reference':{'value':'Low'},'beta':2.4,'ci_low':1,'ci_high':4},
+            {'column':'A','term':'high','level':{'value':'High'},'reference':{'value':'Low'},'beta':8.2,'ci_low':4,'ci_high':11}]))
+    def findings(version):
+        return report_findings([result], [], language, {'question': 'Regression'}, context_schema_version=version)
+    previous = findings(9)
+    _, body = findings(CURRENT_CONTEXT_SCHEMA)
+    assert single in body and 'Dose' in body and multiple not in body
+    assert single not in previous[1] and previous == findings(9)
+    result['selection']['covariates'].append({'column': 'B', 'type':'continuous'})
+    result['statistics']['coefficients'].append({'column':'B','term':'Age','beta':.2,'ci_low':.1,'ci_high':.3})
+    _, body = findings(CURRENT_CONTEXT_SCHEMA)
+    assert all(term in body for term in (multiple, 'Age', 'Dose')) and single not in body
+
+
+@pytest.mark.parametrize('language, rows, pairs', [('zh-CN', '行', '完整对'), ('en', 'rows', 'complete pairs')])
+def test_long_pair_report_keeps_source_rows_distinct_from_matched_pairs_and_preserves_v13(language, rows, pairs):
+    from app.domain.research_results.contracts import FrozenResearchSource
+    from app.domain.statistics_reader_reports.materials import report_overview
+    from tests.domain.test_comparison_artifacts import long_comparison
+
+    result, _ = long_comparison(language)
+    original = deepcopy(result)
+    source = FrozenResearchSource(source_kind='analysis_run', source_id=result['id'], project_id='project',
+                                  title='Repeated visits', sha256='a' * 64, provenance='system_computed',
+                                  content=dict(result=result, execution_verification='verified', output_language=language))
+
+    def overview(version):
+        return report_overview([source], [dict(result=result)], language, context_schema_version=version,
+                               summary_only=True)
+
+    current = overview(CURRENT_CONTEXT_SCHEMA)
+    facts = {f['locator']['field_path']: (f['raw_value'], f['unit']) for f in current['facts']}
+    assert facts['check.row_count'] == (7, rows)
+    assert facts['check.valid_count'] == (6, rows)
+    assert facts['check.excluded_count'] == (1, rows)
+    assert facts['statistics.sample_sizes[0]'] == (3, pairs)
+    assert 'Visit 1 − Baseline' in current['summary'][0]['results']
+    from app.domain.statistics_reader_reports.findings import _group_result
+    numeric = deepcopy(result)
+    for group, label in zip(numeric['groups'], ('1.0', '0.0'), strict=True):
+        group['label'] = label
+    statement = _group_result(numeric, language, None, part='summary')
+    assert ('时点 1.0 减 时点 0.0' if language == 'zh-CN' else 'visit 1.0 minus visit 0.0') in statement
+    sheets = {meta['key']: raw.decode() for meta, raw in result_tables(source, 1, language)}
+    assert any(f'\t6\t{rows}\t' in tsv for tsv in sheets.values())
+    assert any(f'\t3\t{pairs}\t' in tsv for tsv in sheets.values())
+    legacy = overview(13)
+    assert ('6 个完整配对' if language == 'zh-CN' else '6 complete pairs') in legacy['summary'][0]['results']
+    assert ('宽表' if language == 'zh-CN' else 'Wide-format') in legacy['methods'][0]['description']
+    assert all(f['locator']['field_path'] != 'statistics.sample_sizes[0]' for f in legacy['facts'])
+    assert result == original == source.content['result']
+
+@pytest.mark.parametrize('language', ['zh-CN', 'en'])
+def test_paired_figure_follows_the_declared_order_and_counts_only_checked_links(language):
+    from tests.domain.test_comparison_artifacts import long_comparison
+    result, _ = long_comparison(language)
+    figure = dict(figure_kind='paired_connected', title='Ordered visits', figure_number=1)
+    explanation = dict(sections=[dict(key=k, text='Original complete detail') for k in ('methods','results','interpretation')])
+    item = dict(figure=figure, explanation=explanation, result=result, user_caption='Checked by analyst')
+    source = SimpleNamespace(content=dict(result=result, frozen_plot={
+        'group_rows': [[3,5,7], [2,4,6]], 'groups': [[5.,3.,2.],[4.,3.,6.]]}))
+    counts, = paired_readings([source], language)
+    current = figure_output(item, 1, language, context_schema_version=CURRENT_CONTEXT_SCHEMA, paired=counts)
+    assert 'Visit 1 − Baseline' in current['reading']
+    assert 'Original complete detail' not in current['reading']
+    assert ('1 对为正，1 对为负，1 对为零' if language=='zh-CN'
+            else '1 positive, 1 negative and 1 zero') in current['observations']
+    assert 'Checked by analyst' in current['interpretation']
+    for version in (13, 14):
+        legacy = figure_output(item, 1, language, context_schema_version=version, paired=counts)
+        assert 'Original complete detail' in legacy['reading']
+    source.content['frozen_plot']['group_rows'][1].reverse()
+    mismatch, = paired_readings([source], language)
+    unverified = figure_output(item, 1, language, context_schema_version=CURRENT_CONTEXT_SCHEMA, paired=mismatch)
+    assert 'Visit 1 − Baseline' in unverified['reading']
+    assert '1 positive' not in unverified['observations'] and '1 对为正' not in unverified['observations']

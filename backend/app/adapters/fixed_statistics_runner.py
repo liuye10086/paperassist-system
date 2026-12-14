@@ -32,15 +32,16 @@ def prepare_runtime(bootstrap_kind=None):
     # Bind before native-library initialization; no scheduler/BLAS pool can use
     # more than this one allowed logical CPU.
     os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
-    # Grouped boxplots run several children within one business deadline. Their
-    # numerical kernels only require the standard library. The boxplot geometry
-    # kernel is already loaded with compute_request.
+    # Column profiles and grouped boxplots start one child per column or series.
+    # Their standard-library kernels are independent of the numerical modelling stack.
     if bootstrap_kind is None:
         preload_kernels()
     elif bootstrap_kind not in PURE_PYTHON_KINDS:
         raise ValueError('Unknown numerical bootstrap kind')
     elif bootstrap_kind == 'descriptive':
         import_module('app.domain.descriptive_kernel')
+    elif bootstrap_kind == 'profile_numeric':
+        import_module('app.domain.dataset_profile.numeric')
     for encoding in ('utf-8', 'ascii', 'latin-1', 'unicode_escape'):
         codecs.lookup(encoding)
 

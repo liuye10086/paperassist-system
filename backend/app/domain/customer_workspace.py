@@ -17,7 +17,8 @@ from app.domain.storage_governance.guards import require_scope_open
 
 
 _DELIVERIES = '''SELECT s.id, p.title, d.kind, s.revision, p.published_at, p.delivery_id, s.requirement_version_id,
-        jsonb_array_length(s.snapshot_json->'members') AS member_count
+        jsonb_array_length(s.snapshot_json->'members') AS member_count,
+        s.snapshot_json#>>'{members,0,id}' AS first_member
     FROM customer_delivery_publications p
     JOIN delivery_snapshots s ON s.id=p.snapshot_id AND s.project_id=p.project_id AND s.delivery_id=p.delivery_id
     JOIN research_deliveries d ON d.id=p.delivery_id AND d.project_id=p.project_id
@@ -106,8 +107,23 @@ class CustomerWorkspace:
     def deliveries(self, project_id):
         with self.store.connection() as db:
             self.store.require_project(db, project_id, role='customer')
-            rows = read_published_deliveries(db, project_id, self.store.user_id)
-            return {'items': [self._summary(row) for row in rows]}
+            rows = list(read_published_deliveries(db, project_id, self.store.user_id))
+            if not rows:
+                return {'items': []}
+            # The list needs only a download target. Read no feedback or source
+            # materials here. The download itself rechecks publication and bytes.
+            ready = {task['id'] for task in db.execute(
+                """SELECT input_snapshot->>'snapshot_id' AS id FROM tasks
+                   WHERE project_id=%s AND user_id=%s AND task_type='delivery_package'
+                     AND status='succeeded'""", (project_id, self.store.user_id))}
+            downloads = {}
+            for row in rows:
+                if row['id'] in ready:
+                    downloads[row['id']] = dict(delivery_id=row['delivery_id'], kind='package')
+                elif row['member_count'] == 1:
+                    downloads[row['id']] = dict(delivery_id=row['delivery_id'], kind='member',
+                                                member_id=row['first_member'])
+            return dict(items=[self._summary(row) for row in rows], downloads=downloads)
 
     def _publication(self, db, project_id, snapshot_id):
         row = db.execute(_DELIVERIES + ' AND s.id=%s', (project_id, self.store.user_id, snapshot_id)).fetchone()

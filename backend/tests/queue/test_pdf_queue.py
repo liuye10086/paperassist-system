@@ -7,6 +7,8 @@ import time
 
 import pytest
 
+from tests.queue.delivery_crash_support import replay_published
+
 from app.db.database import database_connection
 from tests.api.test_analysis import client  # noqa: F401
 from tests.helpers.document_samples import document_bytes
@@ -116,12 +118,11 @@ def test_pdf_publication_death_recovers_once_and_retains_candidate(client, isola
     assert candidates[0].read_bytes() == candidate_content
     assert list(candidates[0].parent.glob('*.json')) == candidates
     assert client.get(base + '/download').content == content
-    with database_connection(write=True) as db:
+    with database_connection() as db:
         attempts = db.execute('SELECT status FROM task_attempts WHERE task_id=%s ORDER BY attempt_no', (task_id,)).fetchall()
         assert [row['status'] for row in attempts] == ['failed', 'succeeded']
         assert db.execute('SELECT count(*) AS n FROM file_parse_results WHERE task_id=%s', (task_id,)).fetchone()['n'] == 1
-        db.execute('UPDATE task_outbox SET published_at=NULL,available_at=clock_timestamp() WHERE task_id=%s', (task_id,))
-    time.sleep(4)
+    replay_published(stack, worker_stack, task_id)
     assert client.get('/api/v1/tasks/' + task_id).json()['current_attempt'] == 2
     assert version_list(client, base)['total'] == 1
     assert client.get(first['download_url']).content == candidate_content

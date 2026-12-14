@@ -1,7 +1,10 @@
 import {protocolLabel,sheetStates} from '../../shared/i18n/protocolLabels'
 import PreparationPanel from '../datasetPreparation/PreparationPanel';
+import { canUseFirstRow, originalRange } from '../datasetPreparation/unchangedPreparation';
 import PreparedHistory from '../datasetPreparation/PreparedHistory';
-import { useEffect, useRef, useState } from 'react';
+import type { QualityRequest } from '../datasetPreparation/unchangedPreparation';
+import { PreparedAnalysisContext } from '../datasetPreparation/preparedAnalysisContext';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { onApiSessionChanged } from '../../shared/api/client';
 import { apiError, safeError, useI18n } from '../../shared/i18n';
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink';
@@ -29,10 +32,16 @@ export default function StructureVersions(props: Props) { return <Panel key={JSO
 function Panel({ projectId, fileId, filename, active, onUnavailable, registerLeaveGuard, readerView=false }: Props) {
     const { t, locale } = useI18n();
     const visible = useDocumentVisible();
-    const [preparing, setPreparing] = useState<DatasetSummary[]>([]);
+    const [preparing, setPreparing] = useState<{ source: DatasetSummary; preview: boolean }[]>([]);
     const [preparingId, setPreparingId] = useState('');
     const [view, setView] = useState<'structure' | 'prepare' | 'history'>('structure');
     const [history, setHistory] = useState(false);
+    const [qualityRequest, setQualityRequest] = useState<QualityRequest>();
+    function openQuality(request: QualityRequest) {
+        setQualityRequest(request);
+        setHistory(true);
+        setView('history');
+    }
     const [page, setPage] = useState(1);
     const [list, setList] = useState<StructurePage | null>(null);
     const [selected, setSelected] = useState<StructureVersion | null>(null);
@@ -42,25 +51,57 @@ function Panel({ projectId, fileId, filename, active, onUnavailable, registerLea
     const [cell, setCell] = useState<StructureCell | null>(null);
     const [loading, setLoading] = useState(true);
     const [review, setReview] = useState(false);
+    // A later return to this panel must never resume an unsubmitted intent.
+    if (review && (!active || view !== 'structure')) setReview(false);
     const [error, setError] = useState('');
     const [rowError, setRowError] = useState('');
     const [sourceUnavailable, setSourceUnavailable] = useState(false);
     const [notice, setNotice] = useState('');
     const [refresh, setRefresh] = useState(0);
     const [valid, setValid] = useState(true);
+    const linked = !!useContext(PreparedAnalysisContext);
+    const firstPreview = linked && list?.latest_version === 0;
+    // Armed only by an explicit request, then bound to the accepted structure.
+    const previewRequest = useRef<{id?: string} | null>(null);
     const selectedId = useRef<string | null>(null);
-    const post = useRef<AbortController | null>(null);
     const requests = useRef(new Set<AbortController>());
     const rowRequest = useRef<AbortController | null>(null);
     const rowGeneration = useRef(0);
-    const mounted = useRef(true);
     const [pending, setPending] = useState(false);
     const base = `/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`;
-    const clear = () => { submission.invalidate();setPreparing([]);setHistory(false);setReview(false);requests.current.forEach(c => c.abort()); post.current?.abort(); setValid(false); setList(null); setSelected(null); setRows(null); setCell(null); setError(''); setRowError(''); };
+    const submission = useLifecycleSubmission<StructureVersion>((r, signal): Promise<StructureVersion> => {
+        const controller = new AbortController();
+        const abort = () => controller.abort(); signal.addEventListener('abort', abort, { once: true });
+        if (signal.aborted) controller.abort();
+        const request=JSON.parse(r.body);
+        return datasetRequest(r.url, controller, (v): v is StructureVersion => isStructure(v, projectId, fileId)&&v.version===request.expected_latest_version+1, lost, {method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':r.key},body:r.body}).finally(()=>signal.removeEventListener('abort',abort));
+    }, result => {
+        setReview(false);
+        setNotice('结构生成任务已建立。');
+        if (!selectedId.current) choose(result);
+        if (previewRequest.current) previewRequest.current.id = result.id;
+        setPage(1);
+        setRefresh(n=>n+1);
+    }, () => {previewRequest.current=null;setReview(false);setRefresh(n=>n+1)});
+    useEffect(() => {
+        if (!active || !linked || !visible || view !== 'structure' || !valid || submission.unknown || error || rowError)
+            previewRequest.current = null;
+    }, [active, linked, visible, view, valid, submission.unknown, error, rowError]);
+    const { invalidate } = submission;
+    const clear = useCallback(() => {
+        invalidate();
+        requests.current.forEach(c => c.abort());
+        setValid(false); setPreparing([]); setHistory(false); setReview(false); setQualityRequest(undefined);
+        setList(null); setSelected(null); setRows(null); setCell(null); setError(''); setRowError('');
+    }, [invalidate]);
     const unavailable = useRef(onUnavailable);
     useEffect(() => { unavailable.current = onUnavailable; }, [onUnavailable]);
-    useEffect(() => { mounted.current = true; const tracked = requests.current; const unsubscribe = onApiSessionChanged(clear); return () => { mounted.current = false; unsubscribe(); tracked.forEach(c => c.abort()); post.current?.abort(); }; }, []);
-    function lost() { clear(); unavailable.current(); }
+    useEffect(() => {
+        const tracked = requests.current;
+        const unsubscribe = onApiSessionChanged(clear);
+        return () => { unsubscribe(); tracked.forEach(c => c.abort()); };
+    }, [clear]);
+    const lost = useCallback(() => { clear(); unavailable.current(); }, [clear]);
     function downloadRejected(status: number, body: unknown) {
         const code = body && typeof body === 'object' && 'detail' in body
             && body.detail && typeof body.detail === 'object' && 'code' in body.detail
@@ -123,7 +164,7 @@ function Panel({ projectId, fileId, filename, active, onUnavailable, registerLea
         }
         void load();
         return () => { current = false; controller.abort(); tracked.delete(controller); window.clearTimeout(timer); };
-    }, [base, projectId, fileId, page, refresh, active, view, visible, valid]);
+    }, [base, projectId, fileId, page, refresh, active, view, visible, valid, lost]);
     const dataset = selected?.datasets[sheet];
     const visibleRows = !sourceUnavailable && !rowError && rows?.dataset.id === dataset?.id && rows?.start_row === start ? rows : null;
     useEffect(() => {
@@ -140,6 +181,11 @@ function Panel({ projectId, fileId, filename, active, onUnavailable, registerLea
             setRows(value);
             setSourceUnavailable(false);
             setRowError('');
+            if (previewRequest.current?.id === dataset.structure_id) {
+                previewRequest.current = null;
+                if (selected?.datasets.length === 1 && selected.task.status === 'succeeded' && canUseFirstRow(dataset, value))
+                    prepare(dataset, true);
+            }
         } })
             .catch(cause => { if (current && generation === rowGeneration.current) {
             setRows(null);
@@ -151,39 +197,61 @@ function Panel({ projectId, fileId, filename, active, onUnavailable, registerLea
         return () => { current = false; controller.abort(); tracked.delete(controller); if (rowRequest.current === controller) rowRequest.current = null; };
         // The immutable dataset ID, rather than refreshed summary identity, controls row reads.
         // oxlint-disable-next-line react-hooks/exhaustive-deps
-    }, [base, dataset?.id, start, active, view, visible, valid, refresh]);
+    }, [base, dataset?.id, start, active, view, visible, valid, refresh, lost]);
+    function prepare(source: DatasetSummary, preview = false) {
+        setPreparing(current => current.some(d => d.source.id === source.id) ? current : [...current, { source, preview }]);
+        setPreparingId(source.id);
+        setView('prepare');
+    }
     function choose(v: StructureVersion) { selectedId.current = v.id; setSelected(v); setSheet(0); setStart(1); setRows(null); setRowError(''); setSourceUnavailable(false); setCell(null); }
-    function generate() { if (list && !loading && valid && !pending && !submission.unknown && !submission.busy) setReview(true); }
-    const submission = useLifecycleSubmission<StructureVersion>((r, signal) => {
-        const controller = new AbortController();
-        const abort = () => controller.abort(); signal.addEventListener('abort', abort, { once: true });
-        if (signal.aborted) controller.abort();
-        const request=JSON.parse(r.body);
-        return datasetRequest(r.url, controller, (v): v is StructureVersion => isStructure(v, projectId, fileId)&&v.version===request.expected_latest_version+1, lost, {method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':r.key},body:r.body}).finally(()=>signal.removeEventListener('abort',abort));
-    }, result => {setReview(false);setNotice('结构生成任务已建立。');if(!selectedId.current)choose(result);setPage(1);setRefresh(n=>n+1)},()=>{setReview(false);setRefresh(n=>n+1)});
+    function generate() {
+        if (!list || loading || !valid || pending || submission.unknown || submission.busy) return;
+        setNotice('');
+        setReview(true);
+    }
     const busy=submission.busy, unknown=submission.unknown;
     return <section className="structure-versions" aria-label={t('原始结构与版本')} aria-busy={loading || busy}>
   <h3>{t('原始结构与版本')}</h3>
   <nav className="material-task-nav" aria-label={t('数据材料任务')}>
-    <button aria-pressed={view === 'structure'} onClick={() => setView('structure')}>{t('原始结构')}</button>
-    <button aria-pressed={view === 'history'} onClick={() => { setHistory(true); setView('history') }}>{t('整理版本历史')}</button>
+    <button aria-pressed={view === 'structure'} onClick={() => setView('structure')}>{t(view === 'structure' ? '原始结构' : '返回原始结构')}</button>
+    {view !== 'history' && <button onClick={() => { setHistory(true); setView('history') }}>{t('整理版本历史')}</button>}
   </nav>
-  {view !== 'structure' && <button className="material-back" onClick={() => setView('structure')}>{t('返回原始结构')}</button>}
-  {history && valid && <div hidden={view !== 'history'}><PreparedHistory projectId={projectId} fileId={fileId} rawDataset={dataset} active={active && view === 'history'} registerLeaveGuard={registerLeaveGuard} /></div>}
-  {valid && !sourceUnavailable && preparing.map(source => <div key={source.id} hidden={view !== 'prepare' || preparingId !== source.id}><PreparationPanel projectId={projectId} fileId={fileId} dataset={source} viewActive={active && view === 'prepare' && preparingId === source.id} registerLeaveGuard={registerLeaveGuard} /></div>)}
+  {history && valid && <div hidden={view !== 'history'}><PreparedHistory qualityRequest={qualityRequest} projectId={projectId} fileId={fileId} rawDataset={dataset} active={active && view === 'history'} registerLeaveGuard={registerLeaveGuard} /></div>}
+  {valid && preparing.map(({ source, preview }) => <div key={source.id} hidden={sourceUnavailable || view !== 'prepare' || preparingId !== source.id}>
+    <PreparationPanel readOnOpen previewOnOpen={preview} onQuality={openQuality} projectId={projectId} fileId={fileId} dataset={source} viewActive={!sourceUnavailable && active && view === 'prepare' && preparingId === source.id} registerLeaveGuard={registerLeaveGuard} />
+  </div>)}
   <div hidden={view !== 'structure'}>
   <p className="muted">{t('原始结构只读；新分析需在字段配置中明确选择数据版本。完整输出上限为 4 MiB；超过额度整次失败，不保存截断版本。')}</p>
-  <div className="structure-actions"><button className="button-primary" disabled={!list || loading || busy || pending || !valid || !submission.valid || unknown} onClick={() => void generate()}>{t(list?.latest_version ? '生成新版本' : '生成结构版本')}</button>
+  {firstPreview && <p>{t('单工作表且首行字段明确时，自动预览全部原值。不会更改或发布数据。')}</p>}
+  <div className="structure-actions"><button className="button-primary" disabled={review || !list || loading || busy || pending || !valid || !submission.valid || unknown} onClick={() => void generate()}>{t(firstPreview ? '生成结构并预览原值' : list?.latest_version ? '生成新版本' : '生成结构版本')}</button>
    <button disabled={loading || busy || !valid} onClick={() => { setLoading(true); setError(''); setRefresh(n => n + 1); }}>{t('重新读取版本')}</button>
    {unknown && <button disabled={loading || busy || !valid || !submission.valid} onClick={() => void submission.submit()}>{t('使用同一请求确认生成结果')}</button>}</div>
-  {review && active && valid && <FileImpactReview projectId={projectId} fileId={fileId} action="reparse" operation={t(list?.latest_version?'生成新版本':'生成结构版本')} observedVersion={list?.latest_version} onUnavailable={lost} onCancel={()=>setReview(false)} confirmDisabled={busy||unknown||pending||loading||!submission.valid} onConfirm={v=>void submission.submit({url:`${base}/structure-versions`,body:JSON.stringify({expected_latest_version:list?.latest_version,expected_assessment_revision:v.assessment_revision})})}/>}
+  {review && active && view === 'structure' && valid && list && <FileImpactReview
+    projectId={projectId} fileId={fileId} action="reparse" structure
+    operation={t(list.latest_version?'生成新版本':'生成结构版本')} observedVersion={list.latest_version}
+    onUnavailable={lost} onCancel={()=>setReview(false)}
+    confirmDisabled={busy||unknown||pending||loading||!submission.valid}
+    onConfirm={v=>{
+     setReview(false)
+     previewRequest.current = firstPreview ? {} : null
+     void submission.submit({url:`${base}/structure-versions`,body:JSON.stringify({
+      expected_latest_version:list.latest_version,expected_assessment_revision:v.assessment_revision
+     })})
+    }}
+  />}
   {submission.error&&<p role="alert" className="error-panel">{t(submission.error)}</p>}
   {error && <p className="error-panel" role="alert">{t(error)}</p>}{notice && <p role="status">{t(notice)}</p>}{!valid && <p role="alert">{t('结构来源不可用，请重新选择文件。')}</p>}
   {list && valid && <><ul className="structure-version-list">{list.items.map(v => <li key={v.id}><button aria-pressed={selected?.id === v.id} onClick={() => choose(v)}>{readerView?t('结构解析'):t('结构版本 {version}',{version:v.version})} · {t(statusNames[v.task.status])}</button><time dateTime={v.created_at}>{new Date(v.created_at).toLocaleString(locale)}</time>{v.task.error_code && <span>{t(apiError({ code: v.task.error_code }, '结构提取失败。'))}</span>}</li>)}</ul>
    {!list.total && <p>{t('尚未生成结构版本。')}</p>}<div className="structure-pagination"><button disabled={page === 1 || loading} onClick={() => setPage(n => n - 1)}>{t('上一页版本')}</button><span>{t('版本页 {page}', { page })}</span><button disabled={page * 5 >= list.total || loading} onClick={() => setPage(n => n + 1)}>{t('下一页版本')}</button></div></>}
   {selected && valid && <><h4>{readerView?t('结构解析')+' · '+new Date(selected.created_at).toLocaleString(locale):t('结构版本 {version}',{version:selected.version})}</h4><p>{t(statusNames[selected.task.status])}</p>
    {!!selected.datasets.length && <><label>{t('工作表')} <select aria-label={t('结构工作表')} value={sheet} onChange={event => { setSheet(Number(event.target.value)); setStart(1); setRows(null); setRowError(''); setSourceUnavailable(false); setCell(null); }}>{selected.datasets.map((d, i) => <option key={d.id} value={i}>{d.sheet_name}</option>)}</select></label>
-    {dataset && <>{active&&view==='structure'&&!sourceUnavailable&&<ParsedEvidencePanel projectId={projectId} fileId={fileId} versionId={dataset.id} kind="dataset_version" onUnavailable={lost}/>}<button disabled={sourceUnavailable} onClick={() => { setPreparing(current => current.some(d => d.id === dataset.id) ? current : [...current, dataset]); setPreparingId(dataset.id); setView('prepare') }}>{t('整理数据')}</button>
+    {dataset && <>{active&&view==='structure'&&!sourceUnavailable&&<ParsedEvidencePanel projectId={projectId} fileId={fileId} versionId={dataset.id} kind="dataset_version" onUnavailable={lost}/>}
+     {active && view === 'structure' && valid && !loading && !busy && !pending && !review && !unknown && !error &&
+       selected.task.status === 'succeeded' && !preparing.some(d => d.source.id === dataset.id) && canUseFirstRow(dataset, visibleRows) && <>
+       <p>{t('以第 1 行为表头，保留 {range} 的全部 {count} 行原值，单位仍待核对。', {range: originalRange(dataset), count: dataset.nonempty_data_row_count})}</p>
+       <button className="button-primary" onClick={() => prepare(dataset, true)}>{t('按首行表头生成预览')}</button>
+     </>}
+     <button title={t('整理数据并读取建议字段')} disabled={sourceUnavailable} onClick={() => prepare(dataset)}>{t('整理数据')}</button>
      <DatasetFacts dataset={dataset}/>{!sourceUnavailable && <ProjectDownloadLink href={`${base}/dataset-versions/${encodeURIComponent(dataset.id)}/download`} filename={readerView?t('表格结构')+' - '+dataset.sheet_name.replace(/[\\/]/g,'-')+'.json':`structure-v${dataset.version}-sheet${dataset.sheet_index+1}.json`} onHttpError={downloadRejected}>{t('下载完整 JSON')}</ProjectDownloadLink>}
      {rowError && <p role="alert">{t(rowError)}</p>}{!rows && !rowError && <p role="status">{t('正在读取原始行……')}</p>}
      {visibleRows && <><div className="structure-table-scroll"><table><caption>{filename} · {dataset.sheet_name}{!readerView&&" · "+t("原始数据版本 {version}",{version:dataset.version})}</caption><thead><tr><th>{t('原始行')}</th>{Array.from({ length: dataset.column_count }, (_, i) => <th key={i}>{letter(i + 1)}</th>)}</tr></thead><tbody>{visibleRows.rows.map(r => <tr key={r.row}><th scope="row">{r.row}</th>{Array.from({ length: dataset.column_count }, (_, i) => { const c = r.cells.find(v => v.column === i + 1); return <td key={i}><button aria-label={t('查看单元格 {coordinate} 来源', { coordinate: `${letter(i + 1)}${r.row}` })} onClick={() => setCell(c ?? { row: r.row, column: i + 1, coordinate: `${letter(i + 1)}${r.row}`, kind: 'blank', value: null, raw_type: null, raw_value: null, number_format: '', formula: null })}>{c?.value === null || c?.value === undefined ? t('空值') : String(c.value) === '' ? t('空字符串') : String(c.value)}</button></td>; })}</tr>)}</tbody></table></div><div className="structure-pagination"><button disabled={start === 1} onClick={() => { setCell(null); setStart(n => Math.max(1, n - 20)); }}>{t('上一页原始行')}</button><span>{t('原始行 {start}–{end} / {total}', { start: dataset.row_count ? start : 0, end: Math.min(start + 19, dataset.row_count), total: dataset.row_count })}</span><button disabled={!visibleRows.has_more} onClick={() => { setCell(null); setStart(n => n + 20); }}>{t('下一页原始行')}</button></div></>}

@@ -167,3 +167,46 @@ def dispatcher_exit_code(stack, worker_stack):
     if item['status'] != 'exited':
         return None
     return int(worker_stack.docker(['inspect', '--format', '{{.State.ExitCode}}', item['id']], stack=stack).strip())
+
+
+def replay_published(stack, worker_stack, *task_ids):
+    """Send the original durable messages again and observe RabbitMQ drain.
+
+    The serial dispatcher deliberately ignores terminal tasks and stale
+    revisions. Clearing published_at on those rows cannot test redelivery.
+    """
+    config, _ = require_isolated_test()
+    assert stack.project == 'pa-test-' + config.schema[8:]
+    assert stack.environment['PAPERASSIST_TASK_QUEUE'] == 'paperassist.test.' + config.schema[8:]
+    assert task_ids
+
+    def messages():
+        with database_connection() as db:
+            rows = db.execute('''SELECT id, task_id, task_revision, published_at FROM task_outbox
+                WHERE task_id=ANY(%s) AND event_type='task_ready' ORDER BY id''', (list(task_ids),)).fetchall()
+        assert {r['task_id'] for r in rows} == set(task_ids)
+        if any(r['published_at'] is None for r in rows):
+            return None
+        return [{k: row[k] for k in ('id', 'task_id', 'task_revision')} for row in rows]
+
+    batch = wait_until(messages, bool, description='original confirmed deliveries')
+    code = """import json, sys
+from app.workers.config import load_secrets, queue_config
+load_secrets()
+assert queue_config()[1] == sys.argv[1]
+from app.workers.celery_app import publish_confirmed
+for item in json.loads(sys.argv[2]):
+    publish_confirmed(item)
+    print(item['id'], flush=True)
+"""
+    worker_stack.owned_containers(stack)
+    output = worker_stack.compose(stack, [
+        'exec', '-T', 'dispatcher', 'python', '-c', code,
+        stack.environment['PAPERASSIST_TASK_QUEUE'], json.dumps(batch, separators=(',', ':')),
+    ], timeout=90)
+    assert output.splitlines() == [m['id'] for m in batch]
+    drained = wait_until(lambda: queue_stats(stack, worker_stack),
+                         lambda q: q and q['consumers'] > 0 and q['ready'] == q['unacked'] == 0,
+                         seconds=90, description='confirmed duplicate message consumption')
+    assert messages() == batch
+    return drained

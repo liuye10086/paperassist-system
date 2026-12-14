@@ -95,3 +95,65 @@ def test_marker_pages_natural_order_for_default_and_standalone():
     keys=['marker_heatmap_page_10_png','marker_dotplot_page_2_png','marker_heatmap_png','marker_dotplot_png','marker_heatmap_page_2_png']
     assert [m['key'] for m in sorted([{'key':k} for k in keys],key=_marker_page_order)]==[
         'marker_dotplot_png','marker_dotplot_page_2_png','marker_heatmap_png','marker_heatmap_page_2_png','marker_heatmap_page_10_png']
+
+
+@pytest.mark.parametrize('language', ['zh-CN', 'en'])
+@pytest.mark.parametrize('cached', [False, True])
+@pytest.mark.parametrize('with_metadata', [False, True])
+def test_reader_report_keeps_saved_sample_details_and_labels_source(language, cached, with_metadata):
+    from app.adapters.bio_reader_narrative import NARRATIVE_FIELDS
+    from app.adapters.single_cell_report import build_single_cell_report
+
+    manifest = dict(summary=dict(raw_observations=48, retained_observations=40,
+                                 excluded_observations=8, retained_features=20, clusters=4))
+    raw = dict(source_files=[dict(filename='counts.h5ad', file_id='private-file-id')])
+    samples = [dict(sample_id='S0', library_id='L0', donor='D0', batch='B0', group='G0', internal='private-key'),
+               dict(sample_id='S1', library_id='L1', donor=None, batch='B1', group='G1')] if with_metadata else [{}]
+    if with_metadata:
+        raw['samples'] = [dict(sample_id='other-input', donor='unreviewed')]
+    narrative = {key: f'cached section {i}' for i, key in enumerate(NARRATIVE_FIELDS)}
+    content = build_single_cell_report(
+        'private-project', 'private-result', 'a'*64, manifest, raw, [], language, samples=samples,
+        reader_mode=True, narrative={'narrative': narrative, 'result_id': 'private-result'} if cached else None,
+    )
+    doc = Document(io.BytesIO(content))
+    prose = '\n'.join(p.text for p in doc.paragraphs)
+    tables = [[[c.text for c in r.cells] for r in table.rows] for table in doc.tables]
+    text = prose + '\n' + '\n'.join(c for t in tables for row in t for c in row)
+    en = language == 'en'
+    assert ('Key metrics' if en else '关键指标') in prose
+    assert ['Excluded cells' if en else '排除细胞数', '8'] in tables[0]
+    assert all(item in text for item in ('counts.h5ad', '48', '40', '20'))
+    assert all(item not in text for item in ('private-', 'a'*64, 'other-input', 'unreviewed', 'None'))
+    if with_metadata:
+        assert ('Samples in this result' if en else '本次结果中的样本') in prose
+        assert tables[1][0] == (['Sample', 'Library', 'Donor', 'Batch', 'Group'] if en else
+                                ['样本', '文库', '供者', '批次', '分组'])
+        assert tables[1][1:] == [['S0', 'L0', 'D0', 'B0', 'G0'], ['S1', 'L1', '—', 'B1', 'G1']]
+    else:
+        assert len(tables) == 1
+        assert ('No sample details' if en else '未记录样本信息') in prose
+    if cached:
+        assert all(section in prose for section in narrative.values())
+        assert ('language model' if en else '语言模型') in prose
+    else:
+        assert ('40 cells' if en else '40 个细胞') in prose
+        assert ('8 cells' if en else '8 个细胞') in prose
+        assert all(item not in prose for item in ('language model', '语言模型', 'No cells were automatically excluded',
+                                                  'metadata were not supplied', 'Batch correction was not applied',
+                                                  'Mitochondrial filtering', 'cached section'))
+        if not en:
+            assert 'This exploratory' not in prose
+
+
+def test_reader_report_labels_imported_metadata_and_missing_exclusions_without_guessing():
+    from app.adapters.single_cell_report import build_single_cell_report
+
+    raw = dict(samples=[dict(sample_id='raw-only', donor='input-donor')])
+    content = build_single_cell_report('p', 'v', 'f'*64, {}, raw, [], 'en', reader_mode=True)
+    doc = Document(io.BytesIO(content))
+    text = '\n'.join(p.text for p in doc.paragraphs)
+    assert 'Samples in input files' in text and 'Samples in this result' not in text
+    assert doc.tables[1].rows[1].cells[0].text == 'raw-only'
+    assert '0 cells' not in text and 'No cells were automatically excluded' not in text
+    assert 'not recorded' in text and 'NA cells' not in text

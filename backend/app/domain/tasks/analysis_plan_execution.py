@@ -54,7 +54,7 @@ def _run_plan_node(repository,lease):
             options = dict(schema_version=5,source_resolution=state.get('source_resolution')) if task['workflow_version']=='analysis_plan_v5' else {}
             check=requirement_check(task['input_snapshot']['source'],state['selection'],state['research_request'],sheet,**options)
             return store.wait(lease,checkpoint,check)
-        check=build_check(sheet,parse_selection(checkpoint['state_json']['selection']),checkpoint['state_json'].get('research_request'),schema_version=task['input_snapshot']['schema_version'])
+        check=build_check(sheet,parse_selection(checkpoint['state_json']['selection']),checkpoint['state_json'].get('research_request'),schema_version=task['input_snapshot']['schema_version'],source=task['input_snapshot']['source'])
         return store.wait(lease,checkpoint,check)
     if checkpoint['next_node']=='publish': return store.publish(lease,checkpoint)
     raise StorageError('task_source_conflict','分析计划检查点与状态不一致。',409)

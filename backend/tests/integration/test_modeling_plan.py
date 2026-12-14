@@ -12,14 +12,25 @@ from tests.helpers.analysis_plan import run_plan,review_plan,decide_plan,plan_de
 
 
 @pytest.mark.parametrize('method',['ols','logistic','roc_auc','kaplan_meier'])
-def test_modeling_confirm_execute_cache_and_read(client,method):
+def test_modeling_confirm_execute_cache_and_read(client,method,monkeypatch):
     base,_,prepared=prepared_modeling(client,method)
     chosen=selection(method,prepared['source']['sheet_name'])
     task,_=make_plan(client,base,prepared,chosen,key='modeling')
     assert statistics_post(client, base+'/analysis-runs',json={'expected_revision':1}).status_code==409
     plan=approve(client,task)
+    from app.domain.regression import bounded
+    bounded.clear_compute_cache()
+    executions = []
+    compute = bounded._compute_uncached
+
+    def counted(kind, *args, **kwargs):
+        executions.append(kind)
+        return compute(kind, *args, **kwargs)
+
+    monkeypatch.setattr(bounded, '_compute_uncached', counted)
     response=statistics_post(client, base+'/analysis-runs',json={'expected_revision':1})
     assert response.status_code==200,response.text
+    assert executions.count(chosen['task_type']) == 1, executions
     result=response.json();stats=result['statistics']
     assert result['schema_version']==5 and result['result_type']==chosen['task_type']
     assert result['analysis_context']['plan']==plan

@@ -28,3 +28,26 @@ it('isolates fixed versions and rejects operations after the session changes',()
  act(()=>expect(first.result.current.begin('/exports',{})).toBeNull())
  expect(first.result.current.pending).toBeNull()
 })
+
+it('keeps in-flight receipts scoped when an editor is reused for another version',()=>{
+ const {result,rerender}=renderHook((versionId:string)=>useManuscriptPendingRequest({...scope,versionId}),{initialProps:'v1'})
+ act(()=>{result.current.begin('/v1/exports',{format:'docx'},'request-1')})
+ const previous=result.current
+ rerender('v2')
+ expect(result.current.pending).toBeNull()
+ act(()=>{result.current.begin('/v2/exports',{},'request-2')})
+ act(()=>previous.complete())
+ expect(result.current.pending).toMatchObject({key:'request-2',url:'/v2/exports',phase:'sending'})
+ rerender('v1')
+ expect(result.current.pending).toMatchObject({key:'request-1',url:'/v1/exports',phase:'unknown'})
+})
+
+it('does not reactivate the previous owner when a logged-out editor changes scope',()=>{
+ const {result,rerender}=renderHook((versionId:string)=>useManuscriptPendingRequest({...scope,versionId}),{initialProps:'v1'})
+ act(()=>{result.current.begin('/v1/exports',{},'original')})
+ act(()=>setApiSession('other','another-owner'))
+ rerender('v2')
+ act(()=>expect(result.current.begin('/v2/exports',{},'wrong-owner')).toBeNull())
+ expect(result.current.pending).toBeNull()
+ expect(Object.values(sessionStorage).some(raw=>raw.includes('wrong-owner')||raw.includes('original'))).toBe(false)
+})

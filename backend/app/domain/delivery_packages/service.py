@@ -6,6 +6,7 @@ from app.adapters.research_intake_store import latest_confirmed_requirement
 from app.adapters.research_results_store import ResearchResultsStore,identity,now,invalid
 from app.domain.bioinformatics.contracts import digest
 from app.core.exceptions import StorageError
+from app.db.jsonb import jsonb_limit_exceeded
 from app.domain.research_intake.service import request_key
 from app.domain.bioinformatics.service import append_checkpoint
 from .contracts import SnapshotWrite,Selection,AcceptanceWrite
@@ -30,6 +31,30 @@ def analysis_member_supported(kind, format):
         'research_figure_member': REPORT_IMAGE_FORMATS,
     }
     return kind == 'file' or format in formats.get(kind, ())
+
+
+def member_quality_items(members):
+    """Derived warnings follow the selected version of each file, never the next draft."""
+    items = set()
+    for member in members:
+        image = member.get('image')
+        selection = member['selection']
+        figure = (member['format'] in ('png', 'tiff', 'jpg', 'jpeg', 'svg')
+                  or selection['kind'] == 'research_figure_member' or selection.get('figure_mapping') is not None)
+        member_id = member['id']
+        if image and figure:
+            if image['mapping_status'] == 'pending_verification':
+                items.add('figure_mapping:' + member_id)
+            for key in ('text_verification', 'font_verification', 'semantic_verification'):
+                if image.get(key) in ('unknown', 'unverified', 'pending'):
+                    items.add(key + ':' + member_id)
+        metadata = member['source_metadata']
+        if metadata.get('scientific_binding_status') == 'unverified':
+            items.add('source_alignment:' + member_id)
+        inherited = metadata.get('presentation') or {}
+        if metadata.get('source_quality_unresolved') or inherited.get('quality', {}).get('real_compliance') == 'pending':
+            items.add('source_quality:' + member_id)
+    return items
 
 
 class DeliveryService(ResearchResultsStore):
@@ -59,7 +84,11 @@ class DeliveryService(ResearchResultsStore):
         project=row['project_id'];delivery=row['delivery_id'];identifier=row['id']
         base=f'/api/v1/projects/{project}/deliveries/{delivery}/snapshots/{identifier}'
         value['members']=[dict(m,download_url=base+'/members/'+m['id']+'/download') for m in value['members']]
-        return value if db is None else self.reader_view(db, value)
+        if db is None:
+            return value
+        generated = member_quality_items(value['members'])
+        value['manual_quality_items'] = [item for item in value['quality_items'] if item not in generated]
+        return self.reader_view(db, value)
 
     def get(self,project,delivery,identifier):
         with self.store.connection() as db:return self.view(self.row(db,project,delivery,identifier),db)
@@ -104,43 +133,74 @@ class DeliveryService(ResearchResultsStore):
             selected_roots={m.manuscript_id for m in request.members if m.kind=='manuscript_export'}
             if selected_roots and selected_roots!={root['id']}:raise invalid()
             round_binding=dict(status='fixed_existing_event',round_id=fixed['id'],round_number=fixed['round_number'],round_sha256=fixed['snapshot_sha256'],event_id=event['id'],revision=event['revision'],event_sha256=event['snapshot_sha256'],manuscript=fixed['snapshot_json']['manuscript'])
-        members,raws,files=resolve_members(self,db,project,registered,request.members,request.mode)
+        members, _, files = resolve_members(self, db, project, registered, request.members, request.mode,
+                                            keep_bytes=False)
         if assigned and any(not analysis_member_supported(member['selection']['kind'], member['format']) for member in members):
             raise StorageError('research_source_unsupported', '请仅选择分析报告、图件或可交付的附件。', 422)
         formats={m['format'] for m in members};gaps=['required_format:'+x for x in sorted(set(request.required_formats)-formats)]
-        quality=list(request.quality_items)
-        for m in members:
-            is_figure=bool(m['image']) and (m['format'] in ('png','tiff','jpg','jpeg','svg') or m['selection']['kind']=='research_figure_member' or m['selection'].get('figure_mapping') is not None)
-            if is_figure:
-                if m['image']['mapping_status']=='pending_verification':quality.append('figure_mapping:'+m['id'])
-                for key in ('text_verification','font_verification','semantic_verification'):
-                    if m['image'].get(key) in ('unknown','unverified','pending'):quality.append(key+':'+m['id'])
-            if m['source_metadata'].get('scientific_binding_status')=='unverified':quality.append('source_alignment:'+m['id'])
-            if m['source_metadata'].get('source_quality_unresolved'):quality.append('source_quality:'+m['id'])
-            inherited=m['source_metadata'].get('presentation') or {}
-            if inherited.get('quality',{}).get('real_compliance')=='pending':quality.append('source_quality:'+m['id'])
+        quality = member_quality_items(members)
+        quality.update(item for item in request.quality_items if item.strip())
         old=parent['snapshot_json']['members'] if parent else [];oldmap={m['id']:m for m in old};newmap={m['id']:m for m in members}
         changes=dict(added=sorted(set(newmap)-set(oldmap)),removed=sorted(set(oldmap)-set(newmap)),replaced=[],reason=request.change_note)
-        return dict(schema_version=1,project_id=project,delivery_id=delivery,delivery_kind=registered['kind'],revision=request.expected_revision+1,parent_snapshot_id=request.parent_snapshot_id,stage=request.stage,requirement_version_id=request.requirement_version_id,requirement_sha256=requirement['sha256'],mode=request.mode,required_formats=sorted(set(request.required_formats)),change_note=request.change_note,opinion_round=request.opinion_round,opinion_round_binding=round_binding,source_notices=[dict(member_id=m['id'],notices=m['source_metadata'].get('source_notices',[])) for m in members if m['source_metadata'].get('source_notices')],members=members,gaps=gaps,quality_items=sorted(set(quality)),completeness='missing_required' if gaps else 'quality_unresolved' if quality else 'complete',changes=changes,source_file_ids=files,acceptance='not_recorded'),raws
+        return dict(
+            schema_version=1, project_id=project, delivery_id=delivery, delivery_kind=registered['kind'],
+            revision=request.expected_revision + 1, parent_snapshot_id=request.parent_snapshot_id, stage=request.stage,
+            requirement_version_id=request.requirement_version_id, requirement_sha256=requirement['sha256'],
+            mode=request.mode, required_formats=sorted(set(request.required_formats)), change_note=request.change_note,
+            opinion_round=request.opinion_round, opinion_round_binding=round_binding,
+            source_notices=[dict(member_id=m['id'], notices=m['source_metadata']['source_notices'])
+                            for m in members if m['source_metadata'].get('source_notices')],
+            members=members, gaps=gaps, quality_items=sorted(quality),
+            completeness='missing_required' if gaps else 'quality_unresolved' if quality else 'complete',
+            changes=changes, source_file_ids=files, acceptance='not_recorded',
+        )
 
-    def preview(self,project,delivery,request):
+    def preview(self, project, delivery, request):
         with self.store.connection() as db:
-            return self.reader_view(db, self.prepare_snapshot(db,project,delivery,request)[0])
+            snapshot = self.prepare_snapshot(db, project, delivery, request)
+            # Account for the two fields added when freezing, without changing the preview digest.
+            stored = dict(snapshot, id=str(uuid4()), created_at=now().isoformat(timespec='microseconds'))
+            if jsonb_limit_exceeded(db, normalized(stored)):
+                raise invalid('research_source_limit_exceeded', 422)
+            preview = self.reader_view(db, snapshot)
+            if getattr(self.assets, 'assignment', None) is not None:
+                return dict(preview, preview_sha256=digest(normalized(preview)))
+            return preview
 
-    def freeze(self,project,delivery,request,key):
-        request_key(key);body=request.model_dump(mode='json');sha=digest(body)
+    def freeze(self, project, delivery, request, key):
         with self.store.connection(write=True) as db:
-            self.scope(db,project,delivery);self.lock(db,project,'delivery:'+delivery)
-            replay=db.execute('SELECT * FROM delivery_snapshots WHERE delivery_id=%s AND request_key=%s',(delivery,key)).fetchone()
-            if replay:
-                if replay['request_digest']!=sha:raise invalid('research_idempotency_conflict')
-                return self.view(replay,db),200
-            snapshot,_=self.prepare_snapshot(db,project,delivery,request);identifier=identity(project,'delivery-snapshot',delivery+':'+key);moment=now();snapshot.update(id=identifier,created_at=moment.isoformat())
-            from app.domain.storage_governance.guards import require_scope_open
-            require_scope_open(db,project,file_ids=snapshot['source_file_ids'])
-            row=dict(id=identifier,project_id=project,delivery_id=delivery,user_id=self.store.user_id,revision=snapshot['revision'],parent_snapshot_id=request.parent_snapshot_id,requirement_version_id=request.requirement_version_id,stage=request.stage,request_key=key,request_digest=sha,snapshot_json=normalized(snapshot),sha256=digest(snapshot),created_at=moment)
-            insert(db,'delivery_snapshots',row)
-            return self.view(row,db),201
+            row, status = self.freeze_in_transaction(db, project, delivery, request, key)
+            return self.view(row, db), status
+
+    def freeze_in_transaction(self, db, project, delivery, request, key):
+        from app.domain.storage_governance.guards import require_scope_open
+        request_key(key)
+        sha = digest(request.model_dump(mode='json'))
+        self.scope(db, project, delivery)
+        self.lock(db, project, 'delivery:' + delivery)
+        replay = db.execute('SELECT * FROM delivery_snapshots WHERE delivery_id=%s AND request_key=%s',
+                            (delivery, key)).fetchone()
+        if replay:
+            if replay['request_digest'] != sha:
+                raise invalid('research_idempotency_conflict')
+            if digest(replay['snapshot_json']) != replay['sha256']:
+                raise invalid()
+            return dict(replay), 200
+
+        snapshot = self.prepare_snapshot(db, project, delivery, request)
+        identifier = identity(project, 'delivery-snapshot', delivery + ':' + key)
+        moment = now()
+        snapshot.update(id=identifier, created_at=moment.isoformat())
+        require_scope_open(db, project, file_ids=snapshot['source_file_ids'])
+        row = dict(id=identifier, project_id=project, delivery_id=delivery, user_id=self.store.user_id,
+                   revision=snapshot['revision'], parent_snapshot_id=request.parent_snapshot_id,
+                   requirement_version_id=request.requirement_version_id, stage=request.stage,
+                   request_key=key, request_digest=sha, snapshot_json=normalized(snapshot),
+                   sha256=digest(snapshot), created_at=moment)
+        if jsonb_limit_exceeded(db, row['snapshot_json']):
+            raise invalid('research_source_limit_exceeded', 422)
+        insert(db, 'delivery_snapshots', row)
+        return row, 201
 
     def candidates(self,project,delivery):
         with self.store.connection() as db:
@@ -264,20 +324,20 @@ class DeliveryService(ResearchResultsStore):
             progress=public_progress(db,existing)
             return dict(task_id=existing['id'],task=self.store.public_task(existing),download_url=f'/api/v1/projects/{project}/deliveries/{delivery}/snapshots/{identifier}/download' if existing['status']=='succeeded' else None,progress=progress),status
 
-    def require_sources(self,db,task,*,progress=None):
+    def require_sources(self, db, task, *, progress=None, keep_bytes=True):
         from app.domain.research_results.task_contracts import input_version
         input_version(task);snap=task['input_snapshot'];row=self.row(db,task['project_id'],snap['delivery_id'],snap['snapshot_id'])
         if snap['snapshot_sha256']!=row['sha256']:raise invalid()
-        raws = self.require_snapshot_sources(db, row, progress=progress)
+        raws = self.require_snapshot_sources(db, row, progress=progress, keep_bytes=keep_bytes)
         return dict(snapshot=self.view(row),raws=raws)
 
-    def require_snapshot_sources(self, db, row, *, progress=None):
+    def require_snapshot_sources(self, db, row, *, progress=None, keep_bytes=True):
         snapshot = row['snapshot_json']
         project_id = row['project_id']
         registered = self.scope(db, project_id, row['delivery_id'])
         selections = [Selection.model_validate(member['selection']) for member in snapshot['members']]
         members, raws, files = resolve_members(self, db, project_id, registered, selections, snapshot['mode'],
-                                               progress, frozen_members=snapshot['members'])
+                                               progress, frozen_members=snapshot['members'], keep_bytes=keep_bytes)
         if members != snapshot['members'] or files != snapshot['source_file_ids']:
             raise invalid()
         return raws
@@ -313,7 +373,7 @@ class DeliveryService(ResearchResultsStore):
     def package_bytes(self,db,row):
         task=self.ready_package(db,row)
         if not task:raise invalid('research_source_incomplete',409)
-        self.require_sources(db,task)
+        self.require_sources(db, task, keep_bytes=False)
         cp=db.execute('SELECT * FROM task_checkpoints WHERE task_id=%s ORDER BY seq DESC LIMIT 1',(task['id'],)).fetchone()
         member=cp['state_json']['prepared']['members'][0]
         from app.adapters.bio_analysis_store import object_by_key

@@ -9,7 +9,7 @@ import math
 import re
 import sys
 from datetime import datetime, timedelta
-from sqlalchemy import inspect, CheckConstraint, DateTime, Text, UniqueConstraint, Integer, Float
+from sqlalchemy import inspect, select, CheckConstraint, DateTime, Text, UniqueConstraint, Integer, Float
 from sqlalchemy.dialects.postgresql import DOUBLE_PRECISION, dialect as postgresql_dialect
 from sqlalchemy.sql.elements import ClauseElement, TextClause
 from app.db.schema import metadata
@@ -169,6 +169,37 @@ def _defaults_match(db, table, expected, actual, expected_default):
     return False
 
 
+def _persisted_validator(column):
+    if column.name.endswith('_json') and isinstance(column.type, Text):
+        return valid_json
+    if isinstance(column.type, (DOUBLE_PRECISION, Float)):
+        return valid_numeric_time
+    if isinstance(column.type, DateTime):
+        return valid_datetime
+    if column.name.endswith('_at'):
+        return valid_timestamp
+    return None
+
+
+def _column_checks(db, table):
+    fields = [(c, validator) for c in table.columns if (validator := _persisted_validator(c))]
+    if not fields:
+        return
+    # Read all audited columns in the same snapshot. Stream large legacy text
+    # rather than building a result set in client memory for each column.
+    invalid = [0] * len(fields)
+    total = 0
+    statement = select(*(column for column, _ in fields)).execution_options(yield_per=128)
+    with db.raw_connection.execute(statement) as rows:
+        for row in rows:
+            total += 1
+            for index, value in enumerate(row):
+                if value is not None and not fields[index][1](value):
+                    invalid[index] += 1
+    for (column, _), count in zip(fields, invalid):
+        yield {'table': table.name, 'column': column.name, 'rows': total, 'invalid': count}
+
+
 def audit_database(db):
     schema = db.config.schema
     inspector = inspect(db.raw_connection)
@@ -185,10 +216,18 @@ def audit_database(db):
     tables = persisted_tables - {'alembic_version'}
     for table_name in sorted(tables.symmetric_difference(metadata.tables)):
         issue(table_name, 'table')
+    # Reflect the schema in batches, including objects missing from metadata.
+    columns = inspector.get_multi_columns(schema=schema)
+    primary_keys = inspector.get_multi_pk_constraint(schema=schema)
+    foreign_keys = inspector.get_multi_foreign_keys(schema=schema)
+    uniques = inspector.get_multi_unique_constraints(schema=schema)
+    constraints = inspector.get_multi_check_constraints(schema=schema)
+    indexes = inspector.get_multi_indexes(schema=schema)
     for table in metadata.sorted_tables:
         if table.name not in tables:
             continue
-        actual = {c['name']: c for c in inspector.get_columns(table.name, schema=schema)}
+        key = (schema, table.name)
+        actual = {c['name']: c for c in columns[key]}
         expected = {c.name: c for c in table.columns}
         for name in sorted(set(actual) | set(expected)):
             if name not in actual or name not in expected:
@@ -198,28 +237,27 @@ def audit_database(db):
             expected_default = str(e.server_default.arg) if e.server_default is not None and hasattr(e.server_default, 'arg') else None
             if expected_default is not None and isinstance(e.server_default.arg, str):
                 expected_default = "'" + expected_default.replace("'", "''") + "'"
-            actual_default = a.get('default')
             defaults_match = _defaults_match(db,table,e,a,expected_default)
             identities_match = bool(a.get('identity')) == (e.identity is not None)
             if identities_match and e.identity is not None:
                 identities_match = a['identity']['always'] == e.identity.always
             if str(a['type'].compile(dialect=db.raw_connection.dialect)) != str(e.type.compile(dialect=db.raw_connection.dialect)) or a['nullable'] != e.nullable or not defaults_match or not identities_match:
                 issue(table.name, 'column:' + name)
-        if inspector.get_pk_constraint(table.name, schema=schema)['constrained_columns'] != [c.name for c in table.primary_key]:
+        if primary_keys[key]['constrained_columns'] != [c.name for c in table.primary_key]:
             issue(table.name, 'primary_key')
-        afk = {(tuple(f['constrained_columns']), f['referred_table'], tuple(f['referred_columns']), f.get('referred_schema'), tuple(sorted(f.get('options', {}).items()))) for f in inspector.get_foreign_keys(table.name, schema=schema)}
+        afk = {(tuple(f['constrained_columns']), f['referred_table'], tuple(f['referred_columns']), f.get('referred_schema'), tuple(sorted(f.get('options', {}).items()))) for f in foreign_keys[key]}
         efk = {(tuple(c.parent.name for c in f.elements), f.elements[0].column.table.name, tuple(c.column.name for c in f.elements), schema, tuple(sorted({k: getattr(f, k) for k in ('onupdate', 'ondelete', 'deferrable', 'initially', 'match') if getattr(f, k) is not None}.items()))) for f in table.foreign_key_constraints}
         if afk != efk:
             issue(table.name, 'foreign_key')
-        au = {tuple(u['column_names']) for u in inspector.get_unique_constraints(table.name, schema=schema)}
+        au = {tuple(u['column_names']) for u in uniques[key]}
         eu = {tuple(c.name for c in u.columns) for u in table.constraints if isinstance(u, UniqueConstraint)}
         if au != eu:
             issue(table.name, 'unique')
-        ac = {c['name']: _check_signature(c['sqltext']) for c in inspector.get_check_constraints(table.name, schema=schema)}
+        ac = {c['name']: _check_signature(c['sqltext']) for c in constraints[key]}
         ec = {c.name: _check_signature(c.sqltext) for c in table.constraints if isinstance(c, CheckConstraint)}
         if ac != ec:
             issue(table.name, 'check')
-        ai = {i['name']: i for i in inspector.get_indexes(table.name, schema=schema) if not i.get('duplicates_constraint')}
+        ai = {i['name']: i for i in indexes[key] if not i.get('duplicates_constraint')}
         ei = {i.name: i for i in table.indexes}
         for name in sorted(set(ai) | set(ei)):
             if name not in ai or name not in ei:
@@ -254,23 +292,7 @@ def audit_database(db):
     # Missing/incompatible tables and columns make the expected SELECT contract unsafe.
     if not any(i['kind'] == 'table' or i['kind'].startswith('column:') for i in issues):
         for table in metadata.sorted_tables:
-            for column in table.columns:
-                validator = None
-                if column.name.endswith('_json') and isinstance(column.type, Text):
-                    validator = valid_json
-                elif isinstance(column.type, (DOUBLE_PRECISION,Float)):
-                    validator = valid_numeric_time
-                elif isinstance(column.type, DateTime):
-                    validator = valid_datetime
-                elif column.name.endswith('_at'):
-                    validator = valid_timestamp
-                if validator:
-                    invalid = total = 0
-                    for row in db.execute(f'SELECT "{column.name}" AS value FROM "{table.name}"'):
-                        total += 1
-                        if row['value'] is not None and not validator(row['value']):
-                            invalid += 1
-                    checks.append({'table': table.name, 'column': column.name, 'rows': total, 'invalid': invalid})
+            checks.extend(_column_checks(db, table))
         for table, target, key in [('explanations', 'figures', 'figure_id'), ('explanation_jobs', 'figures', 'figure_id'), ('reports', 'explanations', 'explanation_id')]:
             count = db.execute(f'''SELECT count(*) AS count FROM "{table}" r LEFT JOIN "{target}" t ON t.id=r."{key}"
                 WHERE t.id IS NULL OR r.analysis_run_id IS DISTINCT FROM t.analysis_run_id''').fetchone()['count']

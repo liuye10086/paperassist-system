@@ -6,6 +6,8 @@ import time
 
 import pytest
 
+from tests.queue.delivery_crash_support import replay_published
+
 from app.core.config import local_config
 from app.core.paths import PROJECT_ROOT
 from app.db.database import database_connection
@@ -56,18 +58,12 @@ def test_linux_wait_restart_retry_cache_and_duplicate_delivery(client,postgres_s
         worker_stack.compose(stack,['--file',str(override),'up','-d','--wait','--wait-timeout','90'],timeout=180)
         result = wait(client,original['id'],'succeeded')
         assert result['retry_count']==1
+        assert (tmp_path/'data'/'.test-ncbi-fetch').is_file()
         second = create(client,pid,{**request(),'limit':50},key='linux-cache').json()
         wait(client,second['id'],'succeeded')
-        with database_connection(write=True) as db:
-            db.execute('UPDATE task_outbox SET published_at=NULL,available_at=clock_timestamp() WHERE task_id IN (%s,%s)',
-                       (original['id'],second['id']))
-        deadline = time.monotonic()+20
-        while time.monotonic()<deadline:
-            with database_connection() as db:
-                pending = db.execute('SELECT count(*) AS n FROM task_outbox WHERE published_at IS NULL').fetchone()['n']
-            if not pending: break
-            time.sleep(.2)
-        assert pending==0
+        replay_published(stack, worker_stack, original['id'], second['id'])
+        with database_connection() as db:
+            assert db.execute("SELECT count(*) AS n FROM task_outbox WHERE published_at IS NULL").fetchone()["n"] == 0
         with database_connection() as db:
             assert db.execute('SELECT count(*) AS n FROM literature_records').fetchone()['n']==25
             assert db.execute('SELECT count(*) AS n FROM project_references').fetchone()['n']==25

@@ -30,13 +30,22 @@ function attachmentFilename(response: Response) {
   return /;\s*filename=(?:"([^"]+)"|([^;]+))/i.exec(disposition)?.slice(1).find(Boolean)
 }
 
+function packageNotes(state:unknown, selfContained:unknown) {
+  const notes:string[]=[]
+  if (state==='fixed_data_only') notes.push('分析结果包仅含固定数据和记录，当前没有匹配的复现环境。')
+  if (state==='partial') notes.push('部分结果仅含固定数据和记录，请查看包内清单。')
+  if (state==='matched_environment') notes.push('复现脚本需要匹配的运行环境。')
+  if (selfContained===false) notes.push('复现还需按清单提供外部资源。')
+  return notes
+}
+
 function DownloadLink({href, filename, children, ariaLabel, className, postBody,
   nativePrepared = false, preparedFactsDigest, onHttpError, onDownloaded, timeoutMs = STANDARD_REQUEST_TIMEOUT_MS}: Props) {
   const { t } = useI18n()
   const post = nativePrepared || postBody !== undefined
   const [checkSession] = useState(captureApiSession)
   const [busy, setBusy] = useState(false)
-  const [feedback, setFeedback] = useState<{kind: 'status' | 'alert'; message: string} | null>(null)
+  const [feedback, setFeedback] = useState<{kind: 'status' | 'alert'; message: string; notes?:string[]} | null>(null)
   const active = useRef(true)
   const request = useRef<AbortController | null>(null)
   useEffect(() => {
@@ -84,7 +93,7 @@ function DownloadLink({href, filename, children, ariaLabel, className, postBody,
                 || bulkReport&&(body.artifact_id!==body.download_url.slice(prefix.length)||body.facts_digest!==preparedFactsDigest)) {
               throw new Error('下载失败，请重试。')
             }
-            return {url: body.download_url as string}
+            return {url: body.download_url as string, notes: packageNotes(body.reproduction_state,body.analysis_inputs_self_contained)}
           }
           return {blob: await response.blob(), name: filename ?? attachmentFilename(response)}
         }),
@@ -104,7 +113,7 @@ function DownloadLink({href, filename, children, ariaLabel, className, postBody,
         document.body.append(anchor)
         try { anchor.click() } finally { anchor.remove() }
       } finally { if (!nativePrepared) URL.revokeObjectURL(url) }
-      setFeedback({kind:'status', message:'已交给浏览器，请查看下载记录。'})
+      setFeedback({kind:'status', message:'已交给浏览器，请查看下载记录。', notes:result.notes})
       onDownloaded?.()
     } catch (cause) {
       if (active.current && !(cause instanceof DOMException && cause.name === 'AbortError')) {
@@ -126,7 +135,7 @@ function DownloadLink({href, filename, children, ariaLabel, className, postBody,
       {t('正在下载……')} {t('大文件可能需要数分钟，请保持页面打开。')}
     </span>}
     {feedback && <span role={feedback.kind} className={`project-download-feedback ${feedback.kind === 'alert' ? 'error-panel' : 'muted'}`}>
-      {t(feedback.message)}
+      {t(feedback.message)}{feedback.notes?.map(note=><span key={note}> {t(note)}</span>)}
     </span>}
   </>
 }

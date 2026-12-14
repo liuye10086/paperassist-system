@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { safeError, useI18n } from '../../shared/i18n'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import { DateValue, Filters, Pagination, ReadState, Table } from './OperationsCommon'
-import { accountRoleName, accountRoles, OperationsError, operationsRequest, queryUrl, useOperationsRead, type Account, type Page } from './operationsApi'
+import { accountRoleName, accountRoles, matchesAccountReceipt, OperationsError, operationsRequest, queryUrl, useOperationsRead, type Account, type Page } from './operationsApi'
 
 const headers = ['邮箱', '角色', '账号状态', '更新时间', '操作']
 
@@ -124,7 +124,7 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
     setDeleteError('')
     setSuccess(null)
     try {
-      const result = await operationsRequest<{ id: string; deleted?: boolean }>(`/api/v1/admin/users/${encodeURIComponent(account.id)}`, controller.signal, {
+      const result = await operationsRequest<Partial<Account> & { deleted?: boolean }>(`/api/v1/admin/users/${encodeURIComponent(account.id)}`, controller.signal, {
         method: deleting ? 'DELETE' : 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...change, expected_revision: account.admin_revision }),
@@ -138,6 +138,8 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
           const lastPage = Math.max(1, Math.ceil((read.data.total - removed) / read.data.page_size))
           setPage(Math.min(page, lastPage))
         }
+      } else if (!matchesAccountReceipt(result, account.id, account.admin_revision, change.role, change.active)) {
+        throw new Error('账号保存结果暂无法确认，请刷新后核对。')
       }
       clearDraft(account.id)
       setSuccess({ id: account.id, deleted: deleting })

@@ -38,13 +38,16 @@ function CatalogSource({profile}: {profile: CatalogProfile}) {
   </article>
 }
 
-function OpenCatalog({projectId}: {projectId: string}) {
+type CatalogProps = {projectId: string; initialQuery?: string}
+
+function OpenCatalog({projectId, initialQuery = ''}: CatalogProps) {
   const {t} = useI18n()
   const base = projectBase(projectId) + '/journals/catalog'
   const saved = useResearchRead<{items: CatalogProfile[]}>(base + '/profiles', true)
   const currentYear = new Date().getFullYear()
   const [year, setYear] = useState(String(currentYear - 1))
-  const [query, setQuery] = useState('')
+  const [draft, setQuery] = useState<string | null>(null)
+  const query = draft ?? (initialQuery.length <= 140 ? initialQuery : '')
   const [results, setResults] = useState<Journal[] | null>(null)
   const [active, setActive] = useState<CatalogProfile | null>(null)
   const [busy, setBusy] = useState(false)
@@ -98,17 +101,27 @@ function OpenCatalog({projectId}: {projectId: string}) {
   return <div className="journal-panel">
     <form className="journal-field-grid" onSubmit={event => {event.preventDefault(); if(query.trim().length >= 2) search()}}>
       <label>{t('期刊名称或 ISSN')}<input required minLength={2} maxLength={140} value={query} disabled={busy}
-        onChange={e => {setQuery(e.target.value);setResults(null)}} /></label>
+        onChange={e => {setQuery(e.target.value);setResults(null);setActive(null)}} /></label>
       <label>{t('统计年份')}<input type="number" min={1600} max={currentYear} required value={year} disabled={busy}
-        onChange={e => setYear(e.target.value)} /></label>
+        onChange={e => {setYear(e.target.value);setActive(null)}} /></label>
       <button type="submit" disabled={busy || query.trim().length < 2 || !validYear}>{t('搜索 DOAJ')}</button>
     </form>
     {busy && <p role="status">{t('正在查询期刊资料……')}</p>}
     {error && <p role="alert">{t(error)}</p>}
-    {results && (results.length ? <ul>{results.map(journal => <li key={journal.id}>
-      <strong>{journal.name}</strong><JournalIdentity journal={journal} />
-      <button type="button" disabled={busy || !validYear} onClick={() => save(journal)}>{t('保存并查询年度统计')}</button>
-    </li>)}</ul> : <p role="status">{t('DOAJ 未找到匹配期刊。')}</p>)}
+    {results && (results.length ? <ul>{results.map(journal => {
+      const existing = saved.data?.items.find(profile =>
+        profile.project_id === projectId && profile.open_catalog.journal.id === journal.id &&
+        profile.open_catalog.statistic.year === Number(year) && profile.open_catalog.statistic.count !== null)
+      return <li key={journal.id}>
+        <strong>{journal.name}</strong><JournalIdentity journal={journal} />
+        {existing && <button type="button" disabled={busy} onClick={() => setActive(existing)}>
+          {t('查看已保存的期刊资料')}
+        </button>}
+        <button type="button" disabled={busy || saved.loading || !validYear} onClick={() => save(journal)}>
+          {t(existing ? '重新查询年度统计' : '保存并查询年度统计')}
+        </button>
+      </li>
+    })}</ul> : <p role="status">{t('DOAJ 未找到匹配期刊。')}</p>)}
     <h3>{t('已保存的开放期刊')}</h3>
     {saved.error && <p role="alert">{t('期刊资料读取失败。')} <button type="button" onClick={saved.refresh}>{t('重试')}</button></p>}
     {!saved.error && saved.data?.items.length === 0 && <p>{t('尚未保存开放期刊。')}</p>}
@@ -120,11 +133,11 @@ function OpenCatalog({projectId}: {projectId: string}) {
   </div>
 }
 
-export default function JournalCatalog({projectId}: {projectId: string}) {
+export default function JournalCatalog({projectId, initialQuery}: CatalogProps) {
   const {t} = useI18n()
   const [open, setOpen] = useState(false)
   return <section aria-label={t('开放期刊资料')}>
     <button type="button" className="button-quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{t('检索开放期刊')}</button>
-    {open && <OpenCatalog key={projectId} projectId={projectId} />}
+    {open && <OpenCatalog key={projectId} projectId={projectId} initialQuery={initialQuery} />}
   </section>
 }

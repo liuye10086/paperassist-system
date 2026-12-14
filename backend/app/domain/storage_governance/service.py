@@ -173,22 +173,6 @@ def reserve(db,root,project_id,operation_key,path,size_bytes,*,kind='derived',ta
         task_id=task_id,sha256=sha256,allow_attributed_unknown=allow_attributed_unknown)
 
 
-def reserve_manifest(db, root, project_id, entries, *, kind, task_id, progress):
-    """Admit all members under the caller's writer lock before journaling any bytes."""
-    if reconcile_intents(db, root, progress=progress):
-        raise invalid()
-    rows = []
-    for operation, path, size, digest in entries:
-        progress()
-        row = _reserve_reconciled(db, root, project_id, operation, path, size, kind=kind,
-                                  task_id=task_id, sha256=digest, allow_attributed_unknown=False,
-                                  progress=progress)
-        if row['kind'] != kind or row['task_id'] != task_id:
-            raise invalid()
-        rows.append(row)
-    return rows
-
-
 def _reserve_reconciled(db,root,project_id,operation_key,path,size_bytes,*,kind,task_id,sha256,allow_attributed_unknown,progress=None):
     """Reserve one member after reconciliation in the same serialized write transaction."""
     if type(size_bytes) is not int or not 0<=size_bytes<=2**63-1 or not isinstance(operation_key,str) or not 1<=len(operation_key)<=512:

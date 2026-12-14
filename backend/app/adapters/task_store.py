@@ -88,6 +88,9 @@ class DatasetTaskAssets(MaterialVisibility):
             return ProjectStore.file_record(row)
 
 
+SHARED_INPUT_TASKS = frozenset({'statistics_compute', 'analysis_recommendation'})
+
+
 class TaskStore:
     def __init__(self, user_id: str, config=None):
         if not isinstance(user_id, str) or not user_id:
@@ -133,7 +136,29 @@ class TaskStore:
             (self.user_id, project_id, task_type, key)).fetchone()
         if not row and task_type == 'word_report':
             row = db.execute('SELECT t.* FROM statistics_legacy_export_requests r JOIN tasks t ON t.id=r.task_id WHERE r.project_id=%s AND r.user_id=%s AND r.request_key=%s', (project_id,self.user_id,key)).fetchone()
+        if not row and task_type in SHARED_INPUT_TASKS:
+            row = db.execute('''SELECT t.*, r.request_digest AS receipt_digest
+                FROM analysis_request_receipts r LEFT JOIN tasks t ON t.id=r.target_id
+                  AND t.project_id=r.project_id AND t.user_id=r.user_id AND t.task_type=r.kind
+                WHERE r.user_id=%s AND r.project_id=%s AND r.kind=%s AND r.request_key=%s''',
+                (self.user_id, project_id, task_type, key)).fetchone()
+            if row:
+                row = dict(row)
+                if row.pop('receipt_digest') != row['input_digest']:
+                    raise source_conflict()
         return dict(row) if row else None
+
+    def reuse_request(self, db, task, key):
+        """Bind a new key in the same serialized write that chose the existing task."""
+        if task['user_id'] != self.user_id or task['task_type'] not in SHARED_INPUT_TASKS:
+            raise missing_task()
+        self.require_start_access(db, task)
+        if key:
+            db.execute('''INSERT INTO analysis_request_receipts
+                (id,user_id,project_id,kind,request_key,request_digest,target_id,created_at)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,clock_timestamp())''',
+                (str(uuid4()), self.user_id, task['project_id'], task['task_type'], key, task['input_digest'], task['id']))
+        return self.public_task(dict(task))
 
     def source_snapshot(self, db, project, request, *, directory=None, report_policy=None):
         # Only persisted records are accepted, inside the creation transaction.
@@ -334,7 +359,7 @@ class TaskStore:
              retry_reason, retry_count, task.get('_retry_delay_seconds')))
 
     @staticmethod
-    def enqueue(db, task, *, validated_file_ids=None):
+    def require_start_access(db, task, *, validated_file_ids=None):
         if task['task_type'] in ('statistics_compute', 'analysis_plan', 'analysis_recommendation'):
             scope = assignment_for_owner(task['user_id'])
             if scope is not None:
@@ -343,6 +368,10 @@ class TaskStore:
                 require_analysis_quality(db, task)
         from app.domain.storage_governance.guards import require_task_open
         require_task_open(db,task,validated_file_ids=validated_file_ids)
+
+    @staticmethod
+    def enqueue(db, task, *, validated_file_ids=None):
+        TaskStore.require_start_access(db, task, validated_file_ids=validated_file_ids)
         db.execute('''INSERT INTO task_outbox
             (id,task_id,task_revision,event_type,available_at,created_at,published_at,publish_attempts)
             VALUES (%s,%s,%s,'task_ready',%s,%s,NULL,0)''',

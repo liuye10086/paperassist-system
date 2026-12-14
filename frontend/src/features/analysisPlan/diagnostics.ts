@@ -1,4 +1,5 @@
 import { apiError, message } from '../../shared/i18n'
+import type {PlanIssue} from './analysisPlanApi'
 import type {AnalysisSelection} from '../analysis/analysisSelection'
 
 export const numericIssues: Record<string, string> = Object.fromEntries([
@@ -40,17 +41,39 @@ const limitations = new Set(['前提由用户声明，不证明独立性、因�
   '存在合并单元格，覆盖格未自动补值。',
   '部分字段单位尚未确认；整理确认不代表数据真实性已核验。',
 ])
+// A run still waits for the analyst to review and apply the displayed effects.
+// Labels, outliers and statistical caveats require a separate scientific decision.
+export function listedTreatments(issues:PlanIssue[]) {
+  const decisions:Record<string,string> = {}
+  for (const item of issues) {
+    if (item.severity !== 'warning' || item.allowed_resolutions.length !== 1) continue
+    const [only] = item.allowed_resolutions
+    if ((item.code === 'unit_unconfirmed' && only === 'unknown')
+      || (item.code === 'selected_missing' && only === 'exclude_selected_missing')) {
+      decisions[item.id] = only
+    }
+  }
+  return decisions
+}
+
+export function longPairs(value?:AnalysisSelection|null) {
+  return value?.task_type === 'group_comparison' && value.design === 'paired' && value.data_roles?.structure === 'paired_long'
+}
+
 export function issueDescription(code: string, _serverMessage: string, selection?:AnalysisSelection): string {
+  if (code==='selected_missing' && longPairs(selection)) return '同一个体缺少另一时点或终点值时，整对不参与计算。列出的位置用于定位来源行，单元格本身可能有值。'
   if(code==='small_sample'&&selection?.task_type==='group_comparison')return selection.design==='paired'?'不足 10 个完整对，小样本推断可能不稳定。':'至少一组不足 10 条完整观察，小样本推断可能不稳定。'
   if(code==='small_sample'&&selection?.task_type==='correlation')return '样本量较小，结果可能不稳定。'
   return issues[code] ?? '字段检查未通过，请修订字段后重审。'
 }
 export function resolutionDescription(code:string,resolution:string,selection?:AnalysisSelection):string {
+  if (code==='selected_missing' && resolution==='exclude_selected_missing' && selection?.task_type==='group_comparison' && selection.design==='paired') return '仅纳入完整对，不插补'
   if(code==='small_sample'&&resolution==='accept_partial_metrics'&&selection?.task_type==='group_comparison')return '知悉小样本推断可能不稳定'
   if(code==='group_not_selected'&&resolution==='retain')return '确认仅纳入已选组'
   return ({exclude_selected_missing:'排除所选字段缺失行',retain:'保留观察到的异常值',accept_partial_metrics:'接受小样本的部分指标',unknown:'保持单位未知',declare_label:'声明单位标签，不转换数值'} as Record<string,string>)[resolution]??resolution
 }
-export function limitationDescription(value: string): string {
+export function limitationDescription(value: string, selection?:AnalysisSelection): string {
+  if (longPairs(selection) && value==='差值方向为第一组减第二组；配对为前测减后测。') return '差值按已选时点的顺序计算，第一个时点减第二个时点。'
   if (limitations.has(value)) return value
   const prepared = /^分析使用已确认整理版本的 ([A-Z]+[1-9][0-9]*:[A-Z]+[1-9][0-9]*) 区域，保留区域内空行；普通小数采用 binary64，可能存在浮点误差。$/.exec(value)
   return prepared ? message('分析使用已确认整理版本的 {range} 区域，保留区域内空行；普通小数采用 binary64，可能存在浮点误差。', { range: prepared[1] }) : '还有未识别的数据检查限制，请重新读取分析计划。'

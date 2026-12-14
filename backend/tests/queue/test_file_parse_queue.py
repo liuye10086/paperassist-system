@@ -10,6 +10,8 @@ from uuid import uuid4
 from openpyxl import Workbook
 import pytest
 
+from tests.queue.delivery_crash_support import replay_published
+
 from app.db.database import database_connection
 from tests.api.test_analysis import client  # noqa: F401
 from tests.queue.test_real_worker import isolated_worker_stack, worker_stack  # noqa: F401
@@ -141,12 +143,11 @@ def test_parse_publication_process_death_rolls_back_and_recovers_once(client, is
     prefix = base + '/files/' + item['file_id']
     assert client.get(prefix + '/download').content == content
     expected_hash = hashlib.sha256(client.get(prefix + '/preview').content).hexdigest()
-    with database_connection(write=True) as db:
+    with database_connection() as db:
         attempts = db.execute('SELECT status FROM task_attempts WHERE task_id=%s ORDER BY attempt_no', (task_id,)).fetchall()
         assert [row['status'] for row in attempts] == ['failed', 'succeeded']
         assert len(db.execute('SELECT id FROM file_parse_results WHERE task_id=%s', (task_id,)).fetchall()) == 1
-        db.execute('UPDATE task_outbox SET published_at=NULL,available_at=clock_timestamp() WHERE task_id=%s', (task_id,))
-    time.sleep(4)
+    replay_published(stack, worker_stack, task_id)
     assert client.get('/api/v1/tasks/' + task_id).json()['current_attempt'] == 2
     assert hashlib.sha256(client.get(prefix + '/preview').content).hexdigest() == expected_hash
     assert client.get(prefix + '/download').content == content

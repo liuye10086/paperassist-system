@@ -13,6 +13,52 @@ const version={id:'cv1',revision:1,title:'Study report',language:'zh-CN',automat
 const collection={id:'collection1',title:'Study report',current_version_id:'cv1',versions:[version]}
 const props={projectId:'p1',fileId:'f1',source,language:'zh-CN' as const}
 afterEach(()=>{cleanup();vi.unstubAllGlobals();setLocale('zh-CN')})
+test('never picks a different explanation by arbitrary identifier when two interpretations share a figure',async()=>{
+ const figure={schema_version:5,id:'fig1',analysis_run_id:correlationResult.id,file_id:'f1',setup_revision:correlationResult.setup_revision,
+  source,source_sha256:source.source_sha256,sha256:'d'.repeat(64),figure_kind:'scatter',figure_config_version_id:config.id,
+  language:'zh-CN',title:'Study',caption:'Frozen',numbering_mode:'external',figure_number:null,verification:{status:'matched'},engine:{id:'openai_figure_workbench_v1'}}
+ const choice=(id:string,text:string)=>({...pending,figure,explanation:{schema_version:5,id,figure_id:figure.id,figure_sha256:figure.sha256,
+  analysis_run_id:correlationResult.id,language:'zh-CN',verification:{status:'references_checked'},
+  sections:['purpose','data','methods','results','interpretation','paper_text'].map(key=>({key,title:key,text})),limitations:[]}})
+ const options=[choice('e1','First interpretation'),choice('e2','Second interpretation')]
+ const saved={...collection,title:'分析报告',versions:[{...version,title:'分析报告',items:[options[1]],requests:[]}]}
+ const fetch=vi.fn(async(url:string,init?:RequestInit)=>Response.json(init?.method==='POST'?saved:url.includes('/candidates')?{items:options}:{items:[]}))
+ vi.stubGlobal('fetch',fetch)
+ render(<ReportCollections {...props} currentRunId={correlationResult.id} taskLayout/>)
+ fireEvent.click(await screen.findByRole('button',{name:'新建报告集合'}))
+ const first=screen.getByRole('checkbox',{name:/First interpretation/}) as HTMLInputElement
+ const second=screen.getByRole('checkbox',{name:/Second interpretation/}) as HTMLInputElement
+ expect(first.checked).toBe(false);expect(second.checked).toBe(false)
+ expect((screen.getByRole('button',{name:'保存并启用集合'}) as HTMLButtonElement).disabled).toBe(true)
+ fireEvent.click(second);fireEvent.click(screen.getByRole('button',{name:'保存并启用集合'}))
+ await waitFor(()=>expect(fetch.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(1))
+ const body=fetch.mock.calls.find(([,init])=>init?.method==='POST')![1]!.body
+ expect(JSON.parse(String(body)).items).toEqual([{figure_id:'fig1',explanation_id:'e2',caption:null}])
+})
+test('new collection preselects this run only and opens its exact automatic export without a second submission',async()=>{
+ const other={...pending,configuration:{...config,id:'other-version',config:{...config.config,style:{...config.config.style,title:'Other result'}}},result:{...correlationResult,id:'other-run'}}
+ const fixed={...collection,title:'分析报告',versions:[{...version,title:'分析报告',requests:[{...request,renderer_version:readerEngine,output_policy:readerPolicy}]}]}
+ let saved=false
+ const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==='POST'){saved=true;return Response.json(fixed)}
+  return Response.json(url.includes('/candidates')?{items:[other,pending]}:{items:saved?[fixed]:[]})
+ })
+ vi.stubGlobal('fetch',fetch)
+ render(<ReportCollections {...props} currentRunId={correlationResult.id} taskLayout/>)
+ fireEvent.click(await screen.findByRole('button',{name:'新建报告集合'}))
+ expect((screen.getByLabelText('集合标题') as HTMLInputElement).value).toBe('分析报告')
+ expect((screen.getByLabelText('Study association · 图表待生成') as HTMLInputElement).checked).toBe(true)
+ expect((screen.getByLabelText('Other result · 图表待生成') as HTMLInputElement).checked).toBe(false)
+ expect(fetch.mock.calls.every(([,init])=>!init?.method)).toBe(true)
+ const button=screen.getByRole('button',{name:'保存并启用集合'})
+ fireEvent.click(button);fireEvent.click(button)
+ await screen.findByText(/等待所需图表与解释/)
+ expect((screen.getByLabelText('查看集合版本') as HTMLSelectElement).value).toBe('cv1')
+ expect((screen.getByRole('button',{name:'生成新版报告'}) as HTMLButtonElement).disabled).toBe(true)
+ const posts=fetch.mock.calls.filter(([,init])=>init?.method==='POST')
+ expect(posts).toHaveLength(1)
+ expect(JSON.parse(String(posts[0][1]?.body)).items).toEqual([{figure_config_version_id:'config-version',explanation_engine:'figure_explanation_v1',caption:null}])
+})
 test('keeps collection Word and frozen revisions without PDF history requests',async()=>{
  const report={schema_version:1,id:'collection-report1',filename:'saved.docx',collection_id:'collection1',collection_version_id:'cv1',build_request_id:'request1',export_revision:2,language:'zh-CN',sha256:'a'.repeat(64),input_sha256:'b'.repeat(64),size_bytes:100,engine:{id:'collection_word_v1'}}
  const saved={...collection,versions:[{...version,requests:[{...request,export_revision:2,status:'succeeded',missing:[],report}]}]}
@@ -39,6 +85,7 @@ test('shows the detailed body for the selected ordered export and keeps an old W
  render(<ReportCollections {...props} taskLayout/>)
  fireEvent.click(await screen.findByRole('button',{name:'打开报告集合 Study report'}))
  const narrative=await screen.findByRole('region',{name:'详细报告解读'})
+ expect(screen.getByRole('link',{name:'下载 Word 报告'}).getAttribute('href')).toBe(newest.members[0].download_url)
  expect(within(narrative).getAllByRole('heading',{level:6}).map(h=>h.textContent)).toEqual(['图 1 Second selected panel','图 2 First selected panel'])
  expect(screen.getByRole('button',{name:'预览九类报告内容'})).toBeTruthy()
  fireEvent.click(screen.getByRole('button',{name:'导出与下载'}))

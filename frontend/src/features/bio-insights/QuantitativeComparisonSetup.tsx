@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useEffectEvent,useLayoutEffect,useRef,useState} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError,useI18n} from '../../shared/i18n'
 import BulkEnrichmentSource from './BulkEnrichmentSource'
@@ -6,19 +6,45 @@ import {ConfigField,DataDetails,Field,Toggle,type ConfigProps} from './InsightSh
 import {text} from './state'
 import {bulkModelDefaults,newSampleContrast,readQuantitativeSamples,sampleKey,type SampleContrast,type SampleCovariate,type SampleKey,type SampleRow,type SampleScale} from './quantitative'
 
-export default function QuantitativeComparisonSetup({projectId,config,onChange,sources,bulkForm}:ConfigProps&{projectId:string;bulkForm?:'basic'|'advanced'}){
+type Props=ConfigProps&{projectId:string;active?:boolean;bulkForm?:'basic'|'advanced'}
+export default function QuantitativeComparisonSetup(props:Props){
+ const sources=props.sources.filter(s=>s.source_kind==='bio_processed_dataset_version')
+ const key=JSON.stringify([props.projectId,sources.map(s=>[s.source_id,s.sha256])])
+ return <SampleComparison key={key} {...props}/>
+}
+
+function SampleComparison({projectId,config,onChange,sources,bulkForm,active=true}:Props){
  const{t}=useI18n(),[rows,setRows]=useState<SampleRow[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[field,setField]=useState('condition'),[value,setValue]=useState(''),[index,setIndex]=useState(0),[groupIndex,setGroupIndex]=useState(0),[manual,setManual]=useState(''),[processed,setProcessed]=useState(''),controller=useRef<AbortController|null>(null),valid=useRef(true)
- const signature=JSON.stringify(sources),contrasts=config.contrasts as SampleContrast[]
+ const contrasts=config.contrasts as SampleContrast[]
  const current=contrasts[index]??contrasts[0],group=current.groups[groupIndex]??current.groups[0]
  const counts=config.mode==='bulk_counts',reviewed=counts&&config.bulk_model==='shared_wald_v1'
  const compact=counts&&!!bulkForm
  const multiple=config.design==='multiple',paired=config.design==='paired',p={config,onChange}
- const latest=useRef(p)
- latest.current=p
  const picks=sources.filter(s=>s.source_kind==='bio_processed_dataset_version')
  const covariates=(Array.isArray(config.covariates)?config.covariates:[]) as SampleCovariate[]
  const [scale,setScale]=useState<SampleScale|null>(null)
- useEffect(()=>{controller.current?.abort();controller.current=null;queueMicrotask(()=>{setRows([]);setScale(null);setBusy(false)});return()=>controller.current?.abort()},[projectId,signature])
+ // Apply scale metadata to the committed design, even when the investigator edited it during the read.
+ const adoptMissingScale=useEffectEvent((source:SampleScale)=>{
+  const {namespace,reference_version,species_taxon_id=null}=source
+  if(compact&&namespace&&reference_version&&(!config.namespace||!config.reference_version)
+    &&(!config.namespace||config.namespace===namespace)
+    &&(!config.reference_version||config.reference_version===reference_version)
+    &&(config.species_taxon_id==null||config.species_taxon_id===species_taxon_id)){
+   onChange({...config,namespace,reference_version,species_taxon_id})
+  }
+ })
+ useLayoutEffect(()=>{if(scale)adoptMissingScale(scale)},[scale])
+ const attempted=useRef(false)
+ const loadOnEntry=useEffectEvent(()=>{
+  if(!attempted.current&&!controller.current)void load()
+ })
+ useEffect(()=>{
+  if(!active||!picks.length)return
+  let current=true
+  queueMicrotask(()=>{if(current)loadOnEntry()})
+  return ()=>{current=false}
+ },[active,picks.length])
+ useLayoutEffect(()=>()=>controller.current?.abort(),[])
  useEffect(()=>onApiSessionChanged(()=>{valid.current=false;controller.current?.abort();setRows([])}),[])
  function updateContrast(next:SampleContrast){onChange({...config,contrasts:contrasts.map((c,i)=>i===index?next:c)})}
  function updateGroup(next:typeof group){updateContrast({...current,groups:current.groups.map((g,i)=>i===groupIndex?next:g)})}
@@ -38,6 +64,7 @@ export default function QuantitativeComparisonSetup({projectId,config,onChange,s
  }
  async function load(){
   if(controller.current||!valid.current)return
+  attempted.current=true
   const request=new AbortController()
   controller.current=request
   setBusy(true)
@@ -49,15 +76,6 @@ export default function QuantitativeComparisonSetup({projectId,config,onChange,s
    setRows(all)
    if(!sourceScale)return
    setScale(sourceScale)
-   const {config:currentConfig,onChange:change}=latest.current
-   const {namespace,reference_version,species_taxon_id=null}=sourceScale
-   if(compact&&currentConfig.mode==='bulk_counts'&&namespace&&reference_version&&
-     (!currentConfig.namespace||!currentConfig.reference_version)&&
-     (!currentConfig.namespace||currentConfig.namespace===namespace)&&
-     (!currentConfig.reference_version||currentConfig.reference_version===reference_version)&&
-     (currentConfig.species_taxon_id==null||currentConfig.species_taxon_id===species_taxon_id)){
-    change({...currentConfig,namespace,reference_version,species_taxon_id})
-   }
   }catch(e){
    if(!request.signal.aborted)setError(safeError(e,'读取固定样本失败。'))
   }finally{

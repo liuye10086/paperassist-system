@@ -9,7 +9,8 @@ from app.adapters.task_store import TaskStore, source_conflict
 from app.core.exceptions import StorageError
 from app.domain.datasets.contracts import ExcelStructure
 from app.domain.datasets.snapshots import require_structure_source
-from app.domain.storage_governance.service import publication_reserved, reserve_manifest
+from app.domain.storage_governance.service import publication_reserved
+from app.domain.storage_governance.deterministic import reserve_manifest
 
 NAMESPACE = UUID('70e3e76d-c7d4-45bd-8eba-02b1b693171a')
 
@@ -56,20 +57,20 @@ class DatasetStore:
             if version['manifest_json'] is not None:
                 raise source_conflict()
             progress = repo.transaction_progress(db, lease)
-            entries = []
-            for _, identifier, content in candidates:
-                descriptor = self.objects.describe(identifier, content)
-                entries.append(('dataset:'+identifier, self.objects.path(descriptor['object_key']),
-                                descriptor['size_bytes'], descriptor['sha256']))
-            reservations = reserve_manifest(db, repo.assets.directory, task['project_id'], entries,
-                                            kind='dataset', task_id=task['id'], progress=progress)
+            entries = [('dataset', 'dataset:'+identifier, self.objects.describe(identifier, content))
+                       for _, identifier, content in candidates]
+            reservations = reserve_manifest(db, repo.assets.directory, task, entries, progress=progress)
             now=repo.now(db)
             dataset_ids=[]
             for (sheet,identifier,content), reservation in zip(candidates, reservations, strict=True):
                 progress()
                 repo.require_lease(db,lease)
                 with publication_reserved(db, repo.assets.directory, reservation):
-                    saved = self.objects.save(identifier,content)
+                    # A prior settlement may be reused, never reconstructed by this writer.
+                    if reservation['state'] == 'settled':
+                        saved = {k: reservation[k] for k in ('object_key', 'size_bytes', 'sha256')}
+                    else:
+                        saved = self.objects.save(identifier, content)
                 parent = db.execute('''SELECT id FROM dataset_versions WHERE file_id=%s AND sheet_index=%s AND version<%s
                     ORDER BY version DESC LIMIT 1''',(version['file_id'],sheet.index,version['version'])).fetchone()
                 summary={**sheet.model_dump(exclude={'index','name','cells'}),'epoch':structure.epoch}

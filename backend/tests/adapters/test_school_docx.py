@@ -172,6 +172,20 @@ def test_confirmed_spaced_directory_and_automatic_toc_produce_one_field_and_one_
     assert len([f for f in instructions if f.strip().startswith('TOC ')]) == 1
 
 
+def test_planned_thesis_cover_keeps_identity_and_author_text_without_export_instructions():
+    from app.adapters.school_docx import build_school_docx
+
+    value, analysis = fixture()
+    value['paper_plan'] = dict(kind='thesis', title=value['title'], keywords=[], sections=[], materials=[])
+    value['sections'][3]['paragraphs'][0]['text'] = 'Please review the cover details and required signatures.'
+    fixed = plan(value, analysis, manual_fields={'author': '示例作者'})
+    root = E.fromstring(parts(build_school_docx(value, {}, fixed))['word/document.xml'])
+    lines = [''.join(p.xpath('.//w:t/text()', namespaces=NS)) for p in root.xpath('//w:body/w:p', namespaces=NS)]
+    assert value['title'] in lines and '作者：示例作者' in lines
+    assert lines.count('Please review the cover details and required signatures.') == 1
+    assert '请核对封面信息及所需签名。' not in lines
+
+
 def test_school_soft_breaks_keep_source_bookmark_without_expanding_short_lines():
     from app.adapters.manuscript_docx import build_manuscript_docx
     value,analysis=fixture();item=value['sections'][3]['paragraphs'][0]

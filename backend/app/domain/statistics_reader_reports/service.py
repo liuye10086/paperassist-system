@@ -14,9 +14,10 @@ from app.domain.research_results.sources import ResearchSourceReader
 from app.domain.source_byte_verification import VerificationPhase, phase_guard, require_phase
 from app.domain.storage_governance.guards import require_scope_open
 
-from .contracts import AnalysisSelection, StatisticsReportPrepareRequest
+from .contracts import AnalysisSelection, StatisticsReportPrepareRequest, SummarySelection
 from .materials import assemble_statistics_material
-from .narrative import ADAPTER_VERSION, ORIGIN
+from .narrative import (ADAPTER_VERSION, CURRENT_CONTEXT_SCHEMA, ORIGIN, STANDARD_CONTEXT_SCHEMA,
+                        SUMMARY_ADAPTER, SUMMARY_ORIGIN, paired_presentation)
 from app.domain.reader_reports.question import current_report_question
 
 KIND = 'statistics_report_context'
@@ -40,6 +41,10 @@ class StatisticsReaderReportService(ResearchResultsStore):
         result = source.content['result']
         if result['file_id'] != selection.file_id:
             raise invalid('research_source_not_found', 404)
+        if isinstance(selection, SummarySelection):
+            if result['setup_revision'] != selection.setup_revision:
+                raise invalid('research_source_conflict', 409)
+            return dict(result=result, figure=None, explanation=None)
         if selection.figure_id is None:
             return dict(result=result, figure=None, explanation=None)
         saved = db.execute('SELECT * FROM figures WHERE id=%s AND analysis_run_id=%s',
@@ -67,7 +72,7 @@ class StatisticsReaderReportService(ResearchResultsStore):
         validate_sources(result, figure, explanation)
         return dict(result=result, figure=figure, explanation=explanation)
 
-    def _collection_items(self, db, project, selection, language):
+    def _collection_snapshot(self, db, project, selection, language):
         repository = CollectionStore(self.plots)
         repository.require_collection(db, project, selection.collection_id)
         version = db.execute('SELECT * FROM report_collection_versions WHERE id=%s AND collection_id=%s',
@@ -79,11 +84,12 @@ class StatisticsReaderReportService(ResearchResultsStore):
         snapshot = repository.resolve_snapshot(db, project, version['id'])
         if not snapshot['ready']:
             raise invalid('research_source_incomplete', 422)
-        return snapshot['items'], version['sha256']
+        return snapshot, version['sha256']
 
-    def _build(self, db, project, request, *, phase, context_schema_version, report_question=None, progress=None):
+    def _build(self, db, project, request, *, phase, context_schema_version, report_question=None, progress=None,
+               include_saved_estimates=True, frozen_summary=None):
         require_phase(phase, db, self.assets, project)
-        if type(context_schema_version) is not int or context_schema_version not in (1, 2, 3, 4, 5, 6):
+        if type(context_schema_version) is not int or not 1 <= context_schema_version <= CURRENT_CONTEXT_SCHEMA:
             raise invalid()
         reader = ResearchSourceReader(self.assets)
         selection = request.selection
@@ -92,13 +98,23 @@ class StatisticsReaderReportService(ResearchResultsStore):
             return reader._read_source_in_phase(
                 project, dict(source_kind='analysis_run', source_id=run_id), db=db, phase=phase, progress=progress)
 
-        if isinstance(selection, AnalysisSelection):
+        summary_only = isinstance(selection, SummarySelection)
+        if summary_only and (context_schema_version < 8 or report_question is not None):
+            raise invalid()
+        include_saved_estimates = summary_only and context_schema_version >= 9 and include_saved_estimates
+        collection = None
+        if isinstance(selection, (AnalysisSelection, SummarySelection)):
             sources = [read_result(selection.analysis_run_id)]
             items = [self._analysis_item(db, project, selection, sources[0])]
             collection_sha = None
         else:
-            items, collection_sha = self._collection_items(db, project, selection, request.language)
+            collection, collection_sha = self._collection_snapshot(db, project, selection, request.language)
+            items = collection['items']
             sources = [read_result(identifier) for identifier in dict.fromkeys(item['result']['id'] for item in items)]
+        # V14 distinguishes equal pairs kept by the t test from exclusions
+        # and separate source rows in long data. Reuse unrelated contexts.
+        if context_schema_version == CURRENT_CONTEXT_SCHEMA and not any(paired_presentation(item['result']) for item in items):
+            context_schema_version = STANDARD_CONTEXT_SCHEMA if summary_only or report_question is not None else 2
         for item in items:
             if progress:
                 progress()
@@ -110,7 +126,9 @@ class StatisticsReaderReportService(ResearchResultsStore):
         pngs = [self.plots.figure_png(item['figure']) for item in items if item.get('figure')]
         material = assemble_statistics_material(title=request.title, language=request.language, sources=sources,
                                                 items=items, pngs=pngs, context_schema_version=context_schema_version,
-                                                report_question=report_question)
+                                                report_question=report_question, summary_only=summary_only,
+                                                include_saved_estimates=include_saved_estimates,
+                                                frozen_summary=frozen_summary)
         anchors = []
         file_shas = {}
         for index, item in enumerate(items, 1):
@@ -123,7 +141,9 @@ class StatisticsReaderReportService(ResearchResultsStore):
         # their identities and the exact order without duplicating raw rows.
         file_ids = sorted(file_shas)
         available = material['local_output'] is not None
-        reuse = dict(available=available, origin=ORIGIN if available else None, adapter_version=ADAPTER_VERSION,
+        origin = SUMMARY_ORIGIN if summary_only else ORIGIN
+        reuse = dict(available=available, origin=origin if available else None,
+                     adapter_version=SUMMARY_ADAPTER if summary_only else ADAPTER_VERSION,
                      gaps=material['overview']['gaps'])
         content = dict(schema_version=context_schema_version, title=request.title, language=request.language,
                        selection=selection.model_dump(mode='json'), collection_sha256=collection_sha,
@@ -136,6 +156,13 @@ class StatisticsReaderReportService(ResearchResultsStore):
                                          for item in material['files']])
         if context_schema_version >= 3:
             content['report_question'] = report_question
+        if include_saved_estimates:
+            # The policy is part of the local context digest, never the request or model input.
+            # Existing receipts must continue to reconstruct the original prose and hash.
+            content['include_saved_estimates'] = True
+        if collection is not None:
+            # Transient proof for a collection task, never part of the reader context or renderer payload.
+            material['collection_snapshot'] = collection
         return content, material
 
     def _receipt(self, db, project, key):
@@ -158,12 +185,16 @@ class StatisticsReaderReportService(ResearchResultsStore):
             if receipt['request_digest'] != request_sha:
                 raise invalid('research_idempotency_conflict')
             return self._view(db, project, receipt['context_id'], receipt['finding_version_id']), 200
-        if report_question is _CURRENT_QUESTION:
+        summary_only = isinstance(request.selection, SummarySelection)
+        if summary_only:
+            # An archived task's summary is scoped to the question frozen with
+            # the run, regardless of subsequent changes to the current brief.
+            report_question = None
+        elif report_question is _CURRENT_QUESTION:
             project_row = self.store.require_project(db, project)
             report_question = current_report_question(db, project, project_row['research_topic'])
-        schema_version = 6 if report_question is not None else 2
         with VerificationPhase(db, self.assets, project) as phase:
-            content, _ = self._build(db, project, request, phase=phase, context_schema_version=schema_version,
+            content, _ = self._build(db, project, request, phase=phase, context_schema_version=CURRENT_CONTEXT_SCHEMA,
                                      report_question=report_question)
         require_scope_open(db, project, file_ids=set(content['source_file_ids']))
         sha = digest(content)
@@ -236,6 +267,14 @@ class StatisticsReaderReportService(ResearchResultsStore):
         request = StatisticsReportPrepareRequest.model_validate({key: content[key] for key in ('title', 'language', 'selection')})
         if any(row[key] != content['selection'].get(key) for key in ('collection_id', 'collection_version_id')):
             raise invalid()
+        # Summary prose belongs to the immutable context. Bind it to the original
+        # content-derived id before reuse. Files, run hashes, anchors, tables and
+        # the digest of the complete narrative are still rebuilt and compared.
+        frozen_summary = None
+        if isinstance(request.selection, SummarySelection):
+            if identity(project, KIND, row['content_sha256']) != identifier:
+                raise invalid()
+            frozen_summary = content['overview']
         parameters = (identifier, project, self.store.user_id)
         files = db.execute(f'''SELECT r.file_id,r.sha256,f.sha256 AS current_sha256 FROM {FILES} r
             JOIN files f ON f.id=r.file_id AND f.project_id=r.project_id
@@ -250,13 +289,17 @@ class StatisticsReaderReportService(ResearchResultsStore):
             raise invalid()
         rebuilt, material = self._build(db, project, request, phase=phase, progress=progress,
                                         context_schema_version=content.get('schema_version'),
-                                        report_question=content.get('report_question'))
+                                        report_question=content.get('report_question'),
+                                        include_saved_estimates=content.get('include_saved_estimates') is True,
+                                        frozen_summary=frozen_summary)
         if rebuilt != content:
             raise invalid()
         return row, content, material
 
-    def source_value(self, db, project, identifier, *, phase, progress=None):
-        row, content, _ = self.checked(db, project, identifier, phase=phase, progress=progress)
+    def source_value(self, db, project, identifier, *, phase, progress=None, export=None):
+        row, content, material = self.checked(db, project, identifier, phase=phase, progress=progress)
+        if export is not None:
+            export.update(material)
         overview = dict(content['overview'], language=content['language'], selection=content['selection'])
         if 'report_question' in content:
             overview['report_question'] = content['report_question']

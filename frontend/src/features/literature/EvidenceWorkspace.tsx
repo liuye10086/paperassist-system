@@ -1,4 +1,4 @@
-import type {RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
+import {canLeaveDrafts,type LeaveGuard,type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import {useCallback,useRef,useState} from 'react'
 import {useI18n} from '../../shared/i18n'
 import {basePath,validReference,validDetail,validPage,type Reference,type ReferenceDetail,type Page} from './literatureApi'
@@ -15,9 +15,9 @@ type Props={customerSci?:boolean;projectId:string;researchTopic:string;outputLan
 export default function EvidenceWorkspace(props:Props){return <EvidenceScope key={props.projectId} {...props}/>}
 function EvidenceScope({projectId,researchTopic,outputLanguage,onOpenTask,onDenied,customerSci=false}:Props){
  const {t,locale}=useI18n();const [denied,setDenied]=useState(false),[revision,setRevision]=useState(0),[referencePage,setReferencePage]=useState(1),[referenceId,setReferenceId]=useState(''),[sourcePage,setSourcePage]=useState(1),[searchId,setSearchId]=useState(''),[source,setSource]=useState<SelectedSource|null>(null),[claim,setClaim]=useState<ClaimSelection|null>(null)
- const parentRegister=useLiteratureRegister(),guards=useRef(new Set<()=>boolean>());
+ const parentRegister=useLiteratureRegister(),guards=useRef(new Set<LeaveGuard>());
  const register=useCallback<RegisterLeaveGuard>((guard,isDirty)=>{guards.current.add(guard);const unregister=parentRegister?.(guard,isDirty);return()=>{guards.current.delete(guard);unregister?.()}},[parentRegister]);
- const canReset=()=>[...guards.current].every(guard=>guard());
+ const canReset=()=>canLeaveDrafts(guards.current);
  const materialsArea=useRef<HTMLDivElement>(null);const [taskView,setTaskView]=useState('sources')
  const deny=useCallback(()=>{setDenied(true);onDenied?.()},[onDenied])
  const config=useEvidenceResource(denied?null:`${evidenceBase(projectId)}/config`,v=>validEvidenceConfig(v,projectId),revision,deny)

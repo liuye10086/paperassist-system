@@ -72,7 +72,7 @@ def render_report(payload,output,*,enforce_deadlines=False):
     finding=snapshot['finding']['content']
     observation_levels=reader_observation_levels(finding)
     methods='\n\n'.join('\n'.join(reader_text(text,snapshot['language']) for text in (m['title'],*m['paragraphs']))
-        for m in (reader_method(method,snapshot['language'],observation_level=processed_observation_level(
+        for m in (reader_method(method,snapshot['language'],detailed=True,observation_level=processed_observation_level(
             method.get('source') or {},observation_levels)) for method in finding['methods']))
     if not methods:methods='No performed methods provided. External results have not been recomputed.' if snapshot['language']=='en' else '外部结果未重算；未提供已执行方法。'
     if record is None:

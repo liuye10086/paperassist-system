@@ -17,6 +17,14 @@ from app.domain.runtime_skills import runtime
 from .contracts import CALL_KEY, RETRYABLE_FAILURES, TASK_TYPE, WORKFLOW, NarrativeRequest, ReaderReportInputVersion
 
 
+def narrative_checkpoint(db, task):
+    row = db.execute('SELECT * FROM task_checkpoints WHERE task_id=%s ORDER BY seq DESC LIMIT 1',
+                     (task['id'],)).fetchone()
+    if not row or row['state_json'].get('input_digest') != task['input_digest']:
+        raise source_conflict()
+    return row
+
+
 def input_version(task):
     snapshot = task['input_snapshot']
     if (
@@ -144,17 +152,23 @@ class ReaderReportService(ResearchResultsStore):
         with self.store.connection() as db:
             binding, _, frozen = self._prepare(db, project, report)
             config = resolve(db)
-            reusable = self._reusable(db, project, binding, frozen)
-            cached = bool(reusable and reusable['status'] == 'succeeded')
-            if cached:
-                self._result_call(db, *self.row(db, project, reusable['id']))
+            candidate = self._reusable(db, project, binding, frozen, reuse_reservation=True)
+            reusable = None
+            cached = False
+            if candidate:
+                row, task = self.row(db, project, candidate['id'])
+                self._result_call(db, row, task)
+                cached = task['status'] == 'succeeded'
+                # A compatible historical call may have a different policy envelope.
+                # Return its exact receipt so the client can read it without submitting.
+                reusable = dict(id=row['id'], task_id=task['id'], bundle_sha256=row['bundle_sha256'])
         material = public_material(frozen['material'])
         return dict(
             binding_sha256=binding, bundle_sha256=frozen['bundle_sha256'], model=frozen['policy']['model'],
             reserved_micro_usd=0 if cached else frozen['reserved_micro_usd'],
             real_calls_enabled=frozen['real_calls_enabled'] and (not config or config['bundle']['models']['real_calls_enabled']),
             facts=material['facts'], fact_count=len(material['facts']['facts']), figures=material['figures'],
-            cached=cached,
+            cached=cached, reusable=reusable,
         )
 
     def _receipt(self, db, project, key):
@@ -166,6 +180,9 @@ class ReaderReportService(ResearchResultsStore):
         require_key(key)
         request = NarrativeRequest.model_validate(request)
         body = request.model_dump(mode='json')
+        if not request.export_when_ready:
+            # Keep the digest of all existing interpretation-only receipts.
+            body.pop('export_when_ready')
         request_sha = digest(body)
         with self.store.connection(write=True) as db:
             self.lock(db, project, 'reader-report-request:' + key)
@@ -313,7 +330,10 @@ class ReaderReportService(ResearchResultsStore):
         result_call = self._result_call(db, row, task)
         calls = db.execute('''SELECT * FROM model_calls WHERE task_id=%s AND user_id=%s AND project_id=%s
             ORDER BY created_at,id''', (task['id'], task['user_id'], task['project_id'])).fetchall()
-        return dict(id=identifier, task=self.store.public_task(task),
+        export = None
+        if task['status'] == 'succeeded' and row['request_json'].get('export_when_ready'):
+            export = narrative_checkpoint(db, task)['state_json'].get('export')
+        return dict(id=identifier, task=self.store.public_task(task), export=export,
                     result=row['result_json'] if task['status'] == 'succeeded' else None,
                     binding_sha256=row['binding_sha256'], bundle_sha256=row['bundle_sha256'],
                     artifact_sha256=row['artifact_sha256'] if task['status'] == 'succeeded' else None,

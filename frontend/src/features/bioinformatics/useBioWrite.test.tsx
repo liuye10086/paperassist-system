@@ -1,9 +1,38 @@
 import {afterEach,expect,it,vi} from 'vitest'
+import {StrictMode} from 'react'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {apiFetch,onApiSessionChanged} from '../../shared/api/client'
 import useBioWrite from './useBioWrite'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:vi.fn(()=>()=>{})}))
 afterEach(()=>{cleanup();vi.clearAllMocks();sessionStorage.clear()})
+it('uses the restored key through StrictMode remounts and never posts on recovery',async()=>{
+ const key='1a234567-1234-1234-1234-123456789abc',found=vi.fn()
+ sessionStorage.setItem('paperassist.bio-request.v1:owner1:p1:run',key)
+ vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({kind:'run',id:'r1',root_id:null,task_id:'t1'}))
+ render(<StrictMode><RunHarness found={found}/></StrictMode>)
+ fireEvent.click(screen.getByText('lookup run'))
+ await waitFor(()=>expect(found).toHaveBeenCalledTimes(1))
+ expect(vi.mocked(apiFetch).mock.calls.map(([url,init])=>[url,init?.method??'GET'])).toEqual([['/api/v1/projects/p1/bio-requests/'+key+'?kind=run','GET']])
+})
+it('re-enables the original action only for a verified missing receipt and retains its original key and input',async()=>{
+ vi.mocked(apiFetch).mockReset().mockRejectedValueOnce(new TypeError())
+  .mockResolvedValueOnce(Response.json({detail:{code:'not_found'}},{status:404}))
+  .mockResolvedValueOnce(Response.json({detail:{code:'bio_request_not_found'}},{status:404}))
+  .mockResolvedValueOnce(Response.json({id:'setup1'}))
+ render(<Harness/>)
+ fireEvent.click(screen.getByText('save'));await screen.findByText('unknown')
+ fireEvent.click(screen.getByText('lookup'))
+ await waitFor(()=>expect(apiFetch).toHaveBeenCalledTimes(2))
+ await act(async()=>{})
+ fireEvent.click(screen.getByText('save'));expect(apiFetch).toHaveBeenCalledTimes(2)
+ fireEvent.click(screen.getByText('lookup'))
+ await screen.findByText(/继续时会沿用原请求身份/)
+ expect(apiFetch).toHaveBeenCalledTimes(3)
+ fireEvent.click(screen.getByText('save'));fireEvent.click(screen.getByText('save'))
+ await waitFor(()=>expect(apiFetch).toHaveBeenCalledTimes(4))
+ const [a,b]=vi.mocked(apiFetch).mock.calls.filter(([,init])=>init?.method==='POST')
+ expect(b[0]).toBe(a[0]);expect(b[1]?.headers).toEqual(a[1]?.headers);expect(b[1]?.body).toEqual(a[1]?.body)
+})
 function Harness(){const w=useBioWrite<{id:string}>('p1','recipe',()=>{},lookup=>{document.title=lookup.id});return <><button onClick={()=>void w.submit('/api/v1/projects/p1/bio-analysis-setups',{expected_revision:0})}>save</button><button onClick={()=>void w.lookup()}>lookup</button><output>{w.unknown?'unknown':w.busy?'busy':w.error}</output></>}
 function RunHarness({found}:{found:()=>void}){const w=useBioWrite<{id:string}>('p1','run',()=>{},found);return <><button onClick={()=>void w.submit('/api/v1/projects/p1/bio-analysis-runs',{})}>save run</button><button onClick={()=>void w.lookup()}>lookup run</button><output>{w.unknown?'unknown':''}</output></>}
 function AnnotationRunHarness({found}:{found:()=>void}){const w=useBioWrite<{id:string}>('p1','annotation_run',()=>{},found);return <><button onClick={()=>void w.submit('/api/v1/projects/p1/bio-single-cell-annotation-runs',{})}>save candidate</button><button onClick={()=>void w.lookup()}>lookup candidate</button><output>{w.unknown?'unknown':''}</output></>}

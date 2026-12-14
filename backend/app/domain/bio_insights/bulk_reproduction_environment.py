@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 import re
 
 from app.domain.bioinformatics.contracts import digest
+from .settings import recorded_environment, runtime_environment
 
 
 ARCHIVE_DIR_ENV = 'PAPERASSIST_BIO_REPRODUCTION_ENVIRONMENTS_DIR'
@@ -31,8 +32,6 @@ class ArchivedEnvironment:
 
 
 def figure_runtime_identity(identity, environment):
-    from .settings import runtime_environment
-
     return identity | {'environment_digest': digest(runtime_environment(environment))}
 
 
@@ -60,7 +59,7 @@ def archived_environment(identity, profile):
         reported_profile, required_checks = PROFILES[profile]
         proof_name = 'runtime-' + (reported_profile or 'standard') + '.json'
         report = json.loads(_read(root, proof_name))
-        environment = {key: report[key] for key in ('python', 'packages', 'native_libraries', 'lock_sha256', 'limits')}
+        environment = recorded_environment(report)
         if (report['schema_version'] != 1 or report['status'] != 'passed' or report.get('profile') != reported_profile
                 or report['numeric_threads'] != 1 or report['isolation'] != dict(network='denied', file='denied', fork='denied', subprocess='denied')
                 or any(report['checks'].get(check) is not True for check in required_checks)

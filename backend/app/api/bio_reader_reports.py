@@ -11,7 +11,7 @@ from app.api.bio_datasets import Key, Page, Store
 from app.api.bulk_workflow import (WORD_MEDIA_TYPE, artifact_response, checked_facts, open_artifact,
     resolve_delivery, sensitivity_for, stream_attachment)
 
-from app.domain.bio_insights.bulk_delivery_archive import BulkDeliveryArchive
+from app.domain.bio_insights.bulk_delivery_archive import BulkDeliveryArchive, archive_metadata, archive_reusable
 from app.domain.bio_insights.bulk_delivery_cache import cache_for, heavy_slot
 from app.domain.bio_insights.bulk_delivery_contracts import BulkDownloadRequest
 from app.domain.bio_insights.bulk_workflow import BulkWorkflowService
@@ -101,18 +101,10 @@ def _bulk_archive(project, store, context, report, *, artifact_id=None):
         raise invalid()
     archive = BulkDeliveryArchive(store)
 
-    def current_restrictions():
-        with archive.store.connection() as db:
-            return archive.restricted_material_shas(db, project, facts['evidence'])
-
-    restricted = current_restrictions()
+    restricted = archive.restrictions(project, facts)
     key = digest(['bulk-fixed-report-v1', identity, request.facts_digest, *restricted])
     if artifact_id is not None and artifact_id != key:
         raise invalid('bio_insight_source_incomplete', 410)
-
-    def verify_restrictions():
-        if current_restrictions() != restricted:
-            raise invalid('bio_insight_source_incomplete', 410)
 
     cache = cache_for(store, project, 'reader-archive')
     with ExitStack() as opened:
@@ -122,7 +114,7 @@ def _bulk_archive(project, store, context, report, *, artifact_id=None):
             entry = cache.read(key)
             if entry is None:
                 raise invalid('bio_insight_source_incomplete', 410)
-            verify_restrictions()
+            archive.verify_restrictions(project, facts, restricted)
             return entry, open_artifact(entry)
 
         def build(folder):
@@ -139,11 +131,10 @@ def _bulk_archive(project, store, context, report, *, artifact_id=None):
                 package = archive.export_delivery(project, facts, word, workbook=workbook, report_identity=identity,
                     expected_restrictions=restricted, change_table=change_table, destination=folder / 'payload')
                 package['file'].close()
-            return dict(facts_digest=request.facts_digest, manifest_sha256=package['manifest_sha256'],
-                        analysis_inputs_self_contained=package['analysis_inputs_self_contained'])
+            return archive_metadata(package, request.facts_digest, restricted)
 
-        entry = cache.obtain(key, build)
-        verify_restrictions()
+        entry = cache.obtain(key, build, reusable=archive_reusable)
+        archive.verify_restrictions(project, facts, restricted)
         return key, entry
 
 
@@ -152,6 +143,8 @@ def prepare_bulk(project_id: str, context_id: str, report_version_id: str, store
     with heavy_slot(store, project_id):
         key, entry = _bulk_archive(project_id, store, context_id, report_version_id)
         return dict(artifact_id=key, facts_digest=entry['metadata']['facts_digest'],
+                    reproduction_state=entry['metadata']['reproduction_state'],
+                    analysis_inputs_self_contained=entry['metadata']['analysis_inputs_self_contained'],
                     download_url=report_url(project_id, context_id, report_version_id) + f'/bulk-reproduction/{key}')
 
 

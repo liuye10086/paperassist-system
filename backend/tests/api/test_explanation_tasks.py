@@ -308,7 +308,13 @@ def test_config_endpoint_exposes_only_safe_metadata(client, cloud, writer):
     response = client.get('/api/v1/ai/explanation-config')
     assert response.status_code == 200
     assert response.json()['configured'] is True
-    assert set(response.json()) == {'configured', 'model', 'message', 'message_code', 'message_params'}
+    assert set(response.json()) == {'configured', 'model', 'message', 'message_code', 'message_params', 'token_cost_limit_micro_usd'}
+    from app.domain.model_usage.contracts import ModelPolicy
+    from app.domain.model_usage.pricing import reserve_micro_usd
+    from app.domain.explanation_policy import get_execution_policy
+    frozen = get_execution_policy({})
+    assert response.json()['token_cost_limit_micro_usd'] == reserve_micro_usd(
+        ModelPolicy.model_validate(frozen['policy']), frozen['input_token_allowance'])
     assert 'policy' not in response.json() and 'price' not in response.text
 
 

@@ -127,3 +127,22 @@ def test_reproduction_archive_rejects_path_escape_before_writing(tmp_path,name):
     target=tmp_path/'unpacked'
     with pytest.raises(ValueError):extract_checked(archive,target)
     assert not target.exists()
+
+
+def test_numeric_gate_checks_the_actual_png_only_probe_contract():
+    from cr_b05_probe import visium_gate
+    identity = dict(bio_code_digest='code', bio_lock_digest='lock')
+    report = dict(status='passed', h5_roundtrip=True,
+                  isolation=dict(network='denied',file='denied',fork='denied'),
+                  numeric_threads=1, warm_threads=1, peak_rss_kib=128,
+                  png_bytes=800, render_formats=['png'], lock_sha256='lock',
+                  python='3.11', packages={}, hdf5_version='1', native_libraries=[],
+                  libgomp_sha256='hash', blas_config='fixed', font_sha256='fonts', numba_threading_layer='omp')
+    receipt, environment = visium_gate(report, 'test-image', identity)
+    assert receipt['checks'] == dict(numeric=True, isolation=True, hdf5=True, plots=True)
+    assert receipt['code_digest']=='code' and environment['lock_sha256']=='lock'
+    for item in (dict(render_formats=[]), dict(render_formats=['pdf'],pdf_bytes=999),
+                 dict(png_bytes=0), dict(lock_sha256='different'), dict(isolation={}),
+                 dict(warm_threads=2), dict(h5_roundtrip=False), dict(peak_rss_kib=2*1024**2)):
+        with pytest.raises(ValueError):
+            visium_gate({**report, **item}, 'test-image', identity)

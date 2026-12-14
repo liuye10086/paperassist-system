@@ -31,7 +31,7 @@ def wait_state(client, task_id, predicate, seconds):
     pytest.fail(f'Isolated task did not reach expected state: {task}')
 
 
-def test_finite_retry_survives_restart_and_manual_recovery(client, cloud, writer,
+def test_finite_retry_survives_restart_and_manual_recovery(client, cloud, writer, offline_statistics,
         isolated_worker_stack, tmp_path, monkeypatch):
     stack = isolated_worker_stack
     policy = {'policy': {'model': 'test-model', 'prompt_version': VERSION, 'max_output_tokens': 10000,
@@ -45,8 +45,11 @@ def test_finite_retry_survives_restart_and_manual_recovery(client, cloud, writer
     monkeypatch.setenv('OPENAI_API_KEY', 'isolated-test-key')
     monkeypatch.delenv('OPENAI_API_KEY_FILE', raising=False)
     monkeypatch.setattr('app.domain.explanation_policy.get_execution_policy', read_policy_file)
-    base, _, _, figure, url = ready(client)
+    base, _, _, figure, url = ready(client, wait_for_task=offline_statistics)
     project_id = base.split('/')[4]
+    # Complete all local prerequisites before the first queued provider
+    # request. Only release the Word task itself during network backoff.
+    *_, word_figure, explanation, word_url = report_ready(client, wait_for_task=offline_statistics)
     accepted = client.post(url, json={'expected_revision': figure['setup_revision'], 'figure_id': figure['id'],
                            'external_processing': confirm(client, url)},
                           headers={'Idempotency-Key': 'queue-finite-retry'})
@@ -66,7 +69,6 @@ def test_finite_retry_survives_restart_and_manual_recovery(client, cloud, writer
     # Restart a real process while the task has released its lease for backoff.
     worker_stack.compose(stack, ['--file', str(override), 'restart', '--timeout', '10', 'worker'], timeout=60)
     # A Word task must remain runnable during network backoff.
-    *_, word_figure, explanation, word_url = report_ready(client)
     word_response = client.post(word_url, json={'expected_revision': word_figure['setup_revision'],
         'figure_id': word_figure['id'], 'explanation_id': explanation['id']})
     assert word_response.status_code == 202, word_response.text

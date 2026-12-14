@@ -2,8 +2,8 @@ import DocumentVersions from '../documents/DocumentVersions'
 import StructureVersions from '../datasets/StructureVersions'
 import ManuscriptImage from '../manuscripts/ManuscriptImage'
 import { useEffect, useRef, useState } from 'react'
-import { safeError, useI18n } from '../../shared/i18n'
-import { fileRequest, mergeFileMetadata, parseStatusLabels, purposeLabels, referenceLabels } from './fileLibraryApi'
+import { apiError, safeError, useI18n } from '../../shared/i18n'
+import { fileRequest, isAnalysisWorkbook, mergeFileMetadata, parseStatusLabels, purposeLabels, referenceLabels } from './fileLibraryApi'
 import type { FileDetail, FilePurpose, LibraryFile } from './fileLibraryApi'
 import FileLifecyclePanel from './FileLifecyclePanel'
 import {onApiSessionChanged} from '../../shared/api/client'
@@ -38,7 +38,8 @@ function FileDetailsContent({ projectId, fileId, active, onUnavailable, onUpdate
   const saveController = useRef<AbortController | null>(null)
   const generation = useRef(0)
   const [scopeValid,setScopeValid] = useState(true)
-  useDraftLeaveGuard(registerLeaveGuard, detail !== null && JSON.stringify([...draft].sort()) !== JSON.stringify([...detail.purposes].sort()), busy)
+  const changed = detail !== null && JSON.stringify([...draft].sort()) !== JSON.stringify([...detail.purposes].sort())
+  useDraftLeaveGuard(registerLeaveGuard, changed, busy)
   const base = `/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`
   const requestKey = `${base}:${active}:${attempt}`
   const [previousRequest, setPreviousRequest] = useState(requestKey)
@@ -78,7 +79,7 @@ function FileDetailsContent({ projectId, fileId, active, onUnavailable, onUpdate
   }, [base, active, attempt, onUnavailable, onUpdated, scopeValid])
 
   async function save() {
-    if (!detail || loading || saveController.current) return
+    if (!detail || !changed || loading || saveController.current) return
     const controller = new AbortController()
     saveController.current = controller
     let timedOut = false
@@ -116,7 +117,7 @@ function FileDetailsContent({ projectId, fileId, active, onUnavailable, onUpdate
       <nav className="material-task-nav" aria-label={t('文件任务')}>
         <button type="button" aria-pressed={task === 'info'} onClick={() => showTask('info')}>{t('文件信息与用途')}</button>
         {allowLifecycle && <button type="button" aria-pressed={task === 'lifecycle'} onClick={() => showTask('lifecycle')}>{t('生命周期')}</button>}
-        {detail.file_type === 'xlsx' && detail.parse_status === 'parsed' && <button type="button" aria-pressed={task === 'structure'} onClick={() => showTask('structure')}>{t('结构与数据整理')}</button>}
+        {isAnalysisWorkbook(detail) && <button type="button" aria-pressed={task === 'structure'} onClick={() => showTask('structure')}>{t('结构与数据整理')}</button>}
         {['docx','pdf','png','jpeg'].includes(detail.file_type) && <button type="button" aria-pressed={task === 'document'} onClick={() => showTask('document')}>{t('解析与文字核对')}</button>}
       </nav>
       {task !== 'info' && <button type="button" className="material-back" onClick={() => showTask('info')}>{t('返回文件信息')}</button>}
@@ -127,6 +128,7 @@ function FileDetailsContent({ projectId, fileId, active, onUnavailable, onUpdate
         <div><dt>{t('解析状态')}</dt><dd>{t(detail.file_type === 'tiff' && detail.parse_status === 'stored' ? '已上传' : parseStatusLabels[detail.parse_status])}</dd></div>
         <div><dt>{t('上传者记录')}</dt><dd>{t(detail.uploader_recorded ? '已记录上传者' : '未记录上传者')}</dd></div>
       </dl>
+      {detail.parse_status === 'failed' && <p className="warning-panel">{t(apiError({ code:detail.error?.code }, '文件解析失败，请核对文件格式与内容。'))}</p>}
       {detail.file_type === 'tiff' && task === 'info' && active && <div className="paper-material-preview">
         <ManuscriptImage url={`${base}/image-preview`} title={t('预览 {name}', { name: detail.filename })} />
         <p className="muted">{t('TIFF 预览和 Word 使用第一页，可下载完整原件。')}</p>
@@ -145,7 +147,7 @@ function FileDetailsContent({ projectId, fileId, active, onUnavailable, onUpdate
         </fieldset>
         {!draft.length && <p className="muted">{t('未指定用途')}</p>}
         <p className="muted">{t('用途用于整理资料，不会更改分析配置或已有成果。')}</p>
-        <button type="submit" className="button-primary" disabled={loading || busy}>{t(busy ? '正在保存用途……' : '保存用途')}</button>
+        <button type="submit" className="button-primary" disabled={loading || busy || !changed}>{t(busy ? '正在保存用途……' : '保存用途')}</button>
       </form>
       <section className="file-reference-summary" aria-label={t('文件引用汇总')}><h4>{t('文件引用汇总')}</h4><dl className="file-reference-counts">
         {(Object.keys(referenceLabels) as (keyof typeof referenceLabels)[]).map(key =>
@@ -155,7 +157,7 @@ function FileDetailsContent({ projectId, fileId, active, onUnavailable, onUpdate
       </div>
       {allowLifecycle && visitedTasks.includes('lifecycle') && <div hidden={task !== 'lifecycle'}><FileLifecyclePanel projectId={projectId} fileId={fileId} active={active && task === 'lifecycle'} observedVersion={detail.parse_revision} registerLeaveGuard={registerLeaveGuard} onUnavailable={onUnavailable}/></div>}
     </>}
-    {visitedTasks.includes('structure') && detail?.file_type === 'xlsx' && detail.parse_status === 'parsed' && <div hidden={task !== 'structure'}><StructureVersions readerView={!allowLifecycle} projectId={projectId} fileId={fileId} filename={detail.filename} active={active && task === 'structure'} registerLeaveGuard={registerLeaveGuard} onUnavailable={onUnavailable} /></div>}
+    {visitedTasks.includes('structure') && detail && isAnalysisWorkbook(detail) && <div hidden={task !== 'structure'}><StructureVersions readerView={!allowLifecycle} projectId={projectId} fileId={fileId} filename={detail.filename} active={active && task === 'structure'} registerLeaveGuard={registerLeaveGuard} onUnavailable={onUnavailable} /></div>}
     {visitedTasks.includes('document') && detail && ['docx','pdf','png','jpeg'].includes(detail.file_type) && <div hidden={task !== 'document'}><DocumentVersions readerView={!allowLifecycle} fileType={detail.file_type as 'docx' | 'pdf' | 'png' | 'jpeg'} projectId={projectId} fileId={fileId} filename={detail.filename} active={active && task === 'document'} registerLeaveGuard={registerLeaveGuard} onUnavailable={onUnavailable} /></div>}
     {notice && <p className="saved-notice" role="status">{t(notice)}</p>}
   </section>

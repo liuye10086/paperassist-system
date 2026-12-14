@@ -67,11 +67,60 @@ const versions = (group: HTMLElement) => Array.from(group.querySelectorAll('.ver
 const minute = (time: string, locale = 'zh-CN') => new Date(time).toLocaleString(locale,
   { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 
+const shortcuts={
+  [reportV3.id]: {delivery_id:reportV3.delivery_id,kind:'package'},
+  [reportV1.id]: {delivery_id:reportV1.delivery_id,kind:'member',member_id:'old'},
+}
 function serveGrouped() {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url === base
-    ? Response.json({ items: [reportV3, figures, reportV1] })
+    ? Response.json({ items: [reportV3, figures, reportV1], downloads:shortcuts })
     : Response.json(details[url.slice(base.length + 1)])))
 }
+
+it('refreshes the download target when a package becomes ready for an already published snapshot', async () => {
+  let ready=false
+  const detail=details['figures-v1'] as Record<string,unknown>
+  const fetch=vi.fn(async (url:string)=>Response.json(url===base?{items:[figures],downloads:ready?{[figures.id]:{delivery_id:figures.delivery_id,kind:'package'}}:{}}:
+    {...detail,package_url:ready?base+'/figures-v1/download':null}))
+  vi.stubGlobal('fetch',fetch)
+  render(<CustomerDeliveries projectId="history" onSelectSnapshot={vi.fn()} headingRef={createRef()} registerLeaveGuard={guard}/>)
+  const refresh=await screen.findByRole('button',{name:'刷新交付'})
+  await screen.findByRole('heading',{name:'补充图件'})
+  ready=true
+  fireEvent.click(refresh)
+  expect((await screen.findByRole('link',{name:'下载交付 补充图件'})).getAttribute('href')).toBe(base+'/figures-v1/download')
+  expect(fetch.mock.calls.map(([url])=>url)).toEqual([base,base])
+})
+
+it('does not offer a list download when a response belongs to another delivery',async()=>{
+  const wrong={...reportV3,delivery_id:'unrelated',members:[],package_url:base+'/report-v3/download'}
+  vi.stubGlobal('fetch',vi.fn(async (url:string)=>Response.json(url===base?{items:[reportV3,reportV1], downloads:{
+    ...shortcuts,[reportV3.id]:{kind:'package',delivery_id:wrong.delivery_id}
+  }}:
+    url.endsWith('/report-v3')?wrong:details['report-v1'])))
+  render(<CustomerDeliveries projectId="history" onSelectSnapshot={vi.fn()} headingRef={createRef()} registerLeaveGuard={guard}/>)
+  await screen.findByRole('link',{name:'下载交付 血清指标描述报告 第 1 版'})
+  expect(screen.queryByRole('link',{name:'下载交付 血清指标比较报告'})).toBeNull()
+})
+
+it('never turns a foreign, malformed or ambiguous shortcut into a file link',async()=>{
+  const downloads={
+    [reportV1.id]:{delivery_id:reportV1.delivery_id,kind:'member',member_id:'../another'},
+    [reportV3.id]:{delivery_id:reportV3.delivery_id,kind:'member',member_id:'m1'},
+  }
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({items:[reportV1,reportV3],downloads})))
+  render(<CustomerDeliveries projectId="history" onSelectSnapshot={vi.fn()} headingRef={createRef()} registerLeaveGuard={guard}/>)
+  expect(await screen.findAllByRole('button',{name:/下载交付/})).toHaveLength(2)
+  expect(screen.queryByRole('link')).toBeNull()
+})
+
+it('describes an unavailable publication without exposing a generic research source message',async()=>{
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({detail:{code:'research_source_not_found'}},{status:404})))
+  render(<CustomerDeliveries projectId="history" initialSnapshotId="report-v3" onSelectSnapshot={vi.fn()}
+    headingRef={createRef()} registerLeaveGuard={guard}/>)
+  expect((await screen.findByRole('alert')).textContent).toContain('此交付版本不可用，请返回交付列表查看已发布的版本。')
+  expect(screen.queryByRole('link')).toBeNull()
+})
 
 it('groups published snapshots by delivery and marks the newest one as the current delivery', async () => {
   serveGrouped()
@@ -97,6 +146,7 @@ it('downloads the package or the only file straight from the list and opens the 
   const pack = await screen.findByRole('link', { name: '下载交付 血清指标比较报告' })
   expect(pack.getAttribute('href')).toBe(`${base}/report-v3/download`)
   expect(pack.textContent).toBe('下载')
+  expect(vi.mocked(fetch).mock.calls.map(([url])=>url)).toEqual([base])
   // The older version from before the requirement update stays listed and downloadable (its only file).
   const old = await screen.findByRole('link', { name: '下载交付 血清指标描述报告 第 1 版' })
   expect(old.getAttribute('href')).toBe(`${base}/report-v1/members/old/download`)

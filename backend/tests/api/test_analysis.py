@@ -41,14 +41,53 @@ def add_file(client, rows=None):
     content = BytesIO()
     book.save(content)
     book.close()
-    record = client.post(f'/api/v1/projects/{project["id"]}/files',
-                         files={'file': ('data.xlsx', content.getvalue())}).json()['file']
+    uploaded = client.post(f'/api/v1/projects/{project["id"]}/files',
+                           files={'file': ('data.xlsx', content.getvalue())})
+    assert uploaded.status_code == 201, uploaded.text
+    record = uploaded.json()['file']
     return f'/api/v1/projects/{project["id"]}/files/{record["id"]}', record
 
 
 def selection(**changes):
     return {'task_type': 'descriptive_boxplot', 'sheet_name': '研究 & 数据', 'numeric_column': 'A',
             'group_column': 'B', 'unit': 'mg/L', 'missing_policy': 'exclude_selected_missing', **changes}
+
+
+def test_file_scope_and_statistics_read_share_one_snapshot(client):
+    from sqlalchemy import event
+    from app.adapters.storage import get_project_store
+    from app.core.exceptions import StorageError
+    from app.db.database import get_engine
+
+    base, record = add_file(client)
+    other, _ = add_file(client)
+    project = base.split('/')[4]
+    store = get_project_store()
+    engine = get_engine(store.db_config)
+    transactions = []
+
+    def started(connection):
+        transactions.append(connection)
+
+    event.listen(engine, 'begin', started)
+    try:
+        for read, expected in (
+            (lambda: store.files(project)[0]['id'], record['id']),
+            (lambda: store.file(project, record['id'])['id'], record['id']),
+            (lambda: store.analysis_setup(project, record['id']), None),
+            (lambda: store.latest_analysis_result(project, record['id'], 'unused')['result'], None),
+        ):
+            transactions.clear()
+            assert read() == expected
+            assert len(transactions) == 1
+        with pytest.raises(StorageError) as missing:
+            store.analysis_setup(other.split('/')[4], record['id'])
+        assert (missing.value.status, missing.value.code) == (404, 'file_not_found')
+        with pytest.raises(StorageError) as unknown:
+            store.analysis_setup('missing-project', record['id'])
+        assert (unknown.value.status, unknown.value.code) == (404, 'project_not_found')
+    finally:
+        event.remove(engine, 'begin', started)
 
 
 def test_profile_reads_beyond_preview_and_distinguishes_column_positions(client):

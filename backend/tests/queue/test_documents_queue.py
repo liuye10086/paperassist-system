@@ -7,6 +7,8 @@ import time
 
 import pytest
 
+from tests.queue.delivery_crash_support import replay_published
+
 from app.db.database import database_connection
 from app.maintenance.database_audit import audit_database
 from tests.api.test_analysis import client  # noqa: F401
@@ -122,10 +124,9 @@ def test_document_publication_death_recovers_once_and_retains_candidate(client, 
     first = version_list(client, base)['items'][0]
     assert client.get(first['download_url']).content == candidate_content
     assert client.get(base + '/download').content == content
-    with database_connection(write=True) as db:
+    with database_connection() as db:
         assert db.execute('SELECT count(*) AS n FROM file_parse_results WHERE task_id=%s', (task_id,)).fetchone()['n'] == 1
-        db.execute('UPDATE task_outbox SET published_at=NULL,available_at=clock_timestamp() WHERE task_id=%s', (task_id,))
-    time.sleep(3)
+    replay_published(stack, worker_stack, task_id)
     assert client.get('/api/v1/tasks/' + task_id).json()['current_attempt'] == 2
     assert version_list(client, base)['total'] == 1
     assert_no_model_calls()

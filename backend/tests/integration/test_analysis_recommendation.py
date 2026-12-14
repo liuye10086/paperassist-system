@@ -50,6 +50,18 @@ def queued_recommendation(client,monkeypatch):
     task=response.json()
     return base,prepared,task
 
+def test_recommendation_history_scopes_total_and_rows_to_the_selected_dataset(client, monkeypatch):
+    base, prepared, task = queued_recommendation(client, monkeypatch)
+    path = base.rsplit('/files/', 1)[0] + '/tasks'
+    query = dict(task_type='analysis_recommendation', page_size=1, dataset_id=prepared['id'])
+    page = client.get(path, params=query)
+    assert page.status_code == 200, page.text
+    assert page.json()['total'] == 1 and page.json()['items'][0]['task']['id'] == task['id']
+    other = client.get(path, params=query | {'dataset_id': 'a-different-version'})
+    assert other.status_code == 200 and other.json()['total'] == 0 and other.json()['items'] == []
+    assert client.get(path, params=dict(dataset_id=prepared['id'])).status_code == 422
+
+
 def test_recommendation_task_is_claimable_without_publishing_setup(client,monkeypatch):
     base,_,task=queued_recommendation(client,monkeypatch)
     from app.adapters.task_execution_store import TaskExecutionStore

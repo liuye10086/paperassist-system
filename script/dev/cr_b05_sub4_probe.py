@@ -82,7 +82,8 @@ def bind(inventory_path, feature_path, feature_parent_path, integration_path, in
     provenance = reused_science(control, image, inventory)
     from app.domain.bio_insights.settings import engine_code_digest, engine_lock_digest, BioInsightsLimits
     from app.domain.bioinformatics.tabular_settings import engine_code_digest as tabular_digest
-    environment = {key: inventory[key] for key in ('python', 'packages', 'native_libraries', 'lock_sha256', 'limits')}
+    from app.domain.bio_insights.settings import recorded_environment
+    environment = recorded_environment(inventory)
     runtime = dict(available=True, engine_version='bio_insights_v1.0.0', code_digest=engine_code_digest(),
                    lock_sha256=engine_lock_digest(), environment_digest=digest(environment))
     if inventory['runtime_identity'] != runtime or inventory['limits'] != BioInsightsLimits().model_dump():

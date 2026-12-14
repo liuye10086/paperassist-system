@@ -5,6 +5,7 @@ from uuid import UUID,uuid5
 from psycopg.types.json import Jsonb
 
 from app.adapters.task_store import TaskStore
+from app.db.jsonb import jsonb_limit_exceeded
 from app.adapters.bio_objects import BioObjects
 from app.core.exceptions import StorageError
 from app.db.bio_insights_schema import TABLE_NAMES,SOURCE_TARGETS
@@ -29,10 +30,8 @@ def insert(db,table,row):
     if table not in TABLE_NAMES:raise ValueError('Unregistered bio insight table')
     from app.db.schema import metadata
     if not set(row)<=set(metadata.tables[table].c.keys()):raise ValueError('Unknown bio insight column')
-    for value in row.values():
-        if isinstance(value,(dict,list)):
-            if db.execute('SELECT octet_length(%s::jsonb::text) AS n',(Jsonb(value),)).fetchone()['n']>4194304:
-                raise invalid('bio_insight_limit_exceeded',422)
+    if jsonb_limit_exceeded(db, *row.values()):
+        raise invalid('bio_insight_limit_exceeded', 422)
     db.execute('INSERT INTO '+table+'('+','.join(row)+') VALUES('+','.join(['%s']*len(row))+')',
                tuple(Jsonb(v) if isinstance(v,(dict,list)) else v for v in row.values()))
 

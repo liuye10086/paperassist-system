@@ -112,6 +112,7 @@ export const operationsMessages: Record<string, string> = {
   "此操作将永久删除该账号、其拥有的本机项目和文件，以及关联的本机记录。": "This permanently deletes the account, its own local projects and files, and related local records.",
   "账号已永久删除。": "The account has been permanently deleted.",
   "账号删除结果暂无法确认，请刷新后重试。": "The account deletion outcome could not be confirmed. Refresh and try again.",
+  "账号保存结果暂无法确认，请刷新后核对。": "The account update could not be confirmed. Refresh to check the saved account.",
   "正在保存……": "Saving…",
   "保存": "Save",
   "保存账号变更": "Save account change",

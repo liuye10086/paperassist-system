@@ -11,6 +11,11 @@
   flex: 1 1 0;
   min-block-size: 25rem;
 }
+.sci-revision-workspace:has(> .sci-revision-preview:only-child) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0;
+}
 .sci-revision-pane {
   display: flex;
   flex-direction: column;
@@ -130,11 +135,12 @@
 .sci-revision-prompt:focus-within { border-color: var(--ring); box-shadow: 0 0 0 2px var(--accent-surface); }
 .sci-revision-prompt textarea { display: block; width: 100%; resize: none; border: 0; background: transparent; }
 .sci-revision-prompt textarea:focus-visible { outline: none; }
+.sci-review-info { margin: 0 12px 4px; font-size: .875rem; }
 .sci-revision-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px 8px; }
 .sci-revision-tools button { display: inline-flex; gap: 4px; align-items: center; }
 .sci-revision-tools button[aria-expanded='true'] { background: var(--accent-surface); color: var(--accent-foreground); }
 .sci-revision-tools .workspace-icon { width: 16px; height: 16px; }
-.sci-revision-tools button[type=submit] { margin-inline-start: auto; }
+.sci-revision-tools .button-primary { margin-inline-start: auto; }
 
 @container sci-revision (max-width: 48rem) {
   .sci-revision-workspace {

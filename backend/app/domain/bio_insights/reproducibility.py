@@ -9,7 +9,7 @@ from app.adapters.bio_insights_reproduction import ReproductionArchive
 from app.adapters.bio_analysis_store import scoped_object
 from app.core.exceptions import StorageError
 from app.domain.bioinformatics.contracts import digest
-from .bulk_reproduction_environment import archived_environment, figure_runtime_identity
+from .bulk_reproduction_environment import IDENTITY_KEYS, archived_environment, figure_runtime_identity
 from .service import BioInsightsService
 from .results import checked_members
 
@@ -51,9 +51,8 @@ def synthetic_status(payload):
                 original_metadata_hints=hints,donor_or_filename_inference=False)
 
 
-def _add_environment(archive, payload, app_root, *, allow_data_only):
-    from .settings import (INTERPRETER, engine_code_digest, engine_code_files, engine_lock_digest,
-                           task_native_runtime, uses_bulk_display_runtime, uses_bulk_enrichment_runtime)
+def environment_request(payload):
+    from .settings import task_native_runtime, uses_bulk_display_runtime, uses_bulk_enrichment_runtime
 
     config, identity = payload['config'], payload['identity']
     if uses_bulk_enrichment_runtime(config):
@@ -64,7 +63,14 @@ def _add_environment(archive, payload, app_root, *, allow_data_only):
         profile = 'bulk_model'
     else:
         profile = 'standard'
-    native_runtime = task_native_runtime(config)
+    return dict(identity={key: identity[key] for key in IDENTITY_KEYS},
+                profile=profile, native_runtime=task_native_runtime(config))
+
+
+def matching_environment(identity, profile, native_runtime):
+    """Use the same checks when preparing a package and when a missing runtime is restored."""
+    from .settings import engine_code_digest, engine_lock_digest
+
     options = {profile: True} if profile != 'standard' else {}
     if native_runtime != 'python':
         options['native_runtime'] = native_runtime
@@ -72,15 +78,24 @@ def _add_environment(archive, payload, app_root, *, allow_data_only):
         proof = environment_proof(identity, **options)
         if engine_code_digest() != identity['code_digest'] or engine_lock_digest() != identity['lock_sha256']:
             raise invalid('bio_insights_environment_unavailable', 422)
+        return proof, None
     except StorageError as error:
         if error.code != 'bio_insights_environment_unavailable':
             raise
-        historical = archived_environment(identity, profile)
-        if historical is None:
-            if allow_data_only:
-                return None, [], None
-            raise
-        proof, code, lock, interpreter = historical.proof, historical.code, historical.lock, historical.interpreter
+    historical = archived_environment(identity, profile)
+    return (historical.proof, historical) if historical else (None, None)
+
+
+def _add_environment(archive, request, app_root, *, allow_data_only):
+    from .settings import INTERPRETER, engine_code_files
+
+    proof, historical = matching_environment(**request)
+    if proof is None:
+        if allow_data_only:
+            return None, [], None
+        raise invalid('bio_insights_environment_unavailable', 422)
+    if historical:
+        code, lock, interpreter = historical.code, historical.lock, historical.interpreter
         for name, content in historical.programs:
             archive.add_bytes(name, content)
     else:
@@ -140,7 +155,8 @@ class BioInsightReproductionService(BioInsightsStore):
                 service=BioInsightsService(self.assets);payload=service.require_sources(db,task,runtime=False)
                 formal_manifest,members=checked_members(self,db,project,row,resource=resource)
                 app_root = Path(__file__).resolve().parents[2]
-                proof, code_files, interpreter = _add_environment(archive, payload, app_root, allow_data_only=allow_data_only)
+                runtime = environment_request(payload)
+                proof, code_files, interpreter = _add_environment(archive, runtime, app_root, allow_data_only=allow_data_only)
                 current=copy.deepcopy(payload);required={};source_proofs=[];tabular_originals=[]
 
                 def external(member,reason,role,source_id):
@@ -261,6 +277,7 @@ class BioInsightReproductionService(BioInsightsStore):
                 handle,manifest_sha=archive.finish(package)
             return dict(file=handle,filename='bio-insights-'+identifier+'-reproduction.zip',manifest_sha256=manifest_sha,
                         analysis_inputs_self_contained=not bool(required),
-                        reproduction_state='matched_environment' if proof else 'fixed_data_only')
+                        reproduction_state='matched_environment' if proof else 'fixed_data_only',
+                        missing_environment=None if proof else runtime)
         except BaseException:
             archive.close();raise

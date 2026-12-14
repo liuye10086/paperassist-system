@@ -17,6 +17,8 @@ def test_runtime_role_privileges_are_minimal(postgres_schema):
     'TRUNCATE projects CASCADE',
     "UPDATE alembic_version SET version_num = 'probe'",
     'DELETE FROM alembic_version',
+    'DELETE FROM customer_delivery_publications',
+    'UPDATE customer_delivery_publications SET preview_sha256 = NULL',
     "INSERT INTO alembic_version VALUES ('probe')",
 ])
 def test_postgresql_rejects_runtime_ddl_and_version_writes(postgres_schema, statement):

@@ -90,7 +90,7 @@ def preview_delivery(project_id: str, request: BulkDeliveryRequest, store: Store
 
 def prepared_artifact(project, store, request, kind):
     """The caller holds the heavy slot through validation, publication and opening."""
-    from app.domain.bio_insights.bulk_delivery_archive import BulkDeliveryArchive
+    from app.domain.bio_insights.bulk_delivery_archive import BulkDeliveryArchive, archive_metadata, archive_reusable
     from app.adapters.bio_reader_narrative import load_bulk_cached_narrative
 
     service, facts = resolve_delivery(project, store, request)
@@ -104,6 +104,10 @@ def prepared_artifact(project, store, request, kind):
     word_entry = cache_for(store, project, 'word').obtain(key, word)
     if kind == 'word':
         return key, word_entry
+    delivery = BulkDeliveryArchive(store)
+    restricted = delivery.restrictions(project, facts)
+    archive_key = digest(['bulk-archive-v2', key, *restricted])
+
     def archive(folder):
         with tempfile.TemporaryFile(mode='w+t', encoding='utf-8', newline='') as changes:
             if request.sensitivity:
@@ -111,16 +115,17 @@ def prepared_artifact(project, store, request, kind):
                 sensitivity_for(BulkWorkflowService(store), project, request.sensitivity, page_size=20, change_stream=changes)
                 changes.flush()
                 changes.seek(0)
-            package = BulkDeliveryArchive(store).export_delivery(project, facts,
-                fixed_word.read(), change_table=changes.buffer if request.sensitivity else None,
+            package = delivery.export_delivery(project, facts, fixed_word.read(),
+                expected_restrictions=restricted, change_table=changes.buffer if request.sensitivity else None,
                 destination=folder / 'payload')
             package['file'].close()
-        return dict(facts_digest=facts['facts_digest'], request=request.model_dump(mode='json'),
-                    manifest_sha256=package['manifest_sha256'], analysis_inputs_self_contained=package['analysis_inputs_self_contained'])
+        return archive_metadata(package, facts['facts_digest'], restricted) | {'request': request.model_dump(mode='json')}
     # A generation can expire while sensitivity or ZIP assembly is running.
     # Keep its file descriptor alive through cache eviction on both Windows and POSIX.
     with open_artifact(word_entry) as fixed_word:
-        return key, cache_for(store, project, 'archive').obtain(key, archive)
+        entry = cache_for(store, project, 'archive').obtain(archive_key, archive, reusable=archive_reusable)
+    delivery.verify_restrictions(project, facts, restricted)
+    return archive_key, entry
 
 
 def open_artifact(entry):
@@ -183,8 +188,12 @@ def download_archive(project_id: str, request: BulkDownloadRequest, store: Store
 def prepare_download(project_id: str, kind: Literal['word', 'archive'], request: BulkDownloadRequest, store: Store):
     with heavy_slot(store, project_id):
         key, entry = prepared_artifact(project_id, store, request, kind)
-        return dict(artifact_id=key, download_url=f'/api/v1/projects/{project_id}/bulk-workflow/delivery/prepared/{kind}/{key}',
-                    facts_digest=entry['metadata']['facts_digest'])
+        response = dict(artifact_id=key, download_url=f'/api/v1/projects/{project_id}/bulk-workflow/delivery/prepared/{kind}/{key}',
+                        facts_digest=entry['metadata']['facts_digest'])
+        if kind == 'archive':
+            response.update(reproduction_state=entry['metadata']['reproduction_state'],
+                            analysis_inputs_self_contained=entry['metadata']['analysis_inputs_self_contained'])
+        return response
 
 
 def read_prepared_artifact(project, kind, artifact_id, store):
@@ -196,6 +205,9 @@ def read_prepared_artifact(project, kind, artifact_id, store):
         request = BulkDownloadRequest.model_validate(entry['metadata']['request'])
         _, facts = resolve_delivery(project, store, request)
         checked_facts(request, facts)
+        if kind == 'archive':
+            from app.domain.bio_insights.bulk_delivery_archive import BulkDeliveryArchive
+            BulkDeliveryArchive(store).verify_restrictions(project, facts, entry['metadata'].get('restricted_materials', ()))
         return entry, handle, facts
     except BaseException:
         handle.close()

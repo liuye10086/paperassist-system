@@ -1,13 +1,12 @@
 """Whole selected-field checks and original-row complete-record audit."""
 from decimal import Decimal
 from fastapi import HTTPException
-from openpyxl.utils.cell import column_index_from_string, get_column_letter
+from openpyxl.utils.cell import get_column_letter
 from app.core.exceptions import StorageError
 from app.domain.dataset_analysis import binary64
 from app.domain.dataset_profile.scan import missing
 from app.domain.analysis_plan.profile import PlanProfileScan as ProfileScan
-from app.domain.datasets.contracts import rectangle
-from app.domain.dataset_rows import source_rows
+from app.domain.dataset_rows import selected_cells, source_rows
 
 
 def selected_records(sheet, selection):
@@ -16,13 +15,12 @@ def selected_records(sheet, selection):
         raise StorageError('sheet_not_found', '工作表与冻结数据不一致。', 422)
     if any(c not in fields for c in selection.columns):
         raise StorageError('invalid_column', '所选字段不存在。', 422)
-    cells = {(c.row, c.column): c for c in sheet.cells}
-    start, end = rectangle(sheet.data_range)
+    cells = selected_cells(sheet, selection.columns)
     rows, included, excluded = [], [], []
     for row in source_rows(sheet):
         values, absent = [], []
         for letter in selection.columns:
-            cell = cells.get((row, column_index_from_string(letter)))
+            cell = cells[letter].get(row)
             if missing(cell):
                 absent.append(f'{letter}{row}')
             elif cell.kind != 'number':

@@ -36,9 +36,7 @@ class IndependentLineProvider(SyntheticPlotProvider):
         return json.dumps(manifest).encode()
 
 
-def queued_figure(client,monkeypatch,config=None,*,contract_version=1):
-    store,project,result=source(client);args=(project,result['file_id'],result['id'])
-    saved=store.save(*args,SaveConfiguration(config=config or {'figure_kind':'line','language':'en','projection':{'x_column':'A','y_column':'C'}}));vid=saved['version']['id']
+def freeze_historical_contract(vid, contract_version):
     if contract_version in (1,2,3):
         # Freeze a genuine pre-batch06 configuration before any decision/task.
         # These regression tests retain v1 recovery and old provider receipt coverage.
@@ -50,6 +48,12 @@ def queued_figure(client,monkeypatch,config=None,*,contract_version=1):
             provenance={k:v for k,v in row['source_json'].items() if k!='figure_contract'}
             if contract_version>=2:provenance['figure_contract']=contract_version
             db.execute('UPDATE figure_config_versions SET source_json=%s,sha256=%s WHERE id=%s',(Jsonb(provenance),digest({'config':row['config_json'],'source':provenance}),vid))
+
+
+def queued_figure(client,monkeypatch,config=None,*,contract_version=1):
+    store,project,result=source(client);args=(project,result['file_id'],result['id'])
+    saved=store.save(*args,SaveConfiguration(config=config or {'figure_kind':'line','language':'en','projection':{'x_column':'A','y_column':'C'}}));vid=saved['version']['id']
+    freeze_historical_contract(vid, contract_version)
     check=check_projection(store,*args,vid);confirm_projection(store,*args,vid,ConfirmProjection(input_sha256=check['input_sha256'],approved=True))
     preview=store.external_preview(*args,vid)
     monkeypatch.setattr('app.domain.figure_workbench.tasks.policy_for',frozen_policy)
@@ -298,3 +302,51 @@ def test_new_bar_violin_cloud_numerics_use_independent_oracle(client,monkeypatch
     assert task['status']=='succeeded',task
     assert not {'series','statistics','expected','source','audit'} & provider.payload.keys()
     assert read_bundle(store.assets,project,task['result_figure_id'])['figure']['figure_kind']==kind
+
+
+@pytest.mark.parametrize('code', ['numeric_environment_unavailable', 'numeric_timeout'])
+def test_figure_preserves_source_recheck_failure_before_any_provider_submission(client, monkeypatch, code):
+    from app.db.database import database_connection
+    from app.domain.regression.common import NumericError
+
+    _, _, _, _, task = queued_figure(client, monkeypatch, contract_version=4)
+
+    def fail_check(kind, *args, **kwargs):
+        assert kind == 'correlation'
+        raise NumericError(code, 'Synthetic execution failure')
+
+    monkeypatch.setattr('app.domain.fixed_statistics.compute_bounded', fail_check)
+    failed = run_figure_workbench_task(task['id'], task['revision'],
+                                       provider_factory=lambda: pytest.fail('verify before submission'))
+    assert failed['status'] == 'failed' and failed['error_code'] == code, failed
+    assert failed['execution_receipt']['status'] == 'failed'
+    assert failed['execution_receipt']['error_code'] == code
+    assert run_figure_workbench_task(task['id'], task['revision']) is None
+    with database_connection() as db:
+        assert db.execute('SELECT COUNT(*) AS n FROM model_calls WHERE task_id=%s',
+                          (task['id'],)).fetchone()['n'] == 0
+
+
+def test_figure_material_is_opened_once_per_guard_and_rechecked_on_a_new_boundary(client, monkeypatch):
+    from app.adapters.task_execution_store import TaskExecutionStore
+    from app.adapters.figure_workbench_store import FigureWorkbenchStore
+    from app.domain.figure_workbench.execution import _context
+
+    _, project, result, version, task = queued_figure(client, monkeypatch, contract_version=4)
+    repository = TaskExecutionStore()
+    lease = repository.claim(task['id'], task['revision'])
+    calls = []
+    original = FigureWorkbenchStore.material
+    def read(store, *args):
+        calls.append(args)
+        return original(store, *args)
+    monkeypatch.setattr(FigureWorkbenchStore, 'material', read)
+    expected = (project, result['file_id'], result['id'], version)
+    _context(repository, lease)
+    assert calls == [expected]
+    _context(repository, lease)
+    assert calls == [expected, expected]
+    with repository.connection() as db:
+        row = repository.require_lease(db, lease)
+        assert repository.sources(db, row) == row['input_snapshot']
+    assert calls == [expected] * 3

@@ -38,7 +38,13 @@ class ManuscriptService:
             if value['project_type'] == 'thesis':
                 thesis = writing_readiness(self, db, value) if for_writing else readiness(self, db, project)
             plan=current_plan(self,db,value,thesis)
+            if for_writing:
+                from app.domain.admin_configuration.bindings import resolve
+                from app.domain.manuscript_writing.policy import call_estimate
+                estimate = call_estimate(resolve(db), sci_initial=self.assets.customer and value['project_type']=='sci')
         config=dict(project_id=project,project_type=value['project_type'],thesis=thesis,workflow_version=WORKFLOW,real_model_calls=False,output_languages=['zh-CN','en'])
+        if for_writing:
+            config['writing_call_estimate_micro_usd'] = estimate
         if plan is not None:
             config['paper_plan']=plan
         return config
@@ -104,6 +110,7 @@ class ManuscriptService:
         config=self.config(project,for_writing=True)
         excluded=set((config['thesis'] or {}).get('template_source_file_ids',[]))
         result=dict(items=[s for s in items if s['file_id'] not in excluded],citation_drafts=drafts,methods_fields=list(METHOD_FIELDS),project_type=config['project_type'],thesis=config['thesis'])
+        result['writing_call_estimate_micro_usd'] = config['writing_call_estimate_micro_usd']
         if 'paper_plan' in config:
             result['paper_plan']=config['paper_plan']
         return result

@@ -9,10 +9,10 @@ Use Python statistics.mean/stdev and fractions.Fraction inclusive interpolation 
 For group_boxplot, groups have label and values. Draw ordered vertical group boxes with exact labels and n.
 Calculate inclusive 1.5*IQR fences in Fraction; whiskers are extreme actual observations inside fences.
 Series: label,n,q1,median,q3,whislo,whishi,fliers(sorted DISTINCT),outlier_count(all occurrences).
-For paired_connected, groups have ordered labels only; paired_values contains anonymous rows [before,after].
+For paired_connected, groups have ordered labels only; paired_values contains anonymous rows [first,second].
 Each connection links exactly the same supplied row, no identifiers. Preserve both measurement order and
 row pairing. Display all paired points/connections and n pairs. Independently calculate each measurement
-summary and the difference before-after summary. Do not duplicate n as 2n observations.
+summary and the difference (first minus second in the supplied order, not chronological order). Do not duplicate n as 2n observations.
 Do not perform inferential tests, calculate P values, confidence intervals or effects, or add significance
 markers. No regression, arbitrary timeline, filtering, outlier removal, extra figures or fabricated data.
 Create /mnt/data/figure.png with Matplotlib Agg, white background, 300 dpi, minimum1600x1000 pixels,
@@ -40,7 +40,7 @@ to their own metric label and value; use neutral connecting prose, never relabel
 under another metric name. Use method.summary, comparison.assumptions and comparison.direction.
 Results must retain local statistic, degrees of freedom, P value, effect definition and unavailable
 interval reasons. Omnibus tests are upper-tail, not two-sided, and have no single mean difference.
-Ranks are not mean/median differences. Paired n means complete pairs, direction is before-after, and
+Ranks are not mean/median differences. Paired n means complete pairs, direction follows comparison.direction, and
 zero differences remain included pairs though excluded from Wilcoxon signed ranks.
 Holm family is all predeclared pairs, never selected using omnibus or pair P values. Reference all
 raw and adjusted pair P values and family facts. Ordinary individual 95% intervals are not simultaneous

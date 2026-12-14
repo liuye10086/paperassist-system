@@ -43,7 +43,7 @@ def preload_kernels():
     import statsmodels.api
     import statsmodels.stats.outliers_influence
     import scipy.stats
-    from app.domain.dataset_profile.scan import numeric_profile
+    from app.domain.dataset_profile.numeric import numeric_profile
     from app.domain.regression.kernel import compute_regression
     from app.domain.roc.kernel import compute_roc
     from app.domain.survival.kernel import compute_survival
@@ -63,7 +63,7 @@ def compute_request(request):
     validate_method(task_type, selection)
     if task_type == 'profile_numeric':
         from types import SimpleNamespace
-        from app.domain.dataset_profile.scan import numeric_profile
+        from app.domain.dataset_profile.numeric import numeric_profile
         numeric,outliers,precision=numeric_profile([SimpleNamespace(**row) for row in rows])
         return dict(numeric=numeric,outlier_rows=[c.row for c in outliers],precision_rows=[c.row for c in precision])
     if task_type == 'boxplot_series':

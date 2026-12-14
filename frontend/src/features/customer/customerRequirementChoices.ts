@@ -1,5 +1,6 @@
 import type { Content, DeliveryKind, Intake, SampleRegistration, Version } from '../research-intake/contracts'
 import { emptyRequirement } from '../research-intake/state'
+import {excelGoals} from '../analysis/excelGoals'
 import { commonSpecies } from '../../shared/commonSpecies'
 
 export type Choice = {
@@ -37,9 +38,7 @@ function analysisType(
 }
 
 export const analysisTypes = [
-  analysisType('excel_statistics', '普通 Excel 统计', [], [
-    ['descriptive', '描述统计'], ['comparison', '组间比较'],
-  ], [
+  analysisType('excel_statistics', '普通 Excel 统计', [], excelGoals.map(({key,label})=>[key,label]), [
     ['boxplot', '箱线图'],
   ]),
   analysisType('single_cell', '单细胞 RNA 测序数据分析', [

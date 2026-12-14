@@ -21,3 +21,5 @@
   .bulk-workflow-body { padding: 16px; }
   .bulk-workflow-nav .bulk-workflow-return { margin-inline-start: 0; }
 }
+
+.bulk-exclusions { max-height: 10rem; overflow-y: auto; }

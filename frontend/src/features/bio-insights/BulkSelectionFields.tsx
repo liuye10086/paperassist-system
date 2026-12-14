@@ -1,24 +1,8 @@
 import {useI18n} from '../../shared/i18n'
-import {bulkComparisonLabel,bulkQColumns,validBulkSelection,type BulkSelection} from './bulk'
+import {bulkComparisonLabel,bulkQColumns,type BulkSelection} from './bulk'
 import type {BulkWorkflowComparison} from './bulkWorkflow'
 import {Field} from './InsightShared'
-
-export type BulkSelectionDraft = Omit<BulkSelection,'q_threshold'|'minimum_absolute_effect'> & {
-  q_threshold:string
-  minimum_absolute_effect:string
-}
-
-export const bulkDirections = {both:'双向 DEG',up:'上调 DEG',down:'下调 DEG'} as const
-
-export function newBulkSelectionDraft(contrastId=''):BulkSelectionDraft {
-  return {contrast_id:contrastId,q_column:'q_within_contrast',q_threshold:'0.05',minimum_absolute_effect:'1',direction:'both'}
-}
-
-export function toBulkSelection(draft:BulkSelectionDraft,contrasts:BulkWorkflowComparison['contrasts']) {
-  if(!draft.q_threshold.trim()||!draft.minimum_absolute_effect.trim()||!contrasts.some(c=>c.contrast_id===draft.contrast_id)) return null
-  const value={...draft,q_threshold:Number(draft.q_threshold),minimum_absolute_effect:Number(draft.minimum_absolute_effect)}
-  return validBulkSelection(value)?value:null
-}
+import {bulkDirections,type BulkSelectionDraft} from './bulkSelection'
 
 export default function BulkSelectionFields({title,value,contrasts,onChange,fixedContrast=false}:{
   title:string;value:BulkSelectionDraft;contrasts:BulkWorkflowComparison['contrasts'];onChange:(value:BulkSelectionDraft)=>void;fixedContrast?:boolean

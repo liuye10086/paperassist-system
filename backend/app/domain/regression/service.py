@@ -10,7 +10,6 @@ from app.domain.analysis import SelectionCheck
 from app.domain.analysis_plan.references import PlannedAnalysisSource
 from app.domain.analysis_plan.context import ModernAnalysisContext,result_context
 from app.domain.regression.contracts import RegressionSelection,RegressionStatistics,ENGINE,Variable,RowAudit,StatisticalEngine
-from app.domain.dataset_analysis import load_dataset
 from app.domain.regression.checks import selected_records
 from app.domain.regression.bounded import compute_bounded
 from app.domain.regression.common import NumericError
@@ -56,35 +55,32 @@ def statistics_match(saved,computed):
         return left==right
     return match(saved,computed,())
 
-def _load_input(kind,assets,project_id,file_id,result):
-    from app.domain.analysis_plan.service import validate_plan_reference
-    if getattr(assets,'owner_id','scoped') is None:
-        from app.adapters.task_store import DatasetTaskAssets
-        with assets.connection() as db:
-            owner=db.execute('SELECT p.owner_id FROM projects p JOIN files f ON f.project_id=p.id WHERE p.id=%s AND f.id=%s',(project_id,file_id)).fetchone()
-        if not owner:raise StorageError('task_source_conflict','Trusted recovery file identity missing.',409)
-        assets=DatasetTaskAssets(owner['owner_id'],assets.db_config,assets.directory)
+def _observations(kind, result, plan, record, sheet):
     module=importlib.import_module('app.domain.'+kind+'.service');contracts=importlib.import_module('app.domain.'+kind+'.contracts')
     getattr(module,{'regression':'RegressionResult','roc':'RocResult','survival':'SurvivalResult'}[kind]).model_validate(result,strict=True)
-    plan=validate_plan_reference(assets,project_id,file_id,result)
     if plan is None or plan['schema_version'] not in (3,4,5) or plan['selection']['task_type']!=kind:raise StorageError('task_source_conflict','结果必须引用对应已确认分析计划。',409)
-    record,source,sheet=load_dataset(assets,project_id,file_id,result['source']['dataset_id'],expected_source=result['source'])
+    source = plan['source']
     if result['engine']['parser_version']!=source['parser_version']:
         raise StorageError('task_source_conflict','统计记录与冻结来源的解析器版本不一致。',409)
     chosen=contracts.Selection.model_validate(plan['selection'],strict=True)
     rows,variables,audit=selected_records(sheet,chosen)
-    from app.domain.statistics_execution.verification import should_recompute, require_receipt
+    from app.domain.statistics_execution.verification import should_recompute
     try:
         if should_recompute(): computed=compute_bounded(kind,rows,chosen,cache_identity=source)
         else:
-            require_receipt(assets,project_id,file_id,result)
             computed=result['statistics']
     except NumericError as exc:raise StorageError('task_source_conflict',exc.message,409) from exc
     if (result['selection']!=plan['selection'] or result['check']!=plan_selection_check(plan) or result['analysis_context']!=result_context(plan) or not statistics_match(result['statistics'],computed) or result['variables']!=variables or result['row_audit']!=audit or result['engine'].get('id')!=contracts.ENGINE or result['filename']!=record['filename'] or result['source_sha256']!=source['source_sha256']):raise StorageError('task_source_conflict','统计结果与冻结数据不一致。',409)
     return dict(rows=rows,variables=variables,statistics=deepcopy(result['statistics']))
 
-def load_input(kind,assets,project_id,file_id,result):
-    try:return _load_input(kind,assets,project_id,file_id,result)
+def load_input(kind, assets, project_id, file_id, result):
+    from app.domain.statistics_execution.verification import observation_inputs
+    return model_observations(kind, result, *observation_inputs(assets, project_id, file_id, result))
+
+
+def model_observations(kind, result, plan, record, sheet):
+    try:
+        return _observations(kind, result, plan, record, sheet)
     except (KeyError,TypeError,ValueError) as exc:raise StorageError('task_source_conflict','Result differs from frozen source or fixed metadata.',409) from exc
 
 def load_regression_input(assets,project_id,file_id,result):return load_input('regression',assets,project_id,file_id,result)
@@ -92,14 +88,14 @@ def load_regression_input(assets,project_id,file_id,result):return load_input('r
 def execute_kind(kind,project_id,file_id,request,store,settings):
     from app.domain.statistics_execution.verification import require_worker
     require_worker()
-    from app.domain.analysis_plan.service import validate_plan_reference
+    from app.domain.analysis_plan.service import checked_plan_inputs
     contracts=importlib.import_module('app.domain.'+kind+'.contracts');saved=store.analysis_setup(project_id,file_id)
     if saved is None or saved['revision']!=request.expected_revision:raise StorageError('setup_conflict','分析配置已变化。',409)
-    plan=validate_plan_reference(store,project_id,file_id,saved)
+    plan, record, sheet = checked_plan_inputs(store, project_id, file_id, saved)
     if plan is None or plan['schema_version'] not in (3,4,5) or plan['selection']['task_type']!=kind:raise StorageError('task_source_conflict','分析须独立批准。',409)
     cached=store.analysis_run(project_id,file_id,request.expected_revision,contracts.ENGINE)
     if cached is not None:load_input(kind,store,project_id,file_id,cached);return cached
-    record,source,sheet=load_dataset(store,project_id,file_id,plan['source']['dataset_id'],expected_source=plan['source'])
+    source = plan['source']
     selection=contracts.Selection.model_validate(plan['selection'],strict=True);rows,variables,audit=selected_records(sheet,selection);started=datetime.now(timezone.utc).isoformat()
     try:statistics=compute_bounded(kind,rows,selection,cache_identity=source)
     except NumericError as exc:raise StorageError(exc.code,exc.message,422) from exc

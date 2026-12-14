@@ -73,6 +73,8 @@ def test_sci_template_confirmation_freezes_edited_chapter_names_and_order_in_new
         response = owner.get(path)
         assert response.status_code == 200, response.text
         catalog = response.json()
+        assert catalog['target_journal'] == SCI_SETTINGS['target_journal']
+        assert 'settings' not in catalog and 'figure_findings' not in catalog
         assert catalog['selected_template_id'] is None
         assert all(row['article_type'] == 'research' for row in catalog['templates'])
         template = next(row for row in catalog['templates'] if row['id'] == 'frontiers-genetics-research-v1')
@@ -83,6 +85,7 @@ def test_sci_template_confirmation_freezes_edited_chapter_names_and_order_in_new
         saved = owner.put(path, json=selected)
         assert saved.status_code == 200, saved.text
         assert saved.json()['selected_template_id'] == template['id']
+        assert saved.json()['target_journal'] == SCI_SETTINGS['target_journal']
         assert owner.put(path, json=selected).json() == saved.json()
         assert owner.get(path).json() == saved.json()
 

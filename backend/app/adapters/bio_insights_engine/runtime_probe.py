@@ -102,6 +102,7 @@ def measured_environment():
     """Fingerprint the common numeric ABI and every additional loaded kernel."""
     import hashlib
     import importlib.metadata
+    import numpy as np
     from scipy import linalg
     from sklearn.utils import _openmp_helpers
     from threadpoolctl import threadpool_info
@@ -113,7 +114,11 @@ def measured_environment():
         library['sha256'] = hashlib.sha256(Path(library['filepath']).read_bytes()).hexdigest()
         if library['num_threads'] != 1:
             raise ValueError('numeric_threads_invalid')
+    # The same wheel and BLAS backend can select different float64 kernels on two hosts.
+    dispatch = np.lib.introspect.opt_func_info(func_name='^(exp|log|power)$', signature='float64')
     return dict(python=sys.version, packages=packages, native_libraries=libraries,
+                numpy_dispatch={name: {sig: info['current'] for sig, info in signatures.items()}
+                                for name, signatures in dispatch.items()},
                 lock_sha256=engine_lock_digest(), limits=BioInsightsLimits().model_dump())
 
 

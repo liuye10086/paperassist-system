@@ -5,9 +5,9 @@ import SourceSummary from '../analysis/SourceSummary'
 import { useEffect, useRef, useState } from 'react'
 import { onApiSessionChanged } from '../../shared/api/client'
 import { safeError, useI18n } from '../../shared/i18n'
-import { taskRequest } from './taskApi'
-import { isTaskPage, statusNames, taskDisplayName, taskPhaseName, taskNames, type TaskPage, type TaskType } from './taskTypes'
-import TaskDetail from './TaskDetail'
+import { pollTaskRead, reconnectMessage, taskRequest } from './taskApi'
+import { isLiveTask, isTaskPage, statusNames, taskDisplayName, taskPhaseName, taskNames, type TaskPage, type TaskType } from './taskTypes'
+import TaskDetail from './DeferredTaskDetail'
 import { useDocumentVisible } from './useDocumentVisible'
 import './task.css'
 
@@ -37,34 +37,35 @@ function Tasks({ projectId, active, selectedTaskId, onSelectTask, onBackToResult
   const [loading, setLoading] = useState(active)
   const [error, setError] = useState('')
   const [sessionValid, setSessionValid] = useState(true)
-  const request = useRef<AbortController | null>(null)
+  const stop = useRef<(() => void) | null>(null)
   useEffect(() => onApiSessionChanged(() => {
-    request.current?.abort(); setSessionValid(false); setData(null); setError(''); setLoading(false)
+    stop.current?.(); setSessionValid(false); setData(null); setError(''); setLoading(false)
   }), [])
   useEffect(() => {
     if (!listActive || !sessionValid || !visible) return
-    let mounted = true; let timer = 0
-    const controller = new AbortController(); request.current = controller
     const params = new URLSearchParams({ page: String(page), page_size: '10' })
     if (status) params.set('status', status)
     if (kind) params.set('task_type', kind)
-    async function load() {
-      try {
-        const result = await taskRequest(`/api/v1/projects/${encodeURIComponent(projectId)}/tasks?${params}`, controller,
-          (value): value is TaskPage => isTaskPage(value, projectId, page), '项目任务读取失败，请重试。')
-        if (!mounted || controller.signal.aborted) return
+    stop.current = pollTaskRead(
+      controller => taskRequest(`/api/v1/projects/${encodeURIComponent(projectId)}/tasks?${params}`, controller,
+        (value): value is TaskPage => isTaskPage(value, projectId, page), '项目任务读取失败，请重试。'),
+      result => {
         const last = Math.max(1, Math.ceil(result.total / 10))
-        if (page > last) { setPage(last); return }
+        if (page > last) { setPage(last); return false }
         setData(result); setError('')
-        timer = window.setTimeout(() => void load(), 5000)
-      } catch (cause) { if (mounted) setError(safeError(cause, '项目任务读取失败，请重试。')) }
-      finally { if (mounted) setLoading(false) }
-    }
-    void load()
-    return () => { mounted = false; controller.abort(); window.clearTimeout(timer) }
+        // Keep discovering tasks started by collaborators even after this page is complete.
+        return result.items.some(({ task }) => isLiveTask(task)) ? true : 'idle'
+      },
+      (cause, reconnecting, unavailable) => {
+        if (unavailable) setData(null)
+        setError(reconnecting ? reconnectMessage : safeError(cause, '项目任务读取失败，请重试。'))
+      },
+      () => setLoading(false),
+    )
+    return stop.current
   }, [projectId, listActive, sessionValid, visible, page, status, kind, attempt])
   function filters(next: string, type: 'status' | 'kind') {
-    request.current?.abort(); setData(null); setPage(1); setLoading(true); setError('')
+    stop.current?.(); setData(null); setPage(1); setLoading(true); setError('')
     if (type === 'status') setStatus(next); else setKind(next)
   }
   const title = t(resultsOnly ? '表格分析结果' : '项目任务')
@@ -90,7 +91,8 @@ function Tasks({ projectId, active, selectedTaskId, onSelectTask, onBackToResult
     </div>}
     {!sessionValid && <p role="alert">{t('会话已失效，请重新登录。')}</p>}
     {loading && <p role="status">{t('正在读取项目任务……')}</p>}
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
+    {error === reconnectMessage && <p role="status" className="task-scope-note">{t(error)} {data && t('当前显示上次读取的任务状态。')}</p>}
+    {error && error !== reconnectMessage && <p role="alert" className="error-panel">{t(error)}</p>}
     {data && <div className="task-list-panel">
       {!data.total ? <p className="task-empty">{t(resultsOnly ? '此类型暂无已完成的分析成果。' : '此筛选下没有任务。')}</p> : <>
         <div className="task-table-scroll workspace-table-scroll" tabIndex={0} role="region" aria-label={resultsOnly ? title : t('项目任务列表')}>

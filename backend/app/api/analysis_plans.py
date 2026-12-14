@@ -7,7 +7,7 @@ from app.domain.analysis_plan.contracts import (AnalysisPlanCreateRequest,Analys
     AnalysisPlanReview,AnalysisPlanPage,ConfirmedPlan,ConfirmedResearchPlan,ConfirmedModernPlan)
 from app.domain.analysis_plan.service import AnalysisPlanService
 
-from app.domain.analysis_plan.requirements import SourceRequirementCreateRequest,SourceRequirementReview,ConfirmedSourceRequirementPlan,SourceDecisionRequest,RequirementCreateRequest,ContinuationRequest,ConfirmedRequirementPlan,RequirementReview,RequirementPage
+from app.domain.analysis_plan.requirements import SourceRequirementCreateRequest,SourceRequirementReview,ConfirmedSourceRequirementPlan,SourceDecisionRequest,RequirementCreateRequest,ContinuationRequest,ConfirmedRequirementPlan,RequirementReview,RequirementPage,PlanHistory
 from app.domain.analysis_plan.requirements_service import create_requirement,continue_requirement
 
 router=APIRouter(prefix='/api/v1',tags=['分析计划'])
@@ -37,9 +37,13 @@ def decide(task_id:str,request:AnalysisPlanDecisionRequest,response:Response,sto
     return task
 
 
-@router.get('/projects/{project_id}/files/{file_id}/analysis-plans',response_model=RequirementPage)
-def list_plans(project_id:str,file_id:str,store:Store,page:Page=1,page_size:Five=5):
-    return AnalysisPlanService(store).list(project_id,file_id,page,page_size)
+@router.get('/projects/{project_id}/files/{file_id}/analysis-plans', response_model=PlanHistory | RequirementPage)
+def list_plans(project_id: str, file_id: str, store: Store, page: Page = 1, page_size: Five = 5,
+               dataset_id: str | None = None):
+    service = AnalysisPlanService(store)
+    if dataset_id is not None:
+        return service.history(project_id, file_id, dataset_id, page, page_size)
+    return service.list(project_id, file_id, page, page_size)
 
 
 @router.get('/projects/{project_id}/files/{file_id}/analysis-plans/{plan_id}',response_model=ConfirmedSourceRequirementPlan | ConfirmedRequirementPlan | ConfirmedModernPlan | ConfirmedResearchPlan | ConfirmedPlan)

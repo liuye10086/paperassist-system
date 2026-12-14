@@ -211,8 +211,8 @@ def modern_explanation_material(result, figure, external):
     labels = contract_labels(result, figure, external, 'explanation')
     safe_result, safe_figure = deepcopy(result), deepcopy(figure)
     if result.get('result_type') in ('correlation','group_comparison','regression','roc','survival'):
-        if result.get('result_type') in ('regression','roc','survival'):
-            safe_result['variables']=[v for v in safe_result['variables'] if v['column']!=result['selection'].get('id_column')]
+        from app.domain.comparison.measurements import measurement_fields
+        safe_result['variables'] = measurement_fields(safe_result)
         for variable in safe_result['variables']:
             variable['name'] = labels['field:'+variable['column']]
             variable['unit'] = labels['unit:'+variable['column']]

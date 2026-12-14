@@ -1,20 +1,15 @@
 """Sparse scan: work proportional to stored cells, never rows × columns."""
 from collections import Counter, defaultdict
-from decimal import Decimal, localcontext
-from fractions import Fraction
-from math import isfinite
-import statistics
+from decimal import Decimal
 
 from openpyxl.utils.cell import get_column_letter
-from app.domain.dataset_analysis import binary64, decimal_label
+from app.domain.dataset_profile.numeric import numeric_profile
 from app.domain.dataset_preparation.contracts import PreparedSheet
 from app.domain.datasets.contracts import rectangle
 from app.domain.dataset_rows import source_rows
 from app.domain.dataset_profile.contracts import PAGE_SIZE
 from app.domain.dataset_profile.temporal import candidate_kind, temporal_key
-from fastapi import HTTPException
 
-METRICS = ('mean', 'std', 'min', 'max', 'q1', 'median', 'q3', 'iqr')
 FIELD_ISSUES = ('missing', 'outlier', 'mixed_type', 'error', 'formula', 'time_candidate',
     'time_invalid', 'time_ambiguous', 'numeric_precision')
 
@@ -30,59 +25,6 @@ def typed_key(cell):
 def item(row, column, cell=None, *, first=None, size=None):
     return dict(row=row, column=column, coordinate=f'{get_column_letter(column)}{row}' if column else None,
         kind=cell.kind if cell else None, value=cell.value if cell else None, group_first_row=first, group_size=size)
-
-
-def fence_label(value):
-    # Fractions built from binary64 have power-of-two denominators. This
-    # precision covers the exact decimal expansion including subnormal values.
-    with localcontext() as context:
-        context.prec = 2000
-        return decimal_label(Decimal(value.numerator) / Decimal(value.denominator))
-
-
-def numeric_profile(cells):
-    if not cells:
-        return None, [], []
-    values, precision = [], []
-    for cell in cells:
-        exact = Decimal(cell.value)
-        try:
-            values.append(binary64(exact, get_column_letter(cell.column), cell.row, cell.value))
-        except (HTTPException, ArithmeticError, ValueError, OverflowError):
-            precision.append(cell)
-    result = dict(status='unavailable' if precision else 'ok', n=len(cells),
-        **{metric: None for metric in METRICS}, lower_fence=None, upper_fence=None,
-        outlier_count=0, warnings=[])
-    if precision:
-        result['warnings'] = ['numeric_precision', 'numeric_unavailable']
-        return result, [], precision
-    ordered = sorted(values)
-    def quartile(quarter):
-        index, remainder = divmod((len(ordered) - 1) * quarter, 4)
-        return ((4 - remainder) * Fraction(ordered[index]) + remainder * Fraction(ordered[min(index + 1, len(ordered) - 1)])) / 4
-    q1, median, q3 = (quartile(q) for q in (1, 2, 3))
-    lower, upper = q1 - (q3 - q1) * Fraction(3, 2), q3 + (q3 - q1) * Fraction(3, 2)
-    def metric(name, calculate):
-        try:
-            value = float(calculate())
-            if isfinite(value):
-                result[name] = value
-                return
-        except (ArithmeticError, ValueError):
-            pass
-        if 'metric_unavailable' not in result['warnings']:
-            result['warnings'].append('metric_unavailable')
-    for name, value in (('q1', q1), ('median', median), ('q3', q3), ('iqr', q3-q1)):
-        metric(name, lambda value=value: value)
-    metric('mean', lambda: statistics.mean(ordered))
-    if len(ordered) < 2:
-        result['warnings'].append('std_insufficient')
-    else:
-        metric('std', lambda: statistics.stdev(ordered))
-    result.update(min=ordered[0], max=ordered[-1], lower_fence=fence_label(lower), upper_fence=fence_label(upper))
-    outliers = [cell for cell, value in zip(cells, values) if value < lower or value > upper]
-    result['outlier_count'] = len(outliers)
-    return result, outliers, precision
 
 
 class ProfileScan:

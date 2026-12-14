@@ -7,7 +7,8 @@ import useDraftLeaveGuard,{type RegisterLeaveGuard} from '../projects/useDraftLe
 import RequirementForm from './RequirementForm'
 import useResearchDraft from '../research-results/useResearchDraft'
 import DesignForm from './DesignForm'
-import AssignedDesignGuide, {guidedDesignIssue, hasGuidedDesignFields} from './AssignedDesignGuide'
+import AssignedDesignGuide from './AssignedDesignGuide'
+import {guidedDesignIssue,hasGuidedDesignFields} from './guidedDesign'
 import type {ReactNode} from 'react'
 import {assignedDesignContent} from './assignedSampleRegistration'
 import DeliveryRegistry from './DeliveryRegistry'
@@ -38,7 +39,7 @@ function IntakeScope({projectId,active,view,onDesignSaved,panelRequest,onViewCha
  const basic=guidedDesign && panel==='edit'
  const editing=panel==='edit'||panel==='full'
  const panelKind=view==='design'?'design':'requirements';const [panelView,setPanelView]=useState(panelKind);if(panelView!==panelKind){setPanelView(panelKind);setPanel('edit')}
- const seenPanelRequest=useRef<number|null>(null);useEffect(()=>{if(active&&!guidedDesign&&panelRequest&&seenPanelRequest.current!==panelRequest.sequence){seenPanelRequest.current=panelRequest.sequence;setPanel(panelRequest.panel)}},[active,panelRequest,guidedDesign])
+ const seenPanelRequest=useRef<number|null>(null);useEffect(()=>{if(active&&!guidedDesign&&panelRequest&&seenPanelRequest.current!==panelRequest.sequence){seenPanelRequest.current=panelRequest.sequence;setSavedPanel(panelRequest.panel)}},[active,panelRequest,guidedDesign,setSavedPanel])
  const editableDesign=useMemo(()=>designOnly&&root?assignedDesignContent(design,root.current_requirement,root.current_design):design,[designOnly,root,design])
  const kind=view==='design'?'design':'requirements';const draft=kind==='design'?editableDesign:requirement;
  const draftRefs=useMemo(()=>kind==='design'?designMaterialRefs(refs.design,(editableDesign.samples??[]) as SampleRegistration['samples']):refs.requirements,[kind,refs,editableDesign.samples])
@@ -51,14 +52,82 @@ function IntakeScope({projectId,active,view,onDesignSaved,panelRequest,onViewCha
 
  const savedRefsBase=JSON.parse(refsBase) as {requirements:MaterialRef[];design:MaterialRef[]}
  const dirty=!!root&&!!requirementBase&&(!sameIntakeVersion(requirement,refs.requirements,{content:JSON.parse(requirementBase),material_refs:savedRefsBase.requirements})||!sameIntakeVersion(design,refs.design,{content:JSON.parse(designBase||'{}'),material_refs:savedRefsBase.design}))
- useDraftLeaveGuard(registerLeaveGuard,dirty,busy||!!unknown)
- useEffect(()=>onApiSessionChanged(()=>{sessionValid.current=false;controller.current?.abort();setValid(false);setRoot(null);setRequirement(emptyRequirement());setDesign(emptyDesign());setHistory([]);setHistorical(null)}),[])
- useEffect(()=>{if(!active||!valid)return;const c=new AbortController();let live=true;controller.current=c;void intakeRequest<Intake>(`${projectBase(projectId)}/research-intake`,{signal:c.signal}).then(data=>{if(!live)return;setRoot(data);refreshingRoot.current=false;setError('');const latest=readGuard.current;if(latest.draftRevision===null)setDraftRevision(data.revision);if(initialized.current&&latest.draftRevision!==null&&latest.draftRevision!==data.revision&&!latest.unknown){setConflict(true)}if(!initialized.current){setDraftRevision(data.revision);const r=data.current_requirement?.content??{...emptyRequirement(),services:data.deliveries.filter(delivery=>delivery.active).map(delivery=>delivery.kind)},d=data.current_design?.content??emptyDesign();setRequirement(r);setDesign(d);setRequirementBase(JSON.stringify(r));setDesignBase(JSON.stringify(d));setRefs({requirements:cleanMaterialRefs(data.current_requirement?.material_refs??[]),design:cleanMaterialRefs(data.current_design?.material_refs??[])});setRefsBase(JSON.stringify({requirements:cleanMaterialRefs(data.current_requirement?.material_refs??[]),design:cleanMaterialRefs(data.current_design?.material_refs??[])}));initialized.current=true}}).catch(cause=>{if(live)setError(safeError(cause,'研究资料请求失败，请重试。'));if(cause instanceof IntakeError&&[401,403,404].includes(cause.status)){setValid(false);setRoot(null)}});void intakeRequest<{items:{id:string;name:string;current_version_id:string|null}[];total:number}>(`${projectBase(projectId)}/bio-datasets?page=${sourcePage}&page_size=5`,{signal:c.signal}).then(data=>{if(live){setSourceTotal(data.total??0);setDatasets(old=>{const incoming=(data.items??[]).filter(d=>d.current_version_id).map(d=>({kind:'bio' as const,id:d.current_version_id!,name:d.name}));return [...old,...incoming.filter(d=>!old.some(source=>source.id===d.id))]})} }).catch(()=>{});void intakeRequest<{id:string;filename:string}[]>(`${projectBase(projectId)}/files`,{signal:c.signal}).then(data=>{if(live)setFiles(data)}).catch(()=>{});return()=>{live=false;c.abort()}},[projectId,active,valid,attempt,sourcePage])
+ const historyRead=useRef<AbortController|null>(null)
+ useEffect(()=>()=>historyRead.current?.abort(),[active,valid,view,panel,historyPage,attempt])
+ useDraftLeaveGuard(registerLeaveGuard,valid&&dirty,valid&&(busy||!!unknown))
+ useEffect(()=>{
+  sessionValid.current=true
+  const unsubscribe=onApiSessionChanged(()=>{
+   sessionValid.current=false;controller.current?.abort();setValid(false);setRoot(null);setHistory([]);setHistorical(null)
+  })
+  return()=>{sessionValid.current=false;controller.current?.abort();unsubscribe()}
+ },[])
+ useEffect(()=>{
+  if(!active||!valid)return
+  const c=new AbortController()
+  void intakeRequest<Intake>(`${projectBase(projectId)}/research-intake`,{signal:c.signal}).then(data=>{
+   if(c.signal.aborted||!sessionValid.current)return
+   setRoot(data);refreshingRoot.current=false;setError('')
+   const latest=readGuard.current
+   if(initialized.current){
+    if(latest.draftRevision===null)setDraftRevision(data.revision)
+    else if(latest.draftRevision!==data.revision&&!latest.unknown)setConflict(true)
+    return
+   }
+   const r=data.current_requirement?.content??{...emptyRequirement(),services:data.deliveries.filter(delivery=>delivery.active).map(delivery=>delivery.kind)}
+   const d=data.current_design?.content??emptyDesign()
+   const links={requirements:cleanMaterialRefs(data.current_requirement?.material_refs??[]),design:cleanMaterialRefs(data.current_design?.material_refs??[])}
+   setDraftRevision(data.revision);setRequirement(r);setDesign(d);setRefs(links)
+   setRequirementBase(JSON.stringify(r));setDesignBase(JSON.stringify(d));setRefsBase(JSON.stringify(links))
+   initialized.current=true
+  }).catch(cause=>{
+   if(c.signal.aborted||!sessionValid.current)return
+   setError(safeError(cause,'研究资料请求失败，请重试。'))
+   if(cause instanceof IntakeError&&[401,403,404].includes(cause.status)){
+    sessionValid.current=false;controller.current?.abort();setValid(false);setRoot(null)
+   }
+  })
+  return()=>c.abort()
+ },[projectId,active,valid,attempt,sourcePage,setDraftRevision,setRequirement,setDesign,setRefs,setRequirementBase,setDesignBase,setRefsBase])
+ useEffect(()=>{
+  if(!active||!valid||view==='deliveries')return
+  const c=new AbortController()
+  void intakeRequest<{items:{id:string;name:string;current_version_id:string|null}[];total:number}>(`${projectBase(projectId)}/bio-datasets?page=${sourcePage}&page_size=5`,{signal:c.signal}).then(data=>{
+   if(c.signal.aborted)return
+   setSourceTotal(data.total??0)
+   const incoming=(data.items??[]).filter(d=>d.current_version_id).map(d=>({kind:'bio' as const,id:d.current_version_id!,name:d.name}))
+   setDatasets(old=>[...old,...incoming.filter(d=>!old.some(source=>source.id===d.id))])
+  }).catch(()=>{})
+  return()=>c.abort()
+ },[projectId,active,valid,attempt,sourcePage,view])
+ useEffect(()=>{
+  if(!active||!valid||view==='deliveries')return
+  const c=new AbortController()
+  void intakeRequest<{id:string;filename:string}[]>(`${projectBase(projectId)}/files`,{signal:c.signal})
+   .then(data=>{if(!c.signal.aborted)setFiles(data)}).catch(()=>{})
+  return()=>c.abort()
+ },[projectId,active,valid,attempt,view])
  useEffect(()=>{if(!active||!valid||view==='deliveries')return;const c=new AbortController();let live=true;void intakeRequest<{items:Version[];total:number}>(`${projectBase(projectId)}/${kind==='design'?'research-designs':'requirements'}?page=${historyPage}&page_size=5`,{signal:c.signal}).then(data=>{if(live){setHistory(data.items);setHistoryTotal(data.total)}}).catch(()=>{if(live)setHistory([])});return()=>{live=false;c.abort()}},[active,valid,projectId,kind,historyPage,attempt,view])
- async function save(operation:'save'|'confirm',retry=false,continueAfter=false){if(!root||operating.current||busy||!valid||!sessionValid.current||(!retry&&(unknown||conflict||draftRevision===null||refreshingRoot.current)))return;if(!retry&&sameIntakeVersion(draft,draftRefs,current)){setNotice(kind==='design'?'实验设计已保存。':'需求已保存。');if(kind==='requirements')onRequirementSaved?.((current!.content.services??[]) as import('./contracts').DeliveryKind[],current!);if(continueAfter)onContinue?.((current!.content.services??[]) as import('./contracts').DeliveryKind[],current!);return}if(!retry&&hasMissingMaterialSource(draft,draftRefs)){setPanel('materials');setError('请在“已提供材料关联”中，为标记“已提供”的材料选择对应文件或数据集。草稿已保留。');return}const payload=retry&&unknown?unknown:{key:crypto.randomUUID(),kind,body:{expected_revision:root.revision,operation,content:draft,material_refs:draftRefs}};operating.current=true;setUnknown(payload);setBusy(true);setError('');const c=new AbortController();controller.current=c;const timer=window.setTimeout(()=>c.abort(),STANDARD_REQUEST_TIMEOUT_MS)
+ async function save(operation:'save'|'confirm',retry=false,continueAfter=false){if(!root||operating.current||busy||!valid||!sessionValid.current||(!retry&&(unknown||conflict||draftRevision===null||refreshingRoot.current)))return;historyRead.current?.abort();if(!retry&&sameIntakeVersion(draft,draftRefs,current)){setNotice(kind==='design'?'实验设计已保存。':'需求已保存。');if(kind==='requirements')onRequirementSaved?.((current!.content.services??[]) as import('./contracts').DeliveryKind[],current!);if(continueAfter)onContinue?.((current!.content.services??[]) as import('./contracts').DeliveryKind[],current!);return}if(!retry&&hasMissingMaterialSource(draft,draftRefs)){setPanel('materials');setError('请在“已提供材料关联”中，为标记“已提供”的材料选择对应文件或数据集。草稿已保留。');return}const payload=retry&&unknown?unknown:{key:crypto.randomUUID(),kind,body:{expected_revision:root.revision,operation,content:draft,material_refs:draftRefs}};operating.current=true;setUnknown(payload);setBusy(true);setError('');const c=new AbortController();controller.current=c;const timer=window.setTimeout(()=>c.abort(),STANDARD_REQUEST_TIMEOUT_MS)
  try{const data=await intakeRequest<{revision:number;version:Version;gaps:Gap[]}>(`${projectBase(projectId)}/${payload.kind==='design'?'research-designs':'requirements'}`,{...jsonRequest(payload.body,payload.key),signal:c.signal});if(c.signal.aborted||!sessionValid.current)return;setUnknown(null);setConflict(false);setDraftRevision(data.revision);const savedRefs=cleanMaterialRefs(data.version.material_refs??(payload.body as {material_refs:MaterialRef[]}).material_refs);setRefs(value=>({...value,[payload.kind]:savedRefs}));setRefsBase(JSON.stringify({...JSON.parse(refsBase),[payload.kind]:savedRefs}));if(payload.kind==='design'){setDesign(data.version.content);setDesignBase(JSON.stringify(data.version.content));onDesignSaved?.()}else{setRequirement(data.version.content);setRequirementBase(JSON.stringify(data.version.content));onRequirementSaved?.((data.version.content.services??[]) as import('./contracts').DeliveryKind[],data.version)}setRoot({...root,revision:data.revision,gaps:data.gaps,[payload.kind==='design'?'current_design':'current_requirement']:data.version});setNotice(payload.kind==='design'?'实验设计已保存。':'需求已保存。');setAttempt(v=>v+1);if(continueAfter)onContinue?.((data.version.content.services??[]) as import('./contracts').DeliveryKind[],data.version)}catch(cause){if(!sessionValid.current)return;if(cause instanceof IntakeError){setError(safeError(cause,'保存失败，草稿已保留。'));if(cause.status===409){setConflict(true);setUnknown(null)}else if(cause.status<500)setUnknown(null);else setUnknown(payload)}else{setUnknown(payload);setError('提交结果尚未核实，请先重新读取；草稿和请求身份已保留。')}}finally{window.clearTimeout(timer);operating.current=false;setBusy(false)}}
  async function readUnknown(){if(!unknown||operating.current||!sessionValid.current)return;operating.current=true;setBusy(true);const c=new AbortController();controller.current=c;try{const version=await intakeRequest<Version>(`${projectBase(projectId)}/${unknown.kind==='design'?'research-designs':'requirements'}/requests/${encodeURIComponent(unknown.key)}`,{signal:c.signal});if(c.signal.aborted||!sessionValid.current)return;refreshingRoot.current=true;setUnknown(null);setDraftRevision(null);setConflict(false);const savedRefs=cleanMaterialRefs(version.material_refs??[]);setRefs(value=>({...value,[unknown.kind]:savedRefs}));setRefsBase(JSON.stringify({...JSON.parse(refsBase),[unknown.kind]:savedRefs}));if(unknown.kind==='design'){setDesign(version.content);setDesignBase(JSON.stringify(version.content));onDesignSaved?.()}else{setRequirement(version.content);setRequirementBase(JSON.stringify(version.content));onRequirementSaved?.((version.content.services??[]) as import('./contracts').DeliveryKind[],version)}setNotice('已核对保存结果。');setAttempt(v=>v+1)}catch(cause){if(cause instanceof IntakeError&&cause.status===404)setNotice('本次请求尚未登记，可保持原请求身份再次核对。');else setError(safeError(cause,'研究资料请求失败，请重试。'))}finally{operating.current=false;setBusy(false)}}
- async function readVersion(id:string){setBusy(true);setError('');try{setHistorical(await intakeRequest<Version>(`${projectBase(projectId)}/${kind==='design'?'research-designs':'requirements'}/${encodeURIComponent(id)}`));if(guidedDesign)setGuidePanel('full');else setPanel('edit')}catch(cause){setError(safeError(cause,'研究资料请求失败，请重试。'))}finally{setBusy(false)}}
+ async function readVersion(id:string){
+  if(!active||!sessionValid.current||operating.current)return
+  historyRead.current?.abort()
+  const c=new AbortController()
+  historyRead.current=c;setError('')
+  try{
+   const version=await intakeRequest<Version>(`${projectBase(projectId)}/${kind==='design'?'research-designs':'requirements'}/${encodeURIComponent(id)}`,{signal:c.signal})
+   if(c.signal.aborted||!sessionValid.current)return
+   if(version.id!==id)throw Error('Historical version mismatch')
+   setHistorical(version)
+   if(guidedDesign)setGuidePanel('full');else setPanel('edit')
+  }catch(cause){
+   if(!c.signal.aborted&&sessionValid.current)setError(safeError(cause,'研究资料请求失败，请重试。'))
+  }finally{
+   if(historyRead.current===c)historyRead.current=null
+  }
+ }
  return <section hidden={!active} aria-busy={busy} className={`research-intake${view!=='deliveries'?' intake-workspace':''}`}>
  {view!=='deliveries'&&<nav className="intake-view-nav" aria-label={t('需求与设计')}>
   {(onViewChange?[['requirements',designOnly?'已提交需求':'填写需求'],['design','实验设计']]:[[view,view==='design'?'实验设计':'填写需求']]).map(([key,label])=><button type="button" key={key} aria-pressed={view===key&&panel==='edit'} onClick={()=>{setPanel('edit');if(guidedDesign)setHistorical(null);if(view!==key)onViewChange?.(key as 'requirements'|'design')}}>{t(label)}</button>)}

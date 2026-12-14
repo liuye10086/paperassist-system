@@ -235,9 +235,10 @@ def test_authenticated_v5_pipeline_preserves_figure_version_and_exact_word_png(c
         assert client.post(wrong_run+'/explanation-preview').status_code == 409
         assert client.post(wrong_run+'/explanations', json=body).status_code == 409
 
+        from app.domain.model_usage.sol_policy import DEFAULT_MODEL
         from tests.domain.test_explanation_policy import execution_policy
         policy = execution_policy()
-        policy['policy']['model'] = policy['policy']['price']['model'] = 'gpt-6.1-sol'
+        policy['policy']['model'] = policy['policy']['price']['model'] = DEFAULT_MODEL
         policy['policy']['max_output_tokens'] = 16000
         policy['input_token_allowance'] = 100000
         policy_file = tmp_path / 'statistical-policy.json'
@@ -317,7 +318,9 @@ def test_authenticated_v5_pipeline_preserves_figure_version_and_exact_word_png(c
         build = StatisticsReaderReportService._build
         with monkeypatch.context() as historical:
             def prepare_old_context(self, *args, **kwargs):
-                kwargs.setdefault('context_schema_version', 1)
+                # Current callers pass an explicit schema and question. Recreate the v1 input exactly.
+                kwargs['context_schema_version'] = 1
+                kwargs['report_question'] = None
                 return build(self, *args, **kwargs)
             historical.setattr(StatisticsReaderReportService, '_build', prepare_old_context)
             old = repository.create(project, request, 'b07-historical-reader-caption')
@@ -325,6 +328,7 @@ def test_authenticated_v5_pipeline_preserves_figure_version_and_exact_word_png(c
             frozen = db.execute('SELECT id,content_json,content_sha256 FROM statistics_report_context_versions '
                                 'WHERE collection_id=%s', (old['id'],)).fetchone()
         assert frozen['content_json']['schema_version'] == 1
+        assert 'report_question' not in frozen['content_json']
         assert service.get(project, frozen['id'])['source']['sha256'] == frozen['content_sha256']
 
 

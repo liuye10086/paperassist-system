@@ -245,6 +245,30 @@ def test_new_project_bio_dataset_list_starts_empty(client):
     assert client.get(f"/api/v1/projects/{project['id']}/bio-datasets?page=1&page_size=5").status_code==200
 
 
+def test_dataset_type_filter_precedes_pagination_and_total_is_project_scoped(client):
+    from app.db.database import database_connection
+
+    project_id = create_project(client)['id']
+    other_id = create_project(client)['id']
+    with database_connection(write=True) as db:
+        for project, assay, count in ((project_id, 'single_cell', 6), (project_id, 'bulk_rna_counts', 7),
+                                      (other_id, 'single_cell', 2)):
+            for index in range(count):
+                db.execute("""INSERT INTO bio_datasets(id, project_id, name, assay, created_by, created_at, updated_at)
+                    SELECT %s, id, %s, %s, owner_id, now(), now() FROM projects WHERE id = %s""",
+                    (str(uuid4()), f'{assay} {index}', assay, project))
+    url = f'/api/v1/projects/{project_id}/bio-datasets'
+    assert client.get(url).json()['total'] == 13
+    first, second = [client.get(url, params={'assay': 'single_cell', 'page': page}).json() for page in (1, 2)]
+    assert [first['total'], second['total']] == [6, 6]
+    assert [len(first['items']), len(second['items'])] == [5, 1]
+    cells = first['items'] + second['items']
+    assert {item['assay'] for item in cells} == {'single_cell'}
+    assert len({item['id'] for item in cells}) == 6
+    assert client.get(url, params={'assay': 'bulk_rna_counts'}).json()['total'] == 7
+    assert client.get(url, params={'assay': 'unknown'}).status_code == 422
+
+
 def register_import(client):
     from tests.helpers.bio_fixtures import visium_bundle_bytes
     project=create_project(client)
@@ -319,3 +343,59 @@ def test_new_json_routes_bound_chunked_body_before_decoding(client):
     intake=client.post(base+'/requirements',content=iter([b'x'*(3*1024*1024),b'x'*(2*1024*1024)]),headers={
         'Content-Type':'application/json','Idempotency-Key':'oversize-requirement'})
     assert intake.status_code==413,intake.text
+
+
+def upload_table(client, project_id, name, data):
+    batches = f'/api/v1/projects/{project_id}/bio-upload-batches'
+    key = str(uuid4())
+    batch = client.post(batches, json={'items': [
+        dict(client_id=key, filename=name, size_bytes=len(data)),
+    ]}, headers={'Idempotency-Key': key})
+    assert batch.status_code == 201, batch.text
+    response = client.post(f"{batches}/{batch.json()['id']}/items/{key}", files={'file': (name, data)})
+    assert response.status_code == 202, response.text
+    return response.json()['file_id']
+
+
+def test_tabular_header_is_scoped_verified_and_never_returns_measurements(client, monkeypatch):
+    from app.adapters.object_storage import LocalObjectStorage
+
+    project = create_project(client)['id']
+    other = create_project(client)['id']
+    header = b'\xef\xbb\xbf"sample,2",feature_id,"sample ""1"""\r\n'
+    item = upload_table(client, project, 'matrix.csv', header + b'42,private-id,8\r\n' * 40000)
+    endpoint = f'/api/v1/projects/{project}/files/{item}/tabular-header'
+    assert client.get(endpoint.replace(project, other)).status_code == 404
+
+    original_read = LocalObjectStorage.read
+    reads = []
+
+    def read(self, key, max_bytes):
+        reads.append((self._path(key), max_bytes))
+        return original_read(self, key, max_bytes)
+
+    monkeypatch.setattr(LocalObjectStorage, 'read', read)
+    response = client.get(endpoint)
+    assert response.status_code == 200, response.text
+    assert response.json() == {'columns': ['sample,2', 'feature_id', 'sample "1"']}
+    assert len(reads) == 1 and reads[0][1] <= 512 * 1024 + 1
+    with reads[0][0].open('r+b') as stream:
+        stream.seek(-6, 2)
+        stream.write(b'?')
+    assert client.get(endpoint).status_code == 409
+
+
+@pytest.mark.parametrize(('raw', 'expected'), [
+    (b'id\ts2\ts1\nx\t7\t8\n', ['id', 's2', 's1']),
+    (b'feature_id\ts1\ts1\nx\t1\t2\n', []),
+    (b'feature_id\tbad \nx\t1\n', []),
+    (b'feature_id\t"row\nbreak"\nx\t1\n', []),
+    (b'feature_id\t\xff\nx\t1\n', []),
+    (b'id\t' + b'x' * 600000 + b'\nx\t0\n', []),
+])
+def test_tabular_header_never_guesses_or_normalizes_identifiers(client, raw, expected):
+    project = create_project(client)['id']
+    item = upload_table(client, project, 'values.tsv', raw)
+    result = client.get(f'/api/v1/projects/{project}/files/{item}/tabular-header')
+    assert result.status_code == 200, result.text
+    assert result.json() == {'columns': expected}

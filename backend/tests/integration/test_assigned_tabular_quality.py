@@ -35,10 +35,10 @@ def test_assigned_plans_and_recommendations_follow_published_quality_lineage():
             'expected_setup_revision': 0, 'selection': None, 'research_request': research(),
         })
 
-    def recommendation(source, key):
+    def recommendation(source, key, summary=''):
         path = base + '/analysis-recommendations'
         body = {'schema_version': 5, 'dataset_id': source['id'], 'sheet_name': source['source']['sheet_name'],
-                'candidate_columns': ['B'], 'output_language': 'en', 'research_summary': ''}
+                'candidate_columns': ['B'], 'output_language': 'en', 'research_summary': summary}
         preview = analyst.post(path + '/preview', json=body)
         assert preview.status_code == 200, preview.text
         metadata = preview.json()
@@ -86,5 +86,10 @@ def test_assigned_plans_and_recommendations_follow_published_quality_lineage():
     assert wrong_file.status_code == 404
     admitted = recommendation(child, 'quality-recommendation')
     assert admitted.status_code == 202, admitted.text
+    other = recommendation(child, 'recommendation-other-tab')
+    assert other.status_code == 200 and other.json()['id'] == admitted.json()['id']
+    changed = recommendation(child, 'recommendation-other-tab', 'A different research question')
+    assert changed.status_code == 409 and changed.json()['detail']['code'] == 'task_idempotency_conflict'
     with database_connection() as db:
+        assert db.execute("SELECT count(*) AS n FROM tasks WHERE task_type='analysis_recommendation'").fetchone()['n'] == 1
         assert db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n'] == 0

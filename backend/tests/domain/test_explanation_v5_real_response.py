@@ -111,3 +111,47 @@ def test_tokens_cannot_hide_a_legacy_forbidden_word_boundary(tail):
         validate_draft(draft, FIXTURE['payload'])
     with pytest.raises(PlotError):
         validate_draft_v5(draft, FIXTURE['payload'])
+
+def _style_entry(revision, engine=None):
+    from app.domain.figure_workbench.contracts import FigureConfig
+
+    config = FigureConfig(figure_kind='boxplot', language='en').model_dump()
+    return {'version': {'id': f'version-{revision}', 'config': config}, 'revision': revision,
+            'figure': deepcopy(FIXTURE['bundle']['figure']), 'projection': {'id': 'same-computation'},
+            'explanation': None if engine is None else {'id': f'explanation-{revision}', 'engine': {'id': engine}}}
+
+
+def test_style_reuse_keeps_independent_explanations_separate():
+    entries = [_style_entry(3), _style_entry(2, e.LATEST_VERSION), _style_entry(1, e.LATEST_VERSION)]
+    e.suggest_reuse(entries, FIXTURE['bundle']['result'])
+    assert 'reusable_explanation_id' not in entries[0]
+    assert entries[0]['compatible_explanation_ids'] == ['explanation-2', 'explanation-1']
+
+
+@pytest.mark.parametrize('change', ['palette', 'label', 'projection', 'blocked', 'derived'])
+def test_style_reuse_requires_one_bound_original_and_no_outstanding_call(change):
+    target, original = _style_entry(2), _style_entry(1, e.LATEST_VERSION)
+    if change == 'palette':
+        target['version']['config']['style']['palette'] = 'gray'
+    elif change == 'label':
+        target['version']['config']['style']['title'] = 'A different title'
+    elif change == 'projection':
+        target['projection']['id'] = 'new-computation'
+    elif change == 'blocked':
+        target['explanation_reuse_blocked'] = True
+    else:
+        original['explanation']['derived_from'] = 'another-explanation'
+    e.suggest_reuse([target, original], FIXTURE['bundle']['result'])
+    assert target.get('reusable_explanation_id') == ('explanation-1' if change == 'palette' else None)
+    assert 'compatible_explanation_ids' not in target
+
+
+def test_legacy_selection_needs_a_renderer_that_can_read_the_original_contract():
+    target, prior = _style_entry(2), _style_entry(1, e.V4_VERSION)
+    latest = _style_entry(3)
+    latest['figure']['engine']['id'] = 'openai_figure_workbench_v4'
+    latest['figure']['presentation']['schema_version'] = 3
+    e.suggest_reuse([latest, target, prior], FIXTURE['bundle']['result'])
+    assert 'reusable_explanation_id' not in target
+    assert target['compatible_explanation_ids'] == ['explanation-1']
+    assert 'compatible_explanation_ids' not in latest

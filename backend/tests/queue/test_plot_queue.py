@@ -3,10 +3,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import time
 
 import pytest
 from tests.queue.external_confirmation import confirm
+from tests.queue.model_recovery import wait_for_model_recovery
 
 from app.db.database import database_connection
 from tests.api.test_analysis import client  # noqa: F401
@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(os.environ.get('PAPERASSIST_RUN_QUEUE_TESTS') !=
                                reason='Explicit isolated Linux plot queue test is disabled.')
 
 
-def test_plot_effect_boundaries_and_png_crash_recovery(client, cloud, writer, isolated_worker_stack, tmp_path, monkeypatch):
+def test_plot_effect_boundaries_and_png_crash_recovery(client, cloud, writer, offline_statistics, isolated_worker_stack, tmp_path, monkeypatch):
     stack = isolated_worker_stack
     policy = {'policy': {'model': 'test-plot', 'prompt_version': 'openai_boxplot_v1',
         'max_output_tokens': 16000, 'output_format': 'text', 'tools': ['code_interpreter'],
@@ -36,8 +36,9 @@ def test_plot_effect_boundaries_and_png_crash_recovery(client, cloud, writer, is
     cases = {}
     modes = ('normal', 'reserved', 'container_unknown', 'container_ready', 'upload_unknown',
              'upload_ready', 'response_unknown', 'response_ready', 'candidate')
-    for mode in modes:
-        base, _, result, url = prepared(client)
+    inputs = [prepared(client, wait_for_task=offline_statistics) for _ in modes]
+    *_, figure, explanation, word_url = report_ready(client, wait_for_task=offline_statistics)
+    for mode, (base, _, result, url) in zip(modes, inputs, strict=True):
         project_id = base.split('/')[4]
         confirmation = confirm(client, url)
         confirmation['labels'] = {key: ('测量值' if key == 'numeric_name' else
@@ -52,12 +53,19 @@ def test_plot_effect_boundaries_and_png_crash_recovery(client, cloud, writer, is
         cases[mode] = (task['id'], url)
     with database_connection() as db:
         assert db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n'] == 0
-        assert db.execute("SELECT count(*) AS n FROM tasks WHERE input_snapshot->'boxplot_policy'=%s::jsonb",
-                          (json.dumps(policy | {'policy': {**policy['policy'], 'timeout_seconds': 45,
-                           'price': {**policy['policy']['price'], 'currency': 'USD',
-                                     'cache_write_micro_usd_per_million': None}}}),)).fetchone()['n'] == len(modes)
-    # Historical inputs do not introduce extra paid tasks or outbox records.
-    *_, figure, explanation, word_url = report_ready(client)
+        # Legacy policy files may still specify retired limits. Freeze only the
+        # supported policy and intake allowance, including the full price table.
+        expected = {
+            'input_token_allowance': 100000,
+            'policy': {**policy['policy'], 'timeout_seconds': 45,
+                       'price': {**policy['policy']['price'], 'currency': 'USD',
+                                 'cache_write_micro_usd_per_million': None}},
+        }
+        frozen = db.execute("""SELECT id, input_snapshot->'boxplot_policy' AS policy
+            FROM tasks WHERE input_snapshot ? 'boxplot_policy'""").fetchall()
+        assert {row['id']: row['policy'] for row in frozen} == {
+            task_id: expected for task_id, _ in cases.values()
+        }
     accepted = client.post(word_url, json={'expected_revision': figure['setup_revision'],
         'figure_id': figure['id'], 'explanation_id': explanation['id']})
     assert accepted.status_code == 202, accepted.text
@@ -71,20 +79,8 @@ def test_plot_effect_boundaries_and_png_crash_recovery(client, cloud, writer, is
     worker_stack.compose(stack, ['--file', str(override), 'up', '-d', '--wait', '--wait-timeout', '90'], timeout=180)
     unknown = {mode for mode in modes if mode.endswith('_unknown')}
     succeeded = set(modes) - unknown
-    word_finished_while_pending = False
-    deadline = time.monotonic() + 240
-    while time.monotonic() < deadline:
-        states = {mode: client.get('/api/v1/tasks/' + task_id).json() for mode, (task_id, _) in cases.items()}
-        assert all(state['status'] != 'failed' for state in states.values()), states
-        word = client.get('/api/v1/tasks/' + word_id).json()
-        if word['status'] == 'succeeded' and states['normal']['status'] == 'running':
-            word_finished_while_pending = True
-            (tmp_path / 'data' / '.release-plot-normal').write_text('release', encoding='ascii')
-        if (all(states[mode]['status'] == 'succeeded' for mode in succeeded)
-                and all(states[mode]['status'] == 'waiting_confirmation' for mode in unknown)):
-            break
-        time.sleep(0.5)
-    assert word_finished_while_pending
+    states = wait_for_model_recovery(client, cases, unknown, word_id,
+                                     tmp_path / 'data' / '.release-plot-normal', seconds=240)
     for mode, (task_id, url) in cases.items():
         state = states[mode]
         assert state['status'] == ('waiting_confirmation' if mode in unknown else 'succeeded'), states

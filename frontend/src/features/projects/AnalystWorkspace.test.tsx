@@ -54,7 +54,15 @@ function open(hash: string) {
   return render(<ProjectWorkspace analysisOnly />)
 }
 
-function server({ intakeDraft = false, submittedRequirement = requirement } = {}) {
+const reportCandidates = ['docx','xlsx'].map(format=>({
+  selection:{kind:'research_report_member',version_id:'report1',member_id:format+'-one'},
+  format,label:'统计结果摘要.'+format,status:'succeeded',report_revision:1,
+}))
+const reportLink = '#project=assigned&section=overview&view=deliveries&report=report1&word=docx-one&sheet=xlsx-one&forRequirement=r1'
+function server({ intakeDraft = false, submittedRequirement = requirement, report = false, unresolved = false } = {}) {
+  const frozen = report ? {...snapshot, ...(unresolved?{completeness:"quality_unresolved",quality_items:["来源观察层级待核对"]}:{}), members:reportCandidates.map((c,i)=>({
+    ...snapshot.members[0],selection:c.selection,name:c.label,display_name:c.label,format:c.format,id:'m'+(i+1),sha256:'3'.repeat(64),
+  }))} : snapshot
   const state = { status: 'assigned', note: null as string | null, frozen: false, published: false, revoked: false, stale: false, progressFailure: false, readFailure: false, assignedTotal: 1 }
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     const [path, query] = url.split('?')
@@ -84,21 +92,22 @@ function server({ intakeDraft = false, submittedRequirement = requirement } = {}
     if (path === analyst + '/publish' && method === 'POST') {
       state.published = true
       state.status = 'delivered'
-      return Response.json({}, { status: 201 })
+      if (report) state.frozen = true
+      return Response.json({id:'s1',title:JSON.parse(String(init?.body)).title,published_at:date}, { status: 201 })
     }
     if (path === base + '/research-intake') return Response.json({ project_id: project.id, revision: 2, current_requirement: intakeDraft ? draft : submittedRequirement,
       current_design: null, deliveries: [{ id: 'd1', kind: 'analysis', active: true, origin: 'explicit' }, { id: 'd2', kind: 'sci_draft', active: true }], capabilities: {}, gaps: [] })
     if (path === base + '/requirements/r1') return Response.json(submittedRequirement)
     if (path === base + '/bulk-workflow') return Response.json({ project_id: project.id, stages: [], comparisons: [], descendants: [] })
-    if (path === delivery + '/candidates') return Response.json({ items: [{ selection, label: 'expression.csv', format: 'csv', status: 'existing_upload' }],
+    if (path === delivery + '/candidates') return Response.json({ items: [...(report?reportCandidates:[]),{ selection, label: 'expression.csv', format: 'csv', status: 'existing_upload' }],
       requirements: [{ id: 'r1', version: 1 }, { id: 'r2', version: 2 }] })
-    if (path === delivery + '/snapshots/preview') return Response.json({ ...snapshot, sha256: undefined })
+    if (path === delivery + '/snapshots/preview') return Response.json({ ...frozen, sha256: undefined, preview_sha256: report?'f'.repeat(64):undefined })
     if (path === delivery + '/snapshots' && method === 'POST') {
       state.frozen = true
       return Response.json(snapshot, { status: 201 })
     }
-    if (path === delivery + '/snapshots') return Response.json({ items: state.frozen ? [snapshot] : [] })
-    if (path === delivery + '/snapshots/s1') return Response.json(snapshot)
+    if (path === delivery + '/snapshots') return Response.json({ items: state.frozen ? [frozen] : [] })
+    if (path === delivery + '/snapshots/s1') return Response.json(frozen)
     if (path.endsWith('/package')) return Response.json({ task: null, task_id: null, download_url: null, progress: null })
     if (path.endsWith('/files')) return Response.json(url.includes('?') ? { items: [file, bioFile], total: 2, page: 1, page_size: 5 } : [file, bioFile])
     if (path === base + '/files/f1/preview') return Response.json({ filename: file.filename, sheets: [{
@@ -205,6 +214,9 @@ it('opens table setup with the submitted Excel scope and keeps unrelated tools o
   const scope = {id:'customer.type.excel_statistics', title:'普通 Excel 统计', delivery_kind:'analysis', status:'planned'}
   server({ submittedRequirement: {...requirement, content: {...requirement.content, scope_items:[scope]}} })
   open('#project=assigned&section=analysis&view=overview')
+  await screen.findByRole('button', {name:'第 3 步：执行分析'})
+  await act(() => vi.dynamicImportSettled())
+  await screen.findByRole('navigation', {name:'分析员工作视图'})
   const entry = await screen.findByRole('button', {name:'配置表格统计'})
   expect(screen.queryByRole('button', {name:/组学与生信数据/})).toBeNull()
   fireEvent.click(entry)
@@ -282,6 +294,8 @@ it('marks missing materials from analysis without leaving the current view', asy
   open(url)
   const views = within(await screen.findByRole('navigation', { name: '分析员工作视图' }))
   expect(document.querySelector('.analyst-material-actions [aria-expanded], details, summary')).toBeNull()
+  await act(() => vi.dynamicImportSettled())
+  expect((await screen.findByRole<HTMLSelectElement>('combobox', {name: '用于分析的文件'})).value).toBe(file.id)
   fireEvent.click(views.getByRole('button', { name: '填写补料说明' }))
   expect(views.getByRole('button', { name: '填写补料说明' }).getAttribute('aria-pressed')).toBe('true')
   expect(screen.queryByRole('combobox', { name: '用于分析的文件' })).toBeNull()
@@ -370,6 +384,56 @@ it('restores both drafts after a failed materials submission and retries only th
   fireEvent.click(screen.getByRole('button', { name: '标记待补材料' }))
   await screen.findByText('进度已保存。')
   expect(state.note).toBe('失败后重试补料。')
+})
+
+it('previews only the chosen report pair, then releases with one explicit publication', async()=>{
+  const {fetcher,state}=server({report:true})
+  open(reportLink)
+  await screen.findByRole('button',{name:'第 5 步：分析交付'})
+  await act(()=>vi.dynamicImportSettled())
+  const title=await screen.findByLabelText<HTMLInputElement>('交付标题')
+  expect(title.value).toBe('统计结果摘要')
+  expect(screen.getByLabelText<HTMLTextAreaElement>('本次修改说明').value).toContain('统计结果摘要')
+  const writes=()=>fetcher.mock.calls.filter(([,init])=>init?.method==='POST')
+  expect(writes().map(([url])=>url)).toEqual([delivery+'/snapshots/preview'])
+  const checked=JSON.parse(String(writes()[0][1]?.body))
+  expect(checked.members).toEqual(reportCandidates.map(c=>c.selection))
+  expect(state.published).toBe(false)
+  const publish=screen.getByRole('button',{name:'发布给客户'})
+  fireEvent.click(publish)
+  fireEvent.click(publish)
+  expect(await screen.findByText('此快照已发布给客户。')).toBeTruthy()
+  expect(window.location.hash).toBe('#project=assigned&section=overview&view=deliveries&delivery=d1&snapshot=s1')
+  expect(writes().map(([url])=>url)).toEqual([delivery+'/snapshots/preview',analyst+'/publish'])
+  expect(JSON.parse(String(writes()[1][1]?.body))).toEqual({
+    title:'统计结果摘要',assignment_revision:2,preview_sha256:'f'.repeat(64),snapshot:checked,delivery_id:'d1',
+  })
+})
+
+it('keeps quality issues visible and binds the explicit review action to this preview',async()=>{
+  const {fetcher}=server({report:true,unresolved:true})
+  open(reportLink)
+  await screen.findByRole('button',{name:'第 5 步：分析交付'})
+  await act(()=>vi.dynamicImportSettled())
+  const review=await screen.findByRole('button',{name:'已核对未决项，发布给客户'})
+  expect(screen.getByText('来源观察层级待核对')).toBeTruthy()
+  expect(screen.queryByRole('button',{name:'发布给客户'})).toBeNull()
+  expect(fetcher.mock.calls.some(([url])=>url.endsWith('/publish'))).toBe(false)
+  fireEvent.click(review)
+  await screen.findByText('此快照已发布给客户。')
+  const publish=fetcher.mock.calls.filter(([url])=>url.endsWith('/publish'))
+  expect(publish).toHaveLength(1)
+  expect(JSON.parse(String(publish[0][1]?.body))).toMatchObject({reviewed_quality_items:true,preview_sha256:'f'.repeat(64)})
+})
+
+it.each(['r1','xlsx-one','report1'])('does not substitute a different report member or requirement for %s',async key=>{
+  const {fetcher}=server({report:true})
+  open(reportLink.replace(key,'gone'))
+  await screen.findByRole('button',{name:'第 5 步：分析交付'})
+  await act(()=>vi.dynamicImportSettled())
+  expect(await screen.findByText('需求或报告已变化，请从交付候选中重新选择。')).toBeTruthy()
+  expect(within(screen.getByRole('region',{name:'交付候选'})).getByLabelText('已选择成员数').textContent).toBe('0')
+  expect(fetcher.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0)
 })
 
 it('publishes a frozen analysis snapshot and shows feedback without starting a ZIP task', async () => {
@@ -477,6 +541,7 @@ it('opens the Bulk data step from an assigned Bulk-only project and routes direc
   await waitFor(() => expect(importMatrix).toHaveProperty('disabled', false))
   fireEvent.click(importMatrix)
   expect(window.location.hash).toContain('scope=customer.type.bulk&intent=bulk_import')
+  await act(() => vi.dynamicImportSettled())
   expect(await screen.findByRole('textbox', { name: '数据集名称' })).toBeTruthy()
 })
 
@@ -571,7 +636,8 @@ it('returns a table result to its original filtered list and keeps the result st
   expect(window.location.hash).toBe('#project=assigned&section=tasks&view=result&task=plot-task')
   const steps = within(screen.getByRole('navigation', { name: '项目操作步骤' }))
   expect(steps.getByRole('button', { name: '第 4 步：查看结果' }).getAttribute('aria-current')).toBe('step')
-  fireEvent.click(within(screen.getByRole('navigation', { name: '任务详情视图' })).getByRole('button', { name: '概况' }))
+  await act(() => vi.dynamicImportSettled())
+  fireEvent.click(within(await screen.findByRole('navigation', { name: '任务详情视图' })).getByRole('button', { name: '概况' }))
   expect(steps.getByRole('button', { name: '第 4 步：查看结果' }).getAttribute('aria-current')).toBe('step')
   fireEvent.click(screen.getByRole('button', { name: '返回成果列表' }))
   expect(window.location.hash).toBe('#project=assigned&section=artifacts')

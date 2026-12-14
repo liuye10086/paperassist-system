@@ -45,13 +45,9 @@ class ScienceService(FigureAdoptions, ReviewRoundService):
                     validate_projection_checkpoint(task, checkpoint)
                     expected = (projection_request_digest(row) if task['workflow_version'] == 'figure_projection_v2'
                         else workbench.material(task['project_id'], result['file_id'], result['id'], row['id'])[2]['input_sha256'])
-                else:
-                    if task['workflow_version'] != 'figure_workbench_v1':
+                    if task['input_digest'] != expected:
                         raise source_conflict()
-                    external = snapshot['external_processing']
-                    expected = digest(dict(version_id=row['id'], figure_id=None,
-                        external={k: external[k] for k in ('confirmed', 'payload_sha256')}))
-                if task['input_digest'] != expected:
+                elif task['workflow_version'] != 'figure_workbench_v1':
                     raise source_conflict()
             elif kind == 'boxplot':
                 from app.domain.tasks.contracts import TaskCreateRequest
@@ -199,8 +195,7 @@ class ScienceService(FigureAdoptions, ReviewRoundService):
 
     def create_statistics(self, project, round_id, request, key):
         """Queue through the existing public statistics service, without computing."""
-        from app.domain.descriptive import RunRequest
-        from app.domain.statistics_execution.service import create, validate_setup
+        from app.domain.statistics_execution.service import enqueue_validated, validate_setup
         from .science_contracts import TaskLinkRequest
         require_key(key)
         body = request.model_dump(mode='json')
@@ -213,19 +208,21 @@ class ScienceService(FigureAdoptions, ReviewRoundService):
                     raise StorageError('task_idempotency_conflict', '标识已用于其他轮次或关联。', 409)
                 return self.link_view(db, old), 200
             self.current_item(db, project, round_id, request.plan_revision, request.item_id, lock=True)
-            self.assets.file(project, request.file_id)
+            record = self.assets.file(project, request.file_id)
             saved = db.execute('SELECT setup_json FROM analysis_setups WHERE file_id=%s', (request.file_id,)).fetchone()
             if not saved:
                 raise invalid('请先确认数据与分析计划。', 409)
             setup = json.loads(saved['setup_json'])
             if setup['revision'] != request.expected_setup_revision:
                 raise StorageError('setup_conflict', '分析配置已变化，请刷新。', 409)
-            if not setup.get('source') or not setup.get('analysis_plan') or not validate_setup(self.assets, project, request.file_id, setup):
+            plan = (setup.get('source') and setup.get('analysis_plan')
+                    and validate_setup(self.assets, project, request.file_id, setup))
+            if not plan:
                 raise invalid('仅能复用已确认整理数据及分析计划创建本地统计任务。', 409)
-            # The public queue and full review request commit together.
-            # An interrupted link rolls back the task and outbox as well.
-            task = create(project, request.file_id, RunRequest(expected_revision=request.expected_setup_revision,
-                idempotency_key='review-statistics:' + digest(dict(round_id=round_id, key=key))), self.assets, db=db)
+            # Use the exact setup and plan checked in this transaction. A failed
+            # opinion link also rolls back any newly enqueued computation.
+            task = enqueue_validated(db, self.store, project, record, setup, plan,
+                                     'review-statistics:' + digest(dict(round_id=round_id, key=key)))
             link_request = TaskLinkRequest(plan_revision=request.plan_revision, item_id=request.item_id, task_id=task['id'], purpose='statistics')
             result, status = self.create_link(project, round_id, link_request, key, request_body=body, db=db)
             return result, 202 if status == 201 else status

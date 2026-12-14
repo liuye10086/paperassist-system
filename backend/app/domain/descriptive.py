@@ -216,7 +216,7 @@ def execute(project_id: str, file_id: str, request: RunRequest, store: ProjectSt
         'overall': overall, 'groups': groups,
     })
 
-def verify_result(assets, project_id, file_id, result):
+def verify_result(assets, project_id, file_id, result, *, record=None, sheet=None):
     """Worker-only independent reconstruction of frozen descriptive facts."""
     from app.domain.statistics_execution.verification import should_recompute
     if not should_recompute():
@@ -227,7 +227,9 @@ def verify_result(assets, project_id, file_id, result):
     from app.adapters.task_store import source_conflict
     selection = AnalysisSelection.model_validate(result['selection'])
     if result.get('source'):
-        record, _, sheet = load_dataset(assets,project_id,file_id,result['source']['dataset_id'],expected_source=result['source'])
+        if sheet is None:
+            record, _, sheet = load_dataset(assets, project_id, file_id, result['source']['dataset_id'],
+                                            expected_source=result['source'])
         profile, scan = scan_dataset(sheet,selection,collect_values=True)
     else:
         record, profile, scan = inspect_selection(assets,project_id,file_id,get_excel_settings(),selection.sheet_name,selection,collect_values=True)

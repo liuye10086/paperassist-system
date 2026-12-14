@@ -1,10 +1,10 @@
-import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
 import TaskPendingAction from './TaskPendingAction'
 import { taskFixture, workspaceFixture } from './taskFixtures'
 import { setLocale } from '../../shared/i18n'
 
-afterEach(() => { cleanup(); setLocale('zh-CN') })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); setLocale('zh-CN') })
 const internal = /NCBI|Worker|冻结|外网|调用模型|模型调用|管理员|回执|预算/
 function workspace(kind: string | null, actions: string[], taskType = 'boxplot') {
   return { ...workspaceFixture, task: { ...taskFixture, task_type: taskType, error_code: null, reason_code: null },
@@ -13,6 +13,17 @@ function workspace(kind: string | null, actions: string[], taskType = 'boxplot')
 function mount(value: never, customerView?: boolean) {
   render(<TaskPendingAction workspace={value} blocked={false} onChanged={() => {}} customerView={customerView} />)
 }
+
+it('protects pending actions but does not treat a rejection message as unsaved input', async () => {
+  let blocked = () => false
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 409 })))
+  render(<TaskPendingAction workspace={workspace('budget_confirmation', ['resume'])} blocked={false} onChanged={vi.fn()}
+    registerLeaveGuard={(_guard, isDirty) => { blocked = isDirty!; return () => {} }} />)
+  fireEvent.click(screen.getByRole('button', { name: '继续原任务' }))
+  expect(blocked()).toBe(true)
+  await screen.findByRole('alert')
+  expect(blocked()).toBe(false)
+})
 
 it.each([
   ['literature_model_authorization', '文献检索暂不可用，任务已保存。'],

@@ -3,9 +3,7 @@ import {Field,SourceChoice,IntentState,DataDetails,type ConfigProps} from './Ins
 import {useInsightDraft,useInsightIntent} from './hooks'
 import ResourceUpload from './ResourceUpload'
 import {projectBase} from './api'
-import type {Config} from './contracts'
 import {text} from './state'
-export const defaultEvidenceMatrix=():Config=>({kind:'candidate',schema_version:2,output_language:'zh-CN',candidates:[],evidence_source_ids:[],integration_result_source_ids:[],independent_support_requests:[],ranking_mode:'lexicographic'})
 type Candidate={object_id:string;source_id:string;feature_id:string;namespace:string|null;species_taxon_id:number|null;reference_version:string|null;condition:string|null;expected_direction:string|null;mapping_evidence_source_id:string|null;mapping_locator:string|null;mapping_quote:string|null}
 const types={disease_literature:'疾病文献',expression_atlas:'表达图谱',public_validation:'公共验证',knockout:'敲除原始实验',mutation_literature:'突变文献'}
 export default function EvidenceLinks({projectId,config,onChange,sources,allowRegistration=true}:ConfigProps&{projectId:string;allowRegistration?:boolean}){

@@ -1,9 +1,9 @@
 import {useState} from 'react'
 import {act,cleanup,fireEvent,render,screen} from '@testing-library/react'
 import {afterEach,expect,it} from 'vitest'
-import SingleCellTopicSetup,{defaultSingleCellTopic} from './SingleCellTopicSetup'
+import SingleCellTopicSetup from './SingleCellTopicSetup'
 import SingleCellTopicSummary from './SingleCellTopicSummary'
-import {planIssues,buildPlan} from './state'
+import {planIssues,buildPlan,defaultSingleCellTopic} from './state'
 import type {Config,Source} from './contracts'
 import {setLocale} from '../../shared/i18n'
 

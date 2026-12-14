@@ -39,18 +39,28 @@ def require_structure_source(db, task):
                       (snapshot['file']['id'], task['project_id'])).fetchone()
     version = db.execute('SELECT * FROM file_structure_versions WHERE id=%s AND task_id=%s',
                          (snapshot['structure_id'], task['id'])).fetchone()
+    require_structure_file(file, snapshot)
+    if not structure_matches(db, task, version, snapshot):
+        raise source_conflict()
+    return snapshot
+
+
+def require_structure_file(file, snapshot):
     if file and file['object_key'] is None:
         file = {**dict(file), 'object_key': f"files/{file['id']}.xlsx"}
-    if (not file or not version or file['parse_status'] != 'parsed'
-            or any(file[key] != value for key, value in snapshot['file'].items())
-            or version['file_id'] != file['id'] or version['created_by'] != task['user_id']
+    if (not file or file['parse_status'] != 'parsed'
+            or any(file[key] != value for key, value in snapshot['file'].items())):
+        raise source_conflict()
+
+
+def structure_matches(db, task, version, snapshot):
+    if (not version or version['id'] != snapshot['structure_id'] or version['task_id'] != task['id']
+            or version['file_id'] != snapshot['file']['id'] or version['created_by'] != task['user_id']
             or version['source_sha256'] != snapshot['file']['sha256']
             or version['parser_version'] != snapshot['parser_version']
             or version['settings_json'] != snapshot['settings']):
-        raise source_conflict()
-    parent = db.execute('''SELECT id FROM file_structure_versions WHERE file_id=%s
-        AND version<%s AND manifest_json IS NOT NULL ORDER BY version DESC LIMIT 1''',
-        (file['id'], version['version'])).fetchone()
-    if version['parent_id'] != (parent['id'] if parent else None):
-        raise source_conflict()
-    return snapshot
+        return False
+    parent = db.execute("""SELECT id FROM file_structure_versions WHERE file_id=%s
+        AND version<%s AND manifest_json IS NOT NULL ORDER BY version DESC LIMIT 1""",
+        (version['file_id'], version['version'])).fetchone()
+    return version['parent_id'] == (parent['id'] if parent else None)

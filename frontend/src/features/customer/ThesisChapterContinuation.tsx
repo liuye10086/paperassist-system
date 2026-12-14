@@ -2,7 +2,8 @@ import {useEffect,useRef,useState} from 'react'
 import {safeError,useI18n} from '../../shared/i18n'
 import {manuscriptBase} from '../manuscripts/manuscriptTypes'
 import {continueThesisChapters} from '../manuscripts/submitPaperDraft'
-import {estimatedWritingCost, validBundle, type Bundle} from '../manuscripts/writingLiveTypes'
+import WritingNotice from '../manuscripts/WritingNotice'
+import {validBundle, type Bundle} from '../manuscripts/writingLiveTypes'
 import {useResearchRead} from '../research-results/api'
 import type {DraftRequest} from './useSciDraftRead'
 
@@ -38,10 +39,11 @@ export default function ThesisChapterContinuation({projectId, manuscriptId, requ
     }
   }
   return <section>
-    <p>{t('已保存 {done} 步，可从下一步继续。续写会将相同材料和已完成的章节发送到写作服务。',{done:prefix.completed_steps})}
-      {bundle.reserved_micro_usd != null && <> {t('剩余步骤预计费用最多 {amount}。', {
-        amount: estimatedWritingCost(bundle.reserved_micro_usd)})}</>}</p>
-    <button type="button" onClick={()=>void submit(bundle)} disabled={busy}>{t('确认费用并续写')}</button>
+    <p>{t('已保存 {done} 步，可从下一步继续。',{done:prefix.completed_steps})}</p>
+    <WritingNotice action="continuation" estimate={bundle.reserved_micro_usd}>
+      <p>{t('沿用上次完成的 {count} 步',{count:prefix.completed_steps})}</p>
+    </WritingNotice>
+    <button type="button" onClick={()=>void submit(bundle)} disabled={busy}>{t('继续写作')}</button>
     {error&&<p role="alert">{t(error)}</p>}
   </section>
 }

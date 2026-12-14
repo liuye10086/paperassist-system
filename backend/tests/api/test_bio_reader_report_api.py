@@ -300,6 +300,7 @@ def test_bulk_package_combines_fixed_report_with_only_selected_scientific_closur
     prepared = client.post(fixed + '/prepare')
     assert prepared.status_code == 200, prepared.text
     artifact = prepared.json()
+    assert artifact['reproduction_state'] == 'fixed_data_only'
     assert client.post(fixed + '/prepare').json() == artifact
     bundle = client.get(artifact['download_url'])
     assert bundle.status_code == 200, bundle.text
@@ -335,6 +336,7 @@ def test_bulk_package_combines_fixed_report_with_only_selected_scientific_closur
     assert client.get(bad_path + '/' + artifact['artifact_id']).status_code == 409
     legacy_prepared = client.post(legacy + '/prepare/archive', json=context['selection']['delivery'])
     assert legacy_prepared.status_code == 200, legacy_prepared.text
+    assert legacy_prepared.json()['reproduction_state'] == 'fixed_data_only'
     assert legacy_prepared.json()['artifact_id'] != artifact['artifact_id']
     legacy_zip = client.get(legacy_prepared.json()['download_url'])
     assert legacy_zip.status_code == 200, legacy_zip.text
@@ -369,6 +371,16 @@ def test_bulk_package_combines_fixed_report_with_only_selected_scientific_closur
     assert current_preview.json()['facts_digest'] == facts['facts_digest']
     expired = client.get(artifact['download_url'])
     assert expired.status_code == 410, expired.text[:200] if expired.status_code != 200 else 'Revoked original still downloaded'
+    assert client.get(legacy_prepared.json()['download_url']).status_code == 410
+    refreshed = client.post(legacy + '/prepare/archive', json=context['selection']['delivery'])
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()['artifact_id'] != legacy_prepared.json()['artifact_id']
+    legacy_download = client.get(refreshed.json()['download_url'])
+    assert legacy_download.status_code == 200
+    with ZipFile(BytesIO(legacy_download.content)) as outer:
+        assert evidence_path not in outer.namelist()
+        evidence, = json.loads(outer.read('evidence/references.json'))
+        assert evidence['distribution'] == 'reference_only_resource_license'
     new_prepare = client.post(fixed + '/prepare')
     assert new_prepare.status_code == 200, new_prepare.text
     replacement = new_prepare.json()

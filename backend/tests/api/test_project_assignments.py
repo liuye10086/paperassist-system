@@ -151,6 +151,9 @@ def test_delegate_scope_checks_nested_files_tasks_and_actor():
     blocked = analyst.post(file_path + '/analysis-runs', json={'expected_revision': 1})
     assert blocked.status_code == 409, blocked.text
     assert blocked.json()['detail']['code'] == 'analysis_quality_required'
+    new_intent = analyst.post(file_path + '/analysis-runs', json={'expected_revision': 1, 'idempotency_key': 'different'})
+    assert new_intent.status_code == 409
+    assert new_intent.json()['detail']['code'] == 'analysis_quality_required'
     queued = analyst.post(file_path + '/analysis-runs', json={'expected_revision': 1, 'idempotency_key': 'historic'})
     assert queued.status_code == 202, queued.text
     task_id = queued.json()['id']
@@ -233,7 +236,7 @@ def test_write_rechecks_assignment_after_concurrent_revocation(monkeypatch):
     assert owner.get(project + '/files', params={'page': 1}).json()['items'][0]['metadata_revision'] == 1
 
 
-def test_customer_materials_exclude_analyst_uploads_and_batches():
+def test_customer_materials_exclude_analyst_uploads_and_batches(monkeypatch):
     owner, admin, analyst = [TestClient(app) for _ in range(3)]
     sign_in(owner, 'materials-owner@assignments.test', 'customer')
     sign_in(admin, 'materials-admin@assignments.test', 'admin')
@@ -277,6 +280,10 @@ def test_customer_materials_exclude_analyst_uploads_and_batches():
         private = analyst.post(analyst_batch_path + '/items/' + analyst_item_id, files={'file': (filename, content)})
         assert private.status_code == 202, private.text
         private_files.append(private.json()['file_id'])
+        if route == 'bio-upload-batches':
+            header = project + f'/files/{private_files[-1]}/tabular-header'
+            assert analyst.get(header).json() == {'columns': ['gene', 'count']}
+            assert owner.get(header).status_code == 403
         assert owner.get(analyst_batch_path).status_code == 404
         assert owner.post(analyst_batch_path + '/items/' + analyst_item_id,
                           files={'file': (filename, content)}).status_code == 404
@@ -287,7 +294,26 @@ def test_customer_materials_exclude_analyst_uploads_and_batches():
     assert [row['id'] for row in owner.get(project + '/files').json()] == [customer_file]
     assert [row['id'] for row in owner.get(project + '/files', params={'page': 1}).json()['items']] == [customer_file]
     assert owner.get(project + f'/files/{customer_file}/download').content == original
-    assert analyst.get(project + '/bio-insights/sources', params={'source_kind': 'original_file'}).json()['total'] == 5
+    from app.db.database import DatabaseConnection
+    queries = []
+    execute = DatabaseConnection.execute
+
+    def record_read(connection, sql, parameters=()):
+        if 'file_parse_results' in sql:
+            queries.append(sql)
+        return execute(connection, sql, parameters)
+
+    monkeypatch.setattr(DatabaseConnection, 'execute', record_read)
+    sources = project + '/bio-insights/sources'
+    page = analyst.get(sources, params={'source_kind': 'original_file'}).json()
+    assert page['total'] == 5
+    assert len(queries) == 1  # No per-file lookup for the most recent complete parse.
+    selected = next(item for item in page['items'] if item['source_id'] == customer_file)
+    assert selected['filename'] == 'customer.xlsx'
+    exact = analyst.get(sources, params={'source_kind': 'original_file', 'source_id': customer_file}).json()
+    assert exact['items'] == [selected] and exact['total'] == 1
+    missing = analyst.get(sources, params={'source_kind': 'original_file', 'source_id': str(uuid4())}).json()
+    assert missing['items'] == [] and missing['total'] == 0
     for file_id in private_files:
         base = project + f'/files/{file_id}'
         assert owner.get(base + '/download').status_code == 404

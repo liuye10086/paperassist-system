@@ -7,7 +7,7 @@ import OperationsWorkspace from './OperationsWorkspace'
 import {useOperationsRead} from './operationsApi'
 import {setApiSession} from '../../shared/api/client'
 
-const account={id:'other',email:'other@example.test',role:'user',active:true,admin_revision:3,updated_at:1792700000,allowed_actions:['edit']}
+const account={id:'other',email:'other@example.test',role:'user',review_status:'approved',active:true,admin_revision:3,updated_at:1792700000,allowed_actions:['edit']}
 let role='admin'
 const baseFetch=async(url:string)=>Response.json(url==='/api/v1/auth/me'?{user:{id:'self',email:'self@example.test',role}}:url.includes('/users?')?{items:[account],total:1,page:1,page_size:10}:{items:[],total:0,page:1,page_size:10,coverage:{started_at:'2026-10-23',historical_missing_is_zero:false,policy:'retain_no_auto_delete'}})
 const fetch=vi.fn(baseFetch)

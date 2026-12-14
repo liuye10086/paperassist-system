@@ -6,16 +6,14 @@ import {taskRequest, TaskRequestError} from '../tasks/taskApi'
 import {isNativeReviewFigure, manuscriptBase, type ManuscriptVersion, type Snapshot} from './manuscriptTypes'
 import {authorizationsUrl, intactBundle, materialsChanged} from './useCustomerWritingSubmit'
 import {
-  canonicalJson, frozenWritingEvidence, jsonDigest, listOf, object, requestUsesGroup,
-  validAuthorization, validBundle, validCapabilities, validLiveRequest, writableSchoolPurpose, writingSkillsWorkflow,
+  canonicalJson, frozenWritingEvidence, jsonDigest, listOf, object, matchesWritingGrant, matchesWritingRequest,
+  validAuthorization, validBundle, validCapabilities, validLiveRequest, writableSchoolPurpose,
   type Authorization, type Bundle, type LiveRequest, type PreviewInput, type WritingCapabilities,
 } from './writingLiveTypes'
 
 type DraftAttempt = {projectId: string; manuscriptId: string; attemptKey: string; signal: AbortSignal}
-export type DraftWritingReview = {bundle: Bundle; version: ManuscriptVersion; capabilities: WritingCapabilities}
 type DraftSubmission = DraftAttempt & {
   version: ManuscriptVersion; documentKind?: 'sci' | 'thesis'; sciSettings?: Pick<SciSettings, 'article_type' | 'keywords'> | null
-  confirmWriting?: (review: DraftWritingReview) => Promise<void>
   onWritingRequest?: () => void
 }
 
@@ -129,22 +127,19 @@ export async function findPaperDraft(attempt: DraftAttempt): Promise<LiveRequest
   return (await writingAttempt(attempt)).find()
 }
 
-/** Prepares a frozen draft. Callers without a preview callback must already have the customer's consent. */
+/** Called by a disclosed Generate action. The server still binds each stage to this exact attempt. */
 export async function submitPaperDraft(submission: DraftSubmission): Promise<LiveRequest> {
-  const {projectId, version, confirmWriting} = submission
+  const {projectId, version} = submission
   const attempt = await writingAttempt(submission)
   const previous = await attempt.find()
   if (previous) return previous
   if (version.snapshot.project_id !== projectId || version.status !== 'published') {
     throw new DraftNotSubmitted('当前预览的基础版本不可用。')
   }
-  const input = draftInput(submission)
-  const reviewMaterials = input.schema_version === 3 || input.article_type === 'research'
-  return submitPreparedInput(submission, attempt, version.id, input, undefined,
-    reviewMaterials && confirmWriting ? (bundle, capabilities) => confirmWriting({bundle, capabilities, version}) : undefined)
+  return submitPreparedInput(submission, attempt, version.id, draftInput(submission))
 }
 
-export function matchesDraftRevisionScope(input: PreviewInput, sectionIds?: string[], advice = false) {
+export function matchesDraftRevisionScope(input: Pick<PreviewInput, 'draft_advice' | 'target_sections'>, sectionIds?: string[], advice = false) {
   return Boolean(input.draft_advice) === advice && canonicalJson(input.target_sections ?? []) === canonicalJson(sectionIds ?? [])
 }
 
@@ -189,8 +184,7 @@ export async function submitPaperDraftRevision(submission: DraftAttempt & {
 
 async function submitPreparedInput({projectId, manuscriptId, onWritingRequest}: DraftAttempt & Pick<DraftSubmission, 'onWritingRequest'>,
   attempt: Awaited<ReturnType<typeof writingAttempt>>,
-  baseVersionId: string, input: PreviewInput, capabilities?: WritingCapabilities,
-  confirmWriting?: (bundle: Bundle, capabilities: WritingCapabilities) => Promise<void>) {
+  baseVersionId: string, input: PreviewInput, capabilities?: WritingCapabilities) {
   const {logical, previewUrl, request} = attempt
   const available = capabilities ?? await attempt.getCapabilities()
   if (!available.real_calls_enabled) throw new DraftNotSubmitted('写作服务暂未开启，暂时不能生成正文。')
@@ -200,13 +194,6 @@ async function submitPreparedInput({projectId, manuscriptId, onWritingRequest}: 
   }, jsonRequest(input, logical + '-preview'), unreadablePreview)
   if (bundle.base_version_id !== baseVersionId || canonicalJson(bundle.request_json) !== canonicalJson(input) || !await intactBundle(bundle)) {
     throw new DraftNotSubmitted(materialsChanged)
-  }
-  const workflow = writingSkillsWorkflow(bundle)
-  if (confirmWriting) {
-    await confirmWriting(bundle, available)
-  } else if (bundle.local_manifest.thesis_work_draft && !input.revision_of_request_id ||
-      workflow === 'sci_research_article' || workflow === 'thesis_initial_draft' || bundle.school_chapter_posts) {
-    throw new DraftNotSubmitted('请先核对并确认本次写作材料。')
   }
   return authorizeAndWrite(projectId, attempt, bundle, onWritingRequest)
 }
@@ -232,20 +219,10 @@ async function authorizeAndWrite(projectId: string, attempt: Awaited<ReturnType<
   const auth = await request(authorizationsUrl(projectId), (v): v is Authorization => validAuthorization(v, projectId),
     jsonRequest({schema_version: 2, confirmed: true, tasks}, logical + '-authorize'))
   if (auth.occupied_posts > 0) throw new Error(unknownResult)
-  if (auth.status !== 'active' || canonicalJson(auth.manifest.tasks) !== canonicalJson(tasks)) {
-    throw new DraftNotSubmitted(materialsChanged)
-  }
-  if (bundle.school_chapter_posts) {
-    const material = auth.manifest.materials.find(item => object(item) && item.bundle_id === bundle.id)
-    const granted = object(material) ? material.school_chapter_resume : null
-    if (canonicalJson(granted ?? null) !== canonicalJson(bundle.school_chapter_resume ?? null)) {
-      throw new DraftNotSubmitted(materialsChanged)
-    }
-  }
+  if (!matchesWritingGrant(auth, bundle, tasks)) throw new DraftNotSubmitted(materialsChanged)
   const execution = {authorization_id: auth.id, logical_task_id: logical, ...ref}
   onWritingRequest?.()
   const result = await request(requestUrl, live, jsonRequest({schema_version: 2, ...execution}, logical + '-write'))
-  if (result.task.input_version.kind !== 'manuscript_writing' || result.task.input_version.base_version_id !== bundle.base_version_id ||
-      canonicalJson(result.input) !== canonicalJson(bundle.request_json) || !requestUsesGroup(result, execution)) throw new Error(unknownResult)
+  if (!matchesWritingRequest(result, bundle, execution)) throw new Error(unknownResult)
   return result
 }

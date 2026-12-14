@@ -9,7 +9,7 @@ import {evidencePage,type Language} from './evidenceApi'
 import {validAssistance,validAssistanceRequest,assistanceKindName,type Assistance,type AssistanceRequest} from './assistanceApi'
 import {useEvidenceMutation,useEvidenceResource} from './evidenceHooks'
 import {EvidencePagination} from './LiteratureMaterials'
-import {type ClaimSelection} from './LiteratureClaims'
+import type {ClaimSelection} from './LiteratureClaims'
 export default function LiteratureAssistance({projectId,researchTopic,outputLanguage,referenceId,selection,onDenied,onOpenTask}:{projectId:string;researchTopic:string;outputLanguage?:string;referenceId:string;selection:ClaimSelection|null;onDenied:()=>void;onOpenTask?:(id:string)=>void}){
  const {t,locale}=useI18n(),base=`${basePath(projectId)}/assistance`;const [topic,setTopic]=useState(researchTopic),[context,setContext]=useState(''),[language,setLanguage]=useState<Language>(outputLanguage==='en'?'en':'zh-CN'),[revision,setRevision]=useState(0),[page,setPage]=useState(1),[taskId,setTaskId]=useState(''),[saved,setSaved]=useState<TaskView|null>(null)
  const signature=JSON.stringify([topic,context,language]),[baseline,setBaseline]=useState(signature);useLiteratureLeaveGuard(signature!==baseline,false)

@@ -50,7 +50,7 @@ export const layerNames:Record<string,string>={
 export function figureName(key:string,t:Translate,kind?:string){
  const match=key.replace(/_png$/,'').match(/^(.+?)(?:_page_(\d+))?$/)
  const stem=match?.[1]??key
- const gene=stem.match(/^spatial_gene_([A-Za-z0-9.\-]+)$/)?.[1]
+ const gene=stem.match(/^spatial_gene_([A-Za-z0-9.-]+)$/)?.[1]
  const name=t(figureNames[stem]??(gene?figureNames.spatial_gene:figureNames[kind??''])??'分析图件')
  return [name,gene,match?.[2]&&t('第 {number} 张',{number:Number(match[2])})].filter(Boolean).join(' - ')
 }

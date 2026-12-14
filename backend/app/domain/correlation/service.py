@@ -14,7 +14,6 @@ from app.domain.analysis_plan.references import PlannedAnalysisSource
 from app.domain.analysis_plan.context import ModernAnalysisContext, result_context
 from app.domain.correlation.contracts import CorrelationSelection, CorrelationStatistics, ENGINE
 from app.domain.correlation.checks import selected_records
-from app.domain.dataset_analysis import load_dataset
 
 
 class CorrelationResult(PlannedAnalysisSource):
@@ -74,21 +73,21 @@ def statistics_match(saved, computed):
 
 
 def load_correlation_input(assets, project_id, file_id, result):
-    from app.domain.analysis_plan.service import validate_plan_reference
+    from app.domain.statistics_execution.verification import observation_inputs
+    return correlation_observations(result, *observation_inputs(assets, project_id, file_id, result))
+
+
+def correlation_observations(result, plan, record, sheet):
     from app.domain.fixed_statistics import correlate_bounded as compute_correlation
     CorrelationResult.model_validate(result, strict=True)
-    plan = validate_plan_reference(assets, project_id, file_id, result)
     if plan is None or plan['schema_version'] not in (3,4,5):
         raise StorageError('task_source_conflict', '相关分析必须引用已确认分析计划。', 409)
-    record, source, sheet = load_dataset(assets, project_id, file_id,
-        result['source']['dataset_id'], expected_source=result['source'])
     chosen = CorrelationSelection.model_validate(plan['selection'], strict=True)
     rows, variables, audit = selected_records(sheet, chosen)
-    from app.domain.statistics_execution.verification import should_recompute, require_receipt
+    from app.domain.statistics_execution.verification import should_recompute
     if should_recompute():
         computed = compute_correlation(rows, method=chosen.method, mode=chosen.mode, cache_identity=result['source'])
     else:
-        require_receipt(assets,project_id,file_id,result)
         computed = result['statistics']
     if (not statistics_match(result['statistics'], computed) or result['variables'] != variables or result['row_audit'] != audit
             or result['engine']['id'] != ENGINE or result['filename'] != record['filename']):
@@ -101,20 +100,19 @@ def load_correlation_input(assets, project_id, file_id, result):
 def execute(project_id, file_id, request, store, settings):
     from app.domain.statistics_execution.verification import require_worker
     require_worker()
-    from app.domain.analysis_plan.service import validate_plan_reference
+    from app.domain.analysis_plan.service import checked_plan_inputs
     from app.domain.correlation.kernel import CorrelationError
     from app.domain.fixed_statistics import correlate_bounded as compute_correlation
     saved = store.analysis_setup(project_id, file_id)
     if saved is None or saved['revision'] != request.expected_revision:
         raise StorageError('setup_conflict', '分析配置已变化，请重新读取。', 409)
-    plan = validate_plan_reference(store, project_id, file_id, saved)
+    plan, record, sheet = checked_plan_inputs(store, project_id, file_id, saved)
     if plan is None or plan['schema_version'] not in (3,4,5) or plan['selection']['task_type'] != 'correlation':
         raise StorageError('task_source_conflict', '相关分析须经独立计划批准。', 409)
     cached = store.analysis_run(project_id, file_id, request.expected_revision, ENGINE)
     if cached is not None:
         return cached
-    record, source, sheet = load_dataset(store, project_id, file_id,
-        plan['source']['dataset_id'], expected_source=plan['source'])
+    source = plan['source']
     selection = CorrelationSelection.model_validate(plan['selection'], strict=True)
     rows, variables, audit = selected_records(sheet, selection)
     started = datetime.now(timezone.utc).isoformat()

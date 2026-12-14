@@ -57,9 +57,11 @@ function ProgressForm({ projectId, requirementId, workspace, materialsOnly = fal
   const status = materialsOnly || (currentDraft?.status ?? value.status) === 'needs_materials' ? 'needs_materials' : 'analyzing'
   const savedNote = materialsOnly && value.status !== 'needs_materials' ? null : value.note
   const note = currentDraft?.note ?? savedNote ?? ''
+  const unchanged = status === value.status && note.trim() === (value.note ?? '')
+  const canSave = !workspace.busy && !unchanged && (!materialsOnly || !!note.trim())
   return <form className="analyst-form" onSubmit={event => {
     event.preventDefault()
-    if (!workspace.busy && (!materialsOnly || note.trim())) workspace.saveProgress(requirementId, status, note)
+    if (canSave) workspace.saveProgress(requirementId, status, note)
   }}>
     {!materialsOnly && <label>{t('更新进度')}<select value={status} disabled={workspace.busy} onChange={event => setDraft({ status: event.target.value as ProgressStatus, note })}>
       <option value="analyzing">{t(analystStatuses.analyzing)}</option>
@@ -68,7 +70,7 @@ function ProgressForm({ projectId, requirementId, workspace, materialsOnly = fal
     <label>{t(noteLabel)}<textarea value={note} maxLength={4000} rows={materialsOnly ? 2 : 3} disabled={workspace.busy}
       placeholder={status === 'needs_materials' ? t('填写需要客户补交的文件或样本信息。') : undefined}
       onChange={event => setDraft({ status, note: event.target.value })}/></label>
-    <button type="submit" className="button-primary" disabled={workspace.busy || (materialsOnly && !note.trim())}>{t(submitLabel ?? (materialsOnly ? '标记待补材料' : '保存进度'))}</button>
+    <button type="submit" className="button-primary" disabled={!canSave}>{t(submitLabel ?? (materialsOnly ? '标记待补材料' : '保存进度'))}</button>
   </form>
 }
 

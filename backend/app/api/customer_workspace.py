@@ -103,8 +103,15 @@ class DeliverySummary(BaseModel):
     member_count: int
 
 
+class DeliveryDownload(BaseModel):
+    delivery_id: str
+    kind: Literal['package', 'member']
+    member_id: str | None = None
+
+
 class DeliveryList(BaseModel):
     items: list[DeliverySummary]
+    downloads: dict[str, DeliveryDownload] | None = None
 
 
 class DeliveryMember(BaseModel):
@@ -131,7 +138,7 @@ def progress(project_id: str, store: Store):
     return CustomerWorkspace(store).progress(project_id)
 
 
-@router.get('/deliveries', response_model=DeliveryList)
+@router.get('/deliveries', response_model=DeliveryList, response_model_exclude_none=True)
 def deliveries(project_id: str, store: Store):
     return CustomerWorkspace(store).deliveries(project_id)
 

@@ -137,7 +137,17 @@ def explanation_transport(request):
         payload=json.loads((ROOT/('.batch08-explanation-payload-'+task['id'])).read_text(encoding='utf-8'))
     log(task,request.method+' explanation')
     pending=request.method=='POST'
-    draft={key:'; '.join('{{'+ref+'}}' for ref in refs) for key,refs in payload['required_references'].items()}
+    if payload.get('figure_explanation_contract') == 5:
+        from app.domain.figure_workbench.explanation_v5 import sentence_draft_v5
+        draft = sentence_draft_v5(payload)
+        if payload.get('paper_text_format') == 'manuscript_v1':
+            refs = payload['required_references']
+            result, limitation = refs['results'][0], refs['interpretation'][0]
+            draft['paper_text'] += f' The display records {{{{{result}}}}}. {{{{{limitation}}}}}.'
+    else:
+        assert payload['figure_explanation_contract'] == 2
+        draft = {key: '; '.join('{{' + ref + '}}' for ref in refs)
+                 for key, refs in payload['required_references'].items()}
     data={'id':'resp_'+task['id'].replace('-',''),'object':'response','created_at':1,'model':'test-plot',
           'status':'in_progress' if pending else 'completed','usage':None if pending else {
               'input_tokens':10,'output_tokens':20,'total_tokens':30,'input_tokens_details':{'cached_tokens':0,'cache_write_tokens':0}},

@@ -55,7 +55,7 @@ export const manuscriptViewsMessages:Record<string,string>={
  '这个项目已经有稿件。请覆盖之前的写作材料。':'This project already has a manuscript. Replace the previous writing materials instead.',
  '写作材料保存结果未确认，请刷新后重试。':'The writing materials save is unconfirmed. Refresh before retrying.',
  '写作记录读取失败，请刷新。':'Writing records could not be read. Refresh the page.',
- '写作材料由系统整理；生成正文前会请你确认费用。科研内容、来源、数值、引用和待办仍需你核实。':'The system prepares the writing materials and asks you to confirm the fee before generating the body. You still need to verify the scientific content, sources, values, citations and open items.',
+ '点击生成正文即按用量计费。请核实科研内容、来源、数值、引用和待办。':'Generating text incurs usage charges. Verify the scientific content, sources, values, citations and open items.',
  '整理写作材料，生成完整文章初稿或重写指定章节，核对后采用为新版本。':'Prepare the writing materials, generate a full article draft or rewrite a section, then adopt it as a new version after checking.',
  '已保存的题目、关键词和已关联的图表会随本次写作材料保存，可按需补充其他来源和引用。':'The saved title, keywords and linked figures and tables are saved with these writing materials. Add other sources or citations if needed.',
  '有 {number} 项材料尚无有效归属，暂不纳入本次写作材料。':'{number} materials have no valid assignment and are excluded from these writing materials.',
@@ -92,6 +92,8 @@ export const manuscriptViewsMessages:Record<string,string>={
  '本配置语言确认绑定当前语言；其他语言视图须移除确认后另存配置。':'Language confirmation binds this language. To use another language view, remove the confirmation and save a new configuration.',
  // B04 task 10: customer Word rows show the version time and the Word's own generation time.
  '（生成于 {time}）':' (generated {time})',
+ '这份 Word 与正式审核时的文件一致，可直接下载。':'This Word file matches the officially reviewed document and is ready to download.',
+ '恢复正式稿 Word':'Restore adopted Word file',
  '稿件和 Word 分别保存，重新生成 Word 不会改动稿件。':'The manuscript and its Word files are kept separately. Generating Word again does not change the manuscript.',
  // B04 task 11: customer school export options, old-template refusal and the automatic Word check.
  '封面与目录':'Cover and table of contents',

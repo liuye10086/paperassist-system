@@ -42,6 +42,135 @@ function mockApi({lost=false,conflict=false,history=true}={}){
  });vi.stubGlobal('fetch',fetcher);return fetcher
 }
 const props={projectId:'p1',deliveryId:'d1',active:true,onSelect:vi.fn()}
+it('keeps an acceptance write mounted when refreshing the surrounding delivery and awaits its receipt',async()=>{
+ const fallback=mockApi()
+ const alert=vi.spyOn(window,'alert').mockImplementation(()=>{})
+ let finish!:(response:Response)=>void
+ let signal:AbortSignal|null|undefined
+ const fetcher=vi.fn((url:string,init?:RequestInit)=>{
+  if(url.endsWith('/acceptances')&&init?.method==='POST'){
+   signal=init.signal
+   return new Promise<Response>(done=>{finish=done})
+  }
+  return fallback(url,init)
+ })
+ vi.stubGlobal('fetch',fetcher)
+ render(<DeliveryPackagePanel {...props} snapshotId="s1"/>)
+ await screen.findByRole('button',{name:'从此快照派生新版本'})
+ fireEvent.click(screen.getByRole('button',{name:'封包与接受'}))
+ fireEvent.click(screen.getByRole('button',{name:'追加接受或纠正记录'}))
+ fireEvent.change(screen.getByLabelText('明确接受范围'),{target:{value:'Current version only'}})
+ fireEvent.change(screen.getByLabelText('接受或纠正意见'),{target:{value:'Reviewed'}})
+ fireEvent.click(screen.getByRole('button',{name:'追加本次记录'}))
+ await waitFor(()=>expect(finish).toBeTypeOf('function'))
+ fireEvent.click(screen.getByRole('button',{name:'读取服务器历史并保留草稿'}))
+ expect(signal?.aborted).toBe(false)
+ expect(alert).toHaveBeenCalledTimes(1)
+ expect(fetcher.mock.calls.filter(([url])=>url.endsWith('/candidates'))).toHaveLength(1)
+ const receipt={id:'event',snapshot_id:'s1',snapshot_sha256:snapshot.sha256,scope:'Current version only',kind:'accept',comment:'Reviewed',created_at:snapshot.created_at}
+ await act(async()=>finish(Response.json(receipt)))
+ expect(screen.getByLabelText('明确接受范围')).toHaveProperty('value','')
+ fireEvent.click(screen.getByRole('button',{name:'接受记录'}))
+ expect(screen.getByText('Current version only')).toBeTruthy()
+})
+it('does not treat a background delivery read as a pending save or discard an acceptance reservation',async()=>{
+ const fallback=mockApi(),dirty=new Set<()=>boolean>()
+ const guard=vi.fn((_guard:unknown,check?:()=>boolean)=>{if(check)dirty.add(check);return()=>{if(check)dirty.delete(check)}})
+ let resolve!:(r:Response)=>void
+ vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>url.endsWith('/candidates')?new Promise<Response>(done=>{resolve=done}):fallback(url,init)))
+ render(<DeliveryPackagePanel {...props} registerLeaveGuard={guard} snapshotId="s1"/>)
+ expect([...dirty].some(check=>check())).toBe(false)
+ await act(async()=>{resolve(Response.json(candidates))})
+ fireEvent.click(await screen.findByRole('button',{name:'封包与接受'}))
+ fireEvent.click(await screen.findByRole('button',{name:'追加接受或纠正记录'}))
+ fireEvent.change(screen.getByLabelText('保留项'),{target:{value:'Reserved scope'}})
+ expect([...dirty].some(check=>check())).toBe(true)
+})
+it('rejects a snapshot whose response belongs to a different delivery record',async()=>{
+ const fetcher=mockApi()
+ render(<DeliveryPackagePanel {...props} snapshotId="s2"/>)
+ await screen.findByRole('alert')
+ expect(screen.queryByRole('link',{name:'此快照的固定链接'})).toBeNull()
+ expect(fetcher.mock.calls.some(([u])=>u.endsWith('/snapshots/s1/package'))).toBe(false)
+})
+it('invalidates the reviewed preview when server history is refreshed without discarding edits',async()=>{
+ const fetcher=mockApi()
+ render(<DeliveryPackagePanel {...props} snapshotId="s1"/>)
+ fireEvent.click(await screen.findByRole('button',{name:'从此快照派生新版本'}))
+ fireEvent.change(screen.getByLabelText('本次修改说明'),{target:{value:'Keep my changes'}})
+ fireEvent.click(screen.getByRole('button',{name:'核对所选成员与缺口'}))
+ await screen.findByRole('button',{name:'冻结本次交付快照'})
+ fireEvent.click(screen.getByRole('button',{name:'读取服务器历史并保留草稿'}))
+ await waitFor(()=>expect(fetcher.mock.calls.filter(([u])=>u.endsWith('/candidates'))).toHaveLength(2))
+ await waitFor(()=>expect(screen.getByRole('button',{name:'核对所选成员与缺口'})).toHaveProperty('disabled',false))
+ expect(screen.queryByRole('button',{name:'冻结本次交付快照'})).toBeNull()
+ expect(screen.getByLabelText('本次修改说明')).toHaveProperty('value','Keep my changes')
+})
+it('drops an old ZIP and acceptance history when the next package read revokes access',async()=>{
+ const fallback=mockApi()
+ let denied=false
+ vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>{
+  if(url.endsWith('/package'))return Promise.resolve(denied?Response.json({detail:{}},{status:403}):Response.json({task:{id:'t1',status:'succeeded'},download_url:'/api/v1/projects/p1/deliveries/d1/snapshots/s1/download'}))
+  if(url.endsWith('/acceptances'))return Promise.resolve(Response.json({items:[{id:'a1',scope:'Private acceptance',created_at:snapshot.created_at}]}))
+  return fallback(url,init)
+ }))
+ render(<DeliveryPackagePanel {...props} snapshotId="s1"/>)
+ await screen.findByRole('button',{name:'从此快照派生新版本'})
+ fireEvent.click(screen.getByRole('button',{name:'封包与接受'}))
+ await screen.findByRole('link',{name:'下载此固定交付 ZIP'})
+ denied=true
+ fireEvent.click(screen.getByRole('button',{name:'读回原封包与接受记录'}))
+ await screen.findByRole('alert')
+ expect(screen.queryByRole('link',{name:'下载此固定交付 ZIP'})).toBeNull()
+ expect(screen.queryByText('Private acceptance')).toBeNull()
+})
+it('groups identical source notices by file and fact range without dropping different statuses or legacy details',async()=>{
+ const repeat=[0,1,2].flatMap(index=>[
+  {path:'$.finding.content.facts['+index+'].limitations',value:['只作描述，不能推断因果。']},
+  {path:'$.finding.content.facts['+index+'].observation_level',value:index===2?'sample_inference':'unknown'},
+  {path:'$.finding.content.facts['+index+'].verification_status',value:index===2?'unverified':'verified'},
+ ])
+ const reports=['报告.docx','结果表.xlsx'].map((name,index)=>({...member,id:'m'+index,display_name:name,
+  source_metadata:{source_notices:repeat,source_quality_unresolved:true}}))
+ const source_notices=reports.map(m=>({member_id:m.id,notices:repeat}))
+ const value={...snapshot,members:[...reports,member],source_notices}
+ const fallback=mockApi()
+ vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>url.endsWith('/snapshots/s1')?Promise.resolve(Response.json(value)):fallback(url,init)))
+ render(<DeliveryPackagePanel {...props} analysisOnly snapshotId="s1" requiredVersionId="r1"/>)
+ await screen.findByText('来源限制与材料声明')
+ expect(screen.getAllByText('只作描述，不能推断因果。')).toHaveLength(1)
+ expect(screen.getByText('报告.docx、结果表.xlsx')).toBeTruthy()
+ expect(screen.getByText('事实 1–3')).toBeTruthy()
+ expect(screen.getByText('未知，待核对')).toBeTruthy()
+ expect(screen.getByText('已核对')).toBeTruthy()
+ expect(screen.getByText('未核对')).toBeTruthy()
+ expect(screen.queryByText('数值')).toBeNull()
+ expect(screen.queryByText('notices')).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'质量与限制'}))
+ expect(screen.getAllByText('只作描述，不能推断因果。')).toHaveLength(1)
+ expect(screen.getByText('license unknown')).toBeTruthy()
+})
+it('separates a generated ZIP from a publication to the customer',async()=>{
+ const fallback=mockApi()
+ const downloads:string[]=[]
+ vi.stubGlobal('URL',class extends URL {static createObjectURL=()=> 'blob:test';static revokeObjectURL=()=>{}})
+ vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(function(this:HTMLAnchorElement){downloads.push(this.download)})
+ const filename='分析交付 - 首次交付 - 2026-11-02 00-00-01.zip'
+ vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>url.endsWith('/download')?Promise.resolve(new Response('zip',{
+  headers:{'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(filename)}
+ })):url.endsWith('/package')?Promise.resolve(Response.json({
+  task:{id:'t1',status:'succeeded'},progress:{stage:'published',stages:[]},download_url:'/api/v1/projects/p1/deliveries/d1/snapshots/s1/download'}
+ )):fallback(url,init)))
+ render(<DeliveryPackagePanel {...props} analysisOnly snapshotId="s1" requiredVersionId="r1"/>)
+ await screen.findByRole('link',{name:'下载此固定交付 ZIP'})
+ expect(screen.queryByRole('button',{name:'生成和下载 ZIP'})).toBeNull()
+ expect(screen.queryByRole('button',{name:'创建此快照的统一 ZIP'})).toBeNull()
+ expect(vi.mocked(fetch).mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0)
+ expect(screen.getByText(/已完成 · ZIP 已生成/)).toBeTruthy()
+ expect(screen.queryByText(/已完成 · 已发布/)).toBeNull()
+ fireEvent.click(screen.getByRole('link',{name:'下载此固定交付 ZIP'}))
+ await waitFor(()=>expect(downloads).toEqual([filename]))
+})
 it('round trips exact delivery history and rejects incomplete or unrelated snapshot identities',()=>{
  const hash='#project=p1&section=overview&view=deliveries&delivery=d1&snapshot=s1',route=parseNavigation(hash)
  expect(route).not.toBeNull();expect(serializeNavigation(route!)).toBe(hash)
@@ -240,4 +369,59 @@ it('keeps acceptance and snapshot drafts while switching delivery modules',async
  const fetcher=mockApi();const {container}=render(<DeliveryPackagePanel {...props} snapshotId="s1"/>);fireEvent.click(await screen.findByRole('button',{name:'从此快照派生新版本'}));fireEvent.change(screen.getByLabelText('本次修改说明'),{target:{value:'保留交付草稿'}});
  fireEvent.click(screen.getByRole('button',{name:'封包与接受'}));fireEvent.click(screen.getByRole('button',{name:'追加接受或纠正记录'}));fireEvent.change(screen.getByLabelText('明确接受范围'),{target:{value:'尚未提交的范围'}});
  fireEvent.click(screen.getByRole('button',{name:'交付草稿'}));expect(screen.getByLabelText('本次修改说明')).toHaveProperty('value','保留交付草稿');fireEvent.click(screen.getByRole('button',{name:'封包与接受'}));expect(screen.getByLabelText('明确接受范围')).toHaveProperty('value','尚未提交的范围');expect(container.querySelector('details')).toBeNull();expect(fetcher.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0)
+})
+
+it('keeps verbatim human review notes separate from freshly computed member checks on revision', async () => {
+ const fallback=mockApi()
+ const notes=['Check unknown units', 'source_quality: belongs to a quotation']
+ const value={...snapshot, quality_items:[...notes,'figure_mapping:member1'],manual_quality_items:notes}
+ vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>url.endsWith('/snapshots/s1')?Promise.resolve(Response.json(value)):fallback(url,init)))
+ render(<DeliveryPackagePanel {...props} snapshotId="s1"/>)
+ fireEvent.click(await screen.findByRole('button',{name:'从此快照派生新版本'}))
+ const input=screen.getByLabelText('人工未决质量项（每行一项）') as HTMLTextAreaElement
+ expect(input.value).toBe(notes.join('\n'))
+ fireEvent.change(input,{target:{value:'unknown\n\nNew manual note'}})
+ expect(input.value).toBe('unknown\n\nNew manual note')
+ fireEvent.change(screen.getByLabelText('本次修改说明'),{target:{value:'Revising figure'}})
+ fireEvent.click(screen.getByRole('button',{name:'核对所选成员与缺口'}))
+ await waitFor(()=>expect(fallback.mock.calls.some(([url])=>url.endsWith('/preview'))).toBe(true))
+ const req=fallback.mock.calls.find(([url])=>url.endsWith('/preview'))![1]
+ expect(JSON.parse(String(req?.body)).quality_items.filter(Boolean)).toEqual(['unknown','New manual note'])
+})
+
+it('combines the same finding and source fact ranges and names the distinct source with a different value',async()=>{
+ const fallback=mockApi()
+ const notices=['', '.sources[0].content', '.sources[1].content'].flatMap((scope, i)=>
+   [0,1].map(n=>({path:'$.finding.content'+scope+'.facts['+n+'].limitations',value:i===2?'Separate evidence':'Shared evidence'})))
+ const value={...snapshot,source_notices:[{member_id:member.id,notices}]}
+ vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>url.endsWith('/snapshots/s1')?Promise.resolve(Response.json(value)):fallback(url,init)))
+ render(<DeliveryPackagePanel {...props} analysisOnly snapshotId="s1" requiredVersionId="r1"/>)
+ await screen.findByText('来源限制与材料声明')
+ expect(screen.getAllByText('Shared evidence')).toHaveLength(1)
+ expect(screen.getAllByText('Separate evidence')).toHaveLength(1)
+ expect(screen.getAllByText('事实 1–2')).toHaveLength(2)
+ expect(screen.getByText('研究成果、来源 1')).toBeTruthy()
+ expect(screen.getByText('来源 2')).toBeTruthy()
+})
+
+it('queues one ZIP from the visible analysis snapshot without opening another tab or publishing', async () => {
+ const fallback=mockApi()
+ let submitted=false
+ const fetcher=vi.fn(async (url:string,init?:RequestInit)=>{
+  if (!url.endsWith('/package'))return fallback(url,init)
+  if(init?.method==='POST')submitted=true
+  return Response.json(submitted?{task:{id:'z',status:'succeeded'},progress:{stage:'published'},download_url:url.replace('/package','/download')}:
+   {task:null,download_url:null,progress:null})
+ })
+ vi.stubGlobal('fetch',fetcher)
+ render(<DeliveryPackagePanel {...props} analysisOnly snapshotId="s1" requiredVersionId="r1"/>)
+ const start=await screen.findByRole('button',{name:'创建此快照的统一 ZIP'})
+ await waitFor(()=>expect(start).toHaveProperty('disabled',false))
+ expect(submitted).toBe(false)
+ fireEvent.click(start)
+ fireEvent.click(start)
+ expect((await screen.findByRole('link',{name:'下载此固定交付 ZIP'})).getAttribute('href')).toBe('/api/v1/projects/p1/deliveries/d1/snapshots/s1/download')
+ expect(fetcher.mock.calls.filter(([,init])=>init?.method==='POST').map(([url])=>url))
+  .toEqual(['/api/v1/projects/p1/deliveries/d1/snapshots/s1/package'])
+ expect(fetcher.mock.calls.some(([url])=>url.endsWith('/acceptances'))).toBe(false)
 })

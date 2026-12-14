@@ -137,6 +137,12 @@ def provider_allowed(environment, configuration, call=None):
             and (configuration is None or configuration['bundle']['models']['real_calls_enabled']))
 
 
+def submission_allowed(environment, configuration, execution):
+    if configuration and execution is None:
+        return False
+    return environment == 'test' or provider_allowed(environment, configuration)
+
+
 def check_size(material, allowance):
     from app.domain.admin_configuration.model_consumption import check_input
     payload = wire_material(material)
@@ -264,8 +270,7 @@ class DraftEvidenceReviews:
             else:
                 configuration = resolve(db)
             frozen = selected(configuration, 'literature')
-            if (configuration and frozen is None or self.store.config.environment != 'test'
-                    and not provider_allowed(self.store.config.environment, configuration)):
+            if not submission_allowed(self.store.config.environment, configuration, frozen):
                 raise StorageError('literature_assistance_not_authorized', '文献 AI 核对暂不可用。', 409)
             check_size(snapshot['material'], frozen['input_token_allowance'] if frozen else 12000)
             if found:
@@ -292,4 +297,17 @@ class DraftEvidenceReviews:
                 view = self.assistance.view(db, project, row['id'])
                 result.append(dict(id=row['id'], status=row['status'], material=snapshot['material'],
                                    result=view['result'], model_calls=view['model_calls'], error_code=row['error_code']))
-            return dict(items=result, sentences=sentences(fragment['text']), is_current=is_current)
+            view = dict(items=result, sentences=sentences(fragment['text']), is_current=is_current)
+            if is_current:
+                from app.domain.admin_configuration.bindings import resolve
+                from app.domain.admin_configuration.model_consumption import selected
+                from app.domain.model_usage.contracts import ModelPolicy
+                from app.domain.model_usage.pricing import reserve_micro_usd
+                from .contracts import installed_execution_policy
+                version = resolve(db)
+                execution = selected(version, 'literature') if version else installed_execution_policy()
+                view['can_submit'] = submission_allowed(self.store.config.environment, version, execution)
+                if view['can_submit'] and execution:
+                    view['call_estimate_micro_usd'] = reserve_micro_usd(
+                        ModelPolicy.model_validate(execution['policy']), execution['input_token_allowance'])
+            return view

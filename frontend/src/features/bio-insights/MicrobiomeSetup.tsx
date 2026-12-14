@@ -1,9 +1,7 @@
 import {useState} from 'react'
 import {useI18n} from '../../shared/i18n'
-import type {Config} from './contracts'
 import {ConfigField,ConfigList,SourceChoice,Field,type ConfigProps} from './InsightShared'
 import {strings,text} from './state'
-export const defaultMicrobiomeConfig=():Config=>({kind:'comparison',schema_version:4,mode:'microbiome',recipe:'microbiome_diversity_v1',output_language:'zh-CN',processed_source_id:'',abundance_scale:'fraction',rounding_tolerance:0.0002,closure_confirmed:false,closure_basis:'',measurement_pipeline:'',classification_database:'',classification_version:'',host_identity:'',feature_identity:'',taxonomy_columns:['Kingdom','Phylum','Class','Order','Family','Genus'],aggregate_rank:'Genus',taxonomy_na_values:['','NA','N/A','\\N'],group_column:null,unit_column:null,pair_column:null,design:'descriptive',independence_confirmed:false,independence_basis:'',alpha_metrics:['shannon','simpson','observed_features'],alpha_method:'welch_t',contrasts:[],family_contrast_ids:[],beta_inference:false,permutations:999,seed:0,top_n:10})
 export default function MicrobiomeSetup({config,onChange,sources}:ConfigProps){const {t}=useI18n(),p={config,onChange},[contrastText,setContrastText]=useState(JSON.stringify(config.contrasts??[],null,2)),[bad,setBad]=useState(false)
  const check=(name:string,label:string)=><label className="insight-check"><input type="checkbox" checked={config[name]===true} onChange={e=>onChange({...config,[name]:e.target.checked})}/>{t(label)}</label>
  return <section><h3>{t('微生物组组成与多样性')}</h3><p>{t('先在定量矩阵入口选择微生物组 assay，导入 feature×sample counts／明确 fraction 或 percent、taxonomy 与完整样本表；保存不变尺度处理版本。此处固定该版本及方法，不截断完整丰度表。')}</p><SourceChoice {...p} sources={sources.filter(s=>s.source_kind==='bio_processed_dataset_version')} name="processed_source_id" label="微生物组固定处理版本" role="processed"/>

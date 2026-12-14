@@ -11,7 +11,7 @@ from app.api.upload_limit import bio_upload_form
 from app.core.exceptions import StorageError
 from app.domain.file_batches import BatchInput, BioUploadService
 from app.domain.bioinformatics.contracts import BioImportRequest, BioImportRequestV2, BioConfirmRequest
-from app.domain.bioinformatics.tabular_contracts import BioImportRequestV3
+from app.domain.bioinformatics.tabular_contracts import Assay, BioImportRequestV3
 from app.domain.bioinformatics.single_cell_contracts import SingleCellImportRequest
 from app.domain.bioinformatics.service import BioDatasetService
 from app.domain.bioinformatics.settings import BioLimits
@@ -55,6 +55,11 @@ async def upload(project_id: str, batch_id: str, item_id: str, store: Store, req
             BioUploadService(store).upload, project_id, batch_id, item_id, file.filename, file.file, file.size)
 
 
+@router.get('/{project_id}/files/{file_id}/tabular-header')
+def tabular_header(project_id: str, file_id: str, store: Store):
+    return {'columns': BioDatasetStore(store).tabular_header(project_id, file_id)}
+
+
 @router.post('/{project_id}/bio-imports',status_code=202)
 def create_import(project_id:str,request:BioImportRequest | BioImportRequestV2 | BioImportRequestV3 | SingleCellImportRequest,store:Store,idempotency_key:Key):
     return BioDatasetService(store).create(project_id,request,idempotency_key)
@@ -71,8 +76,14 @@ def confirm(project_id:str,import_id:str,request:BioConfirmRequest,store:Store,i
 
 
 @router.get('/{project_id}/bio-datasets')
-def datasets(project_id:str,store:Store,page:Page=1,page_size:Annotated[int,Query(ge=5,le=5),BeforeValidator(decimal_query_integer)]=5):
-    return BioDatasetStore(store).list(project_id,page)
+def datasets(
+    project_id: str,
+    store: Store,
+    page: Page = 1,
+    page_size: Annotated[int, Query(ge=5, le=5), BeforeValidator(decimal_query_integer)] = 5,
+    assay: Assay | Literal['visium', 'single_cell'] | None = None,
+):
+    return BioDatasetStore(store).list(project_id, page, assay)
 
 
 @router.get('/{project_id}/bio-datasets/{dataset_id}/versions/{version_id}')

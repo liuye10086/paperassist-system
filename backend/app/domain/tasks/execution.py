@@ -98,56 +98,18 @@ def run_task(task_id, task_revision, *, config=None, directory=None):
 
 
 def _run_task_in_slot(task_id, task_revision, *, config=None, directory=None):
-    from app.domain.statistics_execution.execution import run_statistics_task
-    from app.domain.literature.execution import run_literature_task
-    from app.domain.literature_assistance.execution import run_assistance_task
-    def run_projection_task(*args, **kwargs):
-        from app.domain.figure_workbench.projection_execution import run_projection_task as execute
-        return execute(*args, **kwargs)
-    from app.domain.tasks.file_parse_execution import run_parse_file_task
-    from app.domain.tasks.dataset_execution import run_dataset_task
-    from app.domain.tasks.dataset_preparation_execution import run_preparation_task
-    from app.domain.tasks.ocr_review_execution import run_ocr_review_task
-    from app.domain.tasks.analysis_plan_execution import run_analysis_plan_task
-    from app.domain.tasks.recommendation_execution import run_recommendation_task
-    from app.domain.report_collections.execution import run_collection_word_task
-    from app.domain.figure_workbench.execution import run_figure_workbench_task, run_figure_explanation_task
-    repository = TaskExecutionStore(config=config, directory=directory)
+    from app.domain.bio_insights.task_contracts import INSIGHT_TASKS
+    from app.domain.tasks.registry import TASK_HANDLERS
+
     if not isinstance(task_id, str) or type(task_revision) is not int:
         return None
+    repository = TaskExecutionStore(config=config, directory=directory)
     with repository.connection() as db:
         task = db.execute('SELECT task_type FROM tasks WHERE id=%s AND revision=%s',
                           (task_id, task_revision)).fetchone()
-    if not task:
+    if not task or task['task_type'] not in TASK_HANDLERS:
         return None
-    from app.domain.layout_exports.execution import run_layout_task
-    from app.domain.manuscripts.execution import run_manuscript_task
-    from app.domain.manuscript_writing.execution import run_manuscript_writing_task
-    from app.domain.school_templates.execution import run_school_template_task
-    from app.domain.journals.execution import run_journal_task
-    from app.domain.journals.format_execution import run_format_task
-    from app.domain.journals.adaptation_execution import run_adaptation_task
-    from app.domain.review_rounds.execution import run_review_round_task
-    from app.domain.review_rounds.revision_execution import run_review_revision_task
-    from app.domain.review_rounds.document_execution import run_review_document_export_task
-    from app.domain.school_templates.suggestion_execution import run_school_suggestion_task
-    from app.domain.bioinformatics.execution import run_bio_import_task as run_bio_import
-    from app.domain.bioinformatics.analysis_execution import run_bio_analysis_task, run_bio_figure_task,run_bio_annotation_task
-    from app.domain.bio_insights.task_contracts import INSIGHT_TASKS
-    if task['task_type'] == 'reader_report_narrative':
-        from app.domain.reader_reports.execution import run_reader_report_task
-        return run_reader_report_task(task_id, task_revision, config=config, directory=directory)
-    if task['task_type']=='bio_annotation':return run_bio_annotation_task(task_id,task_revision,config=config,directory=directory)
-    if task['task_type'] == 'bio_cloud_run':
-        from app.domain.bio_cloud.execution import run_bio_cloud_task
-        return run_bio_cloud_task(task_id, task_revision, config=config, directory=directory)
-    if task['task_type'] in INSIGHT_TASKS:
-        from app.domain.bio_insights.execution import run_bio_insight_task
-        return run_bio_insight_task(task_id,task_revision,task_type=task['task_type'],config=config,directory=directory)
-    from app.domain.research_results.execution import run_research_figure_task,run_research_report_task,run_research_candidate_task
-    from app.domain.delivery_packages.service import run_delivery_package_task
-    executor = {'delivery_package':run_delivery_package_task,'research_fact_draft':run_research_candidate_task,'research_report':run_research_report_task,'research_figure':run_research_figure_task,'bio_analysis':run_bio_analysis_task,'bio_figure':run_bio_figure_task,'bio_import':run_bio_import,'school_rule_suggestion':run_school_suggestion_task,'review_document_export':run_review_document_export_task,'review_revision':run_review_revision_task,'review_round_plan':run_review_round_task,'journal_adaptation':run_adaptation_task,'journal_format_check':run_format_task,'journal_recommendation':run_journal_task,'school_template_parse':run_school_template_task,'layout_docx':run_layout_task,'manuscript_writing':run_manuscript_writing_task,'manuscript_draft':run_manuscript_task,'manuscript_docx':run_manuscript_task,'literature_assistance':run_assistance_task,'literature_search':run_literature_task,'figure_projection':run_projection_task,'statistics_compute':run_statistics_task,'figure_workbench':run_figure_workbench_task,'figure_explanation':run_figure_explanation_task,'collection_word_report': run_collection_word_task, 'word_report': run_word_task, 'explanation': run_explanation_task,
-                'boxplot': run_boxplot_task, 'parse_file': run_parse_file_task, 'extract_dataset': run_dataset_task,
-                'prepare_dataset': run_preparation_task, 'review_ocr': run_ocr_review_task,
-                'analysis_plan': run_analysis_plan_task, 'analysis_recommendation':run_recommendation_task}.get(task['task_type'])
-    return executor(task_id, task_revision, config=config, directory=directory) if executor else None
+    kind = task['task_type']
+    execute = TASK_HANDLERS[kind].executor()
+    options = {'task_type': kind} if kind in INSIGHT_TASKS else {}
+    return execute(task_id, task_revision, config=config, directory=directory, **options)

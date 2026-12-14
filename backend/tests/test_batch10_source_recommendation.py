@@ -30,9 +30,13 @@ def test_v5_one_call_source_reference_and_frozen_local_mapping(client,monkeypatc
     created=client.post(base+'/analysis-recommendations',json=body,headers={'Idempotency-Key':'v5-source'})
     assert created.status_code==202,created.text
     task=created.json()
+    replay=client.post(base+'/analysis-recommendations',json=body,headers={'Idempotency-Key':'second-tab'})
+    assert replay.status_code==200 and replay.json()['id']==task['id']
     provider=Provider();done=run_recommendation_task(task['id'],task['revision'],provider_factory=lambda:provider)
     assert done['status']=='succeeded',done
     assert len(provider.posts)==1
+    cached=client.post(base+'/analysis-recommendations',json=body,headers={'Idempotency-Key':'after-refresh'})
+    assert cached.status_code==200 and cached.json()['id']==task['id'] and cached.json()['status']=='succeeded'
     payload=provider.posts[0]
     assert payload['source_aliases']==[dict(code='F1',level='file'),dict(code='S1',level='sheet'),dict(code='D1',level='dataset')]
     assert 'LOCAL SUMMARY SENTINEL' not in str(payload) and 'source_mapping' not in payload

@@ -7,7 +7,7 @@ import './auth.css'
 import PasswordForm from './PasswordForm'
 import RegistrationForm from './RegistrationForm'
 import LanguageControl from './LanguageControl'
-import { apiError, isLocale, message, setLocale, useI18n, type Locale } from '../../shared/i18n'
+import { apiError, isLocale, message, setLocale, useI18n, type Locale } from '../../shared/i18n/auth'
 
 type Session = { user: { id: string; email: string; role: string; ui_language?: Locale }; csrf_token: string }
 type Status = 'restoring' | 'unavailable' | 'anonymous' | 'authenticated'

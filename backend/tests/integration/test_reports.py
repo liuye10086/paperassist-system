@@ -19,8 +19,8 @@ from tests.api.test_boxplot import cloud, prepared, generate  # noqa: F401
 from tests.integration.test_explanations import writer, ready, submit, seed_legacy, recover  # noqa: F401
 
 
-def report_ready(client):
-    base, file, result, figure, url = ready(client)
+def report_ready(client, *, wait_for_task=None):
+    base, file, result, figure, url = ready(client, wait_for_task=wait_for_task)
     # Existing report tests consume a historical saved explanation, not a new
     # unified task. New explanations are covered by explicit worker tests.
     seed_legacy(client, url, figure)

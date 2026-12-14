@@ -56,6 +56,23 @@ async function pick(user: ReturnType<typeof userEvent.setup>, structure = 's1', 
  await user.selectOptions(screen.getByLabelText('分析工作表'), d)
  await screen.findByLabelText('数值列')
 }
+test('raw start saves and queues once, then opens the result without a separate check or execution', async () => {
+ const fetch = mockApi(), original = fetch.getMockImplementation()!
+ fetch.mockImplementation(async (url,init) => {
+  if (url.endsWith('/analysis-setup') && init?.method === 'PUT') return Response.json(saved)
+  if (url.endsWith('/analysis-result')) return Response.json({current_revision:1,is_current:true,result})
+  return original(url,init)
+ })
+ const user = userEvent.setup()
+ await open(user)
+ await pick(user)
+ await user.selectOptions(screen.getByLabelText('数值列'),'A')
+ await user.dblClick(screen.getByRole('button',{name:'开始分析'}))
+ await screen.findByRole('table',{name:'描述统计结果'})
+ const writes = fetch.mock.calls.filter(([,init])=>['PUT','POST'].includes(init?.method??''))
+ expect(writes).toHaveLength(1)
+ expect(JSON.parse(String(writes[0][1]?.body))).toEqual({...selection,dataset_id:'d1',expected_revision:0,run_after_save:true})
+})
 test('requires explicit version and sheet before loading a dataset profile or posting', async () => {
  const fetch = mockApi(); const user = userEvent.setup(); const select = await open(user)
  expect(select.value).toBe('')
@@ -183,7 +200,8 @@ test('saving field configuration checks the real figure draft scope before repla
   await user.click(screen.getByRole('button',{name:'图表工作台与集合'}))
   await user.click(screen.getByRole('button',{name:'查看历史已确认结果'}))
   await user.selectOptions(await screen.findByLabelText('图表与报告所用结果'),correlationResult.id)
-  await user.click(await screen.findByRole('button',{name:'继续编辑图表草稿'}))
+  await user.click(await screen.findByRole('button',{name:'新建独立图表'}))
+  expect(screen.queryByRole('button',{name:'继续编辑图表草稿'})).toBeNull()
   const title=await screen.findByRole('textbox',{name:'图标题'}) as HTMLInputElement
   await user.type(title,'Synthetic unsaved figure title')
   await user.click(screen.getByRole('button',{name:'字段配置'}))
@@ -432,6 +450,38 @@ test('assigned analyst can read the saved raw statistics but must open quality c
  expect(onOpenQuality).toHaveBeenCalledWith('f1')
 })
 
+test.each([true, false])('uses only the exact verified handoff from QC (confirmed=%s)', async confirmed => {
+ const accepted = {...qualityVersion, quality_confirmed:true}
+ const requested = {...accepted,id:'next',version:3,source:{...accepted.source,dataset_id:'next',dataset_version:3}}
+ const fetch = mockApi({saved:{...saved,source:accepted.source}}), original = fetch.getMockImplementation()!
+ fetch.mockImplementation(async (url, init) => {
+  if (url.endsWith('/prepared-dataset-versions/pd2')) return Response.json(accepted)
+  if (url.endsWith('/prepared-dataset-versions/next')) return Response.json({...requested,quality_confirmed:confirmed})
+  if (url.includes('/prepared-dataset-versions?')) return Response.json({items:[accepted],total:8,page:1,page_size:5})
+  return original(url,init)
+ })
+ const done = vi.fn()
+ render(<AnalysisSetup projectId="p1" fileId="f1" files={files} requireQuality requestedSource={requested.source}
+          onRequestedSourceConsumed={done} />)
+ await waitFor(()=>expect(done).toHaveBeenCalledTimes(1))
+ const picker = screen.getByLabelText('整理数据版本') as HTMLSelectElement
+ expect(picker.value).toBe(confirmed?'next':'pd2')
+ const reads = () => fetch.mock.calls.map(([url]) => new URL(url,'http://test'))
+ await waitFor(() => expect(reads().filter(url=>url.pathname.endsWith('/analysis-profile'))
+   .map(url=>url.searchParams.get('dataset_id'))).toEqual([picker.value]))
+ expect(reads().filter(url=>url.pathname.endsWith('/prepared-dataset-versions/next'))).toHaveLength(1)
+ expect(reads().filter(url=>url.pathname.endsWith('/prepared-dataset-versions/pd2'))).toHaveLength(confirmed ? 0 : 1)
+ if (!confirmed) {
+  expect(await screen.findByText('数据来源或版本不一致，请重新载入配置。')).toBeTruthy()
+  const field = (await screen.findByLabelText('研究问题')) as HTMLTextAreaElement
+  expect(field.disabled).toBe(true)
+  await userEvent.click(screen.getByRole('button',{name:'使用原先选中的整理版本 v2'}))
+  expect(field.disabled).toBe(false)
+  expect(screen.queryByText('数据来源或版本不一致，请重新载入配置。')).toBeNull()
+ }
+ expect(fetch.mock.calls.some(([,init])=>init?.method==='POST'||init?.method==='PUT')).toBe(false)
+})
+
 test('returning from quality control refreshes the prepared versions without losing the current draft', async () => {
  const accepted = {...qualityVersion, quality_confirmed:true}
  const second = {...accepted, id:'next', version:3, source:{...accepted.source, dataset_id:'next',dataset_version:3}}
@@ -456,7 +506,7 @@ test('returning from quality control refreshes the prepared versions without los
  expect(unit.value).toBe('draft')
 })
 
-test('a first analyst plan uses the explicitly selected QC version and explains a server-side quality rejection', async () => {
+test('a first analyst plan preselects the only confirmed QC version and explains a server-side quality rejection', async () => {
  const fetch = mockApi(), original = fetch.getMockImplementation()!
  fetch.mockImplementation(async (url, init) => {
   if (url.includes('/prepared-dataset-versions?')) return Response.json({items:[{...qualityVersion, quality_confirmed:true}], total:1, page:1, page_size:5})
@@ -468,8 +518,8 @@ test('a first analyst plan uses the explicitly selected QC version and explains 
  render(<AnalysisSetup projectId="p1" files={files} fileId="f1" requireQuality/>)
  await screen.findByRole('option', {name:/Sheet1.*已确认质控/})
  const picker = screen.getByLabelText('整理数据版本') as HTMLSelectElement
- expect(picker.value).toBe('')
- await user.selectOptions(picker, qualityVersion.id)
+ await waitFor(()=>expect(picker.value).toBe(qualityVersion.id))
+ expect(fetch.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
  await user.selectOptions(await screen.findByLabelText('数值列'), 'A')
  await user.click(screen.getByRole('button', {name:'分析方案'}))
  await user.type(screen.getByLabelText('研究问题'), 'Measure the synthetic data')
@@ -502,6 +552,9 @@ test('assigned analyst can use a QC-derived filter and switching sources restore
  expect(picker.querySelector('option[value="filter"]')?.textContent).toContain('已确认质控')
  expect(picker.querySelector('option[value="sibling"]')?.textContent).toContain('待质控')
  await user.selectOptions(picker, 'filter')
+ await screen.findByLabelText('数值列')
+ expect(screen.queryByText('当前配置已关联已确认分析计划。')).toBeNull()
+ expect(screen.getByText(/所选来源为整理数据.+v3，已保存配置使用整理数据.+v2/)).toBeTruthy()
  await user.click(screen.getByRole('button', {name: '统计结果'}))
  expect(await screen.findByText(/所选来源为整理数据.+v3，已保存配置使用整理数据.+v2/)).toBeTruthy()
  expect((screen.getByRole('button', {name: '执行描述统计'}) as HTMLButtonElement).disabled).toBe(true)
@@ -538,7 +591,12 @@ test.each([false,true])('parent setup stays mounted after published plan (initia
  })
  const user=userEvent.setup();render(<AnalysisSetup projectId="p1" files={files}/>);await user.selectOptions(screen.getByLabelText('用于分析的文件'),'f1')
  await user.click(screen.getByRole('button',{name:'分析方案'}))
- if(!initiallyPublished){await user.click(screen.getByRole('button',{name:'方案历史'}));await user.click(await screen.findByRole('button',{name:/分析计划第 1 版/}));await user.click(await screen.findByRole('button',{name:'确认并发布分析计划'}));await screen.findByRole('button',{name:'载入已发布分析计划'});expect(fetch.mock.calls.filter(([url])=>url.endsWith('/analysis-setup'))).toHaveLength(1);await user.click(screen.getByRole('button',{name:'载入已发布分析计划'}))}
+ if(!initiallyPublished){await user.click(screen.getByRole('button',{name:'方案历史'}));await user.click(await screen.findByRole('button',{name:/分析计划第 1 版/}));await user.click(await screen.findByRole('button',{name:'按上述处理开始分析'}))
+   const request=fetch.mock.calls.find(([url])=>url.endsWith('/analysis-plan/decisions'))
+   expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({operation:'approve',run_after_publish:true})
+   await waitFor(()=>expect(screen.getByRole('button',{name:'统计结果'}).getAttribute('aria-current')).toBe('step'))
+   expect(screen.queryByRole('button',{name:'载入已发布分析计划'})).toBeNull()
+ }
  await screen.findByText('当前配置已关联已确认分析计划。')
  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,100))})
  expect(fetch.mock.calls.filter(([url])=>url.endsWith('/analysis-setup'))).toHaveLength(initiallyPublished?1:2)
@@ -617,4 +675,74 @@ test('restoring the exact prepared source preserves its saved explicit unit rath
  await user.selectOptions(screen.getByLabelText('用于分析的文件'), 'f1')
  expect((await screen.findByLabelText('数值列') as HTMLSelectElement).value).toBe('A')
  expect((screen.getByLabelText('数值单位（可选）') as HTMLInputElement).value).toBe('mcg')
+})
+
+test('a saved analysis opens directly without reading unrelated sources, history artifacts or a duplicate handoff',async()=>{
+ const accepted={...qualityVersion,quality_confirmed:true}
+ const fetch=mockApi({saved:{...saved,source:accepted.source}}), original=fetch.getMockImplementation()!
+ fetch.mockImplementation(async (url,init)=>{
+   if(url.endsWith('/prepared-dataset-versions/pd2'))return Response.json(accepted)
+   if(url.includes('/analysis-plans?'))return Response.json({items:[],total:0,page:1,page_size:5})
+   if(url.includes('/prepared-dataset-versions?'))return Response.json({items:[accepted],total:1,page:1,page_size:5})
+   return original(url,init)
+ })
+ const consumed=vi.fn()
+ const props={projectId:'p1',fileId:'f1',files,requireQuality:true}
+ const view=render(<AnalysisSetup {...props} stage="plan" requestedSource={accepted.source} onRequestedSourceConsumed={consumed}/>)
+ await screen.findByLabelText('计划方法')
+ await waitFor(()=>expect(consumed).toHaveBeenCalledTimes(1))
+ const calls=fetch.mock.calls.map(([url])=>url)
+ expect(calls.filter(url=>url.endsWith('/prepared-dataset-versions/pd2'))).toHaveLength(1)
+ expect(calls.filter(url=>/structure-versions|prepared-dataset-versions\?|analysis-result|analysis-runs|\/profile$/.test(url))).toEqual([])
+ view.rerender(<AnalysisSetup {...props} stage="setup"/>)
+ await waitFor(()=>expect(fetch.mock.calls.filter(([url])=>url.includes('prepared-dataset-versions?'))).toHaveLength(1))
+ await userEvent.selectOptions(screen.getByLabelText('数据来源类型'),'raw')
+ await waitFor(()=>expect(fetch.mock.calls.filter(([url])=>url.includes('structure-versions?'))).toHaveLength(1))
+})
+
+test.each(['refresh', 'manual', 'new revision', 'different owner', 'lost quality', 'statistics'] as const)(
+ 'keeps an unsaved quality selection only in its original file, session and setup revision (%s)', async scenario => {
+ const { setApiSession, clearApiSession } = await import('../../shared/api/client')
+ setApiSession('setup-test', 'analyst-1')
+ const accepted = {...qualityVersion, quality_confirmed:true}
+ const requested = {...accepted,id:'after-qc',version:3,source:{...accepted.source,dataset_id:'after-qc',dataset_version:3}}
+ const setup = {...saved, source:accepted.source}
+ const fetch = mockApi({saved:setup}), original = fetch.getMockImplementation()!
+ let restored = false
+ fetch.mockImplementation(async (url,init) => {
+  if (url.endsWith('/prepared-dataset-versions/pd2')) return Response.json(accepted)
+  if (url.endsWith('/prepared-dataset-versions/after-qc')) return Response.json({
+   ...requested, quality_confirmed: !restored || scenario !== 'lost quality',
+  })
+  if (url.includes('/prepared-dataset-versions?')) return Response.json({items:[accepted],total:8,page:1,page_size:5})
+  if (url.includes('/analysis-plans?')) return Response.json({items:[],total:0,page:1,page_size:5})
+  return original(url,init)
+ })
+ const done = vi.fn()
+ const props = {projectId:'p1',fileId:'f1',files,requireQuality:true}
+ try {
+  const first = render(<AnalysisSetup {...props} stage="setup" requestedSource={requested.source} onRequestedSourceConsumed={done}/>)
+  await waitFor(()=>expect(done).toHaveBeenCalledTimes(1))
+  first.rerender(<AnalysisSetup {...props} stage="setup"/>)
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: '字段配置' }))
+  expect((screen.getByLabelText('整理数据版本') as HTMLSelectElement).value).toBe(requested.id)
+  if (scenario === 'manual') await userEvent.selectOptions(screen.getByLabelText('整理数据版本'),accepted.id)
+  first.unmount()
+  if (scenario === 'different owner') setApiSession('other-token', 'analyst-2')
+  if (scenario === 'new revision') setup.revision += 1
+  fetch.mockClear()
+  restored = true
+  render(<AnalysisSetup {...props} stage={scenario === 'statistics' ? 'statistics' : 'setup'}/>)
+  const choice = await screen.findByLabelText('整理数据版本')
+  if (scenario === 'lost quality') await screen.findByText('数据来源或版本不一致，请重新载入配置。')
+  await waitFor(() => expect((choice as HTMLSelectElement).value).toBe(scenario === 'refresh' ? requested.id : accepted.id))
+  expect(document.activeElement).toBe(document.body)
+  const reads = fetch.mock.calls.filter(([url])=>url.endsWith('/prepared-dataset-versions/after-qc'))
+  expect(reads).toHaveLength(scenario === 'refresh' || scenario === 'lost quality' ? 1 : 0)
+  expect(fetch.mock.calls.filter(([url])=>url.endsWith('/prepared-dataset-versions/pd2'))).toHaveLength(scenario === 'refresh' ? 0 : 1)
+  expect(fetch.mock.calls.some(([,init])=>init?.method==='POST'||init?.method==='PUT')).toBe(false)
+ } finally {
+  cleanup()
+  clearApiSession()
+ }
 })

@@ -27,8 +27,8 @@ def configured(client, rows=None, **changes):
     return base, record
 
 
-def run(client, base, revision=1):
-    response = statistics_post(client, base + '/analysis-runs', json={'expected_revision': revision})
+def run(client, base, revision=1, *, wait_for_task=None):
+    response = statistics_post(client, base + '/analysis-runs', wait_for_task=wait_for_task, json={'expected_revision': revision})
     assert response.status_code == 200, response.text
     return response.json()
 

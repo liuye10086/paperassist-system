@@ -164,9 +164,9 @@ class ArtifactCache:
             return
         shutil.rmtree(path, ignore_errors=True)
 
-    def obtain(self, key, build):
+    def obtain(self, key, build, *, reusable=None):
         found = self.read(key)
-        if found:
+        if found and (reusable is None or reusable(found['metadata'])):
             return found
         self.prune()
         pointer = self._path(key)

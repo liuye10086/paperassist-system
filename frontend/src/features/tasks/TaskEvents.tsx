@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiError, useI18n } from '../../shared/i18n'
-import { taskErrorMessage, taskRequest } from './taskApi'
+import { pollTaskRead, reconnectMessage, taskErrorMessage, taskRequest } from './taskApi'
 import { eventNames, isEventPage, phaseNames, type ErrorCategory, type EventPage, type TaskEvent, type TaskType } from './taskTypes'
 import { useDocumentVisible } from './useDocumentVisible'
 
@@ -15,28 +15,30 @@ export default function TaskEvents({ taskId, taskType, live, refreshKey, active 
   const cursor = useRef(0)
   useEffect(() => {
     if (!active || !visible) return
-    let mounted = true; let timer = 0
-    const controller = new AbortController()
-    async function load() {
-      const after = cursor.current
-      try {
-        const result = await taskRequest(`/api/v1/tasks/${encodeURIComponent(taskId)}/events?after=${after}&limit=50`, controller,
+    return pollTaskRead(
+      controller => {
+        const after = cursor.current
+        return taskRequest(`/api/v1/tasks/${encodeURIComponent(taskId)}/events?after=${after}&limit=50`, controller,
           (value): value is EventPage => isEventPage(value, taskId, after), '任务记录读取失败，请重试。')
-        if (!mounted || controller.signal.aborted) return
+      },
+      result => {
         cursor.current = result.next_cursor
         setEvents(previous => [...new Map([...previous, ...result.items].map(event => [event.seq, event])).values()].sort((a, b) => a.seq - b.seq))
         setError(''); setHasMore(result.has_more)
         // Drain only one bounded page each cycle; the cursor never skips an unread page.
-        if (live || result.has_more) timer = window.setTimeout(() => void load(), 5000)
-      } catch (cause) { if (mounted) setError(taskErrorMessage(cause, '任务记录读取失败，请重试。', customerView)) }
-      finally { if (mounted) setLoading(false) }
-    }
-    void load()
-    return () => { mounted = false; controller.abort(); window.clearTimeout(timer) }
+        return live || result.has_more
+      },
+      (cause, reconnecting, unavailable) => {
+        if (unavailable) { cursor.current = 0; setEvents([]); setHasMore(false) }
+        setError(reconnecting ? reconnectMessage : taskErrorMessage(cause, '任务记录读取失败，请重试。', customerView))
+      },
+      () => setLoading(false),
+    )
   }, [taskId, live, refreshKey, visible, active, attempt, customerView])
   return <section className="task-events" hidden={!active} aria-label={t('执行记录')} aria-busy={loading}>
     <div className="task-section-heading"><h3>{t('执行记录')}</h3><button type="button" disabled={loading} onClick={() => { setLoading(true); setError(''); setAttempt(value => value + 1) }}>{t('刷新执行记录')}</button></div>
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
+    {error === reconnectMessage && <p role="status" className="task-scope-note">{t(error)}</p>}
+    {error && error !== reconnectMessage && <p role="alert" className="error-panel">{t(error)}</p>}
     {loading && !events.length && <p role="status">{t('正在读取执行记录……')}</p>}
     {!loading && !events.length && !error && <p>{t('尚无已保存的执行记录。')}</p>}
     <ol className="task-event-list">{events.map(event => <EventRecord key={event.seq} event={event} taskType={taskType} customerView={customerView} />)}</ol>

@@ -8,6 +8,9 @@ import { useResearchRead } from '../research-results/api'
 import CustomerFeedback from './CustomerFeedback'
 import { customerBase, type DeliveryDetail, type DeliveryMember, type DeliverySummary } from './customerWorkspaceApi'
 
+type DownloadTarget = { delivery_id: string } & ({ kind: 'package' } | { kind: 'member'; member_id: string })
+type DeliveryList = { items: DeliverySummary[]; downloads?: Record<string, DownloadTarget> }
+
 type Props = {
   projectId: string
   initialSnapshotId?: string
@@ -23,7 +26,7 @@ export default function CustomerDeliveries({ projectId, initialDeliveryId, initi
   const selected = initialSnapshotId ?? null
   const returnDelivery = useRef<string | null>(null)
   const returnButton = useRef<HTMLButtonElement | null>(null)
-  const read = useResearchRead<{ items: DeliverySummary[] }>(customerBase(projectId) + '/deliveries', selected === null)
+  const read = useResearchRead<DeliveryList>(customerBase(projectId) + '/deliveries', selected === null)
   const deliveries = read.data?.items.filter(item => !initialDeliveryId || item.delivery_id === initialDeliveryId)
   useLayoutEffect(() => {
     if (!selected && returnDelivery.current) {
@@ -37,7 +40,7 @@ export default function CustomerDeliveries({ projectId, initialDeliveryId, initi
   return <div className="customer-section customer-deliveries">
     <div className="customer-section-heading">
       <h1 ref={headingRef} tabIndex={-1} className={showHeading ? undefined : 'visually-hidden'}>{t('已发布交付')}</h1>
-      <button type="button" className="button-accent" disabled={read.loading} onClick={read.refresh}>{t('刷新交付')}</button>
+      <button type="button" className="button-accent" disabled={read.loading} onClick={()=>read.refresh('invalidate')}>{t('刷新交付')}</button>
     </div>
     {read.error && <p role="alert" className="error-panel">{t(read.error)}</p>}
     {!read.data && !read.error && <p className="visually-hidden" role="status">{t('正在读取已发布交付……')}</p>}
@@ -45,7 +48,7 @@ export default function CustomerDeliveries({ projectId, initialDeliveryId, initi
       ? <p>{t(initialDeliveryId ? '此交付暂无已发布版本。' : '此项目暂无已发布交付。')}</p>
       : groupByDelivery(deliveries).map(([current, ...older]) => {
         const version = (delivery: DeliverySummary, isCurrent: boolean) => <DeliveryVersion key={delivery.id}
-          projectId={projectId} delivery={delivery} current={isCurrent}
+          projectId={projectId} delivery={delivery} current={isCurrent} target={read.data?.downloads?.[delivery.id]}
           viewRef={button => { if (returnDelivery.current === delivery.id) returnButton.current = button }}
           onOpen={() => { returnDelivery.current = delivery.id; onSelectSnapshot(delivery.id) }} />
         const headingId = `customer-delivery-${current.id}`
@@ -68,11 +71,16 @@ export default function CustomerDeliveries({ projectId, initialDeliveryId, initi
 // Published snapshots arrive newest first; keep that order, so each group starts with its current delivery.
 function groupByDelivery(items: DeliverySummary[]) {
   const groups = new Map<string, DeliverySummary[]>()
-  for (const item of items) groups.set(item.delivery_id, [...groups.get(item.delivery_id) ?? [], item])
+  for (const item of items) {
+    const versions = groups.get(item.delivery_id)
+    if (versions) versions.push(item)
+    else groups.set(item.delivery_id, [item])
+  }
   return [...groups.values()]
 }
 
-function DeliveryVersion({ projectId, delivery, current, viewRef, onOpen }: {
+function DeliveryVersion({ projectId, delivery, current, viewRef, onOpen, target }: {
+  target?: DownloadTarget
   projectId: string
   delivery: DeliverySummary
   current: boolean
@@ -80,7 +88,9 @@ function DeliveryVersion({ projectId, delivery, current, viewRef, onOpen }: {
   onOpen: () => void
 }) {
   const { t } = useI18n()
+  const href = directDownload(projectId, delivery, target)
   const name = current ? delivery.title : `${delivery.title} ${t('第 {revision} 版', { revision: delivery.revision })}`
+  const download = t('下载交付 {title}', { title: name })
   return <li className="customer-delivery-row">
     <div className="customer-delivery-info">
       {!current && <strong>{delivery.title}</strong>}
@@ -93,31 +103,20 @@ function DeliveryVersion({ projectId, delivery, current, viewRef, onOpen }: {
     <div className="customer-actions">
       <button type="button" className="button-accent" aria-label={t('查看交付 {title}', { title: name })}
         ref={viewRef} onClick={onOpen}>{t('查看详情')}</button>
-      <DeliveryDownload projectId={projectId} delivery={delivery} label={t('下载交付 {title}', { title: name })} onOpen={onOpen} />
+      {href
+        ? <CustomerDownloadLink href={href} ariaLabel={download}>{t('下载')}</CustomerDownloadLink>
+        : <button type="button" className="button-accent" aria-label={download} onClick={onOpen}>{t('下载')}</button>}
     </div>
   </li>
 }
 
-// Downloads the package, or the only file, straight from the list. Otherwise “下载” opens the details,
-// which is also the fallback while the details are loading or could not be read.
-function DeliveryDownload({ projectId, delivery, label, onOpen }: {
-  projectId: string
-  delivery: DeliverySummary
-  label: string
-  onOpen: () => void
-}) {
-  const { t } = useI18n()
+function directDownload(projectId: string, delivery: DeliverySummary, target?: DownloadTarget) {
+  if (!target || target.delivery_id !== delivery.delivery_id) return null
   const base = `${customerBase(projectId)}/deliveries/${encodeURIComponent(delivery.id)}`
-  const detail = useResearchRead<DeliveryDetail>(base, true).data
-  const members = detail?.id === delivery.id && Array.isArray(detail.members) ? detail.members : null
-  const only = members?.length === 1 ? members[0] : null
-  const target = !members ? null
-    : detail?.package_url === base + '/download' ? { href: detail.package_url }
-      : only && only.download_url === `${base}/members/${encodeURIComponent(only.id)}/download`
-        ? { href: only.download_url, filename: only.name } : null
-  return target
-    ? <CustomerDownloadLink href={target.href} filename={target.filename} ariaLabel={label}>{t('下载')}</CustomerDownloadLink>
-    : <button type="button" className="button-accent" aria-label={label} onClick={onOpen}>{t('下载')}</button>
+  if (target.kind === 'package') return base + '/download'
+  if (target.kind === 'member' && delivery.member_count === 1 && typeof target.member_id === 'string'
+    && /^[A-Za-z0-9_-]+$/.test(target.member_id)) return `${base}/members/${target.member_id}/download`
+  return null
 }
 
 function ReleasedDelivery({ projectId, snapshotId, expectedDeliveryId, onBack, registerLeaveGuard }: {
@@ -129,7 +128,9 @@ function ReleasedDelivery({ projectId, snapshotId, expectedDeliveryId, onBack, r
 }) {
   const { t } = useI18n()
   const base = `${customerBase(projectId)}/deliveries/${encodeURIComponent(snapshotId)}`
-  const read = useResearchRead<DeliveryDetail>(base, true)
+  const read = useResearchRead<DeliveryDetail>(base, true, undefined, 0, {
+    notFoundMessage: '此交付版本不可用，请返回交付列表查看已发布的版本。',
+  })
   const mismatch = !!read.data && (read.data.id !== snapshotId ||
     !!expectedDeliveryId && read.data.delivery_id !== expectedDeliveryId)
   const delivery = mismatch ? null : read.data
@@ -151,7 +152,7 @@ function ReleasedDelivery({ projectId, snapshotId, expectedDeliveryId, onBack, r
       if (feedbackGuard.current?.(true) !== false) onBack()
     }}>{t('返回交付列表')}</button>
     {read.error && <div role="alert" className="error-panel">{t(read.error)}{' '}
-      <button type="button" onClick={read.refresh}>{t('刷新交付')}</button>
+      <button type="button" onClick={()=>read.refresh('invalidate')}>{t('刷新交付')}</button>
     </div>}
     {mismatch && <p role="alert">{t('该交付版本与链接不匹配。')}</p>}
     {!read.data && !read.error && <p className="visually-hidden" role="status">{t('正在读取交付详情……')}</p>}

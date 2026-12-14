@@ -1,8 +1,8 @@
 import {useState} from 'react'
 import {fireEvent,render,screen} from '@testing-library/react'
 import {expect,it} from 'vitest'
-import EvidenceLinks,{defaultEvidenceMatrix} from './EvidenceLinks'
-import {buildPlan,planIssues} from './state'
+import EvidenceLinks from './EvidenceLinks'
+import {buildPlan,planIssues,defaultEvidenceMatrix} from './state'
 it('keeps fixed candidate identity, unknown references and evidence separate from comparison recipes',()=>{
  let latest=defaultEvidenceMatrix()
  function Editor(){const [config,set]=useState(latest);return <EvidenceLinks projectId="p" config={config} sources={[]} onChange={v=>{latest=v;set(v)}}/>}

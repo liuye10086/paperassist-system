@@ -70,3 +70,16 @@ def test_instruction_template_rejects_an_impossible_section_before_submission():
     assert len(payload['facts'])<500
     with pytest.raises(StorageError) as error:instructions_for(payload)
     assert error.value.code=='explanation_input_limit'
+
+def test_program_owned_spans_do_not_duplicate_sentence_punctuation_or_modify_user_labels():
+    payload=fixture()['payload']
+    for key,text in [('comparison.decision','仅解释当前结果。'),('method.summary','按配对顺序计算。 '),
+                     ('variables.0.name','姓名。')]:
+        payload['facts'][key]={'label':'记录','raw':text,'value':text}
+    draft={key:' '.join('{{'+ref+'}}' for ref in refs) for key,refs in payload['required_references'].items()}
+    draft['methods']+=' {{method.summary}}；依据{{comparison.decision}}。'
+    draft['purpose']+=' {{variables.0.name}}。'
+    sections=render_explanation(draft,payload,merge_method_stop=True)
+    assert sections[2]['text'].endswith('按配对顺序计算。 依据记录: 仅解释当前结果。')
+    assert sections[0]['text'].endswith('姓名。。')
+    assert sections[2]['evidence'][-1]['value']=='仅解释当前结果。'

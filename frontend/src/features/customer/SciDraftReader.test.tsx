@@ -17,6 +17,20 @@ const detail = { project_id: props.projectId, manuscript_id: props.manuscriptId,
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks() })
 
+it('places linked citation numbers before Chinese punctuation and preserves the excerpt in the reader', async () => {
+  const parts = [
+    {text:'建议保留记录。', citations:[citation], citation_layout:{before:'建议保留记录',after:'。 '}},
+    {text:'Kim提出另一种方法。', citations:[]},
+  ]
+  const draft={...detail.draft,sections:[{...detail.draft.sections[1],paragraphs:[{id:'p',parts}]}]}
+  vi.stubGlobal('fetch', vi.fn(async()=>Response.json({...detail,draft})))
+  render(<SciDraftReader {...props}/>)
+  const link=await screen.findByRole('button',{name:'[2]'})
+  expect(link.closest('p')?.textContent).toBe('建议保留记录[2]。 Kim提出另一种方法。')
+  fireEvent.click(link)
+  expect(screen.getByText(citation.excerpts[0].quote)).toBeTruthy()
+})
+
 it('displays saved stages while a thesis is being written', async () => {
   vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...detail,status:'running',draft:null,
     chapter_progress:{completed:2,total:4,next:['结果']}})))
@@ -33,11 +47,12 @@ it('quotes only the remaining steps for the same failed request before a custome
   const input={projectId:bundle.project_id,manuscriptId:bundle.manuscript_id,requestId:'failed',revision:1,
     bundleId:bundle.id,onContinued:vi.fn()}
   const view=render(<ThesisChapterContinuation {...input}/>)
-  expect(await screen.findByRole('button',{name:'确认费用并续写'})).toBeTruthy()
-  expect(screen.getByText(/已保存 4 步.*US\$0\.05/)).toBeTruthy()
+  expect(await screen.findByRole('button',{name:'继续写作'})).toBeTruthy()
+  expect(screen.getByText(/已保存 4 步/)).toBeTruthy()
+  expect(screen.getByText(/OpenAI.*剩余步骤预计 US\$0\.05/)).toBeTruthy()
   expect(fetcher.mock.calls).toHaveLength(1)
   view.rerender(<ThesisChapterContinuation {...input} requestId="another-draft"/>)
-  expect(screen.queryByRole('button',{name:'确认费用并续写'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'继续写作'})).toBeNull()
 })
 
 it('shows thesis body counts and separately measured Chinese and English abstracts', async () => {
@@ -101,7 +116,7 @@ it('opens a numbered frozen excerpt beside the prose and downloads the exact dra
   expect(fetcher).toHaveBeenCalledTimes(1)
 })
 
-it('previews the selected sentence and excerpt before confirming a paid evidence check', async () => {
+it('shows the exact evidence and fee upfront and checks the same sentence in one action', async () => {
   const sent: {url: string; body: Record<string, unknown>}[] = []
   const preview = {preview_digest:'a'.repeat(64), material:{sentence:'Manuscript prose.', excerpts:[{id:'e1',quote:citation.excerpts[0].quote}]}}
   vi.stubGlobal('fetch', vi.fn(async (input, init?:RequestInit) => {
@@ -111,19 +126,66 @@ it('previews the selected sentence and excerpt before confirming a paid evidence
       sent.push({url:path, body:JSON.parse(String(init.body))})
       return Response.json(path.includes('/preview?') ? preview : {id:'check-1'}, {status:path.includes('/preview?') ? 200 : 202})
     }
-    return Response.json({items:[],is_current:true,sentences:['Manuscript prose.']})
+    return Response.json({items:[],is_current:true,sentences:['Manuscript prose.'],call_estimate_micro_usd:93200})
   }))
   render(<SciDraftReader {...props}/>)
   fireEvent.click(await screen.findByRole('button', {name:'[2]'}))
   fireEvent.click(screen.getByRole('button', {name:'AI 证据核对'}))
-  fireEvent.click(await screen.findByRole('button', {name:'预览本次外发内容'}))
-  const confirm = await screen.findByRole('button', {name:'确认发送并核对'})
-  expect(sent.map(x => x.url)).toEqual([url + '/evidence-reviews/preview?revision=2'])
-  expect(within(screen.getByRole('region', {name:'本次发送给模型的内容'})).getByText('Manuscript prose.')).toBeTruthy()
-  fireEvent.click(confirm)
+  const send = await screen.findByRole('button', {name:'核对证据'})
+  expect(sent).toEqual([])
+  const form = within(send.closest('fieldset')!)
+  expect(form.getByText(/OpenAI.*US\$0\.10/)).toBeTruthy()
+  expect(form.getByText('Manuscript prose.')).toBeTruthy()
+  expect(form.getByText(citation.excerpts[0].quote)).toBeTruthy()
+  fireEvent.click(send)
+  fireEvent.click(send)
   await screen.findByText('已提交证据核对。')
+  expect(sent.map(x => x.url)).toEqual([url + '/evidence-reviews/preview?revision=2',url + '/evidence-reviews?revision=2'])
   expect(sent[1].body).toMatchObject({confirmed:true, preview_digest:preview.preview_digest,
     selection:{sentence:'Manuscript prose.', evidence_ids:['evidence2'], reference_id:'ref2'}})
+})
+
+it('keeps evidence history readable while new checks are disabled, then refreshes before offering the action', async () => {
+  let enabled=false
+  const posts:string[]=[]
+  vi.stubGlobal('fetch',vi.fn(async (input,init?:RequestInit)=>{
+    const path=String(input)
+    if(init?.method==='POST')posts.push(path)
+    return Response.json(!path.includes('/evidence-reviews')?detail:{
+      items:[{id:'prior',status:'waiting_confirmation',material:{sentence:'Prior checked sentence.'},result:null,model_calls:[],error_code:null}],
+      is_current:true,can_submit:enabled,sentences:['Manuscript prose.'],call_estimate_micro_usd:100000,
+    })
+  }))
+  render(<SciDraftReader {...props}/>)
+  fireEvent.click(await screen.findByRole('button',{name:'[2]'}))
+  fireEvent.click(screen.getByRole('button',{name:'AI 证据核对'}))
+  await screen.findByText('Prior checked sentence.')
+  expect(screen.getByText('暂时无法发起新的证据核对。')).toBeTruthy()
+  expect(screen.queryByRole('button',{name:'核对证据'})).toBeNull()
+  expect(screen.queryByText(/US\$/)).toBeNull()
+  enabled=true
+  fireEvent.click(screen.getByRole('button',{name:'刷新核对状态'}))
+  await screen.findByRole('button',{name:'核对证据'})
+  expect(posts).toEqual([])
+})
+
+it('never submits an evidence check when the server returns a different sentence', async () => {
+  const posts:string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input, init?:RequestInit) => {
+    const path = String(input)
+    if (!path.includes('/evidence-reviews')) return Response.json(detail)
+    if (init?.method === 'POST') {
+      posts.push(path)
+      return Response.json({preview_digest:'b'.repeat(64),material:{sentence:'Changed', excerpts:[{id:'e1',quote:citation.excerpts[0].quote}]}})
+    }
+    return Response.json({items:[],is_current:true,sentences:['Manuscript prose.']})
+  }))
+  render(<SciDraftReader {...props}/>)
+  fireEvent.click(await screen.findByRole('button',{name:'[2]'}))
+  fireEvent.click(screen.getByRole('button',{name:'AI 证据核对'}))
+  fireEvent.click(await screen.findByRole('button',{name:'核对证据'}))
+  expect((await screen.findByRole('alert')).textContent).toContain('证据已变化')
+  expect(posts).toEqual([url + '/evidence-reviews/preview?revision=2'])
 })
 
 it('reloads read failures and shows before and after even if paragraph ids changed', async () => {

@@ -73,23 +73,26 @@ class BioAnalysisStore:
         require_phase(phase,db,self.assets,project)
         return self._raw(db,project,source,phase=phase,progress=progress)
 
-    def _raw(self,db,project,source,*,verify=True,phase=None,progress=None):
-        if hasattr(source,'model_dump'):source=source.model_dump(mode='json')
-        self.store.require_project(db,project)
-        if source['project_id']!=project:raise conflict('bio_input_integrity_changed')
-        row,manifest=self.raw_store.require_version(db,project,source['dataset_id'],source['dataset_version_id'])
-        expected=BioDatasetService.source(row,[f['id'] for f in manifest['source_files']])
-        if expected!=source:raise conflict('bio_input_integrity_changed')
+    def _raw_members(self, db, row, manifest):
         members=self.raw_store.members(db,row);frozen={m['id']:m for m in manifest['members']}
         if {m['id'] for m in members}!=set(frozen):raise conflict('bio_input_integrity_changed')
         for member in members:
             self.raw_store.verify_member(member,frozen.get(member['id']))
             member['key']=frozen[member['id']]['key']
-            if verify:
+        return members
+
+    def _raw(self,db,project,source,*,verify=True,phase=None,progress=None):
+        if hasattr(source,'model_dump'):source=source.model_dump(mode='json')
+        if source['project_id']!=project:raise conflict('bio_input_integrity_changed')
+        row,manifest=self.raw_store.require_version(db,project,source['dataset_id'],source['dataset_version_id'])
+        expected=BioDatasetService.source(row,[f['id'] for f in manifest['source_files']])
+        if expected!=source:raise conflict('bio_input_integrity_changed')
+        members = self._raw_members(db, row, manifest)
+        if verify:
+            for member in members:
                 if phase is not None and (member['key'] in RAW_MATRIX_KEYS or member['role'] in RAW_REPRESENTATION_ROLES):
                     phase.verify_object(db,self.assets,project,self.raw_store.objects,member,progress=progress)
                 else:self.raw_store.objects.verified_path(member)
-        if verify:
             task=self.store.require_task(db,row['task_id'])
             service=BioDatasetService(self.assets)
             if phase is None:service.require_sources(db,task)
@@ -349,7 +352,8 @@ class BioAnalysisStore:
         with self.store.connection() as db:
             row,manifest=self.raw_store.require_version(db,project,dataset_id,version_id)
             source=BioDatasetService.source(row,[f['id'] for f in manifest['source_files']])
-            _,_,members=self.raw(db,project,source,verify=False)
+            members = self._raw_members(db, row, manifest)
+            language = row['project_language']
         if manifest.get('schema_version')==3:
             from app.domain.bioinformatics.tabular_settings import runtime_identity as tabular_runtime
             from app.domain.bioinformatics.tabular_contracts import TabularRecipeParameters
@@ -361,7 +365,7 @@ class BioAnalysisStore:
             return dict(raw_source=source,assay=manifest['assay'],scale=manifest['scale'],observation_level='sample',available=runtime['available'],blockers=runtime['blockers'],
                 sample_ids=sample_ids,sample_mapping=sample_mapping,
                 limits={'max_cells':limits.max_bulk_matrix_cells if manifest['assay']=='bulk_rna_counts' else 1000000,'max_rows':limits.max_features if manifest['assay']=='bulk_rna_counts' else 100000,'max_columns':limits.max_bulk_observations if manifest['assay']=='bulk_rna_counts' else 255,'max_file_bytes':limits.max_tabular_file_bytes if manifest['assay']=='bulk_rna_counts' else 10485760},recipes=['tabular_quantitative_v1'],
-                design_gaps=['independent_biological_units_not_confirmed'],default_params=TabularRecipeParameters(normalization='display_library_size' if manifest['assay']=='bulk_rna_counts' else 'already_normalized' if manifest['scale']['kind'] in ('tpm','fpkm','normalized','log2','ln','log10') else 'none').model_dump(),runtime=runtime)
+                design_gaps=['independent_biological_units_not_confirmed'],default_params=TabularRecipeParameters(output_language=language, normalization='display_library_size' if manifest['assay']=='bulk_rna_counts' else 'already_normalized' if manifest['scale']['kind'] in ('tpm','fpkm','normalized','log2','ln','log10') else 'none').model_dump(),runtime=runtime)
         single_cell=manifest.get('assay')=='single_cell'
         if single_cell:
             from app.domain.bioinformatics.single_cell_settings import runtime_identity as cell_runtime
@@ -376,8 +380,10 @@ class BioAnalysisStore:
             estimate=resource_estimate(manifest,SingleCellParameters().model_dump())
             blockers.extend(estimate['blockers'])
         elif shape.get('observations',0)>20000 or shape.get('features',0)>100000:blockers.append('bio_resource_exceeded')
+        defaults = new_single_cell_parameters() if single_cell else BioRecipeParameters()
+        defaults.output_language = language
         return dict(raw_source=source,available=not blockers,blockers=blockers,limits=BioAnalysisLimits().model_dump(),
-            assay=manifest.get('assay','visium'),observation_level='cell' if single_cell else 'spot',recipes=['single_cell_explore_v1' if single_cell else 'visium_explore_v1'],design_gaps=['independent_donor_design_not_confirmed'],default_params=new_single_cell_parameters().model_dump(by_alias=True) if single_cell else BioRecipeParameters().model_dump(),runtime=runtime,**({'resource_estimate':estimate,'requires_qc_confirmation':self.store.assignment is not None,
+            assay=manifest.get('assay','visium'),observation_level='cell' if single_cell else 'spot',recipes=['single_cell_explore_v1' if single_cell else 'visium_explore_v1'],design_gaps=['independent_donor_design_not_confirmed'],default_params=defaults.model_dump(by_alias=single_cell),runtime=runtime,**({'resource_estimate':estimate,'requires_qc_confirmation':self.store.assignment is not None,
             'single_cell_libraries':[{k:s.get(k) for k in ('library_id','sample_id')} for s in manifest.get('samples',[])]} if single_cell else {}))
 
     def processed_record(self,db,project,identifier,*,verify_raw_bytes=True):

@@ -5,7 +5,8 @@ import {bioConditionLabel} from './bioPresentation'
 import type {TabularSetup} from './tabularContracts'
 import type {BioSetupRequest,BioRunRequest} from './spatialContracts'
 import {useBioRead} from './spatialHooks'
-import {useEffect,useRef,useState} from 'react'
+import {useRef,useState} from 'react'
+import {useStartPermission,useRecipeHead} from './useRecipeHead'
 import {useI18n} from '../../shared/i18n'
 import type {AnalysisNavigation} from '../projects/analysisViews'
 import useDraftLeaveGuard,{type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
@@ -20,28 +21,26 @@ import './bioLayout.css'
 
 type SetupProps={allowNewAnalysis?:boolean;projectId:string;setupId:string;onNavigate:(n:AnalysisNavigation)=>void;registerLeaveGuard?:RegisterLeaveGuard}
 export default function BioAnalysisSetup(props:SetupProps){
- const read=useBioRead<BioSetup|TabularSetup>(`${projectBase(props.projectId)}/bio-analysis-setups/${encodeURIComponent(props.setupId)}`)
- if(read.value?.current_recipe.recipe_code==='tabular_quantitative_v1')return <TabularAnalysisSetup {...props} data={read.value as TabularSetup} valid={read.valid} error={read.error} reload={read.reload}/>
- return <VisiumAnalysisSetup {...props} read={{...read,value:read.value as BioSetup|null}}/>
+ return <SetupEditor key={JSON.stringify([props.projectId,props.setupId])} {...props}/>
 }
-function VisiumAnalysisSetup({projectId,setupId,onNavigate,registerLeaveGuard,read,allowNewAnalysis=true}:SetupProps&{read:ReturnType<typeof useBioRead<BioSetup>>}){
+function SetupEditor(props:SetupProps){
+ const read=useBioRead<BioSetup|TabularSetup>(`${projectBase(props.projectId)}/bio-analysis-setups/${encodeURIComponent(props.setupId)}`)
+ if(read.value?.current_recipe.recipe_code==='tabular_quantitative_v1')return <TabularAnalysisSetup {...props} source={read.value.raw_source} data={read.value as TabularSetup} valid={read.valid} error={read.error} reload={read.reload}/>
+ return <VisiumAnalysisSetup {...props} read={read}/>
+}
+function VisiumAnalysisSetup({projectId,setupId,onNavigate,registerLeaveGuard,read,allowNewAnalysis=true}:SetupProps&{read:ReturnType<typeof useBioRead<BioSetup|TabularSetup>>}){
  const {t}=useI18n(),base=projectBase(projectId)
- const mapping=useRef<MappingPreparation>(null),starting=useRef(false),allowed=useRef(allowNewAnalysis);allowed.current=allowNewAnalysis
- const [preparing,setPreparing]=useState(false),[reconciliation,setReconciliation]=useState<{recipeId:string;from:BioSetup|null}|null>(null)
+ const mapping=useRef<MappingPreparation>(null),starting=useRef(false),allowed=useStartPermission(allowNewAnalysis)
+ const [preparing,setPreparing]=useState(false)
  const [paramsDraft,setParams]=useState<BioRecipeParameters|null>(null),[baseline,setBaseline]=useState(''),[mapDraft,setMapVersion]=useState<string|null|undefined>(),[designDraft,setDesignVersion]=useState<string|undefined>()
- const data=read.value,source=data?.raw_source,singleCell=data?.current_recipe.recipe_code==='single_cell_explore_v1'
+ const data=read.value as BioSetup|null,source=data?.raw_source,singleCell=data?.current_recipe.recipe_code==='single_cell_explore_v1'
  const params=paramsDraft??data?.current_recipe.params??null,mapVersion=mapDraft===undefined?data?.current_recipe.observation_map_version_id??null:mapDraft,designVersion=designDraft??data?.current_recipe.design_version_id??''
  const capability=useBioRead<BioCapabilities>(source?`${base}/bio-analysis-capabilities?dataset_id=${encodeURIComponent(source.dataset_id)}&version_id=${encodeURIComponent(source.dataset_version_id)}`:'')
- const reconcile=(recipeId:string,originalSetup:string)=>{
-  if(originalSetup!==setupId){onNavigate({view:'bio-analysis-setup',fileId:'',setupId:originalSetup});return}
-  setReconciliation({recipeId,from:data});read.reload()
- }
+ const {awaiting,advanced,reconcile,adopt}=useRecipeHead(data,read.reload,onNavigate)
  const saved=(v:BioRecipe)=>{setParams(v.params);setBaseline(JSON.stringify(v.params));reconcile(v.id,v.setup_id)}
  const writer=useBioWrite<BioRecipe>(projectId,'recipe',saved,v=>{setParams(null);setBaseline('');setMapVersion(undefined);setDesignVersion(undefined);reconcile(v.id,v.root_id!)})
  const run=useBioWrite<BioRun>(projectId,'run',v=>onNavigate({view:'bio-analysis',fileId:'',runId:v.id}),v=>onNavigate({view:'bio-analysis',fileId:'',runId:v.id}))
  const dirty=!!data&&!!params&&(JSON.stringify(params)!==(baseline||JSON.stringify(data.current_recipe.params))||mapVersion!==data.current_recipe.observation_map_version_id||designVersion!==(data.current_recipe.design_version_id??''))
- useEffect(()=>{if(reconciliation&&data!==reconciliation.from&&data?.current_recipe.id===reconciliation.recipeId)setReconciliation(null)},[data,reconciliation])
- const awaiting=!!reconciliation&&data===reconciliation.from,advanced=!!reconciliation&&!awaiting&&data?.current_recipe.id!==reconciliation.recipeId
  useDraftLeaveGuard(registerLeaveGuard,dirty&&!writer.completed,preparing||writer.busy||writer.unknown||run.busy||run.unknown)
  if(!data)return <section className="bio-workspace"><h2>{t(singleCell?'单细胞分析配置':'空间分析配置')}</h2>{read.error?<p role="alert">{t(read.error)}</p>:<p role="status">{t('正在读取固定版本……')}</p>}<button onClick={read.reload}>{t('重新读取')}</button></section>
  if(!isRawBioSource(data.raw_source,projectId))return <p role="alert">{t('固定来源身份不匹配，请重新打开。')}</p>
@@ -69,5 +68,5 @@ function VisiumAnalysisSetup({projectId,setupId,onNavigate,registerLeaveGuard,re
  <ModuleView id="mapping" title={t('观测映射')}><fieldset disabled={blocked||!params}><DesignVersionPicker projectId={projectId} value={designVersion} onChange={setDesignVersion} disabled={blocked||!params}/></fieldset><BioObservationMapping disabled={blocked} ref={mapping} projectId={projectId} source={data.raw_source} designVersionId={designVersion||null} currentVersionId={mapVersion} currentSetId={data.current_recipe.observation_map_set_id??null} onSaved={v=>setMapVersion(v.id)} registerLeaveGuard={registerLeaveGuard}/></ModuleView>
  <ModuleView id="capability" title={t('能力与来源')}><BioSource source={data.raw_source}/><p className="warning-panel">{t(singleCell?'cell 不代表独立供体；marker 仅为探索性 cell 群关联。':'spot 或组织片段不代表独立供体；marker 仅为探索性区域或 cluster 关联。')}</p>{capability.error&&<p role="alert">{t(capability.error)}</p>}{capability.value&&<><h3>{t('计算能力与设计缺口')}</h3><ul>{[...capability.value.blockers,...capability.value.design_gaps].map(s=><li key={s}>{t(bioConditionLabel(s))}</li>)}</ul><h3>{t('资源上限')}</h3><BioJson value={capability.value.limits}/></>}</ModuleView>
  </ModuleViews>
- {dirty&&<p className="warning-panel">{t('开始分析时会先保存必要的映射和参数修改。')}</p>}{awaiting&&<p role="status">{t('正在读取已保存的配方版本……')}</p>}{advanced&&<div className="warning-panel"><p>{t('当前配方已前进到其他版本。请核对上方参数，再采用当前版本。')}</p><button type="button" disabled={preparing||writer.busy||writer.unknown||run.busy||run.unknown} onClick={()=>{setReconciliation(null);setParams(null);setBaseline('');setMapVersion(undefined);setDesignVersion(undefined)}}>{t('核对并采用当前配方版本')}</button></div>}{!allowNewAnalysis&&<p role="status">{t('新分析条件尚未就绪；已有结果仍可查看下载，请先核对材料并保存需求。')}</p>}<BioWriteStatus writer={writer}/><BioWriteStatus writer={run}/><div className="intake-actions"><button type="button" disabled={blocked||!dirty} onClick={()=>params&&void saveRecipe(mapVersion)}>{t('保存新配方版本')}</button><button type="button" disabled={blocked||!allowNewAnalysis||!capability.value?.available} onClick={()=>void start()}>{t('开始分析')}</button><button type="button" disabled={preparing||writer.busy||run.busy} onClick={read.reload}>{t('重新读取最新版本（保留草稿）')}</button></div></section>
+ {dirty&&<p className="warning-panel">{t('开始分析时会先保存必要的映射和参数修改。')}</p>}{awaiting&&!read.error&&<p role="status">{t('正在读取已保存的配方版本……')}</p>}{advanced&&<div className="warning-panel"><p>{t('当前配方已前进到其他版本。请核对上方参数，再采用当前版本。')}</p><button type="button" disabled={preparing||writer.busy||writer.unknown||run.busy||run.unknown} onClick={()=>{adopt();setParams(null);setBaseline('');setMapVersion(undefined);setDesignVersion(undefined)}}>{t('核对并采用当前配方版本')}</button></div>}{!allowNewAnalysis&&<p role="status">{t('新分析条件尚未就绪；已有结果仍可查看下载，请先核对材料并保存需求。')}</p>}<BioWriteStatus writer={writer}/><BioWriteStatus writer={run}/><div className="intake-actions"><button type="button" disabled={blocked||!dirty} onClick={()=>params&&void saveRecipe(mapVersion)}>{t('保存新配方版本')}</button><button type="button" disabled={blocked||!allowNewAnalysis||!capability.value?.available} onClick={()=>void start()}>{t('开始分析')}</button><button type="button" disabled={preparing||writer.busy||run.busy} onClick={read.reload}>{t('重新读取最新版本（保留草稿）')}</button></div></section>
 }

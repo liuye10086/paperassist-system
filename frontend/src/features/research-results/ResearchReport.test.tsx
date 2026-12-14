@@ -183,5 +183,8 @@ it('hides a legacy report ZIP whose package manifest includes figure PDF even wi
  const member=(format:string)=>({id:format,key:'saved',format,sha256:'a'.repeat(64),size_bytes:100,download_url:`/api/v1/projects/p1/research-reports/report-old/members/${format}/download`})
  const report={id:'report-old',root_id:'r',revision:2,content:{title:'Fixed report',finding:{revision:1,content:{facts:[],methods:[],gaps:[],limitations:[],claims:[]}},tables:[],included_pdf:null},task:{id:'task',status:'succeeded'},members:[member('docx'),member('zip')],manifest:{package_manifest:{members:[{name:'report.docx'},{name:'figures/figure_01/plot.pdf'}]}}}
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('/research-reports/report-old')?report:{items:[],total:0,page:1,page_size:20})))
- render(<ResearchReport projectId="p1" active selectedId="report-old" onSelect={vi.fn()}/>);fireEvent.click(await screen.findByRole('button',{name:'下载文件'}));expect(await screen.findByRole('link',{name:'下载 saved.docx'})).toBeTruthy();expect(screen.queryByRole('link',{name:'下载 saved.zip'})).toBeNull()
+ render(<ResearchReport projectId="p1" active selectedId="report-old" onSelect={vi.fn()}/>)
+ expect((await screen.findByRole('link',{name:'下载 saved.docx'})).getAttribute('href')).toBe(member('docx').download_url)
+ expect(screen.queryByRole('link',{name:'下载 saved.zip'})).toBeNull()
+ fireEvent.click(await screen.findByRole('button',{name:'下载文件'}));expect(await screen.findByRole('link',{name:'下载 saved.docx'})).toBeTruthy();expect(screen.queryByRole('link',{name:'下载 saved.zip'})).toBeNull()
 })

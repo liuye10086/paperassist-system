@@ -41,6 +41,18 @@ def test_ols_outcome_units_in_reader_table(language, zh_label, en_label, value):
 
 
 @pytest.mark.parametrize('language', LANGUAGES)
+def test_pairwise_group_indices_remain_zero_based(language):
+    en = language == 'en'
+    result = {
+        'selection': {'task_type': 'comparison', 'method': 'one_way_anova'},
+        'statistics': {'left_index': 0, 'right_index': 2},
+    }
+    rows = reader_rows({'result': result}, language)['Run 01 Statistics' if en else '分析01 统计结果']
+    assert rows['Left group index (zero-based)' if en else '左侧组索引（从 0 开始）'] == ('0', '', '')
+    assert rows['Right group index (zero-based)' if en else '右侧组索引（从 0 开始）'] == ('2', '', '')
+
+
+@pytest.mark.parametrize('language', LANGUAGES)
 def test_logistic_diagnostics_and_missing_residual_sd_stay_unitless(language):
     en = language == 'en'
     result = {
@@ -90,3 +102,56 @@ def test_survival_probability_label_is_distinct_from_analysis_type(language):
     assert settings['Analysis type' if en else '分析类型'] == ('Survival analysis' if en else '生存分析', '', '')
     assert rows['Group · A · Points · Item 1 · Survival probability' if en else '分组 · A · 数据点 · 第 1 项 · 生存概率'] == ('0.0', '', '')
     assert rows['Group · A · Points · Item 1 · Time' if en else '分组 · A · 数据点 · 第 1 项 · 时间'] == ('6.0', 'months', '')
+
+@pytest.mark.parametrize('language', LANGUAGES)
+def test_current_tables_translate_only_program_terms_and_keep_legacy_bytes(language):
+    source = SimpleNamespace(source_id='saved', content={'result': {
+        'selection': {'method':'ols', 'covariates':[{'column':'B', 'type':'continuous', 'reference':None}]},
+        'groups': [{'label':'statistics', 'statistics':{'n':9, 'mean':7.25}}],
+        'statistics': {'p':2, 'coefficients':[{'column':None,'term':'intercept','beta':1.25},
+                                              {'column':'B','term':'intercept','beta':-0.625}]},
+        'variables':[{'name':'continuous','column':'B'}, {'name':'statistics','column':'C'}],
+    }})
+    current = list(result_tables(source, 1, language))
+    previous = list(result_tables(source, 1, language, context_schema_version=10))
+    assert [item['expected_rows'] for item,_ in current] == [item['expected_rows'] for item,_ in previous]
+    assert [item['source'] for item,_ in current] == [item['source'] for item,_ in previous]
+    en = language == 'en'
+    old = b''.join(raw for _,raw in previous).decode()
+    new = b''.join(raw for _,raw in current).decode()
+    assert 'statistics · statistics · ' in old
+    assert ('statistics · Statistics · Mean\t7.25' if en else 'statistics · 统计结果 · 均值\t7.25') in new
+    assert ('Parameter count\t2' if en else '模型参数个数\t2') in new
+    assert ('Intercept · Regression coefficient\t1.25' if en else '截距 · 回归系数\t1.25') in new
+    assert ('intercept · Regression coefficient\t-0.625' if en else 'intercept · 回归系数\t-0.625') in new
+    assert ('Type\tContinuous' if en else '类型\t连续型') in new
+    for original in ['continuous', 'statistics']:
+        assert original+' · '+('Name' if en else '名称')+'\t'+original in new
+    assert list(result_tables(source, 1, language, context_schema_version=9)) == previous
+
+
+@pytest.mark.parametrize('language', LANGUAGES)
+def test_checked_reader_terms_over_method_fixtures_retain_literal_group_and_variable_labels(language):
+    from tests.domain.test_explanation_v5 import bundles
+    for case in bundles():
+        source = SimpleNamespace(source_id='saved', content={'result':case['result']})
+        latest = list(result_tables(source, 1, language))
+        old = list(result_tables(source, 1, language, context_schema_version=10))
+        assert len(latest) == len(old)
+        for (meta, raw), (original, legacy) in zip(latest, old, strict=True):
+            assert meta['expected_rows'] == original['expected_rows'] and meta['key'] == original['key']
+            current = list(csv.reader(io.StringIO(raw.decode()), delimiter='\t'))
+            archived = list(csv.reader(io.StringIO(legacy.decode()), delimiter='\t'))
+            assert len(current) == len(archived)
+            for row, prior in zip(current[1:], archived[1:], strict=True):
+                assert row[2] == prior[2]
+                try:
+                    float(prior[1])
+                except ValueError:
+                    pass
+                else:
+                    assert row[1] == prior[1]
+                assert not {'statistics', 'covariates', 'converged', 'evaluation role', 'score kind', 'time origin',
+                            'time unit', 'rank method', 'column', 'name', 'term'}.intersection(row[0].split(' · '))
+                assert row[1] not in {'exploratory_matrix', 'association_not_causation', 'no_between_group_test',
+                                      'pearson_beta_two_sided', 'auc_not_clinical_utility', 'apparent_exploratory'}

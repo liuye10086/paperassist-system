@@ -94,3 +94,16 @@ def test_scientific_single_letter_terms_end_a_sentence_and_names_remain_intact()
     text = 'We assessed vitamin D. Mortality was recorded in arm B. The trial was described by J. R. Smith et al. in Fig. 2.'
     assert sentences(text) == ['We assessed vitamin D.', 'Mortality was recorded in arm B.',
                                'The trial was described by J. R. Smith et al. in Fig. 2.']
+
+
+def test_draft_review_availability_matches_submission_policy(monkeypatch):
+    from app.domain.literature_assistance import draft_review
+    version = {'bundle': {'models': {'real_calls_enabled': True}}}
+    monkeypatch.setattr(draft_review, 'provider_allowed', lambda *_: False)
+    assert not draft_review.submission_allowed('development', version, {'policy': {}})
+    assert not draft_review.submission_allowed('development', None, None)
+    assert draft_review.submission_allowed('test', None, None)
+    monkeypatch.setattr(draft_review, 'provider_allowed', lambda *_: True)
+    assert draft_review.submission_allowed('development', version, {'policy': {}})
+    assert not draft_review.submission_allowed('development', version, None)
+    assert not draft_review.submission_allowed('test', version, None)

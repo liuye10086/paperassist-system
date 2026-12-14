@@ -40,6 +40,8 @@ def receipt(tmp_path, monkeypatch):
 
 def expected_digest(report, *indices):
     environment = {key: report[key] for key in ('python', 'packages', 'lock_sha256', 'limits')}
+    if 'numpy_dispatch' in report:
+        environment['numpy_dispatch'] = report['numpy_dispatch']
     return digest(environment | {'native_libraries': [report['native_libraries'][i] for i in indices]})
 
 
@@ -74,6 +76,21 @@ def test_descriptive_and_deseq2_tasks_remain_available_without_r_checks(receipt)
     assert not settings.task_runtime_identity(compose | {'mode': 'donor_paired'})['available']
 
 
+def test_identical_packages_with_different_numeric_dispatch_do_not_share_results(receipt):
+    from app.domain.bio_insights.reproducibility import environment_proof
+
+    path, report = receipt
+    identities = []
+    for implementation in ('AVX2', 'AVX512_SKX'):
+        report['numpy_dispatch'] = {'exp': {'dd': implementation}}
+        path.write_text(json.dumps(report), encoding='utf-8')
+        identity = settings.runtime_identity()
+        assert identity['available']
+        identities.append(identity['environment_digest'])
+        assert environment_proof(identity)['environment']['numpy_dispatch'] == report['numpy_dispatch']
+    assert identities[0] != identities[1]
+
+
 def test_reproduction_uses_same_environment_as_live_task(receipt):
     from app.domain.bio_insights.reproducibility import environment_proof
 
@@ -92,10 +109,13 @@ def test_reproduction_uses_same_environment_as_live_task(receipt):
 
 
 @pytest.mark.parametrize('native_runtime', ['r', 'microbiome'])
-def test_retained_runtime_preserves_independent_figure_identity(receipt, tmp_path, monkeypatch, native_runtime):
+@pytest.mark.parametrize('dispatch', [None, {'power': {'ddd': 'baseline'}}])
+def test_retained_runtime_preserves_independent_figure_identity(receipt, tmp_path, monkeypatch, native_runtime, dispatch):
     from app.domain.bio_insights.bulk_reproduction_environment import ARCHIVE_DIR_ENV, archived_environment
 
     _, report = receipt
+    if dispatch is not None:
+        report['numpy_dispatch'] = dispatch
     lock, code = b'fixture lock', b'# fixture engine'
     report['lock_sha256'] = hashlib.sha256(lock).hexdigest()
     report['code_digest'] = hashlib.sha256(b'runner.py\0' + code + b'\0').hexdigest()

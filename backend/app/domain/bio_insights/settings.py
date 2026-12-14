@@ -40,10 +40,18 @@ def uses_bulk_enrichment_runtime(config):
             or kind == 'figure' and config.get('bulk_enrichment_render') is True)
 
 
+def recorded_environment(report):
+    environment = {key: report[key] for key in ('python', 'packages', 'lock_sha256', 'limits', 'native_libraries')}
+    # Preserve the original hash of retained receipts produced before CPU dispatch was recorded.
+    if 'numpy_dispatch' in report:
+        environment['numpy_dispatch'] = report['numpy_dispatch']
+    return environment
+
+
 def runtime_environment(report, *, native_runtime='python'):
-    environment = {key: report[key] for key in ('python', 'packages', 'lock_sha256', 'limits')}
+    environment = recorded_environment(report)
     libraries = []
-    for library in report['native_libraries']:
+    for library in environment['native_libraries']:
         location = PurePosixPath(library['filepath'])
         if location.is_relative_to('/opt/paperassist-single-cell-r') and native_runtime != 'r':
             continue

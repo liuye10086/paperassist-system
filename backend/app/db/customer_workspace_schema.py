@@ -11,7 +11,8 @@ def status_check(statuses):
     return 'status IN (' + ','.join(f"'{value}'" for value in statuses) + ')'
 
 
-def define_customer_workspace_tables(metadata, *, include_assignment_revision=False, include_materials_submitted=False):
+def define_customer_workspace_tables(metadata, *, include_assignment_revision=False, include_materials_submitted=False,
+                                     include_release_audit=False):
     publications = sa.Table(
         'customer_delivery_publications', metadata,
         sa.Column('snapshot_id', sa.Text, primary_key=True),
@@ -27,6 +28,15 @@ def define_customer_workspace_tables(metadata, *, include_assignment_revision=Fa
         sa.UniqueConstraint('snapshot_id', 'project_id', name='customer_publication_scope'),
         sa.CheckConstraint('length(btrim(title)) BETWEEN 1 AND 200', name='customer_publication_title'),
     )
+    if include_release_audit:
+        publications.append_column(sa.Column('assignment_revision', sa.BigInteger))
+        publications.append_column(sa.Column('preview_sha256', sa.Text))
+        publications.append_constraint(sa.ForeignKeyConstraint(
+            ['project_id', 'assignment_revision'], ['project_assignment_events.project_id', 'project_assignment_events.revision'],
+            name='publication_assignment_fk'))
+        publications.append_constraint(sa.CheckConstraint(
+            "preview_sha256 IS NULL OR (assignment_revision IS NOT NULL AND preview_sha256 ~ '^[0-9a-f]{64}$')",
+            name='publication_preview_hash'))
     sa.Index('customer_publication_project', publications.c.project_id, publications.c.published_at.desc())
 
     progress = sa.Table(

@@ -15,6 +15,32 @@ import worker_stack
 
 
 class WorkerStackTests(unittest.TestCase):
+    def test_dispose_only_removes_owned_test_broker_and_keeps_host_execution_lock(self):
+        project = 'pa-test-' + 'a' * 32
+        stack = worker_stack.Stack(Path('.'), Path('.'), project, {})
+        broker = project + '_broker-data'
+        with patch.object(worker_stack, 'owned_containers') as owned, patch.object(worker_stack, 'compose') as compose, \
+                patch.object(worker_stack, 'docker', return_value=broker + '\n') as docker:
+            worker_stack.dispose_test_stack(stack)
+            owned.assert_called_once_with(stack)
+            compose.assert_called_once_with(stack, ['down', '--timeout', '45'], timeout=120)
+            self.assertIn('label=com.docker.compose.project=' + project, docker.call_args_list[0].args[0])
+            self.assertIn('label=com.docker.compose.volume=broker-data', docker.call_args_list[0].args[0])
+            self.assertEqual(docker.call_args_list[1].args[0], ['volume', 'rm', broker])
+            self.assertEqual(docker.call_count, 2)
+
+    def test_dispose_ignores_missing_or_unrelated_volumes_and_rejects_development(self):
+        with patch.object(worker_stack, 'owned_containers'), patch.object(worker_stack, 'compose') as compose, \
+                patch.object(worker_stack, 'docker', side_effect=['', 'paperassist-worker-execution\n']) as docker:
+            with self.assertRaises(ValueError):
+                worker_stack.dispose_test_stack(worker_stack.Stack(Path('.'), Path('.'), 'paperassist-dev', {}))
+            compose.assert_not_called()
+            stack = worker_stack.Stack(Path('.'), Path('.'), 'pa-test-' + 'c' * 32, {})
+            worker_stack.dispose_test_stack(stack)
+            worker_stack.dispose_test_stack(stack)
+            self.assertEqual(docker.call_count, 2)
+            self.assertTrue(all(c.args[0][:2] == ['volume', 'ls'] for c in docker.call_args_list))
+
     def test_development_api_and_compose_use_the_same_loopback_word_service(self):
         from app.adapters import pdf_renderer
         from urllib.error import URLError
@@ -98,7 +124,7 @@ class WorkerStackTests(unittest.TestCase):
         shutil.copytree(worker_stack.ROOT / 'SKILLS', root / 'SKILLS')
         for relative in ('backend/app/worker.py', 'backend/app/adapters/pdf_renderer_lock.json',
                          'backend/requirements.txt', '.dockerignore', 'infra/worker/Dockerfile',
-                         'backend/requirements-bio-insights.lock.txt',
+                         'backend/requirements-bio.lock.txt', 'backend/requirements-bio-insights.lock.txt',
                          'infra/worker/runtime_probe.py', 'infra/pdf/Dockerfile',
                          'infra/pdf/renderer.py', 'infra/pdf/update_fields.py', 'compose.workers.yml'):
             path = root / relative
@@ -157,6 +183,7 @@ class WorkerStackTests(unittest.TestCase):
                 revision = lambda: worker_stack.prepare(root, self.values()).environment['PAPERASSIST_WORKER_CONFIG_REVISION']
                 previous = revision()
                 for relative in ('backend/app/worker.py', 'backend/requirements.txt', '.dockerignore',
+                                 'backend/requirements-bio.lock.txt', 'backend/requirements-bio-insights.lock.txt',
                                  'infra/worker/Dockerfile', 'infra/worker/runtime_probe.py'):
                     with self.subTest(relative=relative):
                         path = root / relative

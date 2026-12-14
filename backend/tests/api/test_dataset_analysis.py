@@ -9,7 +9,8 @@ import pytest
 
 def version(client, base, latest=0):
     view = generate(client, base, latest, 'v'+str(latest+1))
-    assert run_dataset_task(view['task']['id'], 1, parser=structure_parser)['status'] == 'succeeded'
+    result = run_dataset_task(view['task']['id'], 1, parser=structure_parser)
+    assert result and result['status'] == 'succeeded', (view['task']['id'], result)
     return client.get(base+'/structure-versions/'+view['id']).json()['datasets'][0]
 
 
@@ -248,3 +249,78 @@ def test_cached_result_cannot_claim_another_file_with_same_source(client):
         db.execute('UPDATE analysis_runs SET result_json=%s',(json.dumps(cached),))
     response=statistics_post(client, base+'/analysis-runs',json={'expected_revision':1})
     assert response.status_code==409,response.text
+
+def test_frozen_report_rechecks_receipt_and_source_without_reopening_workbook(client, monkeypatch):
+    from types import SimpleNamespace
+    from app.core.config import get_data_dir
+    from app.core.exceptions import StorageError
+    from app.domain.research_results.sources import ResearchSourceReader
+    from app.domain.research_results.statistics_sources import read_statistics_source
+    from app.domain.statistics_execution.verification import verification_scope
+
+    base, _ = add_file(client, [['Value', 'Group']] + [[n, 'A'] for n in range(1, 32)])
+    project = base.split('/projects/')[1].split('/')[0]
+    dataset = version(client, base)
+    saved = client.put(base+'/analysis-setup', json=selection(dataset_id=dataset['id'], expected_revision=0))
+    assert saved.status_code == 200, saved.text
+    run = statistics_post(client, base+'/analysis-runs', json={'expected_revision': 1})
+    assert run.status_code == 200, run.text
+    selected = SimpleNamespace(source_id=run.json()['id'])
+    with database_connection() as db:
+        owner = db.execute('SELECT owner_id FROM projects WHERE id=%s', (project,)).fetchone()['owner_id']
+        sheet = db.execute('SELECT object_key FROM dataset_versions WHERE id=%s', (dataset['id'],)).fetchone()
+        assets = ProjectStore(get_data_dir(), owner_id=owner)
+        reader = ResearchSourceReader(assets)
+        with monkeypatch.context() as http:
+            http.setattr(assets, 'original', forbid_original)
+            frozen = read_statistics_source(reader, db, project, selected)
+            assert frozen['content']['execution_verification'] == 'verified'
+            assert frozen['content']['result']['overall']['mean'] == 16
+            with verification_scope():
+                assert read_statistics_source(reader, db, project, selected) == frozen
+        # The original upload's identity is pinned even though the worksheet is the computational input.
+        with database_connection(write=True) as writer:
+            writer.execute('UPDATE files SET sha256=%s WHERE id=%s', ('f'*64, run.json()['file_id']))
+        with verification_scope():
+            with pytest.raises(StorageError) as changed:
+                read_statistics_source(reader, db, project, selected)
+            assert changed.value.status == 409
+        with database_connection(write=True) as writer:
+            writer.execute('UPDATE files SET sha256=%s WHERE id=%s', (run.json()['source_sha256'], run.json()['file_id']))
+        (assets.directory/sheet['object_key']).write_bytes(b'corrupted sheet')
+        with pytest.raises(StorageError) as damaged:
+            read_statistics_source(reader, db, project, selected)
+        assert damaged.value.status == 409
+
+
+def test_direct_workbook_report_rejects_substitution_at_freeze_and_execution(client, monkeypatch):
+    from types import SimpleNamespace
+    from app.core.config import get_data_dir
+    from app.core.exceptions import StorageError
+    from app.domain.research_results.sources import ResearchSourceReader
+    from app.domain.research_results.statistics_sources import read_statistics_source
+    from app.domain.statistics_execution.verification import verification_scope
+
+    base, _ = add_file(client)
+    project = base.split('/projects/')[1].split('/')[0]
+    saved = client.put(base+'/analysis-setup', json=selection(expected_revision=0))
+    assert saved.status_code == 200, saved.text
+    run = statistics_post(client, base+'/analysis-runs', json={'expected_revision': 1})
+    assert run.status_code == 200, run.text
+    assert 'source' not in run.json()
+    selected = SimpleNamespace(source_id=run.json()['id'])
+    with database_connection() as db:
+        owner = db.execute('SELECT owner_id FROM projects WHERE id=%s', (project,)).fetchone()['owner_id']
+        assets = ProjectStore(get_data_dir(), owner_id=owner)
+        reader = ResearchSourceReader(assets)
+        frozen = read_statistics_source(reader, db, project, selected)
+        with verification_scope():
+            assert read_statistics_source(reader, db, project, selected) == frozen
+        with monkeypatch.context() as worker:
+            worker.setattr(assets, 'original', lambda record: b'unrelated workbook')
+            with pytest.raises(StorageError) as changed:
+                read_statistics_source(reader, db, project, selected)
+            assert changed.value.status == 409
+            with verification_scope(), pytest.raises(StorageError) as changed:
+                read_statistics_source(reader, db, project, selected)
+            assert changed.value.status == 409

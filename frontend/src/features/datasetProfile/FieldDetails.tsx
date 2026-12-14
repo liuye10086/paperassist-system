@@ -1,5 +1,5 @@
 import { useI18n } from '../../shared/i18n'
-import { type FieldProfile, type IssueKind } from './profileTypes'
+import type { FieldProfile, IssueKind } from './profileTypes'
 
 import { issueLabels, typeLabels } from './profileLabels'
 const warnings: Record<string, string> = { numeric_precision: '部分数值超出安全精度，请核对对应位置。', numeric_unavailable: '本列数值摘要不可用；其他字段概况仍可查看。', std_insufficient: '有效数值不足，样本标准差不可用。', metric_unavailable: '部分摘要指标无法安全计算，显示为未提供。' }

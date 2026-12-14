@@ -42,17 +42,19 @@ def submit_report(project_id, file_id, run_id, request, project_store, idempoten
     typed = TaskCreateRequest(task_type='word_report', file_id=file_id, analysis_run_id=run_id,
         expected_revision=request.expected_revision, figure_id=request.figure_id, explanation_id=request.explanation_id)
     service = TaskService(project_store.owner_id)
+    # Without a client key, derive the presentation-specific key from the
+    # same verified result used for submission. Never render archived sources.
+    current = None
+    if key is None:
+        current = reports.context(project_store, project_id, file_id, run_id, archive=True)
+        key = current[1]['report_request_key']
     with service.store.connection() as db:
-        if key is None:
-            from app.domain.statistics_reader_reports.legacy_exports import current_word_key
-            project = service.store.require_project(db, project_id)
-            key = current_word_key(db, project, request.explanation_id, request.expected_revision)
-        existing=service.store.find_request(db,project_id,'word_report',key)
+        existing = service.store.find_request(db, project_id, 'word_report', key) if key else None
         if existing:
             from app.domain.external_processing import request_digest
             if existing['input_digest']!=request_digest(typed):
                 raise StorageError('task_idempotency_conflict','同一请求标识已用于不同输入。',409)
-    snapshot, state = reports.context(project_store, project_id, file_id, run_id,archive=bool(existing))
+    snapshot, state = current or reports.context(project_store, project_id, file_id, run_id, archive=bool(existing))
     if existing:
         if existing.get('result_report_id'):
             from app.adapters.report_store import ReportStore
@@ -60,7 +62,8 @@ def submit_report(project_id, file_id, run_id, request, project_store, idempoten
             state['report_matches_question'] = (existing['input_snapshot'].get('reader_export', {}).get('report_request_key')
                                                 == state['report_request_key'])
         return {**state,'task':service.store.public_task(existing)}, 200 if existing['status']=='succeeded' else 202
-    if (not state['ready'] or request.expected_revision != snapshot['result']['setup_revision']
+    if (not state['ready'] or not state['generation_compatible']
+            or request.expected_revision != snapshot['result']['setup_revision']
             or request.figure_id != snapshot['figure']['id'] or request.explanation_id != snapshot['explanation']['id']):
         raise StorageError('report_source_conflict', '请先保存配置并完成同一版本的统计、图表和解释，再重新读取报告状态。', 409)
     task, _ = service.create(project_id, typed, idempotency_key=key)
@@ -69,16 +72,8 @@ def submit_report(project_id, file_id, run_id, request, project_store, idempoten
 
 
 def retry_word_task(store, task_id, expected_revision):
-    with store.connection(write=True) as db:
-        task = store.require_task(db, task_id)
-        if task['task_type'] != 'word_report':
-            raise StorageError('task_transition_invalid', '此任务不支持当前重试操作。', 409)
-        repeated = db.execute('''SELECT seq FROM task_events WHERE task_id=%s AND seq=%s
-            AND event_type='requeued' AND reason_code='retry_requested' ''',
-            (task_id, expected_revision + 1)).fetchone()
-        if repeated:
-            return store.public_task(task)
-        return retry_word_in_transaction(store, db, task, expected_revision)
+    from app.domain.tasks.resume import retry_original_task
+    return retry_original_task(store, task_id, expected_revision, expected_type='word_report')
 
 
 def retry_word_in_transaction(store, db, task, expected_revision):

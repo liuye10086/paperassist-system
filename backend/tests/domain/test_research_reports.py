@@ -615,3 +615,33 @@ def test_child_quota_failure_keeps_actionable_public_code(monkeypatch,tmp_path):
     monkeypatch.setattr(module.subprocess,'run',lambda *a,**kw:SimpleNamespace(returncode=0,stdout=b'{"error":"research_export_limit_exceeded"}'))
     with pytest.raises(StorageError) as error:module.execute_research_report({},tmp_path)
     assert error.value.code=='research_export_limit_exceeded'
+
+@pytest.mark.parametrize('language', ['zh-CN', 'en'])
+def test_bulk_reader_explains_fixed_design_and_leaves_exact_parameters_in_reproduction(language):
+    from copy import deepcopy
+    from app.adapters.research_method_text import reader_method, reader_label
+
+    details = dict(formula='~ condition', rank=2, residual_degrees_freedom=2, condition_reference='A',
+                   sample_unit_ids=['a1','a2','b1','b2'], parameters={'beta_tol': 0.00001},
+                   warnings=['Review the original estimate.'])
+    config = dict(schema_version=2, kind='comparison', mode='bulk_counts', method='deseq2_wald',
+                  bulk_model='shared_wald_v1', design_basis='Recorded basis', independence_basis='Recorded basis',
+                  batch_adjustment=False, contrasts=[], inference_unit='biological')
+    method = dict(id='insight-method-0', title='Original', executed=True, source={'source_kind':'bio_insight_result_version','source_id':'r1','sha256':'a'*64},
+                  parameters=dict(frozen_config=config, model_diagnostics=[details], warnings=['Observed limitation']))
+    previous = deepcopy(method)
+    text = ' '.join(reader_method(method, language)['paragraphs'])
+    detailed = ' '.join(reader_method(method, language, detailed=True)['paragraphs'])
+    assert all(value in text for value in ('~ condition','4','2','A','Review the original estimate.', 'Observed limitation'))
+    assert text.count('Recorded basis') == 1 and 'beta tol' not in text and 'beta tol' in detailed
+    assert 'sample_unit_ids' not in text and 'a1' not in text
+    assert method == previous
+    assert reader_label('sample_exclusions', language) == ('分析排除样本数' if language == 'zh-CN' else 'Samples excluded from analysis')
+    method.update(id='processed-0',source={'source_kind':'bio_processed_dataset_version'},parameters={
+        'name':'tabular_quantitative_v1','assay':'bulk_rna_counts','params':{'normalization':'display_library_size','transform':'none'},
+        'input_scale':{'kind':'raw_counts','unit':'counts'},'statistical_inference':'not_performed',
+        'description_en':'Original processing record','description_zh':'原处理记录'})
+    processed = ' '.join(reader_method(method, language)['paragraphs'])
+    assert ('文库总量' in processed if language == 'zh-CN' else 'library size' in processed)
+    assert 'display_library_size' not in processed and 'input scale /' not in processed
+    assert 'input scale /' in ' '.join(reader_method(method, language, detailed=True)['paragraphs'])

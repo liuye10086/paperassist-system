@@ -96,7 +96,8 @@ def build_fingerprint() -> str:
     from app.domain.runtime_skills.registry import check_release
 
     inputs = [ROOT / relative for relative in (
-        '.dockerignore', 'backend/requirements.txt', 'backend/requirements-bio-insights.lock.txt', 'infra/worker/Dockerfile',
+        '.dockerignore', 'backend/requirements.txt', 'backend/requirements-bio.lock.txt',
+        'backend/requirements-bio-insights.lock.txt', 'infra/worker/Dockerfile',
         'infra/worker/runtime_probe.py', 'infra/pdf/Dockerfile',
         'infra/pdf/renderer.py', 'infra/pdf/update_fields.py', 'compose.workers.yml')]
     inputs.extend(path for path in (ROOT / 'backend/app').rglob('*')
@@ -324,6 +325,19 @@ def owned_containers(stack: Stack) -> list[dict]:
             raise ValueError('A Compose project collision was found; no container was changed.')
         result.append({'id': cid, 'service': labels.get('com.docker.compose.service'), 'status': status, 'health': health})
     return result
+
+
+def dispose_test_stack(stack: Stack) -> None:
+    """Keep the host execution lock shared with development and release stacks."""
+    if not re.fullmatch(r'pa-test-[0-9a-f]{32}', stack.project):
+        raise ValueError('Only isolated test stacks can be disposed.')
+    owned_containers(stack)
+    compose(stack, ['down', '--timeout', '45'], timeout=120)
+    broker = stack.project + '_broker-data'
+    volumes = docker(['volume', 'ls', '-q', '--filter', 'label=com.docker.compose.project=' + stack.project,
+                      '--filter', 'label=com.docker.compose.volume=broker-data'])
+    if broker in volumes.splitlines():
+        docker(['volume', 'rm', broker])
 
 
 def stop(stack: Stack) -> None:

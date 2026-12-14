@@ -7,19 +7,24 @@ import time
 
 import pytest
 
+from tests.queue.delivery_crash_support import replay_published
+
 from app.db.database import database_connection
 from tests.api.test_analysis import client  # noqa: F401
 from tests.api.test_boxplot import cloud  # noqa: F401
 from tests.integration.test_explanations import writer  # noqa: F401
 from tests.integration.test_reports import report_ready
+from tests.queue.report_artifacts import stored_documents, verify_reader_report
 from tests.queue.test_real_worker import isolated_worker_stack, worker_stack  # noqa: F401
 
 pytestmark = pytest.mark.skipif(os.environ.get('PAPERASSIST_RUN_QUEUE_TESTS') != '1',
                                reason='Explicit isolated Linux queue crash test is disabled.')
 
 
-def test_process_death_after_file_rename_rolls_back_then_recovers(client, cloud, writer, isolated_worker_stack, tmp_path):
+def test_process_death_after_file_rename_rolls_back_then_recovers(client, cloud, writer, offline_statistics, isolated_worker_stack, tmp_path):
     stack = isolated_worker_stack
+    # Freeze the Word source before the fault-injection worker starts.
+    *_, figure, explanation, url = report_ready(client, wait_for_task=offline_statistics)
     override = tmp_path / 'crash-worker.json'
     override.write_text(json.dumps({'services': {'worker': {
         'command': ['python', '/app/worker_crash_bootstrap.py', 'worker'],
@@ -27,7 +32,6 @@ def test_process_death_after_file_rename_rolls_back_then_recovers(client, cloud,
                      'target': '/app/worker_crash_bootstrap.py', 'read_only': True}],
     }}}), encoding='utf-8')
     worker_stack.compose(stack, ['--file', str(override), 'up', '-d', '--wait', '--wait-timeout', '90'], timeout=180)
-    *_, figure, explanation, url = report_ready(client)
     response = client.post(url, json={'expected_revision': figure['setup_revision'], 'figure_id': figure['id'],
                                      'explanation_id': explanation['id']})
     assert response.status_code == 202, response.text
@@ -42,7 +46,8 @@ def test_process_death_after_file_rename_rolls_back_then_recovers(client, cloud,
         assert task['status'] == 'running' and task['current_attempt'] == 1
         assert not db.execute('SELECT * FROM reports').fetchall()
     # A file exists despite rollback: this is the real filesystem/DB crash window.
-    assert len(list((tmp_path / 'data' / 'reports').glob('*.docx'))) == 1
+    previous, = stored_documents(tmp_path / 'data')
+    previous_digest = hashlib.sha256(previous.read_bytes()).hexdigest()
     # Use the actual 60-second lease and dispatcher recovery, without DB clock edits.
     deadline = time.monotonic() + 100
     while time.monotonic() < deadline:
@@ -63,10 +68,10 @@ def test_process_death_after_file_rename_rolls_back_then_recovers(client, cloud,
         assert len(db.execute('SELECT * FROM reports').fetchall()) == 1
         events = db.execute('SELECT event_type FROM task_events WHERE task_id=%s ORDER BY seq', (task_id,)).fetchall()
         assert [row['event_type'] for row in events] == ['created', 'started', 'failed', 'requeued', 'started', 'succeeded']
-    assert len(list((tmp_path / 'data' / 'reports').glob('*.docx'))) == 1
+    assert stored_documents(tmp_path / 'data') == {previous}
+    assert verify_reader_report(client, report) == previous
+    assert previous_digest == digest
     # Re-publication after success still cannot rewrite the committed document.
-    with database_connection(write=True) as db:
-        db.execute('UPDATE task_outbox SET published_at=NULL,available_at=clock_timestamp() WHERE task_id=%s', (task_id,))
-    time.sleep(4)
+    replay_published(stack, worker_stack, task_id)
     assert hashlib.sha256(client.get(url + '/' + report['id'] + '/download').content).hexdigest() == digest
     assert client.get('/api/v1/tasks/' + task_id).json()['current_attempt'] == 2

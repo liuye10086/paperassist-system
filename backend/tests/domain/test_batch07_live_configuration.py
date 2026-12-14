@@ -35,6 +35,7 @@ def postgres_schema(monkeypatch):
     import socket
     import psycopg
     import sqlalchemy
+    from app.adapters import ncbi
     from app.core import config
     from app.db import database
     from app.domain import explanation_policy
@@ -50,7 +51,8 @@ def postgres_schema(monkeypatch):
     monkeypatch.setattr(config, 'dotenv_values', forbidden)
     monkeypatch.setattr(config, 'local_config', lambda: {})
     # Installed defaults explicitly receive an empty deployment configuration.
-    monkeypatch.setattr(catalog, 'local_config', lambda: {})
+    monkeypatch.setattr(catalog, 'local_config', config.local_config)
+    monkeypatch.setattr(ncbi, 'local_config', config.local_config)
     monkeypatch.setattr(explanation_policy, 'local_config', forbidden)
     monkeypatch.setattr(explanation_policy, '_small_text', forbidden)
     monkeypatch.setattr(explanation_policy, 'explanation_api_key', forbidden)

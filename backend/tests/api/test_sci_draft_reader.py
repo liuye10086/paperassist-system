@@ -158,6 +158,11 @@ def test_saved_customer_draft_before_review_and_after_a_new_request():
         assert run_manuscript_writing_task(task['id'], 1, provider=SciFixtureProvider(sections))['status'] == 'succeeded'
         response = request(client, 'GET', url)
         assert response['status'] == 'succeeded' and response['can_revise']
+        from app.domain.manuscript_writing.policy import input_limit, policy
+        from app.domain.model_usage.pricing import reserve_micro_usd
+        assert response['writing_call_estimate_micro_usd'] == reserve_micro_usd(policy(), input_limit())
+        candidates = request(client, 'GET', project + '/manuscripts/candidates')
+        assert candidates['writing_call_estimate_micro_usd'] == reserve_micro_usd(policy(), input_limit(sci_initial=True))
         assert response['can_review'] is False and response['published_revision'] is None
         assert client.get(reader.rsplit('/', 1)[0] + '/review-context').status_code == 403
         manuscript = response['draft']

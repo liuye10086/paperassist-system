@@ -21,8 +21,25 @@ INSTRUCTIONS_V4 = INSTRUCTIONS_V3.replace('schema_version 3', 'schema_version 4'
 
 INSTRUCTIONS_V5 = INSTRUCTIONS_V4.replace("schema_version 4", "schema_version 5") + " Return source_reference in this same response: status matched/unspecified/ambiguous/other, references [{code,level}] using only approved source_aliases, evidence [{start,end,quote}] from the exact research_summary. F1=file, S1=sheet, D1=dataset. Local selection is not proof of an explicit reference. No explicit alias evidence means unspecified; conflicting or multiple meanings mean ambiguous, other materials mean other. Never invent names or aliases."
 
+# Keep the exact previous text for immutable call digests and in-flight tasks.
+INSTRUCTIONS_V5_COLUMNS = INSTRUCTIONS_V5.replace(
+    'Columns must exactly equal the distinct modeling/comparison role columns.',
+    'For modeling and comparison only, columns must exactly equal the distinct role columns. '
+    'With null roles, still fill columns: descriptive requires a numeric column first '
+    'and optionally a group column second, mode null. For pearson/spearman, pair requires exactly two distinct columns '
+    'and matrix requires two to ten distinct columns. Only a null method uses columns [].',
+)
+
+
 def instructions_for(payload):
-    return {1:INSTRUCTIONS,2:INSTRUCTIONS_V2,3:INSTRUCTIONS_V3,4:INSTRUCTIONS_V4,5:INSTRUCTIONS_V5}[payload.get('schema_version',1)]
+    return {1:INSTRUCTIONS,2:INSTRUCTIONS_V2,3:INSTRUCTIONS_V3,4:INSTRUCTIONS_V4,5:INSTRUCTIONS_V5_COLUMNS}[payload.get('schema_version',1)]
+
+
+def snapshot_instructions(snapshot):
+    payload = snapshot['payload']
+    if payload.get('schema_version') == 5 and 'prompt_revision' not in snapshot:
+        return INSTRUCTIONS_V5
+    return instructions_for(payload)
 
 
 class RecommendationPolicy(StrictContract):

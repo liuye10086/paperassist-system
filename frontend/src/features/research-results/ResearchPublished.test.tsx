@@ -24,6 +24,7 @@ it('opens the explicitly selected fixed version in Word and forwards its version
  const v1=manuscriptFixture.versions[0],v2={...v1,id:'v2',revision:2,exports:[]};const manuscript={...manuscriptFixture,current_revision:2,versions:[v1,v2]};const fetcher=vi.fn(async(url:string,_init?:RequestInit)=>Response.json(url.endsWith('/manuscripts')?{items:[manuscript]}:manuscript));vi.stubGlobal('fetch',fetcher);const onSelect=vi.fn(),onOpenTask=vi.fn()
  render(<ResearchPublished projectId="p1" active manuscriptId="m1" revision={1} view="versions" onView={vi.fn()} onSelect={onSelect} onOpenTask={onOpenTask}/>)
  fireEvent.click(await screen.findByRole('button',{name:'查看版本 1 的 Word'}));expect(onSelect).toHaveBeenCalledWith('m1',1,'exports')
+ expect(vi.mocked(ManuscriptExports).mock.calls.some(([props]) => props.version.id === 'v2')).toBe(false)
  expect(vi.mocked(ManuscriptExports).mock.calls.some(([props])=>props.version.id==='v1'&&props.versions?.length===2&&props.onOpenTask===onOpenTask)).toBe(true)
  expect(fetcher.mock.calls.every(([,init])=>!init?.method)).toBe(true)
 })

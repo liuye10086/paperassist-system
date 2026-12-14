@@ -54,7 +54,7 @@ export function suggestPubMedQuery(keywords: readonly string[]) {
 
 export function suggestManualPubMedQuery(input: string) {
   const raw = input.normalize('NFKC').trim()
-  if (!/\p{Script=Han}/u.test(raw) || /[\[\]"*]|\b(?:AND|OR|NOT)\b/.test(raw)) return null
+  if (!/\p{Script=Han}/u.test(raw) || /[[\]"*]|\b(?:AND|OR|NOT)\b/.test(raw)) return null
 
   return suggestPubMedQuery(raw.split(/[,、;\n]+/))
 }

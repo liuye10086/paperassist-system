@@ -402,3 +402,72 @@ def test_automatic_lease_recovery_never_authorizes_unknown_siblings(client):
     with database_connection() as db:
         sibling=db.execute("SELECT state,size_bytes FROM storage_reservations WHERE operation_key='a2c-auto-sibling'").fetchone()
         assert sibling==dict(state='unknown',size_bytes=7)
+
+@pytest.mark.parametrize('kind, fault', [
+    ('v1', None), ('v2', None), ('v3', None), ('v1', 'other_operation'),
+    ('v2', 'other_kind'), ('v3', 'lower_quota'),
+])
+def test_approved_version_survives_rollback_before_commit(client, monkeypatch, kind, fault):
+    from app.adapters.dataset_preparation_store import DatasetPreparationStore
+    from app.adapters.task_execution_store import TaskExecutionStore
+    from tests.integration.test_dataset_preparation import review, decide, decision
+
+    project, task, execute, _ = candidate(client, kind)
+    assert execute(task)['status'] == 'waiting_confirmation'
+    view = review(client, task)
+    preview = client.get(view['preview_download_url']).content
+    accepted = decide(client, task, decision(view)).json()
+    repo = TaskExecutionStore()
+    store = DatasetPreparationStore(repo)
+    lease = repo.claim(task['id'], accepted['revision'], task_type='prepare_dataset')
+    _, checkpoint, _ = store.load(lease)
+
+    def interrupt(*_):
+        raise RuntimeError('lost worker before publish commit')
+
+    with monkeypatch.context() as crash:
+        crash.setattr(repo, '_finish', interrupt)
+        with pytest.raises(RuntimeError, match='lost worker before publish commit'):
+            store.publish(lease, checkpoint)
+    with repo.connection(write=True) as db:
+        assert not db.execute('SELECT 1 FROM prepared_dataset_versions WHERE task_id=%s', (task['id'],)).fetchone()
+        db.execute("UPDATE task_attempts SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE task_id=%s",
+                   (task['id'],))
+        if fault == 'lower_quota':
+            set_policy(db, 'project', project, 0, 'enforced')
+    assert repo.recover_expired() == 1
+    queued = client.get('/api/v1/tasks/'+task['id']).json()
+    root = repo.assets.directory
+    journals = {}
+    for file in (root/'.storage-intents').glob('*.json'):
+        metadata = json.loads(file.read_text())
+        if metadata.get('task_id') == task['id'] and '_publish:' in metadata['operation_key']:
+            journals[file] = metadata
+    assert len(journals) == (1 if kind == 'v1' else 2)
+    if fault in ('other_operation', 'other_kind'):
+        file, metadata = next(iter(journals.items()))
+        if fault == 'other_operation':
+            metadata['operation_key'] = 'prepared_publish:unrelated'
+        else:
+            metadata['kind'] = 'dataset'
+        file.write_text(json.dumps(metadata))
+
+    def fingerprints():
+        paths = [root/item['object_key'] for item in journals.values()]
+        return [(p.stat().st_mtime_ns, hashlib.sha256(p.read_bytes()).hexdigest()) for p in paths]
+
+    before = fingerprints()
+    done = execute(queued)
+    assert fingerprints() == before
+    with database_connection() as db:
+        count = db.execute('SELECT count(*) AS n FROM prepared_dataset_versions WHERE task_id=%s',
+                           (task['id'],)).fetchone()['n']
+        assert count == (0 if fault else 1)
+        if fault:
+            assert done['status'] == 'failed'
+            assert done['error_code'] == ('storage_quota_exceeded' if fault == 'lower_quota' else 'storage_accounting_unknown')
+            return
+        assert done['status'] == 'succeeded' and done['current_attempt'] == 3
+        ledger = usage(db, project_id=project)
+        assert ledger['reserved_bytes'] == ledger['unknown_reservation_count'] == 0
+    assert client.get(review(client, task)['result']['download_url']).content == preview

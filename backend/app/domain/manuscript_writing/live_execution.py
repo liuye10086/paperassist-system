@@ -189,8 +189,6 @@ def execute_live(repository,lease,provider):
         if advice:
             from .live_contracts import DraftAdviceOutput
             reply = DraftAdviceOutput.model_validate(response_json(response)).model_dump(mode='json')
-            if '\x00' in reply['advice']:
-                raise ValueError('Invalid advice text')
         else:
             candidate=parse(response,snapshot,bundle,call['id'],provenance)
     except (ValueError,KeyError,TypeError): return repository.fail(lease,'manuscript_writing_invalid')

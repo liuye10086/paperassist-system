@@ -12,6 +12,7 @@ from app.api.dependencies import Store
 from app.auth.permissions import PROJECT_PATH
 from app.domain.analyst_workspace import AnalystWorkspace
 from app.domain.bioinformatics.analysis_contracts import Hash, Identifier
+from app.domain.delivery_packages.contracts import SnapshotWrite
 from app.domain.delivery_packages.native_artifacts import native_png, save_native_artifact, single_cell_word
 
 
@@ -29,9 +30,19 @@ class ProgressInput(AssignedWrite):
     note: str | None = Field(default=None, max_length=4000, pattern=r'^[^\x00]*$')
 
 
-class PublishInput(AssignedWrite):
-    snapshot_id: str = Field(min_length=1, max_length=128, pattern=r'^[^\x00]+$')
+class PublicationTitle(AssignedWrite):
     title: str = Field(min_length=1, max_length=200, pattern=r'^[^\x00]+$')
+
+
+class PublishInput(PublicationTitle):
+    snapshot_id: str = Field(min_length=1, max_length=128, pattern=r'^[^\x00]+$')
+
+
+class PublishReviewedInput(PublicationTitle):
+    delivery_id: Identifier
+    snapshot: SnapshotWrite
+    preview_sha256: Hash
+    reviewed_quality_items: bool = False
 
 
 class SingleCellWordInput(AssignedWrite):
@@ -99,7 +110,7 @@ def update_progress(project_id: str, request: ProgressInput, store: Store):
 
 
 @router.post('/publish', response_model=PublicationView, status_code=201)
-def publish(project_id: str, request: PublishInput, store: Store, response: Response):
+def publish(project_id: str, request: PublishInput | PublishReviewedInput, store: Store, response: Response):
     result, response.status_code = AnalystWorkspace(store).publish(project_id, request)
     return result
 

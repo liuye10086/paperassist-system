@@ -84,7 +84,7 @@ def test_standalone_probe_uses_owned_manifest_instead_of_ambient_environment(mon
         packages={'pydeseq2': '0.5.4', 'gseapy': '1.3.1'},
         isolation={'network': 'denied', 'file': 'denied', 'fork': 'denied', 'subprocess': 'denied'},
         checks={'aggregation': True, 'deseq2_fit': True, 'gsea': True},
-        peak_rss_kib=1, limits=settings.BioInsightsLimits().model_dump(),
+        peak_rss_kib=1, limits=settings.BioInsightsLimits().model_dump(), bulk_limits=settings.BioLimits().model_dump(),
         python='test-fixture', native_libraries={})
     gate.write_text(module.json.dumps(report), encoding='utf-8')
 
@@ -93,6 +93,11 @@ def test_standalone_probe_uses_owned_manifest_instead_of_ambient_environment(mon
     assert module.os.environ['PAPERASSIST_DB_SCHEMA'] == value['schema']
     assert module.os.environ['OPENAI_API_KEY'] == ''
 
+    report['bulk_limits']['memory_bytes'] = 0
+    gate.write_text(module.json.dumps(report), encoding='utf-8')
+    assert module.probe() == {
+        'available': False, 'reason': 'bio_insights_environment_unavailable'}
+    report['bulk_limits'] = settings.BioLimits().model_dump()
     report['checks']['gsea'] = False
     gate.write_text(module.json.dumps(report), encoding='utf-8')
     assert module.probe() == {

@@ -2,7 +2,7 @@
 import pytest
 from tests.api.test_analysis import client
 from tests.api.test_review_rounds import make_round
-from tests.api.test_review_science import queued_analysis
+from tests.api.test_review_science import analysis_intent
 from tests.api.test_review_science_figures import figure_round
 from tests.helpers.projection import check_projection, confirm_projection
 from app.domain.figure_workbench.contracts import SaveConfiguration, ConfirmProjection
@@ -19,7 +19,8 @@ def counts():
 @pytest.mark.parametrize('kind', ['projection', 'plot', 'statistics'])
 def test_review_queue_and_link_rollback_together_then_fix_full_request(client, monkeypatch, kind):
     if kind == 'statistics':
-        _, path, round, _, _, _, body = queued_analysis(client, monkeypatch)
+        # This must exercise a fresh enqueue, including both interrupted transactions.
+        _, path, round, _, _, body = analysis_intent(client, monkeypatch)
         alternative = body | dict(item_id=round['items'][1]['id'])
         config_alternative = None
     else:
@@ -48,6 +49,9 @@ def test_review_queue_and_link_rollback_together_then_fix_full_request(client, m
             def interrupted(self, db, table, *args, **kwargs):
                 if table != 'review_opinion_task_links':
                     return original(self, db, table, *args, **kwargs)
+                if kind == 'statistics':
+                    for name in ('tasks', 'task_events', 'task_outbox'):
+                        assert db.execute('SELECT count(*) AS n FROM '+name).fetchone()['n'] == baseline[name] + 1
                 if phase == 'after_insert':
                     original(self, db, table, *args, **kwargs)
                 raise RuntimeError('synthetic interruption '+phase)
@@ -68,6 +72,15 @@ def test_review_queue_and_link_rollback_together_then_fix_full_request(client, m
     if config_alternative:
         assert client.post(path+'/projection-tasks',json=config_alternative,headers={'Idempotency-Key':'atomic-review-intent'}).status_code == 409
     assert counts()['tasks'] == baseline['tasks']+1
+    if kind == 'statistics':
+        # A second opinion about the same data may share the computation, but must
+        # have its own auditable link. No task/event/outbox/budget is duplicated.
+        committed = counts()
+        second = client.post(path+'/statistics-tasks', json=alternative, headers={'Idempotency-Key':'other-opinion'})
+        assert second.status_code == 202
+        assert second.json()['task']['id'] == linked['task']['id']
+        assert second.json()['item_id'] == alternative['item_id'] and second.json()['id'] != linked['id']
+        assert counts() == committed | {'review_opinion_task_links': committed['review_opinion_task_links']+1}
     with database_connection() as db:
         assert db.execute('SELECT count(*) AS n FROM model_calls WHERE task_id=%s',(linked['task']['id'],)).fetchone()['n'] == 0
         if kind == 'projection':

@@ -11,6 +11,8 @@ import time
 
 import pytest
 
+from tests.queue.delivery_crash_support import replay_published
+
 from app.db.database import database_connection
 from tests.api.test_analysis import client  # noqa: F401
 from tests.queue.test_file_parse_queue import create_batch, upload_item, wait_task
@@ -167,10 +169,9 @@ def test_review_wait_releases_worker_and_partial_draft_survives_restart(client, 
     replay = client.post('/api/v1/tasks/' + task_id + '/ocr-review/decision', json=body,
                          headers={'Idempotency-Key': 'approve-complete'})
     assert replay.status_code == 202 and replay.json() == approved
-    with database_connection(write=True) as db:
+    with database_connection() as db:
         assert db.execute('SELECT count(*) AS n FROM ocr_review_versions WHERE task_id=%s', (task_id,)).fetchone()['n'] == 1
-        db.execute('UPDATE task_outbox SET published_at=NULL,available_at=clock_timestamp() WHERE task_id=%s', (task_id,))
-    time.sleep(4)
+    replay_published(stack, worker_stack, task_id)
     assert client.get('/api/v1/tasks/' + task_id).json()['current_attempt'] == done['current_attempt']
     assert client.get(file_base + '/ocr-review-versions', params={'parse_id': parent['id']}).json()['total'] == 1
     assert download(client, result['download_url']) == approved_bytes

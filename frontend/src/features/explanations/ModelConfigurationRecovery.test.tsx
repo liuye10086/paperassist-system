@@ -20,9 +20,8 @@ it.each(['zh-CN','en'] as const)('requires fresh outbound confirmation for a dis
  expect(fetch.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
  expect(screen.queryByRole('button',{name:translate('继续解释任务')})).toBeNull()
  fireEvent.click(retry)
- const confirm=await screen.findByRole('button',{name:translate('确认发送并生成')})
- expect(fetch.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
- fireEvent.click(confirm)
+ await waitFor(()=>expect(fetch.mock.calls.filter(([url])=>url.endsWith('/disclosure'))).toHaveLength(1))
+ expect(screen.queryByRole('button',{name:translate('确认发送并生成')})).toBeNull()
  await waitFor(()=>expect(fetch.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(1))
  const post=fetch.mock.calls.find(([,init])=>init?.method==='POST')!
  expect(post[0]).toBe('/file/analysis-runs/run/explanation')

@@ -16,6 +16,7 @@ from app.core.config import get_data_dir
 from app.adapters.file_objects import LocalFileObjects
 from app.auth.project_access import ACTIVE_ASSIGNMENTS_FROM, assignment_for_owner
 from app.db.database import database_connection, ensure_schema_current, get_database_config, SchemaVersionError
+from app.domain.files import require_project, require_project_file
 from app.domain.regression.common import NumericError
 
 
@@ -312,8 +313,8 @@ class ProjectStore(MaterialVisibility):
     def files(self, project_id: str):
         from app.domain.delivery_packages.reader_files import analyst_file_names
 
-        self.project(project_id)
         with self.connection() as db:
+            require_project(db, self, project_id)
             rows = db.execute("""
                 SELECT id, project_id, filename, file_type, size_bytes, sha256,
                        uploaded_at, parse_status, error_json
@@ -323,16 +324,11 @@ class ProjectStore(MaterialVisibility):
             return [dict(self.file_record(row), filename=names.get(row['id'], row['filename'])) for row in rows]
 
     def file(self, project_id: str, file_id: str):
-        self.project(project_id)
         with self.connection() as db:
-            row = db.execute('SELECT * FROM files WHERE project_id = %s AND id = %s' + self.material_filter,
-                             (project_id, file_id)).fetchone()
-        if row is None:
-            raise StorageError("file_not_found", "当前项目中没有此文件。", 404)
-        return dict(row)
+            return dict(require_project_file(db, self, project_id, file_id))
 
     def save_file(self, project_id: str, filename: str, content: bytes, preview: str | None, error: dict | None, *, operation_id: str | None = None):
-        self.project(project_id)
+        self.require_project_scope(project_id)
         if operation_id is not None:
             try:
                 if str(UUID(operation_id))!=operation_id:raise ValueError()
@@ -398,23 +394,41 @@ class ProjectStore(MaterialVisibility):
         return self.objects.original(record)
 
     def analysis_setup(self, project_id: str, file_id: str):
-        self.file(project_id, file_id)
-        with self.connection() as db:
-            row = db.execute('SELECT setup_json FROM analysis_setups WHERE file_id = %s', (file_id,)).fetchone()
-        saved = json.loads(row['setup_json']) if row else None
-        if saved is not None:
-            from app.domain.analysis_plan.service import validate_plan_reference
-            validate_plan_reference(self, project_id, file_id, saved)
-        return saved
+        return self.analysis_setup_with_plan(project_id, file_id)[0]
 
-    def save_analysis_setup(self, project_id: str, file_id: str, expected_revision: int, setup: dict):
-        self.file(project_id, file_id)
+    def analysis_setup_with_plan(self, project_id: str, file_id: str):
+        """Read the saved snapshot and its verified plan without changing either."""
+        from app.domain.analysis_plan.service import validate_plan_reference
+
+        with self.connection() as db:
+            require_project_file(db, self, project_id, file_id)
+            row = db.execute('SELECT setup_json FROM analysis_setups WHERE file_id = %s', (file_id,)).fetchone()
+        if not row:
+            return None, None
+        saved = json.loads(row['setup_json'])
+        return saved, validate_plan_reference(self, project_id, file_id, saved)
+
+    def save_analysis_setup(self, project_id: str, file_id: str, expected_revision: int, setup: dict, *, run_after_save=False):
         with self.connection(write=True) as db:
+            record = require_project_file(db, self, project_id, file_id)
             if setup.get('source') is not None:
                 from app.domain.dataset_analysis import load_dataset
                 load_dataset(self, project_id, file_id, setup['source']['dataset_id'], expected_source=setup['source'])
-            saved = self.save_analysis_setup_in_transaction(db, project_id, file_id, expected_revision, setup,
-                datetime.now(timezone.utc))
+            saved = None
+            if run_after_save:
+                row = db.execute('SELECT setup_json FROM analysis_setups WHERE file_id=%s AND revision=%s',
+                                 (file_id, expected_revision)).fetchone()
+                if row:
+                    current = json.loads(row['setup_json'])
+                    if 'analysis_plan' not in current and all(current.get(k) == v for k, v in setup.items()):
+                        saved = current
+            if not saved:
+                saved = self.save_analysis_setup_in_transaction(db, project_id, file_id, expected_revision, setup,
+                    datetime.now(timezone.utc))
+            if run_after_save:
+                from app.adapters.task_store import TaskStore
+                from app.domain.statistics_execution.service import enqueue_validated
+                enqueue_validated(db, TaskStore(self.owner_id, self.db_config), project_id, record, saved, None, None)
         return saved
 
     @staticmethod
@@ -432,8 +446,8 @@ class ProjectStore(MaterialVisibility):
         return saved
 
     def analysis_run(self, project_id: str, file_id: str, revision: int, engine: str):
-        self.file(project_id, file_id)
         with self.connection() as db:
+            require_project_file(db, self, project_id, file_id)
             # Check the revision and cache together in one read snapshot.
             self.require_analysis_revision(db, file_id, revision)
             row = db.execute('''SELECT * FROM analysis_runs
@@ -445,23 +459,26 @@ class ProjectStore(MaterialVisibility):
         return result
 
     def validate_analysis_result(self, project_id, file_id, result):
-        """Validate provenance and any trusted receipt; reads never compute."""
+        """Check one saved run and return its receipt status, observations and plan sheet."""
+        from app.domain.analysis_plan.service import checked_plan_inputs
         from app.domain.statistics_execution.verification import require_receipt
-        require_receipt(self,project_id,file_id,result)
-        if result.get('result_type') in ('regression','roc','survival'):
-            from app.domain.modeling_material import load_input
-            load_input(self,project_id,file_id,result)
-        elif result.get('result_type') == 'correlation':
-            from app.domain.correlation.service import load_correlation_input
-            load_correlation_input(self, project_id, file_id, result)
-        elif result.get('result_type') == 'group_comparison':
-            from app.domain.comparison.service import load_comparison_input
-            load_comparison_input(self,project_id,file_id,result)
+        verified = require_receipt(self, project_id, file_id, result)
+        plan, record, sheet = checked_plan_inputs(self, project_id, file_id, result)
+        kind = result.get('result_type')
+        if kind in ('regression', 'roc', 'survival'):
+            from app.domain.regression.service import model_observations
+            observations = model_observations(kind, result, plan, record, sheet)
+        elif kind == 'correlation':
+            from app.domain.correlation.service import correlation_observations
+            observations = correlation_observations(result, plan, record, sheet)
+        elif kind == 'group_comparison':
+            from app.domain.comparison.service import comparison_observations
+            observations = comparison_observations(result, plan, record, sheet)
         else:
-            from app.domain.analysis_plan.service import validate_plan_reference
-            validate_plan_reference(self, project_id, file_id, result)
             from app.domain.descriptive import verify_result
-            verify_result(self,project_id,file_id,result)
+            verify_result(self, project_id, file_id, result, record=record, sheet=sheet)
+            observations = None
+        return verified, observations, sheet
 
     @staticmethod
     def analysis_run_value(row):
@@ -485,8 +502,8 @@ class ProjectStore(MaterialVisibility):
             raise StorageError('setup_conflict', '分析配置已变化或尚未保存，请重新载入配置后再执行。', 409)
 
     def save_analysis_run(self, project_id: str, file_id: str, result: dict):
-        self.file(project_id, file_id)
         with self.connection(write=True) as db:
+            require_project_file(db, self, project_id, file_id)
             revision, engine = result['setup_revision'], result['engine']['id']
             self.require_analysis_revision(db, file_id, revision)
             current = json.loads(db.execute('SELECT setup_json FROM analysis_setups WHERE file_id=%s', (file_id,)).fetchone()['setup_json'])
@@ -518,8 +535,8 @@ class ProjectStore(MaterialVisibility):
         return saved
 
     def latest_analysis_result(self, project_id: str, file_id: str, engine: str):
-        self.file(project_id, file_id)
         with self.connection() as db:
+            require_project_file(db, self, project_id, file_id)
             setup = db.execute('SELECT revision FROM analysis_setups WHERE file_id = %s', (file_id,)).fetchone()
             row = db.execute('''SELECT * FROM analysis_runs WHERE file_id = %s
                 ORDER BY setup_revision DESC, completed_at DESC, id DESC LIMIT 1''', (file_id,)).fetchone()
@@ -531,15 +548,18 @@ class ProjectStore(MaterialVisibility):
                 'is_current': bool(result and result['setup_revision'] == revision and result['engine']['id'] == engine)}
 
     def analysis_result_by_id(self, project_id: str, file_id: str, run_id: str):
-        self.file(project_id, file_id)
+        return self.analysis_result_with_sheet(project_id, file_id, run_id)[0]
+
+    def analysis_result_with_sheet(self, project_id: str, file_id: str, run_id: str):
         with self.connection() as db:
+            require_project_file(db, self, project_id, file_id)
             row = db.execute('SELECT * FROM analysis_runs WHERE id = %s AND file_id = %s',
                              (run_id, file_id)).fetchone()
         if row is None:
             raise StorageError('result_not_found', '当前文件中没有此统计结果，请重新读取统计结果。', 404)
         result = self.analysis_run_value(row)
-        self.validate_analysis_result(project_id, file_id, result)
-        return result
+        _, _, sheet = self.validate_analysis_result(project_id, file_id, result)
+        return result, sheet
 
     def figure_state(self, result: dict, renderer: str, engine: str):
         with self.connection() as db:

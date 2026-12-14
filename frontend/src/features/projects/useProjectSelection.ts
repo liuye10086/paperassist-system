@@ -2,7 +2,7 @@ import {STANDARD_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
 import { isReviewItemId, type ReviewView, type TaskDetailView } from './reviewViews';
 import type { AnalysisNavigation, ArtifactNavigation } from './analysisViews';
 import type { ManuscriptView, JournalView, SchoolTemplateNavigation } from './manuscriptViews';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { apiFetch } from '../../shared/api/client';
 import { watchProjectAccess } from '../../shared/api/projectAccess';
 import { isProject, type Project } from './projectTypes';
@@ -12,7 +12,7 @@ import { isTaskId } from '../tasks/taskTypes';
 import { analystNavigation, homeRoute, parseNavigation, serializeNavigation, validId, type NavigationRoute, type OverviewView } from './projectNavigation';
 import type { ResourceNavigation } from './resourceViews';
 import type { LiteratureNavigation } from './literatureViews';
-import type {LeaveGuard} from './useDraftLeaveGuard';
+import {canLeaveDrafts, type LeaveGuard} from './useDraftLeaveGuard';
 function initialRoute(normalize: (route: NavigationRoute) => NavigationRoute) {
     const hash = window.location.hash, valid = parseNavigation(hash);
     if (valid) {
@@ -61,7 +61,7 @@ export default function useProjectSelection(onUnavailable: (id: string) => void,
     const retainedBio = useRef({projectId:route.projectId,navigation:mountedBioNavigation(route)});
     const { section, taskId, literatureSearchId, adaptationId, reviewLink, manuscriptLink } = route;
     const [instance, setInstance] = useState<Instance | null>(() => route.projectId ? { id: route.projectId, key: 1 } : null);
-    const nextKey = useRef(1), current = useRef<Instance | null>(instance), callbacks = useRef({ onUnavailable, onAvailable, onNavigate }), request = useRef<Request | null>(null), sequence = useRef(0);
+    const nextKey = useRef(1), current = useRef<Instance | null>(instance), request = useRef<Request | null>(null), sequence = useRef(0);
     const [detail, setDetail] = useState<{
         instance: Instance;
         project: Project;
@@ -79,15 +79,15 @@ export default function useProjectSelection(onUnavailable: (id: string) => void,
     function allowed(next: NavigationRoute) {
         const previous=routeRef.current;
         if (next.workspaceView === 'project' && next.projectId === current.current?.id && navigationGate && !navigationGate(next)) return false;
-        if (leavesAssignedProject(previous, next, assignedProject.current)) return [...guards.current].every(guard => guard());
+        if (leavesAssignedProject(previous, next, assignedProject.current)) return canLeaveDrafts(guards.current);
         const nextBio=mountedBioNavigation(next);
         const replacesBio=nextBio && retainedBio.current.projectId===next.projectId && retainedBio.current.navigation && JSON.stringify(nextBio)!==JSON.stringify(retainedBio.current.navigation);
         const changesAnalysis=previous.section==='analysis'&&serializeNavigation(previous)!==serializeNavigation(next);
         const preservesBulk=changesAnalysis&&previous.projectId===next.projectId&&!!previous.analysisNavigation.bulkView
             &&next.section==='analysis'&&!!next.analysisNavigation.bulkView;
         const retainsAnalysis = analysisOnly && previous.projectId === next.projectId && next.section === 'files' && !nextBio;
-        if(replacesBio || changesAnalysis&&(previous.analysisNavigation.view.startsWith('bio-')||preservesBulk))return [...guards.current].every(g=>g((preservesBulk||retainsAnalysis)&&!replacesBio));
-        return !current.current || !next.projectId || next.projectId === current.current.id || [...guards.current].every(g => g());
+        if(replacesBio || changesAnalysis&&(previous.analysisNavigation.view.startsWith('bio-')||preservesBulk))return canLeaveDrafts(guards.current,(preservesBulk||retainsAnalysis)&&!replacesBio);
+        return !current.current || !next.projectId || next.projectId === current.current.id || canLeaveDrafts(guards.current);
     }
     function apply(next: NavigationRoute, seed?: Project) {
         const previousView = routeRef.current.workspaceView;
@@ -123,7 +123,7 @@ export default function useProjectSelection(onUnavailable: (id: string) => void,
             setLoading(true);
             setUnavailableId('');
         }
-        callbacks.current.onNavigate?.();
+        onNavigate?.();
     }
     function write(next: NavigationRoute, replace = false) {
         if (!replace)
@@ -138,14 +138,6 @@ export default function useProjectSelection(onUnavailable: (id: string) => void,
             write(next);
         apply(next, seed);
     }
-    function setSection(value: ProjectSection | ((s: ProjectSection) => ProjectSection)) {
-        const section = typeof value === 'function' ? value(routeRef.current.section) : value;
-        if (section === routeRef.current.section)
-            return;
-        const next = { ...routeRef.current, section };
-        write(next, true);
-        apply(next);
-    }
     function cancel() {
         sequence.current++;
         if (request.current) {
@@ -154,30 +146,27 @@ export default function useProjectSelection(onUnavailable: (id: string) => void,
             request.current = null;
         }
     }
-    useLayoutEffect(() => {
-        callbacks.current = { onUnavailable, onAvailable, onNavigate };
+    const accessLost = useEffectEvent((selected: Instance) => {
+        if (current.current !== selected) return;
+        cancel();
+        current.current = null;
+        setInstance(null);
+        setDetail(null);
+        setFailure(null);
+        setLoading(false);
+        setUnavailableId(selected.id);
+        const fallback = normalize(homeRoute());
+        retainedProjectRoute.current = fallback;
+        apply(fallback);
+        write(fallback, true);
+        onUnavailable(selected.id);
     });
     // The parent registers this instance before detail or child passive effects issue requests.
     useLayoutEffect(() => {
         current.current = instance;
         if (!instance)
             return;
-        const stop = watchProjectAccess(instance.id, () => {
-            if (current.current !== instance)
-                return;
-            cancel();
-            current.current = null;
-            setInstance(null);
-            setDetail(null);
-            setFailure(null);
-            setLoading(false);
-            setUnavailableId(instance.id);
-            const fallback = normalize(homeRoute());
-            retainedProjectRoute.current = fallback;
-            apply(fallback);
-            write(fallback, true);
-            callbacks.current.onUnavailable(instance.id);
-        });
+        const stop = watchProjectAccess(instance.id, () => accessLost(instance));
         return () => {
             stop();
             cancel();
@@ -185,6 +174,59 @@ export default function useProjectSelection(onUnavailable: (id: string) => void,
                 current.current = null;
         };
     }, [instance]);
+    const follow = useEffectEvent((event: Event) => {
+        if (event.type === 'hashchange' && (restore.current || replay.current))
+            return;
+        const parsed = parseNavigation(window.location.hash);
+        if (!parsed)
+            return;
+        const next = normalize(parsed);
+        if (next !== parsed) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + serializeNavigation(next));
+        let nextIndex = window.history.state?.paperassistNavigationIndex;
+        if (restore.current) {
+            const pending = restore.current;
+            restore.current = null;
+            if (allowed(pending.route)) {
+                replay.current = true;
+                window.history.go(pending.delta);
+            }
+            return;
+        }
+        if (serializeNavigation(next) === serializeNavigation(routeRef.current) && nextIndex === index.current)
+            return;
+        // A native location.hash assignment creates a new entry, but browsers may
+        // clear state or inherit our current index. Stamp only metadata before the
+        // ordinary pointer-restoration path; never replace either entry's URL.
+        if (!Number.isInteger(nextIndex) || nextIndex === index.current) {
+            nextIndex = index.current + 1;
+            window.history.replaceState({ ...window.history.state, paperassistNavigationIndex: nextIndex }, '');
+        }
+        const delta = nextIndex - index.current;
+        const replacesProject = next.projectId && current.current && next.projectId !== current.current.id;
+        if (!replay.current && guards.current.size && (replacesProject || leavesAssignedProject(routeRef.current, next, assignedProject.current))) {
+            restore.current = { delta, route: next };
+            window.history.go(-delta);
+            return;
+        }
+        replay.current = false;
+        index.current = nextIndex;
+        apply(next);
+    });
+    const click = useEffectEvent((event: MouseEvent) => {
+        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !(event.target instanceof Element))
+            return;
+        const a = event.target.closest('a');
+        if (!a || a.hasAttribute('download') || a.target && a.target !== '_self' || !a.hasAttribute('href'))
+            return;
+        const url = new URL(a.href);
+        if (url.origin !== window.location.origin || url.pathname !== window.location.pathname || url.search !== window.location.search)
+            return;
+        const next = parseNavigation(url.hash);
+        if (next) {
+            event.preventDefault();
+            navigate(next);
+        }
+    });
     useEffect(() => {
         index.current = Number.isInteger(window.history.state?.paperassistNavigationIndex) ? window.history.state.paperassistNavigationIndex : 0;
         window.history.replaceState({ ...window.history.state, paperassistNavigationIndex: index.current }, '');
@@ -195,59 +237,6 @@ export default function useProjectSelection(onUnavailable: (id: string) => void,
             }
         }
         window.addEventListener('beforeunload', unload);
-        function follow(event: Event) {
-            if (event.type === 'hashchange' && (restore.current || replay.current))
-                return;
-            const parsed = parseNavigation(window.location.hash);
-            if (!parsed)
-                return;
-            const next = normalize(parsed);
-            if (next !== parsed) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + serializeNavigation(next));
-            let nextIndex = window.history.state?.paperassistNavigationIndex;
-            if (restore.current) {
-                const pending = restore.current;
-                restore.current = null;
-                if (allowed(pending.route)) {
-                    replay.current = true;
-                    window.history.go(pending.delta);
-                }
-                return;
-            }
-            if (serializeNavigation(next) === serializeNavigation(routeRef.current) && nextIndex === index.current)
-                return;
-            // A native location.hash assignment creates a new entry, but browsers may
-            // clear state or inherit our current index. Stamp only metadata before the
-            // ordinary pointer-restoration path; never replace either entry's URL.
-            if (!Number.isInteger(nextIndex) || nextIndex === index.current) {
-                nextIndex = index.current + 1;
-                window.history.replaceState({ ...window.history.state, paperassistNavigationIndex: nextIndex }, '');
-            }
-            const delta = nextIndex - index.current;
-            const replacesProject = next.projectId && current.current && next.projectId !== current.current.id;
-            if (!replay.current && guards.current.size && (replacesProject || leavesAssignedProject(routeRef.current, next, assignedProject.current))) {
-                restore.current = { delta, route: next };
-                window.history.go(-delta);
-                return;
-            }
-            replay.current = false;
-            index.current = nextIndex;
-            apply(next);
-        }
-        function click(event: MouseEvent) {
-            if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !(event.target instanceof Element))
-                return;
-            const a = event.target.closest('a');
-            if (!a || a.hasAttribute('download') || a.target && a.target !== '_self' || !a.hasAttribute('href'))
-                return;
-            const url = new URL(a.href);
-            if (url.origin !== window.location.origin || url.pathname !== window.location.pathname || url.search !== window.location.search)
-                return;
-            const next = parseNavigation(url.hash);
-            if (next) {
-                event.preventDefault();
-                navigate(next);
-            }
-        }
         window.addEventListener('popstate', follow);
         window.addEventListener('hashchange', follow);
         document.addEventListener('click', click);
@@ -258,9 +247,17 @@ export default function useProjectSelection(onUnavailable: (id: string) => void,
             document.removeEventListener('click', click);
         };
     }, []);
+    const acceptDetail = useEffectEvent((selected: Instance, project: Project) => {
+        assignedProject.current = analysisOnly && project.assignment_revision !== undefined ? project.id : '';
+        let next = normalize(routeRef.current);
+        if ((project.project_type === 'sci' && next.section === 'school-templates') ||
+            (project.project_type === 'thesis' && next.section === 'journals')) next = { ...next, section: 'overview' };
+        if (next !== routeRef.current) { write(next, true); apply(next); }
+        setDetail({ instance: selected, project });
+        onAvailable(selected.id);
+    });
     useEffect(() => {
-        if (!instance)
-            return;
+        if (!instance) return;
         const controller = new AbortController();
         const id = ++sequence.current;
         const isCurrent = () => current.current === instance && sequence.current === id && !controller.signal.aborted;
@@ -282,15 +279,7 @@ export default function useProjectSelection(onUnavailable: (id: string) => void,
                     throw new Error(apiError(result, '项目详情读取失败，请稍后重试。'));
                 if (!isProject(result) || result.id !== instance!.id)
                     throw new Error('项目详情格式不正确，请重试。');
-                assignedProject.current = analysisOnly && result.assignment_revision !== undefined ? result.id : '';
-                const normalized = normalize(routeRef.current);
-                if (normalized !== routeRef.current) { write(normalized, true); apply(normalized); }
-                setDetail({ instance: instance!, project: result });
-                if (result.project_type === 'sci')
-                    setSection(previous => previous === 'school-templates' ? 'overview' : previous);
-                if (result.project_type === 'thesis')
-                    setSection(previous => previous === 'journals' ? 'overview' : previous);
-                callbacks.current.onAvailable(instance!.id);
+                acceptDetail(instance!, result);
             }
             catch (cause) {
                 if (isCurrent())
@@ -334,7 +323,7 @@ export default function useProjectSelection(onUnavailable: (id: string) => void,
         setLoading(false);
     }
     function close() {
-        if (![...guards.current].every(g => g()))
+        if (!canLeaveDrafts(guards.current))
             return;
         cancel();
         current.current = null;
@@ -380,7 +369,7 @@ export default function useProjectSelection(onUnavailable: (id: string) => void,
         navigateWorkspace(analysisOnly ? 'assigned' : 'projects');
     }
     function changeOverviewView(view: OverviewView) {
-        navigate({ ...routeRef.current, projectId: current.current?.id ?? '', workspaceView: 'project', section: 'overview', overviewView: view });
+        navigate({ ...routeRef.current, projectId: current.current?.id ?? '', workspaceView: 'project', section: 'overview', overviewView: view, reportDelivery: undefined });
     }
     function registerLeaveGuard(guard:LeaveGuard, isDirty?: () => boolean) {
         guards.current.add(guard);
@@ -438,8 +427,8 @@ export default function useProjectSelection(onUnavailable: (id: string) => void,
         selectReviewView,selectReviewItem,selectReviewRun,selectReviewDocument,selectTaskDetailView,
         manuscriptView:route.manuscriptView,journalView:route.journalView,schoolTemplateNavigation:route.schoolTemplateNavigation,
         researchCandidateId:route.researchCandidateId,writingSource:route.writingSource,writingDeliveryId:route.writingDeliveryId,startWritingSelection,selectWritingSource,selectWritingDelivery,
-        deliveryId:route.deliveryId,deliverySnapshotId:route.deliverySnapshotId,
-        selectDelivery:(deliveryId:string,deliverySnapshotId='')=>{if(validId(deliveryId)&&(!deliverySnapshotId||validId(deliverySnapshotId)))navigate({...routeRef.current,section:'overview',overviewView:'deliveries',deliveryId,deliverySnapshotId})},
+        deliveryId:route.deliveryId,deliverySnapshotId:route.deliverySnapshotId,reportDelivery:route.reportDelivery,
+        selectDelivery:(deliveryId:string,deliverySnapshotId='')=>{if(validId(deliveryId)&&(!deliverySnapshotId||validId(deliverySnapshotId)))navigate({...routeRef.current,section:'overview',overviewView:'deliveries',deliveryId,deliverySnapshotId,reportDelivery:undefined})},
         selectResearchCandidate:(id:string)=>{if(!id||validId(id))navigate({...routeRef.current,section:'manuscripts',manuscriptView:'research-candidates',researchCandidateId:id})},
         selectManuscriptView,selectManuscriptVersion,selectJournalView,selectJournalAdaptation,selectSchoolTemplate,
         workspaceView: route.workspaceView, navigateWorkspace, overviewView: route.overviewView, changeOverviewView, registerLeaveGuard,

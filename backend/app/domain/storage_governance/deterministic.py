@@ -13,18 +13,47 @@ STORAGE_RETRY_CODES = frozenset({'storage_unavailable', 'task_worker_interrupted
     'storage_quota_exceeded', 'storage_disk_insufficient', 'storage_accounting_unknown'})
 
 
+def _retry_reason(db, task):
+    event = db.execute("""SELECT retry_reason FROM task_events WHERE task_id=%s AND seq=%s
+        AND event_type='requeued' AND reason_code='retry_requested'""",
+        (task['id'], task['revision'] - 1)).fetchone()
+    return event['retry_reason'] if event else None
+
+
 def explicit_retry(db, task):
-    return bool(db.execute("""SELECT 1 FROM task_events WHERE task_id=%s AND seq=%s
-        AND event_type='requeued' AND reason_code='retry_requested' AND retry_reason='manual_retry'""",
-        (task['id'], task['revision']-1)).fetchone())
+    return _retry_reason(db, task) == 'manual_retry'
 
 
-def admit_manifest(db, root, task, entries, *, progress=None):
-    """entries = (kind, stable operation, {object_key,size_bytes,sha256})."""
+def _recover_interrupted(db, root, task, entries, progress):
+    """Recover exact, intact bytes. Never authorize a rebuild or another task's hold."""
+    holds = db.execute("""SELECT * FROM storage_reservations
+        WHERE task_id=%s AND state IN ('reserved','unknown')""", (task['id'],)).fetchall()
+    if not holds:
+        return
+    expected = {
+        operation: (kind, s._key(root, Path(root)/item['object_key']), item['size_bytes'], item['sha256'])
+        for kind, operation, item in entries
+    }
+    for row in holds:
+        if (row['namespace'] != s.NAMESPACE or row['capacity_bytes'] is not None
+                or row['project_id'] != task['project_id'] or row['owner_id'] != task['user_id']
+                or expected.get(row['operation_key']) != (row['kind'], row['object_key'], row['size_bytes'], row['sha256'])):
+            raise s.invalid()
+    for row in holds:
+        if progress is not None:
+            progress()
+        s._settle_verified(db, root, row)
+
+
+def reserve_manifest(db, root, task, entries, *, progress=None, allow_rebuild=False):
+    """Reserve every (kind, operation, descriptor) under the caller's writer lock."""
     progress_options = {'progress': progress} if progress is not None else {}
     if s.reconcile_intents(db, root, **progress_options):
         raise s.invalid()
-    recovering = explicit_retry(db, task)
+    reason = _retry_reason(db, task)
+    if reason == 'worker_interrupted' and task['current_attempt'] > 1:
+        _recover_interrupted(db, root, task, entries, progress)
+    recovering = allow_rebuild and reason == 'manual_retry'
     # Recheck even when every operation already owns a durable reservation.
     s._scope_check(db, s._project(db, task['project_id']), 0, allow_attributed_unknown=recovering)
     s._disk_guard(db, root, 0, **progress_options)
@@ -45,7 +74,13 @@ def admit_manifest(db, root, task, entries, *, progress=None):
             except OSError:
                 raise s.invalid() from None
         rows.append(row)
-    # No journal or object bytes until the complete manifest is admitted.
+    return rows
+
+
+def admit_manifest(db, root, task, entries, *, progress=None):
+    # Previews and document parsers commit the hold before writing outside this
+    # transaction. Atomic sheet publishers journal only at the start of each write.
+    rows = reserve_manifest(db, root, task, entries, progress=progress, allow_rebuild=True)
     for row in rows:
         if progress is not None:
             progress()

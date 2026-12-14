@@ -2,10 +2,10 @@
 import json
 import os
 from pathlib import Path
-import time
 
 import pytest
 from tests.queue.external_confirmation import confirm
+from tests.queue.model_recovery import wait_for_model_recovery
 
 from app.db.database import database_connection
 from app.domain.explanation_content import VERSION
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.skipif(os.environ.get('PAPERASSIST_RUN_QUEUE_TESTS') !=
                                reason='Explicit isolated Linux explanation queue test is disabled.')
 
 
-def test_explanation_slices_and_real_crash_recovery(client, cloud, writer, isolated_worker_stack, tmp_path, monkeypatch):
+def test_explanation_slices_and_real_crash_recovery(client, cloud, writer, offline_statistics, isolated_worker_stack, tmp_path, monkeypatch):
     stack = isolated_worker_stack
     # Only synthetic test values. The test stack separately guarantees an empty secret file.
     policy = {'policy': {'model': 'test-model', 'prompt_version': VERSION, 'max_output_tokens': 10000,
@@ -37,8 +37,10 @@ def test_explanation_slices_and_real_crash_recovery(client, cloud, writer, isola
     # acceptance must read the actual test policy file, not its fixture shortcut.
     monkeypatch.setattr('app.domain.explanation_policy.get_execution_policy', read_policy_file)
     cases = {}
-    for mode in ('normal', 'reserved', 'unknown', 'receipt'):
-        base, _, _, figure, url = ready(client)
+    modes = ('normal', 'reserved', 'unknown', 'receipt')
+    inputs = [ready(client, wait_for_task=offline_statistics) for _ in modes]
+    *_, word_figure, explanation, word_url = report_ready(client, wait_for_task=offline_statistics)
+    for mode, (base, _, _, figure, url) in zip(modes, inputs, strict=True):
         project_id = base.split('/')[4]
         response = client.post(url, json={'expected_revision': figure['setup_revision'], 'figure_id': figure['id'],
                                'external_processing': confirm(client, url)},
@@ -54,10 +56,8 @@ def test_explanation_slices_and_real_crash_recovery(client, cloud, writer, isola
             assert frozen['policy']['max_output_tokens'] == 10000
             assert frozen['policy']['price']['version'] == 'test-price'
             assert frozen['input_token_allowance'] == 100000
-    # A saved legacy explanation supplies an independent Word task.
-    *_, figure, explanation, word_url = report_ready(client)
-    accepted = client.post(word_url, json={'expected_revision': figure['setup_revision'],
-        'figure_id': figure['id'], 'explanation_id': explanation['id']})
+    accepted = client.post(word_url, json={'expected_revision': word_figure['setup_revision'],
+        'figure_id': word_figure['id'], 'explanation_id': explanation['id']})
     assert accepted.status_code == 202, accepted.text
     word_id = accepted.json()['task']['id']
     override = tmp_path / 'explanation-worker.json'
@@ -67,20 +67,8 @@ def test_explanation_slices_and_real_crash_recovery(client, cloud, writer, isola
                      'target': '/app/explanation_bootstrap.py', 'read_only': True}],
     }}}), encoding='utf-8')
     worker_stack.compose(stack, ['--file', str(override), 'up', '-d', '--wait', '--wait-timeout', '90'], timeout=180)
-    word_finished_while_pending = False
-    deadline = time.monotonic() + 180
-    while time.monotonic() < deadline:
-        states = {mode: client.get('/api/v1/tasks/' + task_id).json() for mode, (task_id, _) in cases.items()}
-        word = client.get('/api/v1/tasks/' + word_id).json()
-        assert all(state['status'] != 'failed' for state in states.values()), states
-        if word['status'] == 'succeeded' and states['normal']['status'] == 'running':
-            word_finished_while_pending = True
-            (tmp_path / 'data' / '.release-normal').write_text('release', encoding='ascii')
-        if (all(states[mode]['status'] == 'succeeded' for mode in ('normal', 'reserved', 'receipt'))
-                and states['unknown']['status'] == 'waiting_confirmation'):
-            break
-        time.sleep(0.5)
-    assert word_finished_while_pending
+    states = wait_for_model_recovery(client, cases, {'unknown'}, word_id,
+                                     tmp_path / 'data' / '.release-normal', seconds=180)
     assert states['normal']['status'] == 'succeeded' and states['normal']['current_attempt'] == 1
     for mode in ('reserved', 'receipt'):
         assert states[mode]['status'] == 'succeeded' and states[mode]['current_attempt'] == 2

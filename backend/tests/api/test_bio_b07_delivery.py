@@ -89,10 +89,16 @@ def test_historical_environment_requires_exact_locked_code_and_profile(tmp_path,
               'isolation': dict(network='denied', file='denied', fork='denied', subprocess='denied')}
     (folder / 'runtime-bulk_model.json').write_text(json.dumps(report), encoding='utf-8')
     monkeypatch.setenv(ARCHIVE_DIR_ENV, str(tmp_path))
+    from app.domain.bio_insights.bulk_delivery_archive import archive_reusable
+    pending = dict(reproduction_state='fixed_data_only', missing_environments=[
+        dict(identity=identity, profile='bulk_model', native_runtime='python')])
+    assert archive_reusable(dict(reproduction_state='matched_environment', missing_environments=[]))
+    assert not archive_reusable(pending)
     assert archived_environment(identity, 'bulk_model').code == (('engine.py', code),)
     assert archived_environment(identity, 'bulk_display') is None
     (folder / 'app/engine.py').write_bytes(b'# changed engine\n')
     assert archived_environment(identity, 'bulk_model') is None
+    assert archive_reusable(pending)
 
 
 def test_archive_bytes_use_fixed_timestamps():

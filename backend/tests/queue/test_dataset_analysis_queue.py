@@ -71,7 +71,7 @@ def saved_analysis(client, base, dataset_id, revision):
     assert response.status_code == 200, response.text
     saved = response.json()
     assert saved['source']['dataset_id'] == dataset_id
-    response = statistics_post(client, base + '/analysis-runs', json={'expected_revision': saved['revision']})
+    response = statistics_post(client, base + '/analysis-runs', wait_for_task=wait_task, json={'expected_revision': saved['revision']})
     assert response.status_code == 200, response.text
     result = response.json()
     assert result['source'] == saved['source']

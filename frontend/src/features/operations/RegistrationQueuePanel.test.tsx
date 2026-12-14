@@ -50,6 +50,17 @@ function mount() {
 async function row(email = pending.email) { return within((await screen.findByText(email)).closest('tr')!) }
 const reviewCalls = () => fetchMock.mock.calls.filter(([url]) => url === review)
 
+it('keeps the selected role when the server receipt confirms a different role', async () => {
+  reviewResponse = () => Response.json({ ...approved, id: pending.user_id, admin_revision: 4, active: true })
+  mount()
+  const item = await row()
+  fireEvent.change(item.getByRole('combobox'), { target: { value: 'admin' } })
+  fireEvent.click(item.getByRole('button', { name: '通过并分配角色' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('审核提交失败')
+  expect((await row()).getByRole('combobox')).toHaveProperty('value', 'admin')
+  expect(reviewCalls()).toHaveLength(1)
+})
+
 it('defaults to pending applications and labels the approve action with the applicant email', async () => {
   mount()
   const item = await row()
@@ -72,7 +83,7 @@ it('returns keyboard focus to the review filters when the approved row disappear
   fetchMock.mockImplementation(async (url: string) => {
     if (url === review) {
       completed = true
-      return Response.json({ ...approved, id: pending.user_id })
+      return Response.json({ ...approved, id: pending.user_id, role: 'customer', active: true, admin_revision: 4 })
     }
     const items = completed ? [] : [pending]
     return Response.json({ items, total: items.length, page: 1, page_size: 10 })
@@ -119,6 +130,29 @@ it('cancelling the rejection sends nothing and keeps the application pending', a
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(reviewCalls()).toHaveLength(0)
   expect((await row()).getByText('待审核')).toBeTruthy()
+})
+
+it('clears a role draft when the application is rejected and counts reason characters like the API', async () => {
+  let dirty = () => false
+  render(<RegistrationQueuePanel active onForbidden={vi.fn()} registerLeaveGuard={(_guard, readDirty) => {
+    dirty = readDirty!
+    return () => {}
+  }} />)
+  const item = await row()
+  fireEvent.change(item.getByRole('combobox'), { target: { value: 'analyst' } })
+  expect(dirty()).toBe(true)
+  fireEvent.click(item.getByRole('button', { name: '驳回' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const reason = dialog.getByLabelText('驳回原因')
+  const confirm = dialog.getByRole('button', { name: '确认驳回' })
+  fireEvent.change(reason, { target: { value: '理由𠀋𠀋' } })
+  expect(confirm).toHaveProperty('disabled', true)
+  fireEvent.change(reason, { target: { value: '𠀋'.repeat(500) } })
+  expect(confirm).toHaveProperty('disabled', false)
+  fireEvent.change(reason, { target: { value: '单位信息无法核实' } })
+  fireEvent.click(confirm)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(dirty()).toBe(false)
 })
 
 it('does not trust a rejection response that is not rejected and refreshes on conflict', async () => {

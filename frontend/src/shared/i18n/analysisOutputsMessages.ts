@@ -1,4 +1,9 @@
 export const analysisOutputsMessages: Record<string,string> = {
+ '查看或修改外发名称': 'Review or edit outbound labels',
+ '模型 {model} · Token 费用估算上限 {amount}。': 'Model {model} · Estimated maximum token cost {amount}. ',
+ '绘图工具另计，按实际用量收费。': 'Plotting tools cost extra. Charges depend on actual use.',
+ '按实际用量收费。': 'Charges depend on actual use.',
+ '仅发送已核验的统计摘要、图表信息和所选名称。原始工作簿和图片不会发送。': 'Only verified summary statistics, figure details and the selected labels are sent. Neither the workbook nor the image is sent.',
  '返回图表列表': 'Back to figure list',
  '打开图表': 'Open figure',
  '继续编辑图表草稿': 'Continue editing figure draft',

@@ -34,7 +34,10 @@ function GuideContent({ projectId, onUpload, version, files, loading, error, fil
         ['bio-insights', '差异、通路与候选筛选', '基于已准备的数据开展组间比较、功能分析与候选筛选。'],
       ] as const).map(([view, title, help]) => <button key={view} type="button" onClick={() => onNavigate({view,fileId:''})}><strong>{t(title)}</strong><span>{t(help)}</span><span aria-hidden="true">→</span></button>)}
     </div>
-    </section>}<div hidden={panel!=='history'}>{alternateQuality}<section className="analysis-tools"><h3>{t('已有分析与工具')}</h3><div className="analysis-tool-grid">{([
+    </section>}<div hidden={panel!=='history'}>{alternateQuality}<section className="analysis-tools"><h3>{t('已有分析与工具')}</h3><div className="analysis-tool-grid">
+      {!assigned && <button type="button" onClick={() => onNavigate({view:'research-request',fileId:''})}>
+        <strong>{t('从外部材料补充统计需求')}</strong>
+      </button>}{([
       ['bio-insight-plan', '生信计划与运行', '查看已保存的生信计划、运行记录和固定结果。'],
       ['bio-insight-runs', '查看洞察分析结果', '查看差异表达、功能分析与专题的固定结果。'],
       ['profile', '数据概况', '查看数据质量和字段分布。'],

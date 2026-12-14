@@ -170,12 +170,30 @@ def test_draft_checks_require_consent_and_one_charge_for_one_frozen_selection(mo
         history = dict(revision=1, **{k:selection[k] for k in ('section_id','paragraph_id','part_index','reference_id')})
         assert other.post(preview,json=selection).status_code == 404
         assert other.get(path,params=history).status_code == 404
+        from app.domain.literature_assistance.contracts import installed_execution_policy
+        from app.domain.model_usage.contracts import ModelPolicy
+        from app.domain.model_usage.pricing import reserve_micro_usd
+        execution = installed_execution_policy()
+        estimate = reserve_micro_usd(ModelPolicy.model_validate(execution['policy']), execution['input_token_allowance'])
+        before = client.get(path, params=history).json()
+        assert before['call_estimate_micro_usd'] == estimate
+        assert before['items'] == [] and before['is_current']
+        assert before['can_submit'] is True
         assert client.post(preview,json=dict(selection, sentence='Private text from a different draft.')).status_code == 409
         approved = request(client,'POST',preview,json=selection)
         outbound = dict(sentence=selection['sentence'], excerpts=[dict(id='e1', quote=quote)])
         assert approved['material'] == outbound
         confirmation = dict(selection=selection,preview_digest=approved['preview_digest'],confirmed=True)
         key = {'Idempotency-Key':'approval'}
+        with monkeypatch.context() as patch:
+            from app.domain.literature_assistance import draft_review
+            patch.setattr(draft_review, 'submission_allowed', lambda *args: False)
+            unavailable = client.get(path, params=history).json()
+            assert unavailable['is_current'] and unavailable['can_submit'] is False
+            assert unavailable['items'] == [] and 'call_estimate_micro_usd' not in unavailable
+            denied = client.post(create, json=confirmation, headers=key)
+            assert denied.status_code == 409 and denied.json()['detail']['code'] == 'literature_assistance_not_authorized'
+            assert client.get(path, params=history).json()['items'] == []
         assert other.post(create,json=confirmation,headers=key).status_code == 404
         assert client.post(create,json=dict(confirmation,confirmed=False),headers=key).status_code == 422
         assert client.post(create,json=dict(confirmation,confirmed=1),headers=key).status_code == 422
@@ -205,6 +223,12 @@ def test_draft_checks_require_consent_and_one_charge_for_one_frozen_selection(mo
             request(client,'POST',root+'/writing-requests',status=202,key='next',json=dict(payload,logical_task_id='task-1'))
             return begin(service, *args, **kwargs)
         monkeypatch.setattr(ModelUsageService,'begin_submission',replace_draft_then_admit)
+        with monkeypatch.context() as patch:
+            patch.setattr(draft_review, 'submission_allowed', lambda *args: False)
+            saved = request(client, 'GET', path, params=history)
+            assert not saved['can_submit'] and saved['items'][0]['id'] == job['id']
+            assert saved['items'][0]['status'] == 'succeeded'
+            assert request(client, 'POST', create, key='read-again-disabled', json=confirmation)['id'] == job['id']
         # The succeeded check remains immutable. Use a different cited sentence from another section.
         draft = request(client,'GET',reader+'?revision=1')['draft']
         p = next(s for s in draft['sections'] if s['id']=='discussion')['paragraphs'][0]

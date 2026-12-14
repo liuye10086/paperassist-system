@@ -25,26 +25,28 @@ it('switches dataset modules and retains the loaded bounded matrix preview',asyn
  expect(vi.mocked(apiFetch).mock.calls.filter(([url])=>String(url).includes('/matrix-preview'))).toHaveLength(1)
 })
 
-it('keeps import acceptance and confirmation outside the switchable review modules',async()=>{
+it('keeps one explicit import decision outside the switchable review modules',async()=>{
  vi.mocked(apiFetch).mockResolvedValue(Response.json({id:'i1',dataset_id:'d1',task:{id:'t1',status:'waiting_confirmation',revision:4},candidate:{sha256:'a'.repeat(64),summary:{},members:[],checks:[]},checkpoint_id:'c1',wait_id:'w1',expected_dataset_revision:2}))
  render(<BioImportReview projectId="p1" importId="i1" onNavigate={()=>{}}/>)
  await screen.findByRole('region',{name:'文件结构'})
- fireEvent.click(screen.getByRole('checkbox'))
+ expect(screen.queryByRole('checkbox')).toBeNull()
  fireEvent.click(screen.getByRole('button',{name:'研究设计'}))
  expect(screen.queryByRole('region',{name:'文件结构'})).toBeNull()
- expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true)
+ expect(vi.mocked(apiFetch).mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
  expect((screen.getByRole('button',{name:'确认并发布数据集版本'}) as HTMLButtonElement).disabled).toBe(false)
 })
 
 it('keeps QC acceptance available while reviewing effective parameters',async()=>{
- vi.mocked(apiFetch).mockImplementation(async(_url,init)=>Response.json(init?.method==='POST'?{}:{
-  ...runFixture,candidate:{...runFixture.candidate,checks:{raw_hashes:'verified',h5ad_roundtrip:'not_requested'}},
+ vi.mocked(apiFetch).mockImplementation(async(_url,init)=>Response.json(init?.method==='POST'?{id:runFixture.task.id,status:'queued'}:{
+  ...runFixture,task:{...runFixture.task,reason_code:'bio_analysis_confirmation'},candidate:{...runFixture.candidate,checks:{raw_hashes:'verified',h5ad_roundtrip:'not_requested'}},
  }))
  render(<BioAnalysisReview projectId="p1" runId="run1" onNavigate={()=>{}}/>)
  const qc=within(await screen.findByRole('region',{name:'QC 概况'}))
+ expect(screen.getByText('QC 候选待确认')).toBeTruthy()
+ expect(screen.queryByText('任务正在核对处理条件，请稍后刷新。')).toBeNull()
  expect(within(qc.getByRole('row',{name:/原始数据一致性/})).getByText('已通过')).toBeTruthy()
  expect(within(qc.getByRole('row',{name:/H5AD 读写核对/})).getByText('未请求')).toBeTruthy()
- fireEvent.click(screen.getByRole('checkbox'))
+ expect(screen.queryByRole('checkbox')).toBeNull()
  fireEvent.click(screen.getByRole('button',{name:'有效参数'}))
  expect(screen.queryByRole('region',{name:'QC 概况'})).toBeNull()
  expect(screen.getByRole('region',{name:'有效参数'})).toBeTruthy()

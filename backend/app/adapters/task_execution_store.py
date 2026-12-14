@@ -20,6 +20,7 @@ from app.core.exceptions import StorageError
 from app.db.database import get_database_config, ensure_schema_current
 from app.domain.tasks.contracts import TaskCreateRequest
 from app.domain.tasks.errors import safe_error_code, error_category
+from app.domain.tasks.registry import DEFERRED_TASK_TYPES, LOCAL_ANALYSIS_TASK_TYPES, SUPPORTED_TASK_TYPES
 
 
 LEASE_SECONDS = 60
@@ -27,20 +28,6 @@ AUTO_ATTEMPTS = 3
 REPORT_NAMESPACE = UUID('b699a78d-78b0-43cf-9e1c-297d17186642')
 EXPLANATION_NAMESPACE = UUID('067a7749-a01d-4751-b7b5-a6060956c58f')
 FIGURE_NAMESPACE = UUID('03015332-5b69-49ea-a3b6-93b7f88030c7')
-
-# Historical PDF exports remain readable but have no active executor.
-SUPPORTED_TASK_TYPES = (
-    'bio_cloud_run', 'word_report', 'explanation', 'boxplot', 'parse_file', 'extract_dataset',
-    'prepare_dataset', 'review_ocr', 'analysis_plan', 'analysis_recommendation', 'figure_projection',
-    'figure_workbench', 'figure_explanation', 'collection_word_report', 'statistics_compute',
-    'literature_search', 'literature_assistance', 'manuscript_draft', 'manuscript_docx', 'layout_docx',
-    'manuscript_writing', 'school_template_parse', 'school_rule_suggestion', 'reader_report_narrative', 'journal_recommendation',
-    'journal_format_check', 'journal_adaptation', 'review_round_plan', 'review_revision',
-    'review_document_export', 'bio_import', 'bio_analysis', 'bio_annotation', 'bio_figure',
-    'research_figure', 'research_report', 'research_fact_draft', 'delivery_package', 'bio_resource_import',
-    'bio_comparison', 'bio_result_import', 'bio_enrichment', 'bio_candidate', 'bio_insight_figure',
-    'bio_feature_extract', 'bio_integration',
-)
 
 # Both lost-lease and late-receipt recovery must address the original workflow's
 # one model call. Unknown versions deliberately have no fallback to a v1 POST.
@@ -110,21 +97,35 @@ class TaskExecutionStore:
 
     @staticmethod
     def serial_head(db):
-        """A remote continuation retains its place even while its lease is empty.
+        """Keep one active lease. Only unpaid local work may use an idle polling gap.
 
-        A queued head whose publication started retains its place through broker
-        confirmation and retry backoff. Otherwise only ready outbox rows compete,
-        in original creation order. The worker may arrive before confirmation.
-        Callers hold the existing schema writer transaction for atomic claims.
+        A due continuation and a publication already in progress keep priority.
+        While a remote service is processing, preserve FIFO within each project
+        and never start a second external request. Claims hold the schema writer.
         """
-        return db.execute('''SELECT t.id,t.revision,t.status FROM tasks t
-            WHERE t.task_type=ANY(%s) AND (t.status='running' OR (t.status='queued' AND EXISTS (
-                SELECT 1 FROM task_outbox o WHERE o.task_id=t.id AND o.task_revision=t.revision
-                AND o.event_type='task_ready'
-                AND (o.published_at IS NOT NULL OR o.publish_attempts>0
-                     OR o.available_at<=clock_timestamp()))))
-            ORDER BY CASE WHEN t.status='running' THEN 0 ELSE 1 END,t.created_at,t.id LIMIT 1''',
+        head = db.execute('''SELECT t.id,t.revision,t.status,t.project_id,
+                (t.status='running' AND a.status='running' AND a.lease_owner IS NULL
+                 AND o.published_at IS NULL AND o.publish_attempts=0
+                 AND o.available_at>clock_timestamp()) AS polling
+            FROM tasks t
+            LEFT JOIN task_attempts a ON a.task_id=t.id AND a.attempt_no=t.current_attempt
+            LEFT JOIN task_outbox o ON o.task_id=t.id AND o.task_revision=t.revision AND o.event_type='task_ready'
+            WHERE t.task_type=ANY(%s) AND (t.status='running' OR (t.status='queued'
+                AND (o.published_at IS NOT NULL OR o.publish_attempts>0 OR o.available_at<=clock_timestamp())))
+            ORDER BY (t.status='running' AND a.lease_owner IS NOT NULL) DESC,
+                     (t.status='running') DESC,t.created_at,t.id LIMIT 1''',
             (list(SUPPORTED_TASK_TYPES),)).fetchone()
+        if not head or not head['polling']:
+            return head
+        return db.execute('''SELECT t.id,t.revision,t.status FROM tasks t
+            JOIN task_outbox o ON o.task_id=t.id AND o.task_revision=t.revision AND o.event_type='task_ready'
+            WHERE t.status='queued' AND t.task_type=ANY(%s) AND t.project_id<>%s
+                AND (o.published_at IS NOT NULL OR o.publish_attempts>0 OR o.available_at<=clock_timestamp())
+                AND NOT EXISTS (SELECT 1 FROM tasks earlier WHERE earlier.project_id=t.project_id
+                    AND earlier.status IN ('queued','running')
+                    AND (earlier.created_at,earlier.id)<(t.created_at,t.id))
+            ORDER BY t.created_at,t.id LIMIT 1''',
+            (list(LOCAL_ANALYSIS_TASK_TYPES), head['project_id'])).fetchone() or head
 
     @staticmethod
     def rearm_blocked(db, task):
@@ -156,7 +157,7 @@ class TaskExecutionStore:
             require_task_open(db,task)
             now = self.now(db)
             token = str(uuid4())
-            if task['status'] == 'running' and task['task_type'] in ('bio_cloud_run', 'explanation', 'boxplot', 'analysis_recommendation', 'figure_workbench', 'figure_explanation', 'literature_search', 'literature_assistance', 'manuscript_writing', 'school_rule_suggestion','reader_report_narrative'):
+            if task['status'] == 'running' and task['task_type'] in DEFERRED_TASK_TYPES:
                 updated = db.execute('''UPDATE task_attempts
                     SET lease_owner=%s,lease_expires_at=%s,heartbeat_at=%s
                     WHERE task_id=%s AND attempt_no=%s AND status='running' AND lease_owner IS NULL''',
@@ -244,7 +245,7 @@ class TaskExecutionStore:
             raise ValueError('Invalid task continuation delay.')
         with self.connection(write=True) as db:
             task = self.require_lease(db, lease)
-            if task['task_type'] not in ('bio_cloud_run', 'explanation', 'boxplot', 'analysis_recommendation', 'figure_workbench', 'figure_explanation', 'literature_search', 'literature_assistance', 'manuscript_writing', 'school_rule_suggestion','reader_report_narrative'):
+            if task['task_type'] not in DEFERRED_TASK_TYPES:
                 raise source_conflict()
             revision = task['revision']
             task.update(revision=revision + 1, updated_at=max(self.now(db), task['updated_at']), error_code=None)
@@ -292,10 +293,11 @@ class TaskExecutionStore:
             return TaskStore.public_task(task)
 
     def sources(self, db, task):
-        self.require_owner(db, task)
         if task['task_type'] in ('figure_workbench','figure_explanation'):
             from app.domain.figure_workbench.tasks import require_task_sources
-            return require_task_sources(self, db, task)
+            require_task_sources(self, db, task)
+            return task['input_snapshot']
+        self.require_owner(db, task)
         snapshot = task['input_snapshot']
         try:
             if task['workflow_version'] != workflow_version(task['task_type'], snapshot):
@@ -394,7 +396,8 @@ class TaskExecutionStore:
         if snapshot['result'].get('result_type') in ('regression','roc','survival'):
             from app.domain.modeling_material import load_input,build_material as modeling_material
             data=load_input(DatasetTaskAssets(task['user_id'],self.config,self.assets.directory),task['project_id'],snapshot['result']['file_id'],snapshot['result'])
-            payload,expected=modeling_material(snapshot['result'],data['rows'],external=snapshot.get('external_processing'))
+            payload,expected=modeling_material(snapshot['result'],data['rows'],external=snapshot.get('external_processing'),
+                                                caption_version=2)
         elif snapshot['result'].get('result_type')=='group_comparison':
             from app.domain.comparison.service import load_comparison_input
             from app.domain.comparison_material import build_material as comparison_material
@@ -873,9 +876,9 @@ class TaskExecutionStore:
         with self.connection(write=True) as db:
             rows = db.execute('''SELECT t.* FROM tasks t JOIN task_attempts a
                 ON a.task_id=t.id AND a.attempt_no=t.current_attempt
-                WHERE t.task_type IN ('bio_cloud_run','word_report','explanation','boxplot','parse_file','extract_dataset','prepare_dataset', 'review_ocr', 'analysis_plan', 'analysis_recommendation', 'figure_projection', 'figure_workbench', 'figure_explanation', 'collection_word_report', 'statistics_compute', 'literature_search', 'literature_assistance', 'manuscript_draft', 'manuscript_docx', 'layout_docx', 'manuscript_writing', 'school_template_parse', 'school_rule_suggestion', 'reader_report_narrative', 'journal_recommendation', 'journal_format_check', 'journal_adaptation', 'review_round_plan', 'review_revision', 'review_document_export', 'bio_import', 'bio_analysis', 'bio_annotation', 'bio_figure', 'research_figure', 'research_report', 'research_fact_draft','delivery_package', 'bio_resource_import', 'bio_comparison', 'bio_result_import', 'bio_enrichment', 'bio_candidate', 'bio_insight_figure','bio_feature_extract','bio_integration') AND t.status='running' AND a.status='running'
+                WHERE t.task_type=ANY(%s) AND t.status='running' AND a.status='running'
                 AND a.lease_expires_at<=clock_timestamp()
-                ORDER BY a.lease_expires_at,t.id LIMIT %s''', (limit,)).fetchall()
+                ORDER BY a.lease_expires_at,t.id LIMIT %s''', (list(SUPPORTED_TASK_TYPES), limit)).fetchall()
             if rows:
                 # Only expired attempts need the storage ledger for recovery.
                 # Check it under the same writer lock before processing any of them.

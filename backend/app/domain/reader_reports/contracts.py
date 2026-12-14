@@ -16,6 +16,7 @@ class NarrativeRequest(StrictModel):
     report: ResearchReportRequest
     bundle_sha256: Hash
     confirmed_external_processing: Literal[True]
+    export_when_ready: bool = False
 
     @field_validator('confirmed_external_processing', mode='before')
     @classmethod

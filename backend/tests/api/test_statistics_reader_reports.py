@@ -36,6 +36,65 @@ def test_prepare_requires_a_project_owned_existing_run(client):
     assert response.status_code == 404 and response.json()['detail']['code'] == 'research_source_not_found'
 
 
+def test_statistics_summary_stays_with_one_verified_run_and_cannot_authorize_a_detailed_report(
+        client, cloud, writer, reader_policy, tmp_path):
+    from app.adapters.research_report_render import render_report
+    from app.domain.research_results.execution import run_research_report_task
+
+    base, file, result, figure, explanation, _ = report_ready(client)
+    project, paired = selection_for(base, file, result, figure, explanation)
+    scope = f'/api/v1/projects/{project}'
+    selected = dict(kind='statistics_summary', file_id=file['id'], analysis_run_id=result['id'],
+                    setup_revision=result['setup_revision'])
+    other = create_project(client)['id']
+    count = call_count()
+    assert prepare(client, other, selected).status_code == 404
+    assert prepare(client, project, dict(selected, file_id='wrong-file')).status_code == 404
+    assert prepare(client, project, dict(selected, setup_revision=selected['setup_revision']+1)).status_code == 409
+    assert prepare(client, project, dict(selected, figure_id=figure['id'])).status_code == 422
+    selected_view = prepare(client, project, selected)
+    assert selected_view.status_code == 201, selected_view.text
+    context = selected_view.json()
+    assert context['selection'] == selected and context['report_question'] is None
+    assert context['local_reuse']['origin'] == 'statistics_summary' and context['local_reuse']['available']
+    assert prepare(client, project, selected).json() == context
+    assert prepare(client, project, paired).status_code == 409
+    assert client.get(f'/api/v1/projects/{other}/statistics-reader-reports/'+context['id']).status_code == 404
+    report = context['report']
+    assert client.post(scope+'/research-report-narratives/preview', json=report).status_code == 422
+    renamed = client.post(scope+'/research-reports', json=dict(report, title='Other report'),
+                          headers={'Idempotency-Key':'renamed-summary'})
+    assert renamed.status_code == 422
+    detailed = prepare(client, project, dict(paired, figure_id=None, explanation_id=None), key='detailed').json()
+    assert not detailed['local_reuse']['available']
+    blocked = client.post(scope+'/research-reports', json=detailed['report'], headers={'Idempotency-Key':'without-model'})
+    assert blocked.status_code == 409 and blocked.json()['detail']['code'] == 'reader_report_narrative_required'
+    created = client.post(scope+'/research-reports', json=report, headers={'Idempotency-Key':'local-summary'})
+    assert created.status_code == 201, created.text
+    version = created.json()
+    saved = version['content']['reader_report']
+    assert saved['origin'] == 'statistics_summary' and saved['figures'] == []
+    assert saved['provenance']['real_model_calls'] == 0
+    assert saved['sources'] == [dict(analysis_run_id=result['id'], setup_revision=result['setup_revision'],
+                                     result_sha256=context['source']['supporting_sources'][0]['sha256'])]
+    assert '未包含模型解读' in saved['narrative']['reader_cautions']
+    done = run_research_report_task(version['task_id'], version['task']['revision'],
+                                    engine=render_report, staging_directory=tmp_path/'summary')
+    assert done['status'] == 'succeeded', done
+    listing = client.get(scope+'/statistics-reader-reports/'+context['id']+'/reports')
+    published, = listing.json()['items']
+    assert published['id'] == version['id']
+    members = {member['role']:member['download_url'] for member in published['members']}
+    assert set(members) == {'docx','xlsx','zip'}
+    for url in members.values():
+        assert client.get(url).status_code == 200
+        assert client.get(url.replace(context['id'], detailed['id'])).status_code == 404
+        assert client.get(url.replace(project, other)).status_code == 404
+    replay = client.post(scope+'/research-reports', json=report, headers={'Idempotency-Key':'second-summary'})
+    assert replay.status_code == 200 and replay.json()['id'] == version['id']
+    assert call_count() == count
+
+
 def test_report_question_is_frozen_for_local_and_authorized_model_inputs(client, cloud, writer, reader_policy):
     base, file, result, figure, explanation, _ = report_ready(client)
     project, selection = selection_for(base, file, result, figure, explanation)
@@ -95,7 +154,7 @@ def test_historical_statistics_contexts_replay_without_reading_todays_question(c
     scope = f'/api/v1/projects/{project}'
     current_builder = service.StatisticsReaderReportService._build
     history = []
-    for version in (1, 2, 5):
+    for version in (1, 2, 5, 6, 7, 11, 12):
         def historical_builder(self, db, project_id, request, *, phase, progress=None, **kwargs):
             return current_builder(self, db, project_id, request, phase=phase, progress=progress,
                                    context_schema_version=version,
@@ -121,6 +180,8 @@ def test_historical_statistics_contexts_replay_without_reading_todays_question(c
         assert ('statistics_findings' in facts) == (version >= 3)
         if version == 5:
             assert not any('描述统计' in limit for limit in facts['limitations'])
+        if version >= 6:
+            assert any('描述统计' in limit for limit in facts['limitations'])
 
 
 def test_saved_explanation_exports_exact_png_without_creating_a_model_call(client, cloud, writer, tmp_path):
@@ -187,6 +248,9 @@ def test_saved_explanation_exports_exact_png_without_creating_a_model_call(clien
     assert '图内语言与图注语言：沿用原图标注 / 中文' in prose
     assert '尚未明确采用文字结论' not in prose and '冲突与待复核内容' not in paragraphs
     assert '复用已核对引用的历史图解' not in prose
+    # This injected engine exercises the base renderer, without the statistics adapter.
+    assert '统计结果 · 研究整理成果' in prose
+    assert 'statistics_source_labels' not in json.dumps(model_preview.json())
     for token in ('field_path', 'setup_revision', 'execution_contract', result['id'], file['sha256']):
         assert token not in prose
     from openpyxl import load_workbook
@@ -341,6 +405,17 @@ def test_six_statistics_types_and_both_languages_reuse_exact_saved_material(clie
     assert report.status_code == 201, report.text
     snapshot = report.json()['content']
     assert snapshot['language'] == language
+    content = snapshot['finding']['content']
+    assert content['methods']
+    for method in content['methods']:
+        assert method['description'] in snapshot['reader_report']['narrative']['methods_summary']
+    label, = content['sources'][0]['content']['statistics_source_labels']
+    source = result.get('source') or {}
+    sheet = source.get('sheet_name') or result['selection']['sheet_name']
+    assert (f'工作表「{sheet}」' if language == 'zh-CN' else f'Worksheet “{sheet}”') in label
+    if 'dataset_version' in source:
+        version = source['dataset_version']
+        assert (f'数据版本 {version}' if language == 'zh-CN' else f'Dataset version {version}') in label
     assert snapshot['reader_report']['source_linked_tables'] is True
     assert snapshot['figures'][0]['config']['figure_language'] == ('Original image labels' if language == 'en' else '沿用原图标注')
     assert snapshot['figures'][0]['document_image']['sha256'] == figure['sha256']

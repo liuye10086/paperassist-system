@@ -1,3 +1,4 @@
+import '../preloadWorkspaces'
 import { afterEach, expect, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -62,6 +63,12 @@ function api(options: { role?: 'analyst' | 'customer'; empty?: boolean; failed?:
     if (current && url.endsWith('/research-intake')) {
       return Response.json({ project_id: current.id, current_requirement: null, current_design: null, deliveries: [], capabilities: {}, gaps: [] })
     }
+    if (url.startsWith('/api/v1/projects/thesis-length-suggestion?')) {
+      return Response.json({
+        scope: 'body', language: 'zh-CN', unit: 'characters', minimum: 10000, maximum: 15000,
+        draft_body_maximum: 15000, source_kind: 'product', source: '产品建议', school_minimum: null, school_maximum: null,
+      })
+    }
     if (current && url.endsWith('/thesis-requirements')) {
       return Response.json({ revision: 1, language: 'zh-CN', education_level: '硕士', school: '示例大学', title: '比较研究', keywords: ['甲','乙','丙','丁'], sections: [], template: null })
     }
@@ -112,8 +119,11 @@ async function openFiles(user: ReturnType<typeof userEvent.setup>) {
 
 async function fillThesisFields(user: ReturnType<typeof userEvent.setup>) {
   await user.selectOptions(screen.getByLabelText('项目类型'), 'thesis')
+  expect(screen.queryByLabelText('学位层次')).toBeNull()
+  await user.click(screen.getByRole('checkbox', { name: '同时填写正式写作要求' }))
   await user.selectOptions(screen.getByLabelText('学位层次'), '硕士')
   await user.selectOptions(screen.getByLabelText('论文语种'), 'zh-CN')
+  await waitFor(() => expect(screen.getByRole('spinbutton', { name: '篇幅下限' })).toHaveProperty('value', '10000'))
   for (const [label, value] of [['学校名称', '示例大学'], ['论文题目', '比较研究']]) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } })
   }

@@ -65,10 +65,10 @@ def validate_sources(result, figure, explanation):
             labels=contract_labels(result,None,figure.get('external_processing'),'boxplot')
             if figure.get('statistics')!=projection(result,labels) or figure['method']!={'id':result['statistics']['method'],'verification_scope':figure['plot_config']['verification_scope']}: invalid()
         if comparison:
+            from app.domain.comparison.measurements import comparison_count, comparison_variables, paired_direction, saved_pair_labels
             from app.domain.external_material import contract_labels
             labels=contract_labels(result,None,figure.get('external_processing'),'boxplot')
-            variables=[{**variable,'name':labels['field:'+variable['column']],'unit':labels['unit:'+variable['column']]}
-                       for variable in result['variables']]
+            variables = comparison_variables(result, labels)
             metrics=('n','mean','std','min','q1','median','q3','max','iqr')
             groups=[{'label':labels[f'group:{index}'],'statistics':{key:group['statistics'][key] for key in metrics}} for index,group in enumerate(result['groups'])]
             if (figure.get('variables')!=variables or figure.get('groups')!=groups
@@ -77,8 +77,8 @@ def validate_sources(result, figure, explanation):
                     or figure['method'].get('design')!=result['statistics']['design']
                     or figure['method'].get('inference_displayed') is not False
                     or figure['plot_config'].get('inference_displayed') is not False): invalid()
-            if result['statistics']['design']=='paired' and (figure['paired_summary']['n_pairs']!=result['check']['valid_count']
-                    or figure['plot_config'].get('paired_direction')!='before_minus_after'): invalid()
+            if result['statistics']['design']=='paired' and (figure['paired_summary']['n_pairs']!=comparison_count(result)
+                    or figure['plot_config'].get('paired_direction')!=paired_direction(result['selection'])): invalid()
         if (figure.get('source') != result.get('source') or explanation.get('source') != result.get('source')
                 or figure['analysis_run_id'] != result['id'] or figure['file_id'] != result['file_id']
                 or figure['setup_revision'] != result['setup_revision'] or figure['source_sha256'] != result['source_sha256']
@@ -91,6 +91,8 @@ def validate_sources(result, figure, explanation):
         from app.domain.external_material import explanation_material
         external = explanation['provenance'].get('external_processing')
         payload, _ = explanation_material(result, figure, external)
+        if comparison:
+            payload = saved_pair_labels(result, payload, explanation['provenance']['input_sha256'])
         if explanation['provenance']['input_sha256'] != digest(payload):
             invalid()
         if [section['key'] for section in explanation['sections']] != list(SECTIONS):
@@ -141,7 +143,7 @@ def context(store, project_id, file_id, run_id, *, archive=False):
         with store.connection() as db:
             question = current_report_question(db, project_id, project['research_topic'])
             question_view = {key: question[key] for key in ('source', 'question', 'comparisons')}
-            word_key = word_request_key(explanation['id'], result['setup_revision'], question)
+            word_key = word_request_key(explanation['id'], result['setup_revision'], question, result)
             report, matches = repository.reader_for_question(db, project_id, explanation['id'], word_key)
             historical_report = repository.cached(db, explanation['id'], saved_report_version(explanation))
     if historical_report:repository.content(historical_report)

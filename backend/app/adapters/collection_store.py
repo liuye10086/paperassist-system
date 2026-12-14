@@ -8,10 +8,27 @@ from psycopg.types.json import Jsonb
 from app.adapters.report_store import digest
 from app.adapters.task_store import TaskStore
 from app.core.exceptions import StorageError
-from app.domain.report_collections.contracts import CollectionRequest, RENDERER, freeze_collection, invalid, request_key, json_value
+from app.domain.report_collections.contracts import CollectionRequest, RENDERER, freeze_collection, invalid, request_key, json_value, verify_collection_contents
+
+
+REQUEST_QUERY = """
+    SELECT q.id, q.version_id, q.export_revision, q.task_id, q.created_at, q.updated_at, q.renderer_version,
+           CASE WHEN t.status = 'failed' THEN t.status ELSE q.status END AS status,
+           COALESCE(NULLIF(t.error_code, ''), q.error_code) AS error_code,
+           q.dependencies_json AS missing, r.report_json AS report
+    FROM report_build_requests q
+    LEFT JOIN tasks t ON t.id = q.task_id
+    LEFT JOIN collection_reports r ON r.build_request_id = q.id
+"""
+
+
+def _request_json(row):
+    from app.domain.statistics_reader_reports.legacy_exports import POLICY, RENDERER as reader_renderer
+    return dict(row, output_policy=POLICY if row['renderer_version'] == reader_renderer else None)
 
 
 def now(): return datetime.now(timezone.utc)
+
 
 class CollectionStore:
     def __init__(self,store):
@@ -182,7 +199,12 @@ class CollectionStore:
             if not version: raise StorageError('collection_not_found','集合版本不存在。',404)
             request=self.insert_request(db,project_id,version_id,key)
             self.advance_in_transaction(db,project_id,request['id'])
-            return self.request_view(db,request['id'])
+            return self.request_view(db, request['id'])
+
+    @staticmethod
+    def request_view(db, request_id):
+        row = db.execute(REQUEST_QUERY + ' WHERE q.id=%s', (request_id,)).fetchone()
+        return _request_json(row)
 
     def resolve_snapshot(self,db,project_id,version_id):
         version=db.execute('SELECT * FROM report_collection_versions WHERE id=%s',(version_id,)).fetchone()
@@ -256,31 +278,47 @@ class CollectionStore:
             self.project(db,project_id)
             self.advance_in_transaction(db,project_id,request_id)
 
-    def request_view(self,db,request_id):
-        row=dict(db.execute('SELECT * FROM report_build_requests WHERE id=%s',(request_id,)).fetchone())
-        report=db.execute('SELECT report_json FROM collection_reports WHERE build_request_id=%s',(request_id,)).fetchone()
-        task=db.execute('SELECT status,error_code FROM tasks WHERE id=%s',(row['task_id'],)).fetchone() if row['task_id'] else None
-        return {key:row[key] for key in ('id','version_id','export_revision','task_id','created_at','updated_at','renderer_version')}|{
-            'output_policy': 'statistics_reader_export_v1' if row['renderer_version']=='statistics_reader_report_v1' else None,
-            'status':'failed' if task and task['status']=='failed' else row['status'],
-            'error_code':task['error_code'] if task and task['error_code'] else row['error_code'],
-            'missing':row['dependencies_json'],'report':report['report_json'] if report else None}
+    @staticmethod
+    def _histories(db, collections):
+        # Read only versions owned by the authorized collection rows. The full
+        # task input can contain the same figures and tables in every export.
+        histories = {
+            row['id']: {key: row[key] for key in ('id', 'title', 'current_version_id', 'created_at', 'updated_at')}
+                       | {'versions': []}
+            for row in collections
+        }
+        if not histories:
+            return []
+        versions = {}
+        for row in db.execute("""
+                SELECT id, collection_id, revision, language, automatic, created_at,
+                       content_json->>'title' AS title, content_json->'items' AS items
+                FROM report_collection_versions WHERE collection_id = ANY(%s)
+                ORDER BY collection_id, revision DESC""", (list(histories),)).fetchall():
+            version = dict(row, requests=[])
+            histories[version.pop('collection_id')]['versions'].append(version)
+            versions[version['id']] = version
+        if versions:
+            requests = db.execute(REQUEST_QUERY + """
+                WHERE q.version_id = ANY(%s) ORDER BY q.version_id, q.export_revision DESC""",
+                (list(versions),)).fetchall()
+            for row in requests:
+                versions[row['version_id']]['requests'].append(_request_json(row))
+        return list(histories.values())
 
-    def get(self,project_id,collection_id):
+    def get(self, project_id, collection_id):
         with self.store.connection() as db:
-            collection=self.require_collection(db,project_id,collection_id)
-            versions=[]
-            for row in db.execute('SELECT * FROM report_collection_versions WHERE collection_id=%s ORDER BY revision DESC',(collection_id,)).fetchall():
-                requests=db.execute('SELECT id FROM report_build_requests WHERE version_id=%s ORDER BY export_revision DESC',(row['id'],)).fetchall()
-                versions.append({key:row[key] for key in ('id','revision','language','automatic','created_at')}|{'title':row['content_json']['title'],
-                    'items':row['content_json']['items'],'requests':[self.request_view(db,x['id']) for x in requests]})
-            return {key:collection[key] for key in ('id','title','current_version_id','created_at','updated_at')}|{'versions':versions}
+            collection = self.require_collection(db, project_id, collection_id)
+            return self._histories(db, [collection])[0]
 
-    def list(self,project_id):
+    def list(self, project_id):
         with self.store.connection() as db:
-            self.project(db,project_id)
-            ids=db.execute('SELECT id FROM report_collections WHERE project_id=%s ORDER BY updated_at DESC,id',(project_id,)).fetchall()
-        return {'items':[self.get(project_id,row['id']) for row in ids]}
+            self.project(db, project_id)
+            collections = db.execute("""
+                SELECT id, title, current_version_id, created_at, updated_at
+                FROM report_collections WHERE project_id=%s ORDER BY updated_at DESC, id""",
+                (project_id,)).fetchall()
+            return {'items': self._histories(db, collections)}
 
     def preview(self,project_id,collection_id,version_id):
         with self.store.connection() as db:
@@ -289,7 +327,7 @@ class CollectionStore:
             if not version: raise StorageError('collection_not_found','集合版本不存在。',404)
             return self.resolve_snapshot(db,project_id,version_id)
 
-    def verify_task_snapshot(self,db,task):
+    def require_build_request(self, db, task):
         self.project(db,task['project_id'])
         snapshot=task['input_snapshot']
         if (task['task_type']!='collection_word_report' or task['workflow_version']!='collection_word_report_v1'
@@ -298,8 +336,14 @@ class CollectionStore:
         if not request or request['task_id']!=task['id'] or request['input_json']!=snapshot or request['input_sha256']!=digest(snapshot): raise invalid()
         from app.domain.statistics_reader_reports.legacy_exports import is_reader_export, RENDERER as reader_renderer
         if request['renderer_version'] != (reader_renderer if is_reader_export(task) else RENDERER):raise invalid()
-        current=self.resolve_snapshot(db,task['project_id'],snapshot['collection_version_id'])
-        if any(snapshot.get(key)!=value for key,value in current.items()): raise invalid()
+        if request['version_id'] != snapshot['collection_version_id'] or request['export_revision'] != snapshot['export_revision']:
+            raise invalid()
+        return snapshot
+
+    def verify_task_snapshot(self, db, task):
+        snapshot = self.require_build_request(db, task)
+        current = self.resolve_snapshot(db, task['project_id'], snapshot['collection_version_id'])
+        verify_collection_contents(snapshot, current)
         return snapshot
 
     def content(self,metadata):

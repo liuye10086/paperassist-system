@@ -2,12 +2,42 @@ import {afterEach,expect,it,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {apiFetch} from '../../shared/api/client'
 import BioNewAnalysis from './BioNewAnalysis'
-import {capabilitiesFixture,rawFixture,recipeFixture} from './spatialFixtures'
+import {capabilitiesFixture,rawFixture,recipeFixture,setupFixture} from './spatialFixtures'
 import useProjectSelection from '../projects/useProjectSelection'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:()=>()=>{}}))
 afterEach(()=>{cleanup();vi.clearAllMocks();sessionStorage.clear();window.history.replaceState(null,'','/')})
 const singleCellSource={...rawFixture,parser_version:'single_cell_import_v1'}
 const singleCellCapabilities={...capabilitiesFixture,raw_source:singleCellSource,recipes:['single_cell_explore_v1']}
+it('rejects a setup response bound to another dataset before remembering or opening it',async()=>{
+ const navigate=vi.fn()
+ vi.mocked(apiFetch).mockImplementation(async(_url,init)=>Response.json(init?.method==='POST'?
+  {...recipeFixture,raw_source:{...rawFixture,dataset_version_id:'older'}}:capabilitiesFixture))
+ render(<BioNewAnalysis projectId="p1" source={rawFixture} onNavigate={navigate}/>)
+ fireEvent.click(await screen.findByRole('button',{name:'新建空间分析配置'}))
+ expect(await screen.findByRole('alert')).toBeTruthy()
+ expect(navigate).not.toHaveBeenCalled()
+ expect(sessionStorage.length).toBe(0)
+})
+it('offers the saved configuration again for the same input and never submits a duplicate',async()=>{
+ const navigate=vi.fn()
+ vi.mocked(apiFetch).mockImplementation(async(url,init)=>Response.json(init?.method==='POST'?recipeFixture:String(url).endsWith('/setup1')?setupFixture:capabilitiesFixture))
+ const start=()=>render(<BioNewAnalysis projectId="p1" source={rawFixture} onNavigate={navigate}/>)
+ const view=start()
+ fireEvent.click(await screen.findByRole('button',{name:'新建空间分析配置'}))
+ await waitFor(()=>expect(navigate).toHaveBeenCalledTimes(1))
+ view.unmount();start()
+ fireEvent.click(await screen.findByRole('button',{name:'继续上次配置'}))
+ expect(navigate).toHaveBeenLastCalledWith({view:'bio-analysis-setup',fileId:'',setupId:'setup1'})
+ expect(vi.mocked(apiFetch).mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(1)
+})
+it('does not create a draft or run when the policy no longer allows new work',async()=>{
+ vi.mocked(apiFetch).mockImplementation(async()=>Response.json(capabilitiesFixture))
+ render(<BioNewAnalysis projectId="p1" source={rawFixture} onNavigate={vi.fn()} allowNewAnalysis={false}/>)
+ const button=await screen.findByRole('button',{name:'新建空间分析配置'})
+ expect((button as HTMLButtonElement).disabled).toBe(true)
+ fireEvent.click(button)
+ expect(vi.mocked(apiFetch).mock.calls.every(([,init])=>!init?.method)).toBe(true)
+})
 it('creates a frozen setup separately from starting any scientific task',async()=>{vi.mocked(apiFetch).mockImplementation(async(_url,init)=>Response.json(init?.method==='POST'?recipeFixture:capabilitiesFixture));const navigate=vi.fn();render(<BioNewAnalysis projectId="p1" source={rawFixture} onNavigate={navigate}/>);fireEvent.click(await screen.findByText('新建空间分析配置'));await waitFor(()=>expect(navigate).toHaveBeenCalledWith({view:'bio-analysis-setup',fileId:'',setupId:'setup1'}));expect(vi.mocked(apiFetch).mock.calls.filter(c=>c[1]?.method==='POST')).toHaveLength(1);expect(vi.mocked(apiFetch).mock.calls.some(c=>String(c[0]).includes('/bio-analysis-runs'))).toBe(false)})
 it('starts single-cell analysis once with edited parameters and opens the existing run',async()=>{
  const navigate=vi.fn()

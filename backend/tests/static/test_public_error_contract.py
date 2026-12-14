@@ -12,6 +12,7 @@ from app.domain.tasks.errors import safe_error_code
 ROOT = Path(__file__).resolve().parents[3]
 CATALOG = ROOT / 'frontend/src/shared/i18n/errorMessages.ts'
 ADDED_CODES = frozenset('''
+delivery_preview_changed delivery_review_required journal_catalog_unavailable sci_target_journal_required
 admin_usage_summary_not_found literature_pmc_not_authorized numeric_process_terminated
 review_continuation_invalid review_document_export_not_found review_document_export_not_ready
 review_document_not_found review_progress_correction_conflict review_progress_invalid

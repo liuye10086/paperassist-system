@@ -8,6 +8,27 @@ import { setLocale } from '../../shared/i18n'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); setLocale('zh-CN') })
 const props = { taskId: 't1', taskType: 'boxplot' as const, live: false, refreshKey: 0 }
+it('retries a timed-out event read with a fresh signal and the same cursor, then clears inaccessible history', async () => {
+  vi.useFakeTimers()
+  const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json(eventsFixture))
+    .mockImplementationOnce(() => new Promise<Response>(() => {}))
+    .mockResolvedValueOnce(Response.json({ ...eventsFixture, items: [{ ...eventsFixture.items[0], seq: 2 }], next_cursor: 2 }))
+  vi.stubGlobal('fetch', fetcher)
+  render(<TaskEvents {...props} live />)
+  await act(async () => {})
+  await act(async () => { vi.advanceTimersByTime(5000 + STANDARD_REQUEST_TIMEOUT_MS) })
+  expect(screen.getByText(/正在自动重连/)).toBeTruthy()
+  expect(fetcher.mock.calls[1][1]?.signal?.aborted).toBe(true)
+  await act(async () => { vi.advanceTimersByTime(5000) })
+  expect(fetcher.mock.calls[2][0]).toContain('after=1&limit=50')
+  expect(fetcher.mock.calls[2][1]?.signal?.aborted).toBe(false)
+  expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  await act(async () => { vi.advanceTimersByTime(5000) })
+  expect(screen.queryByRole('listitem')).toBeNull()
+  await act(async () => { vi.advanceTimersByTime(60000) })
+  expect(fetcher).toHaveBeenCalledTimes(4)
+})
 const event = { ...eventsFixture.items[0], event_type: 'deferred', status: 'queued', error_code: 'model_provider_unavailable',
   error_category: 'temporary', retry_reason: 'temporary_provider_error', retry_count: 1, retry_delay_seconds: 10 }
 function api(items: unknown[]) {

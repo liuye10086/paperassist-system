@@ -15,8 +15,8 @@ const detail = {
   draft:{title:'Test paper', output_language:'en', sections:[], references:[]},
 }
 
-function Paper({view='writing', thesis=true}:{view?:string;thesis?:boolean}) {
-  const [params, setParams] = useState(() => new URLSearchParams({manuscript:'m1', revision:'1', writingRequest:'w1', view}))
+function Paper({view='writing', thesis=true, landing=false}:{view?:string;thesis?:boolean;landing?:boolean}) {
+  const [params, setParams] = useState(() => new URLSearchParams(landing?{}:{manuscript:'m1', revision:'1', writingRequest:'w1', view}))
   return <CustomerSciWorkflow project={thesis ? {...project, project_type:'thesis'} : project} params={params}
     headingRef={null} onDetails={()=>{}} onUpdateRoute={patch=>setParams(old=>{
       const next=new URLSearchParams(old)
@@ -111,4 +111,80 @@ it('keeps SCI on its allowed draft flow even when given a formal manuscript book
   expect(await screen.findByRole('link',{name:'下载 Word'})).toBeTruthy()
   expect(screen.queryByRole('button',{name:'正式审核与 Word'})).toBeNull()
   expect(fetcher.mock.calls.some(([url])=>url.includes('review-context'))).toBe(false)
+})
+
+it('returns to the same thesis review when reopening the project and honors an explicit return to writing',async()=>{
+ const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+  expect(init?.method??'GET').toBe('GET')
+  if(url.endsWith('/sci-current-draft'))return Response.json({draft:{manuscript_id:'m1',revision:1,request_id:'w1'}})
+  if(url.startsWith(requestPath+'/draft-reader'))return Response.json(detail)
+  if(url===requestPath)return Response.json(liveRequest)
+  if(url===requestPath+'/review-context')return Response.json({...reviewContext,reviews:[]})
+  if(url.endsWith('/writing-previews/b1'))return Response.json(bundleFixture())
+  return Response.json({items:[]})
+ })
+ vi.stubGlobal('fetch',fetcher)
+ const first=render(<Paper/>)
+ fireEvent.click(await screen.findByRole('button',{name:'正式审核与 Word'}))
+ await screen.findByRole('region',{name:'科学核对'})
+ first.unmount()
+ const reopened=render(<Paper landing/>)
+ await screen.findByRole('region',{name:'科学核对'})
+ fireEvent.click(screen.getByRole('button',{name:'返回稿件'}))
+ await screen.findByRole('region',{name:'修改对话'})
+ reopened.unmount()
+ render(<Paper landing/>)
+ await screen.findByRole('region',{name:'修改对话'})
+ expect(fetcher.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0)
+})
+
+const fixedWord = {...exportFixture,version_id:'v2'}
+const fixedVersion = {...manuscriptFixture.versions[0],id:'v2',revision:2,parent_version_id:'v1',exports:[fixedWord]}
+const adoptedHref = '下载第 2 版正式稿 Word'
+function adoptedPage(version:unknown){
+  const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+    if(init?.method&&init.method!=='GET')throw new Error('Unexpected write')
+    if(url.startsWith(requestPath+'/draft-reader'))return Response.json({...detail,can_revise:false,can_review:false,published_revision:2})
+    if(url===base+'/versions/2')return Response.json(version)
+    throw new Error('Unexpected request '+url)
+  })
+  vi.stubGlobal('fetch',fetcher)
+  render(<Paper/>)
+  return fetcher
+}
+
+it('offers the downloaded adopted version first and labels the older draft separately without a write',async()=>{
+  const blind={...fixedWord,id:'blind',download_url:base+'/exports/blind/download',presentation:{
+    binding:{presentation_version_id:'p-old',language_view:'zh-CN',review_mode:'blind'},
+    checks:[{code:'blind:images',status:'pending',message:'Images require blind review'}],
+    quality:{scientific_semantic:'pending',word_wps:'pending',real_compliance:'pending'},
+    blind:{known_identity_check:'passed',remaining:[],images:'pending_manual_review',exceptions:[],anonymity_verified:false}
+  }}
+  const pdf={...fixedWord,id:'pdf',filename:'report.pdf',download_url:base+'/exports/pdf/download'}
+  const fetcher=adoptedPage({...fixedVersion,exports:[blind,pdf,fixedWord]})
+  const official=await screen.findByRole('link',{name:adoptedHref})
+  expect(official.getAttribute('href')).toBe(fixedWord.download_url)
+  expect(screen.getAllByRole('link')[0]).toBe(official)
+  expect(screen.queryByRole('region',{name:'修改对话'})).toBeNull()
+  expect(screen.getByRole('region',{name:'稿件预览'})).toBeTruthy()
+  expect(screen.getByRole('link',{name:'下载初稿 Word'}).getAttribute('href')).toBe(requestPath+'/draft-reader/word?revision=1')
+  expect(screen.queryByRole('link',{name:'按学校模板下载 Word'})).toBeNull()
+  expect(screen.getByRole('button',{name:'查看正式稿与 Word'})).toBeTruthy()
+  expect(fetcher.mock.calls.map(([url,init])=>[url,init?.method??'GET'])).toEqual([
+    [requestPath+'/draft-reader?revision=1','GET'],[base+'/versions/2','GET']
+  ])
+})
+
+it.each([
+  ['different revision',{...fixedVersion,revision:3}],
+  ['different file binding',{...fixedVersion,exports:[{...fixedWord,version_id:'v3'}]}],
+  ['not generated',{...fixedVersion,exports:[]}],
+  ['failed output',{...fixedVersion,exports:[{...fixedWord,status:'failed',download_url:null}]}],
+] as const)('keeps draft and version navigation without mislabeling an adopted file for %s',async(_,version)=>{
+  const fetcher=adoptedPage(version)
+  expect(await screen.findByRole('link',{name:'下载初稿 Word'})).toBeTruthy()
+  expect(screen.getByRole('button',{name:'查看正式稿与 Word'})).toBeTruthy()
+  expect(screen.queryByRole('link',{name:adoptedHref})).toBeNull()
+  expect(fetcher.mock.calls.map(([url])=>url)).toContain(base+'/versions/2')
+  expect(fetcher.mock.calls.every(([,init])=>!init?.method||init.method==='GET')).toBe(true)
 })

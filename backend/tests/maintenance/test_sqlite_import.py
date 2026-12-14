@@ -161,6 +161,8 @@ def test_import_preserves_every_value_and_job_order_then_is_idempotent(legacy):
                                  'object_key': None, 'metadata_revision': 1, 'parse_revision': 0, 'upload_item_id': None}
                                 for row in expected_target['files']]
     expected_target['figures'] = [{**row, 'figure_config_version_id': None} for row in expected_target['figures']]
+    # SQLite reports predate frozen statistics contexts (migration 0096).
+    expected_target['reports'] = [{**row, 'report_context_id': ''} for row in expected_target['reports']]
     assert target_rows() == expected_target
     from app.adapters.storage import ProjectStore
     imported = ProjectStore(directory).file('project-1', 'file-1')

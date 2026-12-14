@@ -77,13 +77,15 @@ def _stop_workers(processes):
             process.wait(timeout=5)
 
 
+@pytest.mark.parametrize('renderer', ['historical', 'reader'])
 def test_two_real_workers_serialize_word_backlog_and_recycle_children(
-        client, cloud, writer, postgres_schema, tmp_path, monkeypatch):
+        client, cloud, writer, postgres_schema, tmp_path, monkeypatch, renderer):
     from app.domain.tasks.contracts import TaskCreateRequest
     from app.domain.tasks.service import TaskService
     from app.workers.celery_app import create_app
     from app.workers.dispatcher import dispatch_once
-    from tests.helpers.tasks import task_owner
+    from app.adapters.task_store import TaskStore
+    from tests.helpers.tasks import historical_word_task, task_owner
 
     assert postgres_schema.environment == 'test'
     assert re.fullmatch(r'pa_test_[0-9a-f]{32}', postgres_schema.schema)
@@ -100,10 +102,15 @@ def test_two_real_workers_serialize_word_backlog_and_recycle_children(
     owner = task_owner(client)
     tasks = []
     for index, (base, file, result, figure, explanation, url) in enumerate(sources):
-        task, _ = TaskService(owner).create(base.split('/')[4], TaskCreateRequest(
-            task_type='word_report', file_id=file['id'], analysis_run_id=result['id'],
-            expected_revision=result['setup_revision'], figure_id=figure['id'],
-            explanation_id=explanation['id']), idempotency_key=f'serial-word-{index}')
+        request = TaskCreateRequest(task_type='word_report', file_id=file['id'], analysis_run_id=result['id'],
+                                    expected_revision=figure['setup_revision'], figure_id=figure['id'],
+                                    explanation_id=explanation['id'])
+        project = base.split('/')[4]
+        key = f'serial-word-{index}'
+        if renderer == 'historical':
+            task = historical_word_task(TaskStore(owner), project, request, key)
+        else:
+            task, _ = TaskService(owner).create(project, request, idempotency_key=key)
         tasks.append(task)
     ids = [task['id'] for task in tasks]
     model_fixture_calls = (len(cloud.calls), len(writer.calls))
@@ -120,7 +127,7 @@ def test_two_real_workers_serialize_word_backlog_and_recycle_children(
     record = dict(scope='real RabbitMQ + PostgreSQL + two Celery workers + local Word',
                   scientific_validation=False, source_provider='synthetic cloud/writer fixtures',
                   real_model_calls=0, pdf_generation=False, schema=postgres_schema.schema,
-                  queues=queues, samples=[], status='incomplete')
+                  renderer=renderer, queues=queues, samples=[], status='incomplete')
     deadline = time.monotonic() + 150
 
     def sample():
@@ -207,8 +214,23 @@ def test_two_real_workers_serialize_word_backlog_and_recycle_children(
             with ZipFile(BytesIO(response.content)) as archive:
                 root = ET.fromstring(archive.read('word/document.xml'))
                 text = ''.join(root.itertext())
-                assert all(section['text'] in text for section in source[4]['sections'])
-                assert any(name.startswith('word/media/') for name in archive.namelist())
+                if renderer == 'historical':
+                    assert all(section['text'] in text for section in source[4]['sections'])
+                else:
+                    # The reader contract freezes all six source sections but
+                    # presents verified statistics, not a verbatim draft.
+                    with database_connection() as db:
+                        frozen = db.execute('SELECT input_snapshot FROM tasks WHERE id=%s',
+                                            (task['id'],)).fetchone()['input_snapshot']
+                    assert frozen['reader_export']['context_id']
+                    assert len(source[4]['sections']) == 6
+                    assert frozen['explanation']['sections'] == source[4]['sections']
+                    assert all(phrase in text for phrase in (
+                        '来源记录数为 5，有效记录或配对数为 3，排除数为 2', '中位数为 1 mg/L，均值为 1 mg/L',
+                        '第 25 和第 75 百分位数分别为 0.5 mg/L 和 1.5 mg/L', 'A — 中位数为 1.5',
+                        'B — 中位数为 0', '未进行显著性检验', '原值核对表', '图件与图注'))
+                images = [archive.read(name) for name in archive.namelist() if name.startswith('word/media/')]
+                assert [hashlib.sha256(image).hexdigest() for image in images] == [source[3]['sha256']]
             reports.append(dict(task_id=task['id'], report_id=report_id,
                                 sha256=hashlib.sha256(response.content).hexdigest()))
 
@@ -225,7 +247,9 @@ def test_two_real_workers_serialize_word_backlog_and_recycle_children(
         assert (len(cloud.calls), len(writer.calls)) == model_fixture_calls
         builds = [event for event in events if event['kind'] == 'word_build_start']
         assert len(builds) == 3 and len({event['pid'] for event in builds}) == 3
-        first_build_finished = next(event for event in events if event['kind'] == 'word_build_finished')
+        finished = [event for event in events if event['kind'] == 'word_build_finished']
+        assert [event['sha256'] for event in finished] == [report['sha256'] for report in reports]
+        first_build_finished = finished[0]
         backlog_started = next(event for event in events if event.get('message_id') == backlog_id and
                                event['kind'] == 'delivery_start')
         backlog_finished = next(event for event in events if event.get('message_id') == backlog_id and

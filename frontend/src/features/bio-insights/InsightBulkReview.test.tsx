@@ -14,7 +14,11 @@ const config={...defaultBulkConfig(),namespace:'Ensembl',reference_version:'fixe
  contrasts:[{contrast_id:'contrast_1',name:'B/A',groups:['B','A'].map(label=>({
   label,sample_keys:[0,1].map(i=>({processed_version_id:'fixed',sample_id:label+i})),
  }))}]}
-const review:Design={executable:true,blocking_reasons:[],reviewed_design_sha256:'e'.repeat(64),
+const review:Design={executable:true,blocking_reasons:[],
+ actual_units:[{observation_level:'sample',group_sizes:{B:2,A:2},contrast_id:'contrast_1'}],
+ exclusions:[{sample_id:'D1',processed_version_id:'fixed',reason:'unassigned_to_any_contrast'}],
+ warnings:['sample_exploratory：P/q 为探索性证据，不构成确认性或因果结论。'],
+ reviewed_design_sha256:'e'.repeat(64),
  bulk_model:{formula:'~ condition',condition_reference:'A',condition_levels:['A','B'],
   terms:[{term:'condition',field:'condition',kind:'categorical',reference_level:'A'}],
   contrasts:[{contrast_id:'contrast_1',numerator:'B',denominator:'A'}],size_factor_method:'ratio',
@@ -50,10 +54,12 @@ it('shows only the practical analyst Bulk inputs and submits an exact paired des
   return Response.json({items:[source],total:1})
  })
  render(<BioInsightsWorkspace projectId="p" analysisOnly active navigation={{view:'bio-insights',fileId:'',processedId:'fixed'}} onNavigate={vi.fn()}/>)
- const adopt=screen.getByRole('button',{name:'采用入口的固定处理版本'})
- await waitFor(()=>expect(adopt).toHaveProperty('disabled',false))
- fireEvent.click(adopt)
- fireEvent.click(screen.getByRole('button',{name:'配置分析'}))
+ await screen.findByRole('combobox',{name:'样本比较设计'})
+ expect(screen.queryByRole('button',{name:'采用入口的固定处理版本'})).toBeNull()
+ expect(screen.getByRole('button',{name:'配置分析'}).getAttribute('aria-current')).toBe('step')
+ const catalog=vi.mocked(apiFetch).mock.calls.find(([url])=>url.includes('source_id=fixed'))
+ expect(catalog?.[0]).toContain('page_size=1')
+ expect(posts()).toHaveLength(0)
 
  for(const name of ['新计划类型','比较数据类型','定量统计路径','统计方法','比较数值层','重复单位']){
   expect(screen.queryByRole('combobox',{name})).toBeNull()
@@ -61,8 +67,9 @@ it('shows only the practical analyst Bulk inputs and submits an exact paired des
  expect(screen.queryByRole('spinbutton',{name:'总 counts 预过滤门槛'})).toBeNull()
  fireEvent.change(screen.getByRole('combobox',{name:'样本比较设计'}),{target:{value:'paired'}})
  expect(screen.getByRole('combobox',{name:'固定配对字段'})).toHaveProperty('value','pair_id')
- fireEvent.click(screen.getByRole('button',{name:'读取固定样本'}))
  fireEvent.change(await screen.findByRole('combobox',{name:'分子组（比较组）'}),{target:{value:'treated'}})
+ expect(vi.mocked(apiFetch).mock.calls.filter(([url])=>url.includes('/observations?'))).toHaveLength(1)
+ expect(screen.getByRole('checkbox',{name:'已核对分组和生物学重复依据'})).toHaveProperty('checked',false)
  fireEvent.change(screen.getByRole('combobox',{name:'分母组（参照组）'}),{target:{value:'control'}})
  fireEvent.change(screen.getByRole('textbox',{name:'样本设计与重复依据'}),{target:{value:'Same donors, paired by pair_id'}})
  fireEvent.click(screen.getByRole('checkbox',{name:'已核对分组和生物学重复依据'}))
@@ -70,6 +77,7 @@ it('shows only the practical analyst Bulk inputs and submits an exact paired des
  expect(screen.getByRole('spinbutton',{name:'总 counts 预过滤门槛'})).toHaveProperty('value','10')
  fireEvent.click(screen.getByRole('button',{name:'分析参数'}))
  expect(screen.getByRole('combobox',{name:'分子组（比较组）'})).toHaveProperty('value','treated')
+ expect(screen.getByRole('button',{name:'检查与运行'})).toHaveProperty('disabled',false)
  fireEvent.click(screen.getByRole('button',{name:'检查与运行'}))
  await screen.findByRole('region',{name:'Bulk 模型确认摘要'})
  expect(posts()).toHaveLength(1)
@@ -110,6 +118,10 @@ it('previews on entry, launches once, and rechecks only after the plan changes',
  const model=await screen.findByRole('region',{name:'Bulk 模型确认摘要'})
  expect(model.textContent).toContain('~ condition')
  expect(model.textContent).toContain('B vs A')
+ expect(model.textContent).toContain('未纳入任何指定比较')
+ expect(model.textContent).not.toContain('unassigned_to_any_contrast')
+ expect(screen.getByRole('table',{name:'实际统计单位与重复数'}).textContent).toContain('B (2), A (2)')
+ expect(screen.getByText('样本探索结果。P/q 为探索性证据，不能据此作出确认性或因果结论。')).toBeTruthy()
  expect(model.querySelector('details, summary')).toBeNull()
  expect(within(model).getByRole('table',{name:'最终纳入样本'})).toBeTruthy()
  expect(posts()).toHaveLength(1)
@@ -262,4 +274,48 @@ it('looks up the original queued run after the reply is lost and the editor is r
  fireEvent.click(await screen.findByRole('button',{name:'查询原请求'}))
  await waitFor(()=>expect(onRun).toHaveBeenCalledExactlyOnceWith(queued))
  expect(posts()).toHaveLength(3)
+})
+
+it('keeps an analyst draft and asks before adding the fixed entry when manual fields already exist',async()=>{
+ const draft={name:'Unfinished',config:{...defaultBulkConfig(),design_basis:'Keep these decisions'},sources:[]}
+ sessionStorage.setItem('paperassist.bio-insight.draft:owner:p:plan:comparison:fixed',JSON.stringify(draft))
+ vi.mocked(apiFetch).mockImplementation(async url=>Response.json(url.includes('/observations?')
+  ?{items:[],total:0,observation_level:'sample'}:{items:[source],total:1}))
+ render(<InsightPlanEditor projectId="p" kind="comparison" analysisOnly active initialProcessedId="fixed" onSaved={vi.fn()} onRun={vi.fn()}/>)
+ const adopt=screen.getByRole('button',{name:'采用入口的固定处理版本'})
+ await waitFor(()=>expect(adopt).toHaveProperty('disabled',false))
+ expect(vi.mocked(apiFetch).mock.calls.some(([url])=>url.includes('/observations?'))).toBe(false)
+ fireEvent.click(adopt)
+ fireEvent.click(screen.getByRole('button',{name:'配置分析'}))
+ expect(screen.getByRole('textbox',{name:'样本设计与比较依据'})).toHaveProperty('value','Keep these decisions')
+ await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.filter(([url])=>url.includes('/observations?'))).toHaveLength(1))
+ expect(posts()).toHaveLength(0)
+})
+
+it.each(['fresh','history','mismatched'] as const)('opens the result once only for a matching new run (%s)',async mode=>{
+ const id='run-ui'
+ const marker='paperassist.research-draft.v1:owner:p:bio-insight-follow'
+ if(mode!=='history') sessionStorage.setItem(marker,JSON.stringify(id))
+ const nav=vi.fn()
+ const run={id:mode==='mismatched'?'other':id,run_id:id,kind:'comparison',task_id:'task1',
+  task:{id:'task1',status:'succeeded'},result_version_id:'result1',plan_id:'plan',plan_version_id:'v1'}
+ const api=vi.mocked(apiFetch).mockImplementation(async url=>Response.json(String(url).endsWith('/'+id)?run:{items:[],total:0}))
+ const page=render(<BioInsightsWorkspace projectId="p" analysisOnly active navigation={{view:'bio-insight-plan',fileId:'',runId:id}} onNavigate={nav}/>)
+ if(mode==='mismatched'){
+  await screen.findByText('固定来源身份不匹配，请重新打开。')
+  expect(screen.queryByText('打开已发布固定结果')).toBeNull()
+ }else{
+  expect(await screen.findByText('固定设计差异比较')).toBeTruthy()
+ }
+ if(mode==='fresh'){
+  await waitFor(()=>expect(nav).toHaveBeenCalledWith(expect.objectContaining({view:'bio-insight-result',resultVersionId:'result1'})))
+  expect(nav).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(sessionStorage.getItem(marker)!)).toBe('')
+ }else expect(nav).not.toHaveBeenCalled()
+ if(mode==='history'){
+  fireEvent.click(screen.getByText('打开已发布固定结果'))
+  expect(nav).toHaveBeenCalledWith(expect.objectContaining({view:'bio-insight-result',resultVersionId:'result1'}))
+ }
+ expect(api.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
+ page.unmount()
 })

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import type {ReviewedPublication} from './reportDelivery'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { onApiSessionChanged } from '../../shared/api/client'
 import { captureProjectAccess } from '../../shared/api/projectAccess'
 import { safeError } from '../../shared/i18n'
@@ -32,6 +33,7 @@ type AnalystData = {
 }
 type Mutation = { kind: 'progress'; requirement: string; status: ProgressStatus; note: string }
   | { kind: 'publish'; snapshot: string; title: string }
+  | { kind: 'publish'; reviewed: ReviewedPublication; onPublished: (id:string)=>void }
 
 function isFeedback(items: unknown): items is AnalystFeedback[] {
   return Array.isArray(items) && items.every(item => item && typeof item.id === 'string'
@@ -55,43 +57,57 @@ function isAnalystData(data: AnalystData | null): data is AnalystData {
     && (data.submissions === undefined || isSubmissions(data.submissions))
 }
 
-type RequestState = { key: string; value: AnalystData | null; busy: boolean; error: string; notice: string }
+type Assignment = { url: string; revision?: number }
+type RequestState = { key: Assignment; value: AnalystData | null; busy: boolean; error: string; notice: string }
 
 export default function useAnalystWorkspace(projectId: string, revision: number | undefined) {
   const url = projectId && revision !== undefined ? `${projectBase(projectId)}/analyst-workspace` : ''
-  const key = `${url}:${revision}`
+  const key = useMemo(() => ({ url, revision }), [url, revision])
   const [state, setState] = useState<RequestState | null>(null)
   // Snapshots whose publish request succeeded; the confirmation must not depend on the follow-up read.
-  const [published, setPublished] = useState<{ key: string; ids: string[] }>({ key: '', ids: [] })
-  const request = useRef<AbortController | null>(null)
-  const run = useCallback(async (mutation?: Mutation) => {
-    if (!url || request.current) return
+  const [published, setPublished] = useState<{ key: Assignment; ids: string[] } | null>(null)
+  const request = useRef<{ key: Assignment; controller: AbortController | null } | null>(null)
+  const run = useCallback(async (mutation?: Mutation, initial = false) => {
+    const active = request.current
+    if (!url || active?.key !== key || active.controller) return
     const controller = new AbortController()
     const signal = controller.signal
-    request.current = controller
-    setState(previous => ({ key, value: previous?.key === key ? previous.value : null, busy: true, error: '', notice: '' }))
+    active.controller = controller
+    if (!initial) setState(previous => ({ key, value: previous?.key === key ? previous.value : null, busy: true, error: '', notice: '' }))
     let mutationError = ''
     let notice = ''
     try {
+      const access = captureProjectAccess(url)
+      let saved: AnalystData | undefined
       if (mutation) {
         const progress = mutation.kind === 'progress'
         const body = progress
           ? { assignment_revision: revision, requirement_version_id: mutation.requirement, status: mutation.status, note: mutation.note.trim() || null }
+          : 'reviewed' in mutation ? {assignment_revision:revision, ...mutation.reviewed}
           : { assignment_revision: revision, snapshot_id: mutation.snapshot, title: mutation.title.trim() }
         try {
-          await intakeRequest(`${url}/${mutation.kind}`, { ...jsonRequest(body), method: progress ? 'PATCH' : 'POST', signal })
-          notice = progress ? '进度已保存。' : '交付已发布。'
-          if (!progress) {
-            const snapshot = mutation.snapshot
-            setPublished(previous => ({ key, ids: [...previous.key === key ? previous.ids : [], snapshot] }))
+          if (progress) {
+            const receipt = await intakeRequest<AnalystData>(url+'/progress', { ...jsonRequest(body), method:'PATCH', signal })
+            if (signal.aborted) return
+            notice = '进度已保存。'
+            if (isAnalystData(receipt) && receipt.requirement?.id === mutation.requirement &&
+              receipt.status === mutation.status && receipt.note === body.note) saved = receipt
+          } else {
+            const receipt = await intakeRequest<Pick<AnalystPublication,'id'|'title'>>(url+'/publish', {...jsonRequest(body),signal})
+            if (signal.aborted) return
+            const snapshot = 'reviewed' in mutation ? receipt.id : mutation.snapshot
+            if (!snapshot || 'reviewed' in mutation && receipt.title !== mutation.reviewed.title)
+              throw new Error('交付回执不匹配，请刷新交付记录。')
+            notice = '交付已发布。'
+            setPublished(previous => ({ key, ids: [...previous?.key === key ? previous.ids : [], snapshot] }))
+            if ('reviewed' in mutation) mutation.onPublished(snapshot)
           }
         } catch (cause) {
           mutationError = safeError(cause, progress ? '进度保存失败，请重新核对。' : '发布失败，请重新核对。')
         }
       }
       if (signal.aborted) return
-      const access = captureProjectAccess(url)
-      const value = await intakeRequest<AnalystData>(url, { signal })
+      const value = saved ?? await intakeRequest<AnalystData>(url, { signal })
       access.check()
       if (signal.aborted) return
       if (!isAnalystData(value)) throw new Error('处理进度响应格式不正确。')
@@ -103,27 +119,33 @@ export default function useAnalystWorkspace(projectId: string, revision: number 
     } catch (cause) {
       if (!signal.aborted) setState({ key, value: null, busy: false, error: safeError(cause, '无法读取进度与反馈，请重试。'), notice })
     } finally {
-      if (request.current === controller) request.current = null
+      if (active.controller === controller) active.controller = null
     }
   }, [key, revision, url])
 
   useEffect(() => {
-    void run()
-    return () => { request.current?.abort(); request.current = null }
-  }, [run])
+    if (!url) return
+    const active: NonNullable<typeof request.current> = { key, controller: null }
+    request.current = active
+    // A mount immediately replaced by React or another assignment needs no network request.
+    queueMicrotask(() => { if (request.current === active) void run(undefined, true) })
+    return () => { active.controller?.abort(); request.current = null }
+  }, [key, run, url])
   useEffect(() => onApiSessionChanged(() => {
-    request.current?.abort()
+    request.current?.controller?.abort()
+    request.current = null
     setState(null)
-    setPublished({ key: '', ids: [] })
+    setPublished(null)
   }), [])
 
   const current = state?.key === key ? state : null
   return {
     value: current?.value ?? null, busy: current?.busy ?? !!url, error: current?.error ?? '', notice: current?.notice ?? '',
-    published: published.key === key ? published.ids : [],
+    published: published?.key === key ? published.ids : [],
     assignmentRevision: url ? revision : undefined,
     refresh: () => { void run() },
     saveProgress: (requirement: string, status: ProgressStatus, note: string) => { void run({ kind: 'progress', requirement, status, note }) },
+    publishReviewed: (reviewed:ReviewedPublication,onPublished:(id:string)=>void) => { void run({kind:'publish',reviewed,onPublished}) },
     publish: (snapshot: string, title: string) => { void run({ kind: 'publish', snapshot, title }) },
   }
 }

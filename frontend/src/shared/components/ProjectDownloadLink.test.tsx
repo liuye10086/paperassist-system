@@ -137,3 +137,24 @@ it('reports a finished download to the optional callback only after the bytes ar
   fireEvent.click(link())
   await waitFor(() => expect(onDownloaded).toHaveBeenCalledTimes(1))
 })
+
+it.each([
+  ['fixed_data_only', true, '仅含固定数据'],
+  ['partial', true, '部分结果仅含固定数据'],
+  ['matched_environment', true, '需要匹配的运行环境'],
+  ['matched_environment', false, '还需按清单提供外部资源'],
+] as const)('shows the scope of a prepared archive (%s, inputs %s)', async (state, selfContained, notice) => {
+  const path='/api/v1/projects/p1/bio-reader-reports/c1/reports/r1/bulk-reproduction/'
+  const id='b'.repeat(64), facts='d'.repeat(64)
+  const fetch=vi.fn(async()=>Response.json({artifact_id:id,download_url:path+id,facts_digest:facts,
+    reproduction_state:state,analysis_inputs_self_contained:selfContained}))
+  vi.stubGlobal('fetch',fetch)
+  render(<ProjectDownloadLink href={path+'prepare'} filename="bundle.zip" nativePrepared preparedFactsDigest={facts}>下载完整包</ProjectDownloadLink>)
+  const download=screen.getByRole('button',{name:'下载完整包'})
+  fireEvent.click(download);fireEvent.click(download)
+  await waitFor(()=>expect(clicks).toHaveLength(1))
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(screen.getByRole('status').textContent).toContain('已交给浏览器')
+  expect(screen.getByRole('status').textContent).toContain(notice)
+  expect(clicks[0].href).toContain(path+id)
+})

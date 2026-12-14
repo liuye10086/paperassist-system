@@ -253,7 +253,7 @@ it('uses customer wording on the materials page', async () => {
   render(<Harness />)
   await ready()
   expect(screen.getByRole('form', { name: '写作材料' })).toBeTruthy()
-  expect(screen.getByText('写作材料由系统整理；生成正文前会请你确认费用。科研内容、来源、数值、引用和待办仍需你核实。')).toBeTruthy()
+  expect(screen.getByText('点击生成正文即按用量计费。请核实科研内容、来源、数值、引用和待办。')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '预览写作材料' }))
   expect(await screen.findByRole('region', { name: '写作材料预览' })).toBeTruthy()
   expect(document.body.textContent).not.toMatch(/事实稿|受控/)

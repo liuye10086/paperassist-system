@@ -232,3 +232,13 @@ def test_br04_confirmed_figure_number_preserves_image_quality_unknowns(client):
     pdf_request=dict(body,stage='revision',expected_revision=1,parent_snapshot_id=saved['id'],required_formats=['pdf'],members=[dict(kind='file',file_id=pdf_upload.json()['file_id'],figure_mapping=dict(mapping,confirmed=False))])
     preview=client.post(path+'/snapshots/preview',json=pdf_request);assert preview.status_code==200,preview.text
     assert preview.json()['completeness']=='quality_unresolved' and any('figure_mapping:' in q for q in preview.json()['quality_items'])
+
+    assert saved['manual_quality_items'] == []
+    notes = ['Check unit reported as unknown', '复核图注']
+    revision = post(client, path+'/snapshots', dict(pdf_request, quality_items=notes + ['  ']), 'revision-quality')
+    assert revision.status_code == 201, revision.text
+    reread = client.get(path+'/snapshots/'+revision.json()['id']).json()
+    assert sorted(reread['manual_quality_items']) == sorted(notes)
+    assert '' not in [text.strip() for text in reread['quality_items']]
+    assert not any(saved['members'][0]['id'] in text for text in reread['quality_items'])
+    assert any('figure_mapping:' in text for text in reread['quality_items'])

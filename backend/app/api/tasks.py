@@ -37,135 +37,11 @@ def cancel_local_task(task_id: str, request: RetryRequest, store: Store):
 
 @router.post('/{task_id}/retry', response_model=TaskView, status_code=202)
 def retry_task(task_id: str, request: RetryRequest, store: Store, http_request: Request):
-    store.require_mutable(task_id)
-    task_type = store.get(task_id)['task_type']
-    from app.domain.bio_insights.task_contracts import INSIGHT_TASKS
-    if task_type in INSIGHT_TASKS:
-        from app.domain.bio_insights.execution import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type in ('research_figure','research_report','research_fact_draft','delivery_package'):
-        from app.domain.research_results.execution import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type=='bio_annotation':
-        from app.domain.bioinformatics.annotation_service import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type in ('bio_analysis', 'bio_figure'):
-        from app.domain.bioinformatics.analysis_service import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type=='bio_import':
-        from app.domain.bioinformatics.service import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type=='review_document_export':
-        from app.domain.review_rounds.document_exports import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type=='review_revision':
-        from app.domain.review_rounds.revisions import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type=='review_round_plan':
-        from app.domain.review_rounds.execution import retry_in_transaction
-        with store.connection(write=True) as db:
-            task=store.require_task(db,task_id)
-            if task['status']!='failed':
-                from app.core.exceptions import StorageError
-                raise StorageError('task_transition_invalid','待办须使用共同恢复入口。',409)
-            return retry_in_transaction(store,db,task,request.expected_revision)
-    if task_type=='journal_adaptation':
-        from app.domain.journals.adaptation_service import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type=='journal_format_check':
-        from app.domain.journals.format_service import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type=='journal_recommendation':
-        from app.domain.journals.service import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type == 'reader_report_narrative':
-        from app.domain.reader_reports.execution import retry_in_transaction
-        with store.connection(write=True) as db:
-            task = store.require_task(db, task_id)
-            if task['status'] != 'failed':
-                from app.core.exceptions import StorageError
-                raise StorageError('task_transition_invalid', '待办须使用共同恢复入口。', 409)
-            return retry_in_transaction(store, db, task, request.expected_revision)
-    if task_type=='school_rule_suggestion':
-        from app.domain.school_templates.suggestion_execution import retry_in_transaction
-        with store.connection(write=True) as db:
-            task=store.require_task(db,task_id)
-            if task['status']!='failed':
-                from app.core.exceptions import StorageError
-                raise StorageError('task_transition_invalid','待办须使用共同恢复入口。',409)
-            return retry_in_transaction(store,db,task,request.expected_revision)
-    if task_type=='school_template_parse':
-        from app.domain.school_templates.service import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type in ('manuscript_draft','manuscript_docx'):
-        from app.domain.manuscripts.execution import retry_in_transaction
-        from app.adapters.storage import get_request_project_store
-        assets = get_request_project_store(http_request) if http_request.state.user['role'] == 'customer' else None
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision,assets=assets)
-    if task_type == 'manuscript_writing':
-        from app.domain.manuscript_writing.service import retry_in_transaction
-        with store.connection(write=True) as db:
-            task=store.require_task(db,task_id)
-            return retry_in_transaction(store,db,task,request.expected_revision)
-    if task_type == 'literature_assistance':
-        from app.domain.literature_assistance.service import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type == 'literature_search':
-        from app.domain.literature.service import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type == 'statistics_compute':
-        from app.domain.statistics_execution.service import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type in ('figure_projection','figure_workbench','figure_explanation'):
-        from app.domain.figure_workbench.tasks import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store, db, store.require_task(db, task_id), request.expected_revision)
-    if task_type == 'collection_word_report':
-        from app.domain.report_collections.execution import retry_collection_in_transaction
-        with store.connection(write=True) as db:
-            return retry_collection_in_transaction(store, db, store.require_task(db, task_id), request.expected_revision)
-    if task_type == 'analysis_recommendation':
-        from app.domain.analysis_recommendation.service import retry_in_transaction
-        with store.connection(write=True) as db:
-            return retry_in_transaction(store,db,store.require_task(db,task_id),request.expected_revision)
-    if task_type == 'analysis_plan':
-        from app.domain.analysis_plan.service import retry_plan_task
-        return retry_plan_task(store, task_id, request.expected_revision)
-    if task_type == 'review_ocr':
-        from app.domain.ocr_review.service import retry_ocr_review_task
-        return retry_ocr_review_task(store,task_id,request.expected_revision)
-    if task_type == 'prepare_dataset':
-        from app.domain.dataset_preparation.service import retry_preparation_task
-        return retry_preparation_task(store,task_id,request.expected_revision)
-    if task_type == 'extract_dataset':
-        from app.domain.tasks.dataset_retry import retry_dataset_task
-        return retry_dataset_task(store, task_id, request.expected_revision)
-    if task_type == 'parse_file':
-        from app.domain.tasks.file_parse_retry import retry_parse_task
-        return retry_parse_task(store, task_id, request.expected_revision)
-    if task_type == 'boxplot':
-        from app.domain.plot_tasks import retry_boxplot_task
-        return retry_boxplot_task(store, task_id, request.expected_revision)
-    if task_type == 'explanation':
-        from app.domain.explanation_tasks import retry_explanation_task
-        return retry_explanation_task(store, task_id, request.expected_revision)
-    from app.domain.report_tasks import retry_word_task
-    return retry_word_task(store, task_id, request.expected_revision)
+    from app.adapters.storage import get_request_project_store
+    from app.domain.tasks.resume import retry_original_task
+
+    assets = get_request_project_store(http_request) if http_request.state.user['role'] == 'customer' else None
+    return retry_original_task(store, task_id, request.expected_revision, assets=assets)
 
 
 def decimal_query_integer(value):
@@ -186,9 +62,10 @@ def list_project_tasks(
     page_size: Annotated[int, Query(ge=1, le=50), BeforeValidator(decimal_query_integer)] = 10,
     status: TaskStatus | None = None,
     task_type: TaskType | None = None,
+    dataset_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
 ):
     return TaskWorkspaceService(store.user_id).list(project_id, page=page, page_size=page_size,
-                                                   status=status, task_type=task_type)
+                                                   status=status, task_type=task_type, dataset_id=dataset_id)
 
 
 @router.get('/{task_id}/workspace', response_model=TaskWorkspace)

@@ -280,6 +280,7 @@ def sci_template_settings(store, project_id, changes: SciTemplateWrite | None = 
     selected = configured_template(article_type, state.get('template_id'), state.get('template_sections'))
     review_headings = [dict(id=row['id'], heading=row['heading']) for row in settings.get('review_sections', [])]
     return dict(revision=state['revision'], article_type=article_type,
+                target_journal=settings.get('target_journal'),
                 selected_template_id=state.get('template_id'), templates=templates_for(article_type),
                 selected_sections=selected['sections'] if selected else None, review_headings=review_headings,
                 combine_review_topics=state.get('combine_review_topics', False),

@@ -37,6 +37,16 @@ def test_0013_round_trip_preserves_old_columns_and_indexes(postgres_schema, post
         inspector = inspect(db.raw_connection)
         assert_preserved_indexes(inspector, 'figures', indexes['figures'])
         indexes['figures'] = inspector.get_indexes('figures', schema=postgres_schema.schema)
+        command.upgrade(settings, '0095_thesis_chapter_writing')
+        reports = inspect(db.raw_connection).get_indexes('reports', schema=postgres_schema.schema)
+        assert reports == indexes['reports']
+        key = next(index for index in reports if index['name'] == 'reports_input_key')
+        assert key['unique'] and key['column_names'] == ['explanation_id', 'renderer_version']
+        # 0096 separates identical analyses delivered in different report contexts.
+        key['column_names'] = [*key['column_names'], 'report_context_id']
+        command.upgrade(settings, '0096_statistics_report_context')
+        assert inspect(db.raw_connection).get_indexes('reports', schema=postgres_schema.schema) == reports
+        indexes['reports'] = reports
         command.upgrade(settings, 'head')
         for table in tables:
             expected = before[table]
@@ -44,7 +54,7 @@ def test_0013_round_trip_preserves_old_columns_and_indexes(postgres_schema, post
                 expected = [{**row, 'role': 'analyst'} if row['role'] == 'user' else row for row in expected]
             assert [dict(row) for row in db.execute('SELECT ' + ','.join('"' + col + '"' for col in columns[table]) + ' FROM "' + table + '" ORDER BY 1').fetchall()] == expected
             current_indexes = inspect(db.raw_connection).get_indexes(table, schema=postgres_schema.schema)
-            assert all(index in current_indexes for index in indexes[table])
+            assert all(index in current_indexes for index in indexes[table]), (table, indexes[table], current_indexes)
         audit = audit_database(db)
         assert audit['ok'], {key: value for key, value in audit.items() if key not in ('data_checks', 'compatibility')}
 

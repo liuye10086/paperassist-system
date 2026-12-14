@@ -1,3 +1,4 @@
+import { material } from './externalMaterialFixture'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import RequirementReview from './RequirementReview'
@@ -10,8 +11,6 @@ import { WorkflowProvider } from '../analysis/AnalysisWorkflow'
 import { baseVersion, qualityVersion } from '../datasetPreparation/batch07Fixtures'
 
 const research={question:'Compare external study',output_language:'zh-CN',population:'',study_design:'',observation_unit:'',observation_structure:'unknown',relationship_description:'',output_requirements:''}
-const materialSource={kind:'original',file_id:'f1',filename:'outside.png',file_type:'png',source_sha256:'a'.repeat(64),size_bytes:100,original_download_url:'/api/v1/projects/p1/files/f1/download',version_id:null,version:null,sha256:'a'.repeat(64),object_download_url:null,review_status:'not_reviewed'}
-const material={id:'private-e1',evidence_id:'series',version:1,previous_version_id:null,project_id:'p1',file_id:'f1',created_at:taskFixture.created_at,sha256:'b'.repeat(64),title:'External image',source_description:'Unknown',intended_use:'reference',original_data:'unavailable',user_note:'',limitations:'No raw data',source:materialSource,items:[],verification_status:'external_not_recomputed',computed_by_system:false,included_in_reports:false}
 const input={kind:'analysis_plan',source:null,workflow_version:'analysis_plan_v4'} as const
 const task={...taskFixture,task_type:'analysis_plan',status:'waiting_input',display_status:'waiting_input',phase:'plan',input_version:input}
 const review={task,source:null,input_version:input,input_kind:'materials',evidence_versions:[material],checkpoint_id:'private-checkpoint',wait_id:'private-wait',plan_revision:1,selection:null,research_request:research,check:{rules_version:'analysis_plan_rules_v4',research_missing:['source','selection','study_design'],data_check:null,limitations:[]},resolutions:{},recommendation_ref:null,origin_recommendation_ref:null,result:null,continuation:null}
@@ -20,7 +19,11 @@ afterEach(()=>{cleanup();vi.unstubAllGlobals();setLocale('zh-CN')})
 it('assigned plan continuation only accepts a replacement version with confirmed quality', async () => {
  const fetch = vi.fn(async (url: string) => {
   if (url.endsWith('/analysis-plan')) return Response.json(review)
-  if (url.endsWith('/files')) return Response.json([{id:'f1', filename:'data.xlsx'}])
+  if (url.endsWith('/files')) return Response.json([
+   {id:'photo', filename:'plot.png', file_type:'png', parse_status:'parsed'},
+   {id:'pending', filename:'pending.xlsx', file_type:'xlsx', parse_status:'parsing'},
+   {id:'f1', filename:'data.xlsx', file_type:'xlsx', parse_status:'parsed'},
+  ])
   if (url.includes('/prepared-dataset-versions?')) return Response.json({page:1, page_size:5, total:2, items:[
    {...baseVersion, quality_confirmed:false}, {...qualityVersion, quality_confirmed:true},
   ]})
@@ -30,7 +33,10 @@ it('assigned plan continuation only accepts a replacement version with confirmed
  vi.stubGlobal('fetch', fetch)
  render(<WorkflowProvider requireQuality><RequirementReview projectId="p1" taskId={task.id}/></WorkflowProvider>)
  await screen.findByRole('option', {name:'data.xlsx'})
- fireEvent.change(screen.getByLabelText('来源文件'), {target:{value:'f1'}})
+ expect(screen.queryByRole('option',{name:'plot.png'})).toBeNull()
+ expect(screen.queryByRole('option',{name:'pending.xlsx'})).toBeNull()
+ expect(screen.getByLabelText('来源文件')).toHaveProperty('value','f1')
+ expect(screen.getByLabelText('整理版本')).toHaveProperty('value','')
  const rejected = await screen.findByRole('option', {name:/Sheet1.*v1/}) as HTMLOptionElement
  expect(rejected.disabled).toBe(true)
  const select = screen.getByLabelText('整理版本')

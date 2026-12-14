@@ -7,7 +7,7 @@ from app.adapters.task_store import TaskStore, DatasetTaskAssets, source_conflic
 from app.core.exceptions import StorageError
 from app.domain.analysis_recommendation.service import RecommendationService, last_call, validate_snapshot
 from app.domain.analysis_recommendation.contracts import validate_draft, call_key as recommendation_call_key
-from app.domain.analysis_recommendation.policy import instructions_for, validate_execution_policy
+from app.domain.analysis_recommendation.policy import snapshot_instructions, validate_execution_policy
 from app.domain.model_usage.contracts import CallRequest, ModelPolicy
 from app.domain.model_usage.service import ModelUsageService
 from app.domain.model_usage.gateway import ModelGateway, ModelGatewayError, input_digest
@@ -52,12 +52,19 @@ def parse_recommendation(response, request, *, require_explanation):
         return value
 
     parsed = json.loads(item['text'], object_pairs_hook=unique_pairs)
-    # Some descriptive replies identify the column only in the structured intent.
-    match parsed:
-        case {'schema_version': 5, 'method': 'descriptive', 'columns': [],
-              'intent': {'field_roles': [{'column': column}], 'conflicts': []}}:
-            if request.get('schema_version') == 5 and request['candidate_columns'] == [column]:
-                parsed['columns'] = [column]
+    # For symmetric correlation the approved set and the structured roles
+    # must identify exactly the same fields. Never infer a subset or a design.
+    if request.get('schema_version') == 5:
+        match parsed:
+            case {'method': 'descriptive', 'columns': [],
+                  'intent': {'field_roles': [{'column': column}], 'conflicts': []}}:
+                if request['candidate_columns'] == [column]:
+                    parsed['columns'] = [column]
+            case {'method': 'pearson' | 'spearman', 'columns': [],
+                  'intent': {'field_roles': roles, 'conflicts': []}} if isinstance(roles, list):
+                columns = [role['column'] for role in roles]
+                if sorted(columns) == sorted(request['candidate_columns']):
+                    parsed['columns'] = columns
     return validate_draft(parsed, request, require_explanation=require_explanation)
 
 
@@ -97,7 +104,7 @@ def execute(repository,lease,provider_factory,providers):
     if call and not call['provider_response_id'] and call['status'] in ('submitting','submission_unknown'):
         return repository.wait_explanation(lease,'submission_unknown','model_submission_unknown')
     snapshot=validate_snapshot(task) if call and call.get('provider_response_id') else service.require_material(task)
-    instructions=instructions_for(snapshot['payload'])
+    instructions=snapshot_instructions(snapshot)
     from app.domain.admin_configuration.model_consumption import task_instructions
     with repository.connection() as db:instructions=task_instructions(db,task,instructions,'recommendation')
     call_key=recommendation_call_key(snapshot['request'])

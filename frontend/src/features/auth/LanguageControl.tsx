@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiFetch, captureApiSession } from '../../shared/api/client'
-import { apiError, isLocale, safeError, setLocale, useI18n, type Locale } from '../../shared/i18n'
+import { apiError, isLocale, safeError, setLocale, useI18n, type Locale } from '../../shared/i18n/auth'
 
 export default function LanguageControl({ userId, disabled = false }: { userId?: string; disabled?: boolean }) {
   const { locale, t } = useI18n()

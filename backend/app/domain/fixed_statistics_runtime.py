@@ -12,6 +12,16 @@ from app.domain.regression.common import NumericError
 _CURRENT = ContextVar('fixed_statistics_scope', default=None)
 
 
+def numeric_cause(error):
+    """Find the numeric failure behind input validation and transaction errors."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, NumericError):
+            return error
+        seen.add(id(error))
+        error = error.__cause__ or error.__context__
+
+
 class NumericExecutionScope:
     def __init__(self, deadline, receipts=None):
         self.deadline = deadline

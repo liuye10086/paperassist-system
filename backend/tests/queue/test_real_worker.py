@@ -13,6 +13,7 @@ from tests.api.test_analysis import client  # noqa: F401
 from tests.api.test_boxplot import cloud  # noqa: F401
 from tests.integration.test_explanations import writer  # noqa: F401
 from tests.integration.test_reports import report_ready
+from tests.queue.report_artifacts import stored_documents, verify_reader_report
 
 sys.path.insert(0, str(PROJECT_ROOT / 'script' / 'dev'))
 import worker_stack
@@ -47,13 +48,12 @@ def isolated_worker_stack(postgres_schema, tmp_path):
         worker_stack.compose(stack, ['build', 'worker'], timeout=1200)
         yield stack
     finally:
-        worker_stack.owned_containers(stack)
-        worker_stack.compose(stack, ['down', '--volumes', '--remove-orphans', '--timeout', '45'], timeout=120)
+        worker_stack.dispose_test_stack(stack)
 
 
-def test_linux_word_queue_and_broker_restart(client, cloud, writer, isolated_worker_stack, tmp_path):
+def test_linux_word_queue_and_broker_restart(client, cloud, writer, offline_statistics, isolated_worker_stack, tmp_path):
     stack = isolated_worker_stack
-    *_, figure, explanation, url = report_ready(client)
+    *_, figure, explanation, url = report_ready(client, wait_for_task=offline_statistics)
     body = {'expected_revision': figure['setup_revision'], 'figure_id': figure['id'],
             'explanation_id': explanation['id']}
     response = client.post(url, json=body)
@@ -65,10 +65,11 @@ def test_linux_word_queue_and_broker_restart(client, cloud, writer, isolated_wor
     first_task, first_report = wait_report(client, url, task_id)
     assert first_task['current_attempt'] == 1
     assert client.post(url, json=body).json()['report']['id'] == first_report['id']
-    assert len(list((tmp_path / 'data' / 'reports').glob('*.docx'))) == 1
+    first_path = verify_reader_report(client, first_report)
+    assert stored_documents(tmp_path / 'data') == {first_path}
 
     worker_stack.compose(stack, ['stop', '--timeout', '45', 'worker', 'rabbitmq'], timeout=100)
-    *_, second_figure, second_explanation, second_url = report_ready(client)
+    *_, second_figure, second_explanation, second_url = report_ready(client, wait_for_task=offline_statistics)
     response = client.post(second_url, json={'expected_revision': second_figure['setup_revision'],
                         'figure_id': second_figure['id'], 'explanation_id': second_explanation['id']})
     assert response.status_code == 202
@@ -78,3 +79,6 @@ def test_linux_word_queue_and_broker_restart(client, cloud, writer, isolated_wor
     second_task, second_report = wait_report(client, second_url, second_id)
     assert second_task['current_attempt'] == 1
     assert second_report['id'] != first_report['id']
+    second_path = verify_reader_report(client, second_report)
+    assert second_path != first_path
+    assert stored_documents(tmp_path / 'data') == {first_path, second_path}

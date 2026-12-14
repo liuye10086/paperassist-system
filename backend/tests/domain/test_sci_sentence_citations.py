@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from docx import Document
 import pytest
 
-from app.domain.manuscript_writing.authorization import LiveWritingService
+from app.domain.manuscript_writing.authorization import LiveWritingService, citation_placement_version
 from app.domain.manuscript_writing.bundle import build_bundle, validate_bundle
 from app.domain.manuscript_writing.frozen import contract, wire_payload
 from app.domain.manuscript_writing.live_execution import compose_live_candidate, validate_live_candidate
@@ -75,15 +75,18 @@ def test_unversioned_output_keeps_its_paragraph_links_and_original_wire_shape():
     draft = draft_content(c, bundle['local_manifest']['evidence'])
     p = next(s['paragraphs'][0] for s in draft['sections'] if s['id'] == 'discussion')
     assert paragraph_text(p).endswith('Interpretation remains open.[1][2]')
+    assert all('citation_layout' not in part for part in p['parts'])
+    assert draft_word(draft, {}) == draft_word(draft_content(c, bundle['local_manifest']['evidence']), {})
 
 
-def test_human_correction_without_a_literature_claim_drops_old_suggestions():
+@pytest.mark.parametrize('version', [1, 2])
+def test_human_correction_without_a_literature_claim_drops_old_suggestions(version):
     from copy import deepcopy
     from app.domain.literature.service import digest
     from app.domain.manuscript_writing.live_review_candidate import body_digest, prepare
     from app.domain.manuscript_writing.live_review_contracts import ScientificReviewRequest
 
-    snap, bundle, out, _ = material()
+    snap, bundle, out, _ = material(version=version)
     raw = compose_live_candidate(out, snap, bundle, 'call', 'synthetic_fixture')
     updated = deepcopy(raw)
     decisions = []
@@ -131,9 +134,10 @@ def test_unique_chinese_ending_adjacent_to_punctuation_is_recoverable_but_a_deci
         ordered_anchors(p)
 
 
+@pytest.mark.parametrize('version', [1, 2])
 @pytest.mark.parametrize('scoped', [True, False])
-def test_revision_supplies_prior_anchors_and_renders_new_ones(scoped):
-    snap, first, out, p = material()
+def test_revision_supplies_prior_anchors_and_renders_new_ones(scoped, version):
+    snap, first, out, p = material(version=version)
     candidate = compose_live_candidate(out, snap, first, 'call', 'synthetic_fixture')
     changes = dict(target_sections=['discussion']) if scoped else {}
     req = request(selected_evidence_ids=['q1','q2'], revision_of_request_id='parent',
@@ -141,7 +145,8 @@ def test_revision_supplies_prior_anchors_and_renders_new_ones(scoped):
     parent = dict(candidate_json=candidate, base_version_id='v1', request_json=snap['input'], published_revision=None)
     svc = SimpleNamespace(writing=SimpleNamespace(row=lambda *_: (parent, {'status':'succeeded'})))
     sections = LiveWritingService.revision_sections(svc, None, 'p', 'm', 'v1', req)
-    frozen = contract(schema_version=4, source_selection_version=2, sci_citation_placement_version=1,
+    assert citation_placement_version(candidate) == version
+    frozen = contract(schema_version=4, source_selection_version=2, sci_citation_placement_version=version,
                       response_stream=True if scoped else None)
     revised = build_bundle(snap['base_snapshot'], req, execution_contract=frozen, revision_sections=sections)
     revised['id'] = 'second'
@@ -157,8 +162,65 @@ def test_revision_supplies_prior_anchors_and_renders_new_ones(scoped):
     next_snap = dict(snap, input=req, request_id='second')
     result = compose_live_candidate(out, next_snap, revised, 'call2', 'synthetic_fixture')
     validate_live_candidate(result, next_snap, revised)
+    assert result['writing_provenance']['sci_citation_placement_version'] == version
     d = draft_content(result, revised['local_manifest']['evidence'])
     rendered = next(s['paragraphs'][0] for s in d['sections'] if s['id']=='discussion')
-    assert paragraph_text(rendered) == 'The second report found a smaller change.[1] These studies address different endpoints.'
+    expected = 'The second report found a smaller change.[1] These studies address different endpoints.'
+    assert paragraph_text(rendered) == expected
+    assert expected in [p.text for p in Document(BytesIO(draft_word(d, {}))).paragraphs]
+    [cite] = rendered['parts'][0]['citations']
+    assert cite['project_reference_id'] == 'r1' and [e['id'] for e in cite['excerpts']] == ['q1']
     if scoped:
         assert [s for s in result['sections'] if s['id']!='discussion'] == [s for s in candidate['sections'] if s['id']!='discussion']
+
+
+def test_citation_layout_is_versioned_and_cannot_upgrade_a_historical_revision():
+    assert citation_placement_version(None) == 2
+    assert citation_placement_version({}) == 1
+    assert citation_placement_version({'writing_provenance': {'sci_citation_placement_version': 1}}) == 1
+
+
+@pytest.mark.parametrize('kind', ['research', 'narrative_review'])
+def test_citation_layout_changes_new_word_only_and_preserves_exact_sentence_and_sources(kind):
+    from copy import deepcopy
+    from app.domain.literature_assistance.draft_review import DraftSelection, select_material
+    text = '应保留核对记录。Kim提出另一种方法。'
+    before = '应保留核对记录。[1]Kim提出另一种方法。[2]'
+    after = '应保留核对记录[1]。 Kim提出另一种方法[2]。'
+    for version, expected in [(1, before), (2, after)]:
+        snapshot, bundle, output, original = material(kind, version=version)
+        original.update(text=text, citation_anchors=[
+            dict(sentence='应保留核对记录。', evidence_aliases=['e2']),
+            dict(sentence='Kim提出另一种方法。', evidence_aliases=['e1']),
+        ])
+        candidate = compose_live_candidate(output, snapshot, bundle, 'call', 'synthetic_fixture')
+        validate_live_candidate(candidate, snapshot, bundle)
+        data = draft_content(candidate, bundle['local_manifest']['evidence'])
+        para = next(s['paragraphs'][0] for s in data['sections'] if s['id']=='discussion')
+        assert ''.join(p['text'] for p in para['parts']) == text
+        assert paragraph_text(para) == expected
+        assert [r['project_reference_id'] for r in data['references']] == ['r2','r1']
+        selection = DraftSelection(section_id='discussion', paragraph_id=para['id'], part_index=0,
+                                   reference_id='r2', sentence='应保留核对记录。', evidence_ids=['q2'])
+        material_for_check = select_material(data, selection)
+        assert material_for_check['sentence'] == '应保留核对记录。'
+        assert material_for_check['reference']['number'] == 1 and material_for_check['evidence'][0]['id'] == 'q2'
+        word = draft_word(data, {})
+        assert expected in [p.text for p in Document(BytesIO(word)).paragraphs]
+        if version == 1:
+            legacy = deepcopy(data)
+            old = next(s['paragraphs'][0] for s in legacy['sections'] if s['id']=='discussion')
+            assert all('citation_layout' not in v for v in old['parts'])
+            old['parts'] = [dict(text=before, citations=[])]
+            assert word == draft_word(legacy, {})
+            assert word == draft_word(draft_content(candidate, bundle['local_manifest']['evidence']), {})
+
+
+def test_rendering_does_not_touch_literal_numbers_or_insert_spaces_between_shared_markers():
+    from app.domain.sci_draft_reader import citation_layout
+    parts = [dict(text='Literal [6].', citations=[dict(number=1),dict(number=2)]),
+             dict(text='Kim also reported this.', citations=[dict(number=2)]),
+             dict(text=' Another sentence.', citations=[])]
+    citation_layout(parts)
+    assert paragraph_text(dict(parts=parts)) == 'Literal [6].[1][2] Kim also reported this.[2] Another sentence.'
+    assert parts[0]['text'] == 'Literal [6].'

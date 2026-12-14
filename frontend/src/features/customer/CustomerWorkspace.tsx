@@ -5,7 +5,7 @@ import { useI18n } from '../../shared/i18n'
 import ProjectDetails from '../projects/ProjectDetails'
 import ProjectList, { type ProjectListQuery } from '../projects/ProjectList'
 import { customerProjectTypeNames, type Project, type ProjectPage } from '../projects/projectTypes'
-import type { LeaveGuard, RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
+import { canLeaveDrafts, type LeaveGuard, type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import { WorkspaceFrame, WorkspaceIcon } from '../projects/WorkspaceShell'
 import WorkspaceSteps from '../projects/WorkspaceSteps'
 import { taskDetailViews } from '../projects/reviewViews'
@@ -22,11 +22,10 @@ import CustomerSciFigures from './CustomerSciFigures'
 import CustomerSciResources from './CustomerSciResources'
 import CustomerSciSettings from './CustomerSciSettings'
 import CustomerSciTemplate from './CustomerSciTemplate'
-import CustomerSciWorkflow from './CustomerSciWorkflow'
 import CustomerThesisRequirements, { ThesisTemplateOrganizer } from './CustomerThesisRequirements'
 import CustomerWritingMaterials from './CustomerWritingMaterials'
 import { schoolTemplateViews } from '../projects/manuscriptViews'
-import SchoolTemplates from '../school-templates/SchoolTemplates'
+import { CustomerSciWorkflow, SchoolTemplates } from '../projects/projectPanels'
 import { readLegacyCustomerRoute } from './customerLegacyNavigation'
 import { readCustomerReviewNavigation, validCustomerRouteId } from './customerReviewNavigation'
 import { readSummary, summaryRoute } from './customerWorkspaceApi'
@@ -97,6 +96,10 @@ export default function CustomerWorkspace() {
   const [landing, setLanding] = useState<{ projectId: string; attempt: number; failed: boolean } | null>(null)
   const projectListHeading = useRef<HTMLHeadingElement | null>(null)
   const heading = useRef<HTMLHeadingElement | null>(null)
+  // The writing heading can mount after the route's layout effect.
+  const focusWritingHeading = useCallback((node: HTMLHeadingElement | null) => {
+    node?.focus({ preventScroll: true })
+  }, [])
   const guards = useRef(new Map<LeaveGuard, () => boolean>())
   const registerLeaveGuard = useCallback<RegisterLeaveGuard>((guard, isDirty = () => true) => {
     guards.current.set(guard, isDirty)
@@ -109,7 +112,7 @@ export default function CustomerWorkspace() {
     const editingTemplate = current?.step === 'school' || current?.step === 'sci-template' || current?.params?.has('schoolView')
     const preserveDraft = !editingTemplate && (!!samePage ||
       !['upload', 'school', 'materials', 'sci-figures', 'thesis-figures', 'citations', 'manuscripts', 'journals', 'word', 'reviews', 'tasks'].includes(current?.step ?? ''))
-    return [...guards.current.keys()].every(guard => guard(preserveDraft))
+    return canLeaveDrafts(guards.current.keys(), preserveDraft)
   }, [])
 
   const projectId = route?.projectId ?? ''
@@ -423,7 +426,8 @@ export default function CustomerWorkspace() {
             onOpenFiles={() => chooseStep(isAnalysis ? 'upload' : 'materials')}
             headingRef={heading} registerLeaveGuard={registerLeaveGuard} />}
           {isSci && activeStep === 'materials' && <CustomerMaterials key="sci-upload" projectId={project.id} forWriting="sci"
-            headingRef={heading} onContinue={() => chooseStep('sci-figures')} onUnavailable={onUnavailable} registerLeaveGuard={registerLeaveGuard} />}
+            headingRef={heading} onContinue={() => chooseStep('sci-figures')} onSkipFigures={() => chooseStep('sci-template')}
+            onUnavailable={onUnavailable} registerLeaveGuard={registerLeaveGuard} />}
           {(isSci && activeStep === 'sci-figures' || isThesis && activeStep === 'thesis-figures') &&
             <CustomerSciFigures projectType={isThesis ? 'thesis' : 'sci'} projectId={project.id} headingRef={heading}
               registerLeaveGuard={registerLeaveGuard} onContinue={() => chooseStep(isThesis ? 'school' : 'sci-template')} />}
@@ -433,13 +437,13 @@ export default function CustomerWorkspace() {
                 onContinue={() => chooseStep('manuscripts', true, 'select')} />
             : <CustomerSciTemplate key={project.id} projectId={project.id} language={project.default_output_language ?? 'zh-CN'}
                 headingRef={heading} registerLeaveGuard={registerLeaveGuard} onDetails={() => chooseStep('details')}
-                onContinue={() => chooseStep('sci-template', true, 'resources')} />)}
+                onContinue={skipResources => skipResources ? chooseStep('manuscripts', true, 'select') : chooseStep('sci-template', true, 'resources')} />)}
           {isThesis && activeStep === 'materials' && <CustomerWritingMaterials project={project} params={routeParams} headingRef={heading}
-            onUpdateRoute={updatePaperRoute} onContinue={() => chooseStep('thesis-figures')}
+            onUpdateRoute={updatePaperRoute} onContinue={() => chooseStep('thesis-figures')} onSkipFigures={() => chooseStep('school')}
             onUnavailable={onUnavailable} registerLeaveGuard={registerLeaveGuard} onOpenAnalysisResults={openMaterialsAnalysisResults}
             materialsReturn={returnTarget} onFollowReturn={href => followReturn(href, false, 'materials')} />}
           {(isSci || isThesis) && activeStep === 'manuscripts' &&
-            <CustomerSciWorkflow key={project.id} project={project} headingRef={heading} params={manuscriptParams} onUpdateRoute={updatePaperRoute}
+            <CustomerSciWorkflow key={project.id} project={project} headingRef={focusWritingHeading} params={manuscriptParams} onUpdateRoute={updatePaperRoute}
               legacyTaskId={isSci && requestedStep === 'tasks' ? routeParams.get('task') ?? undefined : undefined}
               onDetails={() => chooseStep('details')} onMaterials={() => chooseStep('materials')} onOrganizer={() => chooseStep(isSci ? 'sci-template' : 'school')}
               onResources={isSci ? () => chooseStep('sci-template', false, 'resources') : undefined}
@@ -451,7 +455,8 @@ export default function CustomerWorkspace() {
       setCreating(false)
       setQuery({ page: 1, q: '', type: '' })
       setSearch('')
-      navigate({ projectId: created.id, step: created.project_type === 'sci' ? 'materials' : 'details' }, { confirmed: true })
+      const firstStep = { research: 'upload', sci: 'materials', thesis: 'details' } as const
+      navigate({ projectId: created.id, step: firstStep[created.project_type] }, { confirmed: true })
     }} />}
   </WorkspaceFrame>
 }

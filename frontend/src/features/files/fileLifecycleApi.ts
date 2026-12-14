@@ -21,6 +21,29 @@ export type Assessment = {policy_version:string;action:'delete'|'reparse';file_i
 export type Receipt = {id:string;file_id:string;reason:string;status:'retained'|'blocked';requested_at:string;resolved_at:string;policy_version:string;assessment_revision:string;assessment:Assessment}
 export type ImpactTask = {id:string;origin:'task'|'legacy';task_type:keyof typeof taskNames;status:keyof typeof statusNames;created_at:string;sources:{kind:keyof typeof lifecycleCounts;id:string;version:number|null;sheet_index?:number}[];has_newer_version:boolean;source_status:'frozen_source'|'newer_attempt_available'|'newer_published_version'|'integrity_unknown';stale_reasons:('newer_attempt_available'|'newer_published_version')[]}
 export type Page<T> = {items:T[];total:number;page:number;page_size:number}
+export type ImpactPage = Page<ImpactTask> & {counts:Counts}
+
+// A successful upload creates its own parser task and audit trail. Nothing else
+// may be attached when the initial Excel structure is generated in one click.
+const uploadAudit = new Set(['parse_versions', 'tasks', 'task_outbox', 'task_events', 'task_attempts'])
+export function canGenerateInitialStructure(value: Assessment, page: ImpactPage) {
+ const {counts, latest_versions: latest} = value
+ if (value.action !== 'reparse' || !value.can_reparse || value.deletion_status !== 'retained'
+  || latest.structure_versions || latest.confirmed_plans || latest.dataset_versions.length
+  || latest.prepared_dataset_versions.length || latest.ocr_review_versions.length) return false
+ // These reads are separate. New reference categories and inconsistent snapshots
+ // require review. The POST additionally checks the frozen assessment revision.
+ const taskCounts: Record<string, number | undefined> = page.counts
+ if (page.page !== 1 || page.total !== page.items.length || page.total !== counts.tasks
+  || Object.keys(taskCounts).length !== Object.keys(counts).length
+  || Object.entries(counts).some(([k,n]) => n !== taskCounts[k] || (n && !uploadAudit.has(k)))) return false
+ if (!page.total) return !latest.parse_versions && Object.values(counts).every(n => n === 0)
+ const task = page.items[0]
+ return page.total === 1 && counts.parse_versions === 1 && latest.parse_versions === 1
+  && task.origin === 'task' && task.task_type === 'parse_file' && task.status === 'succeeded'
+  && task.source_status === 'frozen_source' && !task.has_newer_version
+  && task.sources.length === 1 && task.sources[0].kind === 'parse_versions' && task.sources[0].version === 1
+}
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)
 const exact=(v:Record<string,unknown>,keys:string[])=>Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k))
 const integer=(v:unknown,min=0):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min

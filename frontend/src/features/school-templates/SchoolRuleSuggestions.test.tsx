@@ -11,18 +11,18 @@ const profile={revision:0,school:'示例学校',department:'',major:'',degree_ty
 function suggestion(id='sg1',status='conflict'){
  return {schema_version:1,id,template_version_id:'v1',analysis_sha256:hash,bundle_sha256:bundle,artifact_sha256:id==='sg1'?artifact:'d'.repeat(64),task:{id:`task-${id}`,project_id:'p1',status:'succeeded'},result:{candidates:[{id:'candidate1',target_id:'styles.Normal.font_latin',value:'Times New Roman',note_alias:'N1',start:0,end:23,quote:note.text,status,reason:'原文字体与属性不同',normalized_value:'Times New Roman',source_verified:true,human_confirmed:false,current_value:'宋体',source:note.source}]},model_calls:[{id:'mc1',status:'succeeded',model:'gpt-6.1-sol',provider_provenance:'synthetic_fixture',estimated_cost_micro_usd:100}]}
 }
-function setup(options:{confirmed?:boolean;status?:string;items?:ReturnType<typeof suggestion>[]}={}){
+function setup(options:{enabled?:boolean;confirmed?:boolean;status?:string;items?:ReturnType<typeof suggestion>[]}={}){
  let confirmation:unknown=options.confirmed?{id:'cf-old',chapters:analysis.chapters}:null
  const views=options.items??[suggestion('sg1',options.status)]
  const fetch=vi.fn(async(url:string,_init?:RequestInit)=>{
   if(url.endsWith('/thesis-profile'))return Response.json(profile)
   if(url.includes('/files?'))return Response.json({items:[],total:0,page:1,page_size:50})
-  if(url.endsWith('/rule-suggestion-preview'))return Response.json({schema_version:1,template_version_id:'v1',analysis_sha256:hash,notes:[{...note,alias:'N1',sha256:'e'.repeat(64)}],material:{notes:[{alias:'N1',text:note.text}],capabilities:[{id:'styles.Normal.font_latin',kind:'font',current_value:'宋体'}],capability_catalog_version:'school-rule-capabilities-v1'},bundle_sha256:bundle,policy:{model:'gpt-6.1-sol',price:{input_micro_usd_per_million_tokens:1000000}},input_token_allowance:2000,reserved_micro_usd:1000,real_calls_enabled:false})
-  if(url.endsWith('/rule-suggestions'))return Response.json({items:views})
+  if(url.endsWith('/rule-suggestion-preview'))return Response.json({schema_version:1,template_version_id:'v1',analysis_sha256:hash,notes:[{...note,alias:'N1',sha256:'e'.repeat(64)}],material:{notes:[{alias:'N1',text:note.text}],capabilities:[{id:'styles.Normal.font_latin',kind:'font',current_value:'宋体'}],capability_catalog_version:'school-rule-capabilities-v1'},bundle_sha256:bundle,policy:{model:'gpt-6.1-sol',price:{input_micro_usd_per_million_tokens:1000000}},input_token_allowance:2000,reserved_micro_usd:1000,real_calls_enabled:options.enabled??false})
+  if(url.endsWith('/rule-suggestions'))return Response.json(_init?.method==='POST'?suggestion('sg-new'):{items:views})
   if(url.includes('/school-rule-suggestions/'))return Response.json(views.find(item=>url.endsWith('/'+item.id)))
   if(url.endsWith('/fork'))return Response.json({id:'v2',task:{id:'fork-task',status:'queued'}},{status:202})
   if(url.endsWith('/confirm')){confirmation={id:'cf1'};return Response.json(confirmation)}
-  return Response.json({items:[{id:'v1',name:'学校论文模板',school:'示例学校',version_label:'2026',task:{id:'t1',status:'succeeded'},analysis,analysis_sha256:hash,confirmation,sources:[]}]})
+  return Response.json({items:[{id:'v1',name:'学校论文模板',school:'示例学校',version_label:'2026',task:{id:'t1',status:'succeeded'},analysis,analysis_sha256:hash,confirmation,sources:[],rule_suggestion_note_eligibility:{eligible_note_ids:[note.id],blocked_notes:[]}}]})
  })
  vi.stubGlobal('fetch',fetch)
  return {fetch}
@@ -42,7 +42,7 @@ it('excludes known identity source notes from selectable sending while preservin
  expect(identity===null||(identity as HTMLInputElement).disabled).toBe(true)
  expect((screen.getByRole('checkbox',{name:ordinary.text}) as HTMLInputElement).disabled).toBe(false)
  expect(screen.getByText(/已识别的身份字段来源.*单独补充/)).toBeTruthy()
- await user.click(screen.getByRole('checkbox',{name:ordinary.text}));await user.click(screen.getByRole('button',{name:'预览建议发送内容'}))
+ await user.click(screen.getByRole('checkbox',{name:ordinary.text}))
  await waitFor(()=>expect(fetch.mock.calls.some(([url])=>url.endsWith('/rule-suggestion-preview'))).toBe(true))
  const sent=fetch.mock.calls.find(([url])=>url.endsWith('/rule-suggestion-preview'))!
  expect(JSON.parse(String(sent[1]?.body))).toMatchObject({note_ids:['ordinary-note']})
@@ -53,16 +53,30 @@ it('requires explicit note selection and previews only frozen selected note iden
  const {fetch}=setup();const user=userEvent.setup();render(<SchoolTemplates projectId="p1" active navigation={{view:'confirm',templateId:'v1'}}/>)
  const check=await screen.findByRole('checkbox',{name:/英文使用 Times New Roman/})
  expect((check as HTMLInputElement).checked).toBe(false)
- expect((screen.getByRole('button',{name:'预览建议发送内容'}) as HTMLButtonElement).disabled).toBe(true)
- await user.click(check);await user.click(screen.getByRole('button',{name:'预览建议发送内容'}))
+ expect((screen.getByRole('button',{name:'生成规范建议'}) as HTMLButtonElement).disabled).toBe(true)
+ await user.click(check)
  await screen.findByText('真实模型调用已关闭')
  const call=fetch.mock.calls.find(([url])=>url.endsWith('/rule-suggestion-preview'))!
  expect(JSON.parse(String(call[1]?.body))).toEqual({analysis_sha256:hash,note_ids:['n1']})
  expect(String(call[1]?.body)).not.toContain('秘密姓名')
  expect(screen.getByText('/p[4]')).toBeTruthy()
- expect((screen.getByRole('button',{name:'确认发送并生成建议'}) as HTMLButtonElement).disabled).toBe(true)
+ expect((screen.getByRole('button',{name:'生成规范建议'}) as HTMLButtonElement).disabled).toBe(true)
 })
 
+it('loads a free note estimate without sending and creates one bound suggestion on click',async()=>{
+ const {fetch}=setup({enabled:true})
+ render(<SchoolTemplates projectId="p1" active navigation={{view:'confirm',templateId:'v1'}}/>)
+ const user=userEvent.setup()
+ await user.click(await screen.findByRole('checkbox',{name:/英文使用 Times New Roman/}))
+ await screen.findByText(/OpenAI.*US\$0\.01/)
+ const posted=()=>fetch.mock.calls.filter(([url,init])=>url.endsWith('/rule-suggestions')&&init?.method==='POST')
+ expect(posted()).toHaveLength(0)
+ const create=screen.getByRole('button',{name:'生成规范建议'})
+ await user.dblClick(create)
+ await waitFor(()=>expect(posted()).toHaveLength(1))
+ expect(JSON.parse(String(posted()[0][1]?.body))).toEqual({analysis_sha256:hash,note_ids:['n1'],bundle_sha256:bundle,confirmed:true})
+ expect(new Headers(posted()[0][1]?.headers).get('Idempotency-Key')).toBeTruthy()
+})
 it('does not preselect or accept a suggestion and keeps the legacy confirmation body unchanged',async()=>{
  const {fetch}=setup();const user=userEvent.setup();render(<SchoolTemplates projectId="p1" active navigation={{view:'confirm',templateId:'v1'}}/>)
  const selection=await screen.findByLabelText('纳入确认的建议产物')
@@ -186,4 +200,29 @@ it('withholds archived decisions when the suggestion digest no longer matches th
  frozenCustomer('f'.repeat(64))
  expect(await screen.findByText('建议记录与已确认模板不一致，请刷新核对。')).toBeTruthy()
  expect(screen.queryByText('已核对原文 accept')).toBeNull()
+})
+
+it.each([409,422,503])('distinguishes a rejected suggestion from an unknown result (%s)',async status=>{
+ const {fetch}=setup({enabled:true,items:[]})
+ render(<SchoolTemplates projectId="p1" active navigation={{view:'confirm',templateId:'v1'}}/>)
+ const user=userEvent.setup()
+ const noteOption=await screen.findByRole('checkbox',{name:/英文使用 Times New Roman/})
+ await user.click(noteOption)
+ await screen.findByText(/OpenAI.*US\$0\.01/)
+ fetch.mockResolvedValueOnce(Response.json({detail:{code:status===409?'task_source_conflict':'task_input_invalid'}},{status}))
+ await user.click(screen.getByRole('button',{name:'生成规范建议'}))
+ const writes=()=>fetch.mock.calls.filter(([url,init])=>url.endsWith('/rule-suggestions')&&init?.method==='POST')
+ expect(writes()).toHaveLength(1)
+ if(status<500){
+  expect(screen.queryByRole('button',{name:'重试同一建议请求'})).toBeNull()
+  expect(noteOption.matches(':disabled')).toBe(false)
+  await user.click(noteOption)
+  expect(screen.queryByText(/OpenAI.*US\$0\.01/)).toBeNull()
+ }else{
+  expect(noteOption.matches(':disabled')).toBe(true)
+  await user.click(await screen.findByRole('button',{name:'重试同一建议请求'}))
+  await waitFor(()=>expect(writes()).toHaveLength(2))
+  expect(writes()[1][1]?.body).toEqual(writes()[0][1]?.body)
+  expect(new Headers(writes()[1][1]?.headers).get('Idempotency-Key')).toEqual(new Headers(writes()[0][1]?.headers).get('Idempotency-Key'))
+ }
 })

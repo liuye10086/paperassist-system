@@ -53,6 +53,18 @@ def container(image, *, network=False, interpreter='/usr/local/bin/python'):
     return command + ['--entrypoint', interpreter]
 
 
+def numeric_environment(report, lock_sha256):
+    """Check the PNG-only runtime receipt before binding its exact native dependencies."""
+    if not (report['status'] == 'passed' and report['h5_roundtrip'] is True
+            and report['isolation'] == dict(network='denied', file='denied', fork='denied')
+            and report['numeric_threads'] == report['warm_threads'] == 1
+            and 0 < report['peak_rss_kib'] < 2 * 1024**2 and report['png_bytes'] > 0
+            and report['render_formats'] == ['png'] and report['lock_sha256'] == lock_sha256):
+        raise ValueError('Actual numerical runtime checks did not pass')
+    return {key: report[key] for key in ('python', 'packages', 'hdf5_version', 'native_libraries',
+        'libgomp_sha256', 'blas_config', 'font_sha256', 'lock_sha256', 'numba_threading_layer')}
+
+
 def probe(image, *, qc_tools=False, integration_tools=False, annotation_tools=False):
     from app.domain.bioinformatics.analysis_settings import engine_code_digest, engine_lock_digest
     from app.adapters.bio_single_cell_validation import validate_single_cell_probe
@@ -61,14 +73,7 @@ def probe(image, *, qc_tools=False, integration_tools=False, annotation_tools=Fa
     code_digest = engine_code_digest()
     report = json.loads(run(container(image, interpreter='/opt/paperassist-bio/bin/python') +
                             [image, '-m', 'app.adapters.bio_engine.runtime_probe'], 'numeric-probe'))
-    if not (report['status'] == 'passed' and report['h5_roundtrip'] is True
-            and report['isolation'] == dict(network='denied', file='denied', fork='denied')
-            and report['numeric_threads'] == report['warm_threads'] == 1
-            and 0 < report['peak_rss_kib'] < 2 * 1024**2 and report['png_bytes'] > 0
-            and report['render_formats'] == ['png'] and report['lock_sha256'] == engine_lock_digest()):
-        raise ValueError('Actual numerical runtime checks did not pass')
-    environment = {key: report[key] for key in ('python', 'packages', 'hdf5_version', 'native_libraries',
-        'libgomp_sha256', 'blas_config', 'font_sha256', 'lock_sha256', 'numba_threading_layer')}
+    environment = numeric_environment(report, engine_lock_digest())
     if qc_tools:
         r_probe = json.loads(run(container(image, interpreter='/opt/paperassist-bio/bin/python') +
             [image, '-c', "import os; os.environ.update(OPENBLAS_NUM_THREADS='1',OMP_NUM_THREADS='1',MKL_NUM_THREADS='1'); "

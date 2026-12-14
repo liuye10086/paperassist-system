@@ -124,11 +124,6 @@ def get_execution_policy(payload, *, result=None):
 
 
 def configuration():
-    try:
-        frozen = get_execution_policy({})
-    except StorageError:
-        error = _not_configured()
-        return {'configured': False, 'model': None, 'message': error.message,
-                'message_code': error.code, 'message_params': {}}
-    return {'configured': True, 'model': frozen['policy']['model'], 'message': '',
-            'message_code': None, 'message_params': {}}
+    from app.domain.admin_configuration.model_consumption import artifact_configuration
+    return artifact_configuration('explanation', local_policy=lambda: get_execution_policy({}),
+                                  require_key=explanation_api_key, unavailable=_not_configured)

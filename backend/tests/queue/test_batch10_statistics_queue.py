@@ -7,6 +7,8 @@ import time
 
 import pytest
 
+from tests.queue.delivery_crash_support import replay_published
+
 from app.core.config import local_config
 from app.core.paths import PROJECT_ROOT
 from app.db.database import database_connection
@@ -38,7 +40,10 @@ def batch10_stack(postgres_schema, tmp_path):
     assert (stack.directory / 'model-api-key').read_text() == ''
     override = tmp_path / 'batch10-worker.json'
     override.write_text(json.dumps({'services': {'worker': {
+        # Exercise the original single-core, 2 GiB statistics/OCR budget even
+        # when the shared stack allocates more memory for scientific jobs.
         'cpuset': '1',
+        'mem_limit': '2g',
         'command': ['python', '/app/batch10_statistics_bootstrap.py', 'worker'],
         'volumes': [{'type': 'bind', 'source': str(Path(__file__).with_name('batch10_statistics_bootstrap.py').resolve()),
                      'target': '/app/batch10_statistics_bootstrap.py', 'read_only': True}],
@@ -172,11 +177,10 @@ def test_real_statistics_queue_recovery_and_ocr_memory(client, batch10_stack, tm
     third = wait_success(client, third['id'], timeout=180)
     assert third['current_attempt'] == 2
     assert_statistics(client, third_base, third, data)
-    with database_connection(write=True) as db:
+    with database_connection() as db:
         attempts = db.execute('SELECT status,reason_code FROM task_attempts WHERE task_id=%s ORDER BY attempt_no', (third['id'],)).fetchall()
         assert [row['status'] for row in attempts] == ['failed', 'succeeded']
-        db.execute('UPDATE task_outbox SET published_at=NULL,available_at=clock_timestamp() WHERE task_id=%s', (third['id'],))
-    time.sleep(5)
+    replay_published(stack, worker_stack, third['id'])
     replay = client.get('/api/v1/tasks/' + third['id']).json()
     assert replay['current_attempt'] == 2 and replay['result_analysis_run_id'] == third['result_analysis_run_id']
     memory(stack, data, 'statistics_after_crash_recovery_and_redelivery')

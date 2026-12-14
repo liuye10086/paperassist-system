@@ -1,0 +1,4 @@
+import { taskFixture } from '../tasks/taskFixtures'
+
+const materialSource={kind:'original',file_id:'f1',filename:'outside.png',file_type:'png',source_sha256:'a'.repeat(64),size_bytes:100,original_download_url:'/api/v1/projects/p1/files/f1/download',version_id:null,version:null,sha256:'a'.repeat(64),object_download_url:null,review_status:'not_reviewed'}
+export const material={id:'private-e1',evidence_id:'series',version:1,previous_version_id:null,project_id:'p1',file_id:'f1',created_at:taskFixture.created_at,sha256:'b'.repeat(64),title:'External image',source_description:'Unknown',intended_use:'reference',original_data:'unavailable',user_note:'',limitations:'No raw data',source:materialSource,items:[],verification_status:'external_not_recomputed',computed_by_system:false,included_in_reports:false}

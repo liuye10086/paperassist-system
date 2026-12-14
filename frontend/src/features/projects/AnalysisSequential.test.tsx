@@ -114,3 +114,53 @@ it('routes both submitted RNA assays and their selected outputs from the same re
  expect(deliveries).toHaveBeenCalledOnce()
  expect(screen.queryByRole('button',{name:'进入配置'})).toBeNull()
 })
+
+it('carries the sole ready Excel file through setup, figure and report entry only when unambiguous',()=>{
+ const file={id:'known',filename:'study.xlsx',file_type:'xlsx',size_bytes:1024,uploaded_at:'',error:null,parse_status:'parsed' as const}
+ const submitted:Version={...version,operation:'confirm',content:{schema_version:1,scope_items:[
+   'customer.type.excel_statistics','customer.analysis.excel_statistics.descriptive',
+   'customer.analysis.excel_statistics.comparison','customer.figure.excel_statistics.boxplot','customer.delivery.word',
+ ].map(id=>({id,title:id,delivery_kind:'analysis',status:'planned'}))}}
+ const navigate=vi.fn()
+ const data={...props,version:submitted,assigned:true,onNavigate:navigate,files:[file]}
+ const view=render(<AnalysisGuide {...data}/>)
+ function open(name:string,fileId:string){
+   fireEvent.click(screen.getByRole('button',{name}))
+   expect(navigate).toHaveBeenLastCalledWith(expect.objectContaining({fileId,entry:expect.objectContaining({requirementVersionId:'r1'})}))
+ }
+ for(const name of ['配置表格统计','配置描述统计','配置组间比较','打开表格图表工作台','打开表格报告'])open(name,'known')
+ view.rerender(<AnalysisGuide {...data} version={{...submitted,material_refs:[{file_id:'deleted',purpose:'data',availability:'provided'}]}}/>)
+ open('配置描述统计','')
+ for(const partial of [{files:[file,{...file,id:'other'}]},{filesLoading:true},{filesError:'offline'},
+   {files:[file,{...file,id:'other',parse_status:'parsing' as const}]},{files:[{...file,parse_status:'failed' as const}]}]){
+   view.rerender(<AnalysisGuide {...data} {...partial}/>);open('配置描述统计','')
+ }
+})
+
+it('offers external-material requests to the project owner while assigned analysts keep the formal request path', () => {
+ const onNavigate = vi.fn()
+ const view = render(<AnalysisGuide {...props} projectId="p1" onNavigate={onNavigate}/>)
+ fireEvent.click(screen.getByRole('button',{name:'已有分析'}))
+ fireEvent.click(screen.getByRole('button',{name:'从外部材料补充统计需求'}))
+ expect(onNavigate).toHaveBeenCalledWith({view:'research-request',fileId:''})
+ view.rerender(<AnalysisGuide {...props} projectId="p1" assigned onNavigate={onNavigate}/>)
+ fireEvent.click(screen.getByRole('button',{name:'已有分析'}))
+ expect(screen.queryByRole('button',{name:'从外部材料补充统计需求'})).toBeNull()
+})
+
+it('hands only the requested statistical targets to the assigned analyst with their original IDs',()=>{
+  const scopes=['customer.type.excel_statistics',...['paired','correlation','regression','roc','survival']
+    .map(key=>'customer.analysis.excel_statistics.'+key)]
+  const submitted:Version={...version,id:'visits',operation:'confirm',content:{schema_version:1,
+    scope_items:scopes.map(id=>({id,title:id,delivery_kind:'analysis',status:'planned'}))}}
+  const navigate=vi.fn()
+  render(<AnalysisGuide {...props} assigned version={submitted} onNavigate={navigate}/>)
+  const panel=within(screen.getByRole('article',{name:'普通 Excel 统计'}))
+  expect(panel.queryByRole('button',{name:'配置组间比较'})).toBeNull()
+  const actions=['配置配对分析','配置相关性分析','配置回归分析','配置 ROC 分析','配置生存分析']
+  actions.forEach((name,i)=>{
+    fireEvent.click(panel.getByRole('button',{name}))
+    expect(navigate).toHaveBeenLastCalledWith({view:'setup',intent:'table',fileId:'',
+      entry:{requirementVersionId:'visits',scopeItemId:scopes[i+1]}})
+  })
+})

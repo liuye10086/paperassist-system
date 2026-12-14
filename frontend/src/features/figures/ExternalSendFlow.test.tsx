@@ -16,6 +16,38 @@ const disclosure = (kind: string) => ({ version: 1, provider: 'openai', task_typ
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); setLocale('zh-CN') })
 
 describe.each(cases)('$kind external send review', item => {
+  it('shows cost before a single generation click and freezes the verified disclosure exactly once', async () => {
+    const material = disclosure(item.kind)
+    const fetch = vi.fn(async (url: string, _init?: RequestInit) => Response.json(url.endsWith('config')
+      ? {configured:true, model:'fixture-only', token_cost_limit_micro_usd:125000}
+      : url.endsWith('/disclosure') ? material : item.empty))
+    vi.stubGlobal('fetch', fetch); render(item.panel())
+    await screen.findByText(/fixture-only.*0\.125/)
+    expect(fetch.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0)
+    const generate = screen.getByRole('button', {name:item.generate})
+    fireEvent.click(generate); fireEvent.click(generate)
+    await act(async () => {})
+    const posts = fetch.mock.calls.filter(([,init])=>init?.method==='POST')
+    expect(posts).toHaveLength(1)
+    expect(fetch.mock.calls.filter(([url])=>url.endsWith('/disclosure'))).toHaveLength(1)
+    expect(JSON.parse(String(posts[0][1]?.body)).external_processing).toEqual({
+      confirmed:true, source_digest:material.source_digest, version:material.version,
+      labels:Object.fromEntries(material.labels.map(label=>[label.key,label.value])),
+    })
+    expect(screen.queryByRole('form',{name:'发送前检查'})).toBeNull()
+  })
+
+  it('keeps the editor open instead of sending a duplicate group label', async () => {
+    const material = disclosure(item.kind)
+    material.labels[4].value = material.labels[3].value
+    const fetch = vi.fn(async (url:string, _init?:RequestInit) => Response.json(url.endsWith('config')
+      ? {configured:true} : url.endsWith('/disclosure') ? material : item.empty))
+    vi.stubGlobal('fetch', fetch); render(item.panel())
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button',{name:item.generate}))
+    expect(await screen.findByRole('button',{name:'确认发送并生成'})).toHaveProperty('disabled',true)
+    expect(fetch.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0)
+  })
   it('reports preview timeout and allows a read-only recovery', async () => {
     vi.useFakeTimers()
     const fetch = vi.fn((url: string, _init?: RequestInit) => url.endsWith('/disclosure') ? new Promise<Response>(() => {})
@@ -50,7 +82,7 @@ describe.each(cases)('$kind external send review', item => {
     vi.stubGlobal('fetch', fetch); render(item.panel()); await act(async () => {})
     fireEvent.click(screen.getByRole('button', { name: item.kind === 'boxplot' ? '重试生成（再次调用 API）' : '重试生成解释（再次调用 API）' }))
     await act(async () => { resolve(Response.json(disclosure(item.kind))) })
-    fireEvent.click(screen.getByRole('button', { name: '确认发送并生成' })); await act(async () => {})
+    expect(screen.queryByRole('button',{name:'确认发送并生成'})).toBeNull()
     const post = fetch.mock.calls.find(([, init]) => init?.method === 'POST')!
     expect(JSON.parse(post[1]?.body as string)).toMatchObject({ retry: true, expected_predecessor_id: 'A', expected_predecessor_revision: 4, expected_revision: 1 })
   })
@@ -60,7 +92,7 @@ describe.each(cases)('$kind external send review', item => {
     const fetch = vi.fn((url: string, init?: RequestInit): Promise<Response> => init?.method === 'POST' ? Promise.reject(new TypeError('offline'))
       : Promise.resolve(Response.json(url.endsWith('config') ? { configured: true } : url.endsWith('/disclosure') ? disclosure(item.kind) : item.empty)))
     vi.stubGlobal('fetch', fetch); render(item.panel()); await act(async () => {})
-    fireEvent.click(screen.getByRole('button', { name: item.generate })); await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: '查看或修改外发名称' })); await act(async () => {})
     expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
     expect(randomKey).not.toHaveBeenCalled()
     expect(screen.getByRole('heading', { name: '发送前检查' })).toBeTruthy()
@@ -88,9 +120,9 @@ describe.each(cases)('$kind external send review', item => {
     const fetch = vi.fn((url: string, _init?: RequestInit) => url.endsWith('/disclosure') ? new Promise<Response>(resolve => { responses.push(resolve) })
       : Promise.resolve(Response.json(url.endsWith('config') ? { configured: true } : item.empty)))
     vi.stubGlobal('fetch', fetch); render(item.panel()); await act(async () => {})
-    fireEvent.click(screen.getByRole('button', { name: item.generate })); await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: '查看或修改外发名称' })); await act(async () => {})
     fireEvent.click(screen.getByRole('button', { name: '取消' }))
-    fireEvent.click(screen.getByRole('button', { name: item.generate })); await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: '查看或修改外发名称' })); await act(async () => {})
     expect(responses).toHaveLength(2)
     await act(async () => { responses[0](Response.json({ ...disclosure(item.kind), has_saved_result: true })) })
     expect(screen.getByText('正在核对发送资料……')).toBeTruthy()
@@ -119,7 +151,7 @@ describe.each(cases)('$kind external send review', item => {
   it('cancels an opened draft and sends no POST', async () => {
     const fetch = vi.fn((url: string, _init?: RequestInit) => Promise.resolve(Response.json(url.endsWith('config') ? { configured: true } : url.endsWith('/disclosure') ? disclosure(item.kind) : item.empty)))
     vi.stubGlobal('fetch', fetch); render(item.panel()); await act(async () => {})
-    fireEvent.click(screen.getByRole('button', { name: item.generate })); await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: '查看或修改外发名称' })); await act(async () => {})
     fireEvent.click(screen.getByRole('button', { name: '取消' }))
     expect(screen.queryByRole('heading', { name: '发送前检查' })).toBeNull()
     expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
@@ -135,7 +167,7 @@ describe.each(cases)('$kind analysis leave protection',item=>{
   const fetcher=vi.fn((url:string,init?:RequestInit):Promise<Response>=>url.endsWith('/disclosure')?new Promise(r=>{finish=r}):init?.method==='POST'?Promise.reject(new TypeError('offline')):Promise.resolve(Response.json(url.endsWith('config')?{configured:true}:item.empty)))
   vi.stubGlobal('fetch',fetcher)
   render(<AnalysisActivityContext.Provider value={{register,canLeave:()=>[...guards].every(g=>g())}}>{item.panel()}</AnalysisActivityContext.Provider>);await act(async()=>{})
-  fireEvent.click(screen.getByRole('button',{name:item.generate}));await act(async()=>{})
+  fireEvent.click(screen.getByRole('button',{name: '查看或修改外发名称'}));await act(async()=>{})
   expect([...guards].every(g=>g())).toBe(false);expect(alert).toHaveBeenCalled()
   await act(async()=>{finish(Response.json(disclosure(item.kind)))})
   fireEvent.change(screen.getByRole('textbox',{name:'数值名称'}),{target:{value:'Keep edited disclosure'}})

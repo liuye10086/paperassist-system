@@ -120,7 +120,8 @@ function Panel({expanded,projectId,projectType,round,documents,recentFileIds=noF
     {round.continuation&&<button type="button" onClick={()=>onOpenRound(round.continuation!.previous_round_id)}>{t('查看上一轮')}</button>}
     {round.next_round_ids?.map(id=><button key={id} type="button" onClick={()=>onOpenRound(id)}>{t('查看下一轮')}</button>)}</div>
    :<><a href={reviewHash(projectId,round.id)}>{t('当前固定意见轮次')}</a>{round.continuation&&<a href={reviewHash(projectId,round.continuation.previous_round_id)}>{t('查看上一轮原稿、系统修改与回复')}</a>}{round.next_round_ids?.map(id=><a key={id} href={reviewHash(projectId,id)}>{t('查看关联下一轮')}</a>)}</>}
-  {customer?<fieldset disabled={busy||!context}><legend>{t('送审稿与返回的 Word')}</legend>
+  {customer&&!context ? !error&&<p role="status">{t('正在读取送审稿和返回的 Word……')}</p>
+   :customer?<fieldset disabled={busy}><legend>{t('送审稿与返回的 Word')}</legend>
    {input&&!changing.version&&choice.version===undefined
     ? <p className="review-carried"><strong>{t('送审稿')}</strong> · <VersionLabel revision={input.revision} savedAt={input.saved_at??''}/>{t('（已带入）')}
      <button type="button" onClick={()=>setChanging(old=>({...old,version:true}))}>{t('换一版')}</button></p>

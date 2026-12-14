@@ -1,7 +1,6 @@
 import hashlib
 import json
 from uuid import uuid4
-from contextlib import nullcontext
 from app.adapters.task_store import TaskStore, source_conflict
 from app.core.exceptions import StorageError
 
@@ -41,6 +40,8 @@ def validate_setup(store, project_id, file_id, setup, *, recompute=False):
     from app.domain.analysis import source
     frozen_source = setup.get('source')
     if frozen_source is not None:
+        if not frozen_source.get('dataset_id'):
+            raise source_conflict()
         load_dataset(store, project_id, file_id, frozen_source['dataset_id'], expected_source=frozen_source)
     else:
         if setup.get('schema_version') is not None or setup['selection']['task_type'] != 'descriptive_boxplot':
@@ -55,11 +56,10 @@ def validate_setup(store, project_id, file_id, setup, *, recompute=False):
     return plan
 
 
-def create(project_id, file_id, request, assets, *, db=None):
-    """Optionally commit the public queue with its caller's persisted intent."""
+def create(project_id, file_id, request, assets):
     scoped = TaskStore(assets.owner_id, assets.db_config)
-    with (nullcontext(db) if db is not None else scoped.connection(write=True)) as db:
-        project = scoped.require_project(db, project_id)
+    with scoped.connection(write=True) as db:
+        scoped.require_project(db, project_id)
         row = db.execute('SELECT setup_json FROM analysis_setups WHERE file_id=%s', (file_id,)).fetchone()
         if not row:
             raise StorageError('setup_conflict', '分析配置尚未保存。', 409)
@@ -68,22 +68,38 @@ def create(project_id, file_id, request, assets, *, db=None):
             raise StorageError('setup_conflict', '分析配置已变化，请重新读取。', 409)
         record = assets.file(project_id, file_id)
         plan = validate_setup(assets, project_id, file_id, setup)
-        from app.domain.artifact_contracts import artifact_language
-        snapshot = dict(schema_version=1, file={'id':file_id,'filename':record['filename'],'sha256':record['sha256']},
-            setup=setup, plan=plan, resources=RESOURCE_CONTRACT, output_language=(plan.get('research_request',{}).get('output_language','zh-CN') if plan else artifact_language(setup)))
-        fingerprint = digest(snapshot)
-        key = request.idempotency_key or fingerprint
-        existing = scoped.find_request(db, project_id, 'statistics_compute', key)
-        if existing:
-            if existing['input_digest'] != fingerprint:
-                raise StorageError('task_idempotency_conflict', '同一请求标识已用于不同输入。', 409)
-            return scoped.public_task(existing)
-        now = db.execute('SELECT clock_timestamp() AS now').fetchone()['now']
-        task = dict(id=str(uuid4()),project_id=project_id,user_id=assets.owner_id,task_type='statistics_compute',
-            idempotency_key=key,input_digest=fingerprint,input_snapshot=snapshot,workflow_version=WORKFLOW,
-            status='queued',phase='compute',revision=1,current_attempt=0,reason_code=None,created_at=now,updated_at=now)
-        scoped.insert_task(db, task); scoped.append_event(db, task, 'created'); scoped.enqueue(db, task)
-        return scoped.public_task(task)
+        return enqueue_validated(db, scoped, project_id, record, setup, plan, request.idempotency_key)
+
+
+def enqueue_validated(db, scoped, project_id, record, setup, plan, key):
+    """Freeze a checked setup and its outbox entry in the caller's write transaction."""
+    from app.domain.artifact_contracts import artifact_language
+    snapshot = dict(schema_version=1, file={k: record[k] for k in ('id', 'filename', 'sha256')},
+                    setup=setup, plan=plan, resources=RESOURCE_CONTRACT,
+                    output_language=plan.get('research_request', {}).get('output_language', 'zh-CN')
+                    if plan else artifact_language(setup))
+    fingerprint = digest(snapshot)
+    # An explicit request key replays its original outcome. An unkeyed Start
+    # may replace a failed attempt, while an active or valid result is shared.
+    existing = scoped.find_request(db, project_id, 'statistics_compute', key) if key else None
+    if existing:
+        if existing['input_digest'] != fingerprint:
+            raise StorageError('task_idempotency_conflict', '同一请求标识已用于不同输入。', 409)
+        return scoped.public_task(existing)
+    matching = db.execute("""SELECT * FROM tasks WHERE project_id=%s AND user_id=%s
+        AND task_type='statistics_compute' AND input_digest=%s AND status IN ('queued','running','succeeded')
+        ORDER BY created_at DESC LIMIT 1""", (project_id, scoped.user_id, fingerprint)).fetchone()
+    if matching:
+        # Starting a new request still requires current access, even for an identical historical task.
+        return scoped.reuse_request(db, matching, key)
+    now = db.execute('SELECT clock_timestamp() AS now').fetchone()['now']
+    task = dict(id=str(uuid4()), project_id=project_id, user_id=scoped.user_id, task_type='statistics_compute',
+                idempotency_key=key or str(uuid4()), input_digest=fingerprint, input_snapshot=snapshot, workflow_version=WORKFLOW,
+                status='queued', phase='compute', revision=1, current_attempt=0, reason_code=None, created_at=now, updated_at=now)
+    scoped.insert_task(db, task)
+    scoped.append_event(db, task, 'created')
+    scoped.enqueue(db, task)
+    return scoped.public_task(task)
 
 
 def retry_in_transaction(store, db, task, expected_revision):

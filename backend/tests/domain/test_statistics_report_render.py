@@ -120,7 +120,9 @@ def test_statistics_labels_forward_explicit_units_to_shared_fact_locations(monke
 
     # Production installs into a dedicated process. Restore the same module
     # attributes after this in-process check on Windows as well as Linux.
-    for module, name in ((document, 'location_label'), (document, 'reader_fact_index'), (workbook, 'WRAPPED_SHEETS')):
+    for module, name in ((document, 'location_label'), (document, 'reader_fact_index'),
+                         (document, 'build_report'), (workbook, 'WRAPPED_SHEETS'),
+                         (workbook, 'reader_fact_index'), (workbook, 'build_workbook')):
         monkeypatch.setattr(module, name, getattr(module, name))
     render_labels.install(document, render_labels.labels(), workbook)
     native = ('bio_processed_dataset_version', 'stored', 'a' * 64)

@@ -38,7 +38,10 @@ def postgres_schema(request, monkeypatch, tmp_path):
     from sqlalchemy import create_engine
     from sqlalchemy.pool import NullPool
     from app.core.config import local_config
-    from app.db.database import DatabaseConfig, get_database_config, get_migration_database_config, migrate_database, validate_database_pair
+    from app.db.database import (
+        DatabaseConfig, get_database_config, get_engine, get_migration_database_config, migrate_database,
+        validate_database_pair,
+    )
 
     url = local_config().get('PAPERASSIST_TEST_DATABASE_URL')
     if not url:
@@ -50,6 +53,8 @@ def postgres_schema(request, monkeypatch, tmp_path):
     monkeypatch.setenv('PAPERASSIST_ENV', 'test')
     monkeypatch.setenv('PAPERASSIST_DB_SCHEMA', schema)
     monkeypatch.setenv('PAPERASSIST_DATA_DIR', str(tmp_path / 'data'))
+    # Report workers must never use a developer's configured staging directory.
+    monkeypatch.setenv('PAPERASSIST_RESEARCH_STAGING_DIR', str(tmp_path / 'research-staging'))
     assert get_database_config() == config
     migration_config = get_migration_database_config()
     validate_database_pair(migration_config, config)
@@ -100,6 +105,9 @@ def postgres_schema(request, monkeypatch, tmp_path):
             # This exact schema was created above; never drop arbitrary environment input.
             if created and re.fullmatch(r'pa_test_[0-9a-f]{32}', schema):
                 from tests import schema_template
+                # The runtime pool is keyed by URL. Keep connection reuse within a test,
+                # but release PostgreSQL catalog caches before dropping its schema.
+                get_engine(config).dispose()
                 schema_template.drop_schema(engine, schema)
         finally:
             engine.dispose()

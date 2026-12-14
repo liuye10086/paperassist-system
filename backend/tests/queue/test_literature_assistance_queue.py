@@ -5,6 +5,8 @@ import time
 
 import pytest
 
+from tests.queue.delivery_crash_support import replay_published
+
 from app.core.config import local_config
 from app.core.paths import PROJECT_ROOT
 from app.db.database import database_connection
@@ -71,18 +73,8 @@ def test_linux_authorization_wait_and_restart_keep_single_model_publication(clie
         boot('complete')
         result = wait_task(client, task['id'], 'succeeded')
         assert result['retry_count'] == 1
-        with database_connection(write=True) as db:
-            db.execute('UPDATE task_outbox SET published_at=NULL,available_at=clock_timestamp() WHERE task_id=%s',
-                       (task['id'],))
-        until = time.monotonic() + 20
-        while time.monotonic() < until:
-            with database_connection() as db:
-                pending = db.execute('SELECT count(*) AS n FROM task_outbox WHERE task_id=%s AND published_at IS NULL',
-                                     (task['id'],)).fetchone()['n']
-            if not pending:
-                break
-            time.sleep(.2)
-        assert pending == 0
+        assert (tmp_path/'data'/'.test-assistance-retrieve').is_file()
+        replay_published(stack, worker_stack, task['id'])
         with database_connection() as db:
             calls = db.execute('SELECT id FROM model_calls WHERE task_id=%s', (task['id'],)).fetchall()
             assert [r['id'] for r in calls] == [persisted['id']]

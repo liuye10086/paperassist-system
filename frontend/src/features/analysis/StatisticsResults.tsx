@@ -1,10 +1,9 @@
 import {queueResearchSource} from '../bio-insights/researchHandoff'
 import {useAnalysisLeaveGuard} from './analysisActivityContext'
 import StatisticsTaskObserver from './StatisticsTaskObserver'
-import {pendingStatisticsKey,saveStatisticsKey} from './statisticsRequestIdentity'
+import {pendingStatisticsKey,statisticsIdentity,submitStatistics,definitiveRunError} from './statisticsRequestIdentity'
 import {taskMatchesStatisticsContext,type StatisticsTaskContext} from './statisticsTaskContracts'
 import {isTask,type TaskView} from '../tasks/taskTypes'
-import {taskRequest,TaskRequestError} from '../tasks/taskApi'
 import ModelResults from './ModelResults'
 import {modelMethods} from './modelSelection'
 import type {ModelResult} from './modelResult'
@@ -24,11 +23,13 @@ import { apiFetch } from '../../shared/api/client'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Check, Selection } from './AnalysisSetup'
 import BoxplotFigure from '../figures/BoxplotFigure'
+import { OnFirstVisit } from '../../shared/components/OnFirstVisit'
 import { WorkflowStage, WorkflowEmptyResults, WorkflowReadStatus } from './AnalysisWorkflow'
 import { useWorkflowNavigation } from './analysisWorkflowContext'
 import ConfirmedRunArtifacts from './ConfirmedRunArtifacts'
 import {formatStatistic} from './formatStatistic'
 import StatisticsHistoryPanel from './StatisticsHistoryPanel'
+import RunReport from '../reports/RunReport'
 
 type Summary = { n: number; mean: number; std: number | null; min: number; q1: number; median: number
   q3: number; max: number; iqr: number | null; warnings: string[] }
@@ -71,7 +72,7 @@ function Results({ base, savedRevision, savedSelection, savedSource, savedPlan, 
   const [activeTask,setActiveTask]=useState<TaskView|null>(null)
   const language=activeTask?.input_version.kind==='statistics_compute'?activeTask.input_version.output_language:state?.is_current?state.result?.analysis_context?.plan.research_request?.output_language??'zh-CN':savedPlan?undefined:'zh-CN'
   const context:StatisticsTaskContext=useMemo(()=>({base,revision:savedRevision??0,source:savedSource,plan:savedPlan,language,selection:savedSelection}),[base,savedRevision,savedSource,savedPlan,language,savedSelection])
-  const identityContext=JSON.stringify([base,savedRevision,savedSource?.dataset_id,savedPlan?.plan_id])
+  const identityContext=statisticsIdentity(context)
   const [initialKey]=useState(()=>pendingStatisticsKey(identityContext))
   const replay=useRef<string|null>(initialKey)
   const [unconfirmed,setUnconfirmed]=useState(!!initialKey)
@@ -139,17 +140,15 @@ function Results({ base, savedRevision, savedSelection, savedSource, savedPlan, 
     const controller = new AbortController()
     const generation=requestGeneration.current
     action.current = controller
-    if(!replay.current){replay.current=crypto.randomUUID();saveStatisticsKey(identityContext,replay.current)}
+    replay.current ??= pendingStatisticsKey(identityContext) ?? crypto.randomUUID()
     setSubmitting(true);setError('');setNotice('')
     try {
-      const task=await taskRequest(`${base}/analysis-runs`,controller,
-        (value):value is TaskView=>isTask(value,decodeURIComponent(base.split('/')[4]))&&taskMatchesStatisticsContext(value,context),
-        '统计提交尚未确认，请核实并继续同一请求。',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected_revision:savedRevision,idempotency_key:replay.current})})
+      const task=await submitStatistics(context,controller,replay.current)
       if(!controller.signal.aborted&&generation===requestGeneration.current){
-        setActiveTask(task);setUnconfirmed(false);replay.current=null;saveStatisticsKey(identityContext,null)
+        setActiveTask(task);setUnconfirmed(false);replay.current=null
       }
     } catch(cause) {
-      if(generation===requestGeneration.current){const definitive=cause instanceof TaskRequestError&&[400,403,404,409,410,422].includes(cause.status);setUnconfirmed(!definitive);if(definitive){replay.current=null;saveStatisticsKey(identityContext,null)}setError(safeError(cause,'统计提交尚未确认，请核实并继续同一请求。'))}
+      if(generation===requestGeneration.current){const definitive=definitiveRunError(cause);setUnconfirmed(!definitive);if(definitive){replay.current=null}setError(safeError(cause,'统计提交尚未确认，请核实并继续同一请求。'))}
     } finally {
       if(action.current===controller)action.current=null
       if(generation===requestGeneration.current)setSubmitting(false)
@@ -199,7 +198,7 @@ function Results({ base, savedRevision, savedSelection, savedSource, savedPlan, 
     {comparison&&<><SourceSummary source={comparison.source} filename={comparison.filename}/><ResearchBasis selection={comparison.selection} value={comparison.analysis_context.plan.research_request!}/><ComparisonResults result={comparison}/></>}
     </>
   }
-  const singleRunArtifacts = <>
+  const singleRunArtifacts = <OnFirstVisit active={showArtifacts && artifactMode === 'current'}>
    {legacyRuns.length>1&&showArtifacts&&<label>{t('单次运行成果')}<select value={legacyRunId} onChange={e=>setLegacyRunId(e.target.value)}>{legacyRuns.map(run=><option key={run.id} value={run.id}>{t('配置修订 {number}',{number:run.setup_revision})} · {run.source?.sheet_name??run.selection.sheet_name} · {new Date(run.completed_at).toLocaleString(locale)}</option>)}</select></label>}
    {legacyRuns.map(run=><div key={run.id} hidden={legacyRunId!==run.id}>
       <RunFigure base={base} runId={run.id} revision={run.setup_revision} source={run.source} filename={run.filename}
@@ -208,7 +207,7 @@ function Results({ base, savedRevision, savedSelection, savedSource, savedPlan, 
         canExportSavedReport={run.id===currentRunId && (fieldsMatch || !!allowLegacySavedReport && !run.source && run.selection.task_type==='descriptive_boxplot')}
         disabled={disabled || loading || running || !!error} onRunBusyChange={onRunBusyChange} />
    </div>)}
-  </>
+  </OnFirstVisit>
   return <>
     <WorkflowReadStatus stages={['figure', 'explanation', 'report']} loading={loading} error={error}
       loadingMessage="正在读取统计结果……" reloadLabel="重新读取统计结果" onReload={reload}
@@ -223,7 +222,7 @@ function Results({ base, savedRevision, savedSelection, savedSource, savedPlan, 
     {state && savedRevision && !revisionMatches && <p className="warning-panel">{state.current_revision
       ? t('页面配置为 v{page}，已保存配置为 v{saved}。请重新载入并核对来源版本。',{page:savedRevision,saved:state.current_revision})
       : t('配置已在其他页面变化，请点击“重新载入分析配置”后再执行。')}</p>}
-    {revisionMatches && !qualityBlocked && (sourceChange || approvalWarning || !fieldsMatch) && <div className="warning-panel">
+    {(!navigation || navigation.stage === 'statistics') && revisionMatches && !qualityBlocked && (sourceChange || approvalWarning || !fieldsMatch) && <div className="warning-panel">
       <p>{sourceChange ? t('所选来源为{selected}，已保存配置使用{saved}。请核对来源版本。',sourceChange)
         : approvalWarning || t('当前字段尚未保存，请先检查并保存，再执行统计。')}</p>
       {navigation && (sourceChange || approvalWarning) && <button type="button" disabled={disabled || running} onClick={() => navigation.setStage(sourceChange?.stage??'plan')}>{t(sourceChange?.stage==='setup'?'前往字段配置':'前往分析方案')}</button>}
@@ -236,23 +235,32 @@ function Results({ base, savedRevision, savedSelection, savedSource, savedPlan, 
     {unconfirmed&&<><p className="warning-panel">{t('统计提交尚未确认，请核实并继续同一请求。')}</p><button type="button" disabled={!canSubmit} onClick={()=>void execute()}>{t('核实并继续同一统计请求')}</button></>}
     {activeTask&&<StatisticsTaskObserver task={activeTask} context={context} onTask={setActiveTask} onError={setError} onResult={value=>{setState({current_revision:savedRevision,is_current:true,result:value,execution_verification:'verified'});setError('');setNotice('结果已保存，刷新或重启后可再次查看。重复执行同一配置会返回已保存结果。')}}/>}
     {loading && <p role="status">{t("正在读取统计结果……")}</p>}
-    {running && <p role="status">{t(modelMethod?'正在计算已确认分析，请稍候……':isComparison?'正在计算组间比较，请稍候……':isCorrelation?'正在计算相关分析，请稍候……':'正在计算描述统计，请稍候……')}</p>}
+    {submitting && <p role="status">{t(modelMethod?'正在计算已确认分析，请稍候……':isComparison?'正在计算组间比较，请稍候……':isCorrelation?'正在计算相关分析，请稍候……':'正在计算描述统计，请稍候……')}</p>}
     {error && <p role="alert" className="error-panel">{t(error)}</p>}
     {notice && <p role="status" className="saved-notice">{t(notice)}</p>}
-    {revisionMatches && !currentResult && !planRequired && <p>{t(modelMethod?'尚未执行当前已确认的分析。':isComparison?'尚未执行当前配置的组间比较。':isCorrelation?'尚未执行当前配置的相关分析。':'尚未执行当前配置的描述统计。')}</p>}
+    {revisionMatches && !currentResult && !planRequired && !activeTask && !running && !loading && !error && <p>{t(modelMethod?'尚未执行当前已确认的分析。':isComparison?'尚未执行当前配置的组间比较。':isCorrelation?'尚未执行当前配置的相关分析。':'尚未执行当前配置的描述统计。')}</p>}
     {currentResult && renderResult(currentResult)}
   </section></WorkflowStage>
   {revisionMatches && <WorkflowStage stage="statistics">
-    <StatisticsHistoryPanel base={base} currentId={currentRunId} latest={currentResult?null:result} disabled={disabled||running} renderResult={renderResult}/>
+    <StatisticsHistoryPanel base={base} currentId={currentRunId} latest={currentResult || running || loading ? null : result} disabled={disabled||running} renderResult={renderResult}/>
   </WorkflowStage>}
   {navigation&&showArtifacts&&<nav className="analysis-workflow-nav" aria-label={t('成果任务')}><button type="button" aria-current={artifactMode==='current'?'step':undefined} onClick={()=>setArtifactMode('current')}>{t('当前结果成果')}</button><button type="button" aria-current={artifactMode==='workbench'?'step':undefined} onClick={()=>setArtifactMode('workbench')}>{t('图表工作台与集合')}</button></nav>}
+  {currentResult && fieldsMatch && (
+    navigation?.stage==='report' && artifactMode==='current' ||
+    navigation?.stage==='statistics' && revisionMatches && state?.execution_verification==='verified' && !qualityBlocked && !sourceChange
+  ) && <RunReport base={base} result={currentResult} summaryOnly={navigation?.stage==='statistics'}
+    disabled={disabled || running || loading || !!error}/>}
   <div hidden={!showArtifacts||!!navigation&&artifactMode!=='current'}>
     {currentResult ? singleRunArtifacts : result && <details className="statistics-results">
       <summary>{t('查看最近的历史成果')}</summary>
       {singleRunArtifacts}
     </details>}
   </div>
-  <div hidden={!!navigation&&artifactMode!=='workbench'}><ConfirmedRunArtifacts base={base} current={currentResult} disabled={disabled||running} onHistoricalSelection={setHistoricalSelection}/></div>
-  {!currentResult && !historicalSelection && !loading && !error && navigation && <WorkflowEmptyResults message={modelMethod?'请先完成已确认分析，再生成图表、解释和报告。':isComparison?'请先完成组间比较，再生成图表、解释和报告。':isCorrelation?'请先完成相关分析，再生成图表、解释和报告。':'请先完成描述统计，再生成图表、解释和报告。'} />}
+  <div hidden={!!navigation && artifactMode !== 'workbench'}>
+    <OnFirstVisit active={!navigation || showArtifacts && artifactMode === 'workbench'}>
+      <ConfirmedRunArtifacts base={base} current={currentResult} disabled={disabled||running} onHistoricalSelection={setHistoricalSelection}/>
+    </OnFirstVisit>
+  </div>
+  {!currentResult && !historicalSelection && !loading && !running && !error && navigation && <WorkflowEmptyResults message={modelMethod?'请先完成已确认分析，再生成图表、解释和报告。':isComparison?'请先完成组间比较，再生成图表、解释和报告。':isCorrelation?'请先完成相关分析，再生成图表、解释和报告。':'请先完成描述统计，再生成图表、解释和报告。'} />}
   </>
 }

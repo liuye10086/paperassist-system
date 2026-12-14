@@ -4,6 +4,12 @@ from pydantic import BaseModel,ConfigDict,Field,model_validator
 
 RENDERER='openai_figure_workbench_v1'
 KINDS=('boxplot','correlation_heatmap','scatter','line','bar','violin','forest','roc_curve','kaplan_meier')
+
+
+def semantic(config):
+    return {key: value for key, value in config.items() if key != 'style'}
+
+
 class Strict(BaseModel):
     model_config=ConfigDict(strict=True,extra='forbid',allow_inf_nan=False)
 class ProjectionRules(Strict):

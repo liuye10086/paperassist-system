@@ -134,5 +134,5 @@ it('keeps unsaved materials when visiting citation review and pauses background 
 it.each(['zh-CN','en'] as const)('describes candidate writing, explicit publishing and offline verification accurately in %s',async locale=>{
  setLocale(locale);server();render(<ProjectManuscripts {...props}/>);await screen.findByRole('checkbox',{name:'固定统计结果'})
  expect(screen.getByText(locale==='en'?'Organize sources into fact drafts and complete seven-section candidates, rewrite a section, then publish explicitly as a new version.':'整理来源与事实稿，生成完整七部分候选或重写指定章节，经审核后显式发布新版本。')).toBeTruthy()
- expect(screen.getByText(locale==='en'?'The factual draft is generated locally. Controlled model writing requires separate explicit authorization. Researchers must verify the scientific content, sources, values, citations and outstanding issues.':'事实稿由本地生成；受控模型写作须另行明确授权。科研内容、来源、数值、引用及待办仍须研究人员核实。')).toBeTruthy()
+ expect(screen.getByText(locale==='en'?'A local draft uses your selected materials. Generating text sends the materials to an external service and incurs usage charges. Verify the scientific content, sources, values, citations and open items.':'本地按所选材料整理事实稿。生成正文会发送材料至外部服务并按用量计费。请核实科研内容、来源、数值、引用和待办。')).toBeTruthy()
 })

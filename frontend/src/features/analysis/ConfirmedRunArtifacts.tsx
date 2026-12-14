@@ -11,9 +11,9 @@ import SendAnalysisToWriting from '../manuscripts/SendAnalysisToWriting'
 import QualityProvenance from '../datasetPreparation/QualityProvenance'
 import {readConfirmedStatisticsHistory,validHistoricalResult} from './confirmedStatisticsHistory'
 import type {Result} from './StatisticsResults'
+import {statisticsMethodTitles as methodLabels} from './statisticsMethodTitles'
 
 type Props={base:string;current?:Result|null;disabled:boolean;onHistoricalSelection:(selected:boolean)=>void}
-const methodLabels:Record<string,string>={correlation:'相关分析',group_comparison:'组间比较',regression:'回归分析',roc:'ROC 分析',survival:'生存分析'}
 
 export default function ConfirmedRunArtifacts(props:Props){return <Artifacts key={props.base} {...props}/>}
 function Artifacts({base,current,disabled,onHistoricalSelection}:Props){
@@ -23,8 +23,8 @@ function Artifacts({base,current,disabled,onHistoricalSelection}:Props){
  const active=useRef<AbortController|null>(null)
  const currentAvailable=current&&validHistoricalResult(current,base)?current:null
  const [openedCurrent,setOpenedCurrent]=useState<Result|null>(null)
- if(!openedCurrent&&currentAvailable)setOpenedCurrent(currentAvailable)
- const selected=selectedId===null?(openedCurrent??currentAvailable):items?.find(item=>item.id===selectedId)??(currentAvailable?.id===selectedId?currentAvailable:undefined)
+ if(currentAvailable&&currentAvailable.id!==openedCurrent?.id)setOpenedCurrent(currentAvailable)
+ const selected=selectedId===null?(currentAvailable??openedCurrent):items?.find(item=>item.id===selectedId)??(currentAvailable?.id===selectedId?currentAvailable:undefined)
  const [visitedRuns,setVisitedRuns]=useState<Result[]>([])
  if(selected&&!visitedRuns.some(item=>item.id===selected.id))setVisitedRuns(previous=>[...previous,selected])
  useEffect(()=>{const stop=onApiSessionChanged(()=>{active.current?.abort();setSession(false);setItems(null)});return()=>{active.current?.abort();stop()}},[])
@@ -46,7 +46,7 @@ function Artifacts({base,current,disabled,onHistoricalSelection}:Props){
    <p className="muted">{t('仅列出已确认且来源完整的整理数据结果，可继续为历史结果补齐图表和解释。')}</p>
    {loading&&<p role="status">{t('正在读取历史已确认结果……')}</p>}
    {error&&<p role="alert" className="error-panel">{t(error)}</p>}
-   {options&&session&&<label>{t('图表与报告所用结果')}<select disabled={loading||disabled} value={selectedId??selected?.id??''} onChange={event=>{const id=event.target.value;setSelectedId(id);onHistoricalSelection(!!id&&id!==currentAvailable?.id)}}>
+   {options&&session&&<label>{t('图表与报告所用结果')}<select disabled={loading||disabled} value={selectedId??selected?.id??''} onChange={event=>{const id=event.target.value;setSelectedId(id===currentAvailable?.id?null:id);onHistoricalSelection(!!id&&id!==currentAvailable?.id)}}>
     <option value="">{t('请选择已确认结果')}</option>
     {options.map(item=><option key={item.id} value={item.id}>{t(methodLabels[item.result_type??'']??'描述统计')} · {t('配置修订 {number}',{number:item.setup_revision})} · {item.source?.sheet_name} · {new Date(item.completed_at).toLocaleString(locale)} · {item.analysis_context?.plan.research_request?.output_language==='en'?'English':t('中文')}</option>)}
    </select></label>}
@@ -56,8 +56,8 @@ function Artifacts({base,current,disabled,onHistoricalSelection}:Props){
   </section>
   {session&&visitedRuns.map(run=>run.source&&<div key={run.id} hidden={selected?.id!==run.id}>
    <SendAnalysisToWriting fileId={run.source.file_id} runId={run.id} disabled={disabled||selected?.id!==run.id}/>
-   <div hidden={!!navigation&&!['figure','explanation'].includes(navigation.stage)}><FigureWorkbench view={navigation?(navigation.stage==='explanation'?'explanation':'figure'):undefined} registerLeaveGuard={registerLeaveGuard} base={base} runId={run.id} setupRevision={run.setup_revision} source={run.source} language={run.analysis_context?.plan.research_request?.output_language??'zh-CN'} resultType={run.result_type} mode={run.result_type==='correlation'?run.selection.mode:run.result_type==='group_comparison'?run.selection.design:undefined} disabled={disabled} onChanged={()=>setRefresh(n=>n+1)}/></div>
-   <WorkflowStage stage="report"><ReportCollections taskLayout={!!navigation} registerLeaveGuard={registerLeaveGuard} currentRunId={run.id} projectId={decodeURIComponent(base.split('/')[4])} fileId={run.source.file_id} source={run.source} language={run.analysis_context?.plan.research_request?.output_language??'zh-CN'} refreshKey={refresh} disabled={disabled}/></WorkflowStage>
+   <div hidden={!!navigation&&!['figure','explanation'].includes(navigation.stage)}><FigureWorkbench view={navigation?(navigation.stage==='explanation'?'explanation':'figure'):undefined} registerLeaveGuard={registerLeaveGuard} base={base} runId={run.id} setupRevision={run.setup_revision} source={run.source} language={run.analysis_context?.plan.research_request?.output_language??'zh-CN'} resultType={run.result_type} mode={run.result_type==='correlation'?run.selection.mode:run.result_type==='group_comparison'?run.selection.design:undefined} disabled={disabled||selected?.id!==run.id} onChanged={()=>setRefresh(n=>n+1)}/></div>
+   <WorkflowStage stage="report"><ReportCollections taskLayout={!!navigation} registerLeaveGuard={registerLeaveGuard} currentRunId={run.id} projectId={decodeURIComponent(base.split('/')[4])} fileId={run.source.file_id} source={run.source} language={run.analysis_context?.plan.research_request?.output_language??'zh-CN'} refreshKey={refresh} disabled={disabled||selected?.id!==run.id}/></WorkflowStage>
   </div>)}
  </div>
 }

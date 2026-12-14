@@ -168,7 +168,7 @@ def citation_body(candidate,fragments):
                 dict(kind='claim',claim_id=f['claim_id'],claim_revision=f['claim_revision'],bindings=[{k:b[k] for k in ('review_id','metadata_version_id')} for b in f['bindings']]) for f in parts]))
     return dict(title=candidate['title'],output_language=candidate['output_language'],format='nlm_numeric_journal_v1',paragraphs=paragraphs),mapping
 
-def finish(candidate,raw,snapshot,body,citation,mapping,review_id,*,numeric_version=NUMERIC_VERSION,school_bundle=None,inherited_context=None):
+def finish(candidate,raw,snapshot,body,citation,mapping,review_id,*,numeric_version=NUMERIC_VERSION,school_bundle=None,inherited_context=None,source_table_checks=True):
     candidate=deepcopy(candidate)
     if citation:
         outputs={mapping[p['id']]:p['text'] for p in citation['output']['paragraphs']}
@@ -200,11 +200,16 @@ def finish(candidate,raw,snapshot,body,citation,mapping,review_id,*,numeric_vers
         school_notice(candidate,snapshot['input'],reviewed=True)
         if school_bundle:
             from .school_live import science_report
-            candidate['school_content_report']=science_report(candidate,school_bundle,body,raw,inherited_context)
+            candidate['school_content_report']=science_report(candidate,school_bundle,body,raw,inherited_context,
+                                                                source_table_checks=source_table_checks)
         else:candidate['school_content_report']=school_content_report(candidate)
     elif raw['writing_provenance'].get('composition_version')==COMPOSITION_VERSION:update_notice(candidate,snapshot['input'],reviewed=True)
     report=dict(schema_version=3 if school else 2,review_kind='explicit_human_scientific',raw_candidate_sha256=digest(raw),
         body_sha256=body['consistency']['body_sha256'],decisions=deepcopy(body['paragraphs']),consistency=deepcopy(body['consistency']),
         citation_paragraph_mapping=mapping,language_status='pending',non_target_sections_preserved=True)
+    # Existing reviews include the original local findings in their immutable hash.
+    # Record this check for new school reviews and replay older reports as issued.
+    if school and school_bundle and source_table_checks:
+        report['source_table_validation_version'] = 1
     if validation_version(numeric_version)==NUMERIC_VERSION:report['numeric_validation_version']=NUMERIC_VERSION
     return candidate,report

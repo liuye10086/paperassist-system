@@ -1,6 +1,7 @@
 """Choose a customer paper project step from saved requirements, materials and drafts."""
 
 from app.core.exceptions import StorageError
+from app.domain.research_intake.sci_settings import FIGURE_WORKFLOW, SCI_FIGURE_PLACEMENTS
 from app.domain.research_intake.sci_templates import selected_template
 
 
@@ -101,6 +102,11 @@ def summarize_paper(db, project, owner_id, assets):
     uploaded = db.execute('SELECT 1 FROM files WHERE project_id=%s' + assets.material_filter
                           + exclude_templates + ' LIMIT 1', (project['id'],)).fetchone()
     if not uploaded and not started:
+        # SCI permits a text-only project. A saved empty plan means the customer
+        # has already passed the optional upload and figure steps.
+        if (not thesis and sci.get(FIGURE_WORKFLOW) and sci.get(SCI_FIGURE_PLACEMENTS) == []
+                and selected_template(sci.get('article_type'), sci.get('template_id'))):
+            return landing(project, 'continue_writing', 'customer', 'manuscripts', project['updated_at'])
         return landing(project, 'materials_needed', 'customer', 'materials', project['updated_at'])
     if thesis:
         school_step = thesis_template_landing(db, project, assets)

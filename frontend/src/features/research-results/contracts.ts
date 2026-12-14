@@ -27,7 +27,7 @@ export type ReportDisclosureFact={
 }
 export type ReportDisclosureMaterial=Record<string,unknown>&{facts?:ReportDisclosureFact[];inherited_findings?:ReportDisclosureMaterial[]}
 export type ReportNarrative={
- origin?:'saved_explanation_reuse';
+ origin?:'saved_explanation_reuse'|'statistics_summary';
  narrative:Record<'abstract'|'design_and_data'|'quality_control'|'methods_summary'|'key_findings'|'limitations'|'reader_cautions',string>
  figures:{number:number;title:string;reading:string;observations:string;interpretation:string;limitations:string;caption:string}[]
 }

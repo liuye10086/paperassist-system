@@ -8,3 +8,14 @@ test('v5 comparison external preview checks role minimum and rejects ID or inval
  expect(isArtifactDisclosure({...preview,summary:{...preview.summary,method:'pearson'}},'boxplot')).toBe(false)
  expect(isArtifactDisclosure({...preview,summary:{...preview.summary,variables:[...preview.summary.variables,{column:'A',name:'Secret ID',unit:''}],variable_count:3}},'boxplot')).toBe(false)
 })
+
+test('long pairs bind one shared endpoint to two distinct ordered measurements',()=>{
+  const long={...preview,summary:{...preview.summary,paired_direction:'first_minus_second',variable_count:1,
+    variables:[{column:'C',name:'Score',unit:'kg'}]},labels:[{key:'field:C',value:'Score'},{key:'unit:C',value:'kg'},
+      {key:'group:0',value:'Post'},{key:'group:1',value:'Baseline'}]}
+  expect(isArtifactDisclosure(long,'boxplot')).toBe(true)
+  expect(isArtifactDisclosure({...long,summary:{...long.summary,paired_direction:'before_minus_after'}},'boxplot')).toBe(false)
+  expect(isArtifactDisclosure({...preview,summary:{...preview.summary,paired_direction:'first_minus_second'}},'boxplot')).toBe(false)
+  expect(isArtifactDisclosure({...long,labels:[...long.labels,{key:'pair_id',value:'PRIVATE'}]},'boxplot')).toBe(false)
+  expect(isArtifactDisclosure({...long,labels:long.labels.slice(0,3)},'boxplot')).toBe(false)
+})

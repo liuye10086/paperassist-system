@@ -18,7 +18,11 @@ let role='admin';let active=true;let own=false;let conflict=false;let denied=fal
 function fixture(url:string,init?:RequestInit):Response {
  if(url==='/api/v1/auth/me')return active?Response.json({user:{id:'self',email:'self@example.test',role}}):Response.json({detail:{code:'authentication_required'}},{status:401})
  if(denied&&url.startsWith('/api/v1/admin/'))return Response.json({detail:{code:'permission_denied'}},{status:403})
- if(url.startsWith('/api/v1/admin/users/'))return conflict?Response.json({detail:{code:'admin_revision_conflict',message:'SECRET'}},{status:409}):Response.json({...account,admin_revision:4})
+ if(url.startsWith('/api/v1/admin/users/')){
+  if(conflict)return Response.json({detail:{code:'admin_revision_conflict',message:'SECRET'}},{status:409})
+  const {role,active}=JSON.parse(String(init?.body))
+  return Response.json({...account,role,active,admin_revision:4})
+ }
  if(url.startsWith('/api/v1/admin/users?'))return Response.json({items:[account,{...account,id:'self',email:'self@example.test',role:'admin',allowed_actions:[]}],total:11,page:1,page_size:10})
  if(url.startsWith('/api/v1/admin/registrations?'))return Response.json({items:[pending],total:1,page:1,page_size:10})
  if(url.startsWith('/api/v1/admin/tasks/'))return Response.json({...task,user_id:own?'self':'other',can_open_workspace:own,allowed_actions:own?['retry']:[],workspace_url:own?'/api/v1/tasks/t1/workspace':null})

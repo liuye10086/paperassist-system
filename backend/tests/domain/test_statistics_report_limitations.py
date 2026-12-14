@@ -22,7 +22,7 @@ def declared_comparison():
     return result
 
 
-def report_limits(results, language):
+def report_limits(results, language, *, version=6):
     sources = [SimpleNamespace(content={'result': result, 'execution_verification': 'verified'})
                for result in results]
     items = []
@@ -32,7 +32,7 @@ def report_limits(results, language):
                                                   'title': 'Distribution'},
                       'explanation': {'sections': [{'key': key, 'text': 'Distribution of observed values.'}
                                                    for key in ('methods', 'results', 'interpretation')]}})
-    return build_reader_output(language, sources, items, context_schema_version=6)['narrative']['limitations']
+    return build_reader_output(language, sources, items, context_schema_version=version)['narrative']['limitations']
 
 
 @pytest.mark.parametrize('language', ['zh-CN', 'en'])
@@ -102,3 +102,17 @@ def test_excluded_records_limit_only_the_estimates_using_complete_cases():
     text = report_limitations([correlation, roc], 'en')
     exclusions = [p for p in text if 'excluded records' in p]
     assert len(exclusions) == 1 and 'Analysis 1' in exclusions[0] and 'Analysis 2' not in exclusions[0]
+
+
+@pytest.mark.parametrize(('language', 'notice'), [
+    ('zh-CN', '由用户声明，未独立核实'),
+    ('en', 'reported by the user and were not independently verified'),
+])
+def test_declared_design_status_appears_once_and_does_not_change_frozen_versions(language, notice):
+    from app.domain.statistics_reader_reports.narrative import CURRENT_CONTEXT_SCHEMA
+
+    report = report_limits([declared_comparison()], language, version=CURRENT_CONTEXT_SCHEMA)
+    assert report.count(notice) == 1
+    assert 'USER DESIGN' not in report
+    assert notice not in report_limits([declared_comparison()], language, version=12)
+    assert notice not in report_limits([descriptive()], language, version=CURRENT_CONTEXT_SCHEMA)

@@ -62,6 +62,25 @@ it('continues the analysis from a resubmission', async () => {
   expect(screen.queryByRole('button', { name: '继续分析' })).toBeNull()
 })
 
+it('uses the saved workspace immediately and sends no duplicate progress update', async () => {
+  render(<Harness/>)
+  const resume = await screen.findByRole('button', { name: '继续分析' })
+  fetchMock.mockResolvedValueOnce(Response.json({
+    assignment_revision: 2, requirement: { id: 'r2', version: 2 }, status: 'analyzing', note: null,
+    feedback: [], publications: [], submissions: [submission],
+  }))
+  fireEvent.click(resume)
+  await screen.findByText('进度已保存。')
+  expect(fetchMock.mock.calls.map(([input]) => input)).toEqual([url, url + '/progress'])
+  expect(screen.getByText('分析中', { selector: 'strong' })).toBeTruthy()
+  const button = screen.getByRole('button', { name: '保存进度' })
+  expect(button).toHaveProperty('disabled', true)
+  fireEvent.submit(button.closest('form')!)
+  expect(writes()).toHaveLength(1)
+  fireEvent.change(screen.getByLabelText('给客户的进度说明'), { target: { value: '最新进度' } })
+  expect(button).toHaveProperty('disabled', false)
+})
+
 it('requests more materials again with a note', async () => {
   render(<Harness/>)
   const again = await screen.findByRole('button', { name: '再次请求补充资料' })

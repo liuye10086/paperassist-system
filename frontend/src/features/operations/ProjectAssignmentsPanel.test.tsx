@@ -118,6 +118,54 @@ it('labels the revoke field as the revoke reason', async () => {
   expect(await dialog.findByText('请填写 5 至 500 字的撤回理由。')).toBeTruthy()
 })
 
+it('fills the pending page after assignments so shifting offsets never skip the next project', async () => {
+  const queue = [row('p1', '第一项目'), row('p2', '第二项目'), row('p3', '第三项目')]
+  rows = queue.slice()
+  const original = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.startsWith(base + '?')) {
+      const page = Number(new URL(url, 'http://test').searchParams.get('page'))
+      return Response.json({ items: queue.slice(2 * (page - 1), 2 * page), total: queue.length, page, page_size: 2 })
+    }
+    const response = await original(url, init)
+    if (init?.method === 'PATCH') queue.splice(queue.findIndex(item => url.endsWith('/' + item.id)), 1)
+    return response
+  })
+  mount()
+  for (const name of ['第一项目', '第二项目', '第三项目']) {
+    const target = await screen.findByText(name)
+    fireEvent.click(within(target.closest('tr')!).getByRole('button', { name: '分配分析员' }))
+    const dialog = within(await screen.findByRole('dialog', { name: '分配分析员' }))
+    fireEvent.click(await dialog.findByRole('radio', { name: analyst.email }))
+    fireEvent.click(dialog.getByRole('button', { name: '确认分配' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    if (queue.length) expect(screen.queryByText('待分配项目已处理完。')).toBeNull()
+  }
+  expect(await screen.findByText('待分配项目已处理完。')).toBeTruthy()
+  expect(listUrls().every(url => url.includes('page=1&'))).toBe(true)
+})
+
+it('never calls the whole queue finished after assigning the last row of page two', async () => {
+  const original = fetchMock.getMockImplementation()!
+  let pending = true
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.startsWith(base + '?')) {
+      const page = Number(new URL(url, 'http://test').searchParams.get('page'))
+      return Response.json({ items: rows.slice(page - 1, pending ? page : 1), total: pending ? 2 : 1, page, page_size: 1 })
+    }
+    if (init?.method === 'PATCH') pending = false
+    return original(url, init)
+  })
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
+  await screen.findByText('第二项目')
+  fireEvent.click(screen.getByRole('button', { name: '分配分析员' }))
+  fireEvent.click(await screen.findByRole('radio', { name: analyst.email }))
+  fireEvent.click(screen.getByRole('button', { name: '确认分配' }))
+  await screen.findByText('第一项目')
+  expect(screen.queryByText('待分配项目已处理完。')).toBeNull()
+})
+
 it('opens the selected project’s paged assignment records, including a revoked assignment, without changing access', async () => {
   rows = [row('p1', '验收项目', { revision: 2 }), row('p2', '另一项目')]
   const readList = fetchMock.getMockImplementation()!

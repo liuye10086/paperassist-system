@@ -1,3 +1,5 @@
+import '../../features/projects/ProjectResources'
+import '../preloadWorkspaces'
 import {STANDARD_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
 import { afterEach, expect, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -100,6 +102,7 @@ async function navigate(name: string) {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '材料准备' })) })
   }
   await act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+  if (name === '项目文件') await act(() => vi.dynamicImportSettled())
 }
 
 // These compatibility cases exercise the retained component's combined editor and Excel preview.

@@ -191,6 +191,48 @@ def test_checker_context_requires_its_original_frozen_catalog(mutation):
     with pytest.raises(ValueError):context.paragraph(paragraph,sources)
 
 
+def source_table_case(path):
+    raw,paragraph,authority,sources = check_context()
+    ref = paragraph['source_ids'][0]
+    saved = authority.paragraphs[paragraph['id']]
+    saved['numeric_context']['c1'].update(
+        origin='source_table', location='s1.result_tables[0]', source_ids=[ref],
+        values=[dict(fact_path=path, value='1.5')])
+    paragraph['numeric_bindings'][1]['fact_path'] = path
+    saved['paragraph'] = deepcopy(paragraph)
+    raw['sections'][2]['paragraphs'][0] = paragraph
+    return raw,paragraph,authority,sources
+
+
+@pytest.mark.parametrize('path',['/rows/0/2','/columns/1','/raw_cells/0/value'])
+def test_reviewed_source_table_cell_is_a_context_number_not_a_computed_fact(path):
+    raw,paragraph,authority,sources = source_table_case(path)
+    _,bindings,reviewed = authority.paragraph(paragraph,sources)
+    assert reviewed == [paragraph['numeric_bindings'][1]] == [bindings[1]]
+    assert not [issue for issue in check_snapshot(raw,writing_context=authority)
+                if issue['category'] == 'numeric' and issue['severity'] == 'error']
+
+
+@pytest.mark.parametrize('mutation',['unknown_alias','wrong_id','extra_id','wrong_location','wrong_cell',
+                                     'detached','other_path','bad_index','legacy'])
+def test_reviewed_source_table_cannot_relabel_an_unbound_number(mutation):
+    path = '/numbers/0' if mutation == 'other_path' else '/rows/01/1' if mutation == 'bad_index' else '/rows/0/2'
+    _,paragraph,authority,sources = source_table_case(path)
+    saved = authority.paragraphs[paragraph['id']]
+    row = saved['numeric_context']['c1']
+    if mutation == 'unknown_alias': row['location'] = 's9.result_tables[0]'
+    if mutation == 'wrong_id': row['source_ids'] = ['another']
+    if mutation == 'extra_id': row['source_ids'].append('another')
+    if mutation == 'wrong_location': row['location'] = 'materials_and_methods[0]'
+    if mutation == 'wrong_cell': row['values'][0]['fact_path'] = '/rows/0/3'
+    if mutation == 'detached':
+        saved['aliases']['s2'] = 'another'
+        row.update(location='s2.result_tables[0]', source_ids=['another'])
+    if mutation == 'legacy': saved.pop('numeric_contract_version')
+    with pytest.raises(ValueError):
+        authority.paragraph(paragraph,sources)
+
+
 def test_legacy_science_request_dump_keeps_identical_fields_and_nulls():
     _,_,_,body,_=sample();before=deepcopy(body)
     assert ScientificReviewRequest.model_validate(body).model_dump(mode='json')==before

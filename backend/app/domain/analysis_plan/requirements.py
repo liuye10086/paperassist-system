@@ -58,7 +58,7 @@ def requirement_check(source,selection,research_request,sheet=None,*,schema_vers
     if not missing and sheet is not None:
         from app.domain.analysis_plan.checks import build_check
         from app.domain.correlation.contracts import parse_selection
-        numeric=build_check(sheet,parse_selection(selection),research_request,schema_version=3)
+        numeric=build_check(sheet,parse_selection(selection),research_request,schema_version=3,source=source)
         missing=list(numeric['research_missing'])
     model=SourceRequirementCheck if schema_version==5 else RequirementCheck
     return model(rules_version=f'analysis_plan_rules_v{schema_version}',research_missing=missing,data_check=numeric,
@@ -110,6 +110,18 @@ class RequirementPlanContent(ModernPlanContent):
 
 class ConfirmedRequirementPlan(RequirementPlanContent):
     sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
+
+
+class PlanHistoryItem(StrictModel):
+    task: TaskView
+    plan_revision: int
+
+
+class PlanHistory(StrictModel):
+    items: list[PlanHistoryItem]
+    total: int
+    page: int
+    page_size: Literal[5]
 
 
 class RequirementReview(StrictModel):
@@ -173,6 +185,15 @@ class SourceResolution(StrictModel):
 
 class SourceRequirementCreateRequest(RequirementCreateRequest):
     schema_version: Literal[5]
+    # Omit defaults so prior v5 request digests remain valid.
+    bind_selected_source: bool = Field(default=False, exclude_if=lambda value: not value)
+    run_after_check: bool = Field(default=False, exclude_if=lambda value: not value)
+
+    @model_validator(mode='after')
+    def executable_source(self):
+        if (self.bind_selected_source or self.run_after_check) and (self.input_kind != 'data' or self.selection is None):
+            raise ValueError('Start requires a selected dataset and method.')
+        return self
 
 class SourceRequirementCheck(RequirementCheck):
     rules_version: Literal['analysis_plan_rules_v5']
@@ -184,6 +205,7 @@ class SourceRequirementSnapshot(RequirementSnapshot):
     source_reference: dict | None
 
 class SourceRequirementState(RequirementState):
+    run_after_recheck: bool = Field(default=False, exclude_if=lambda value: not value)
     check: SourceRequirementCheck | None = None
     source_resolution: SourceResolution | None = None
 
@@ -199,6 +221,8 @@ class ConfirmedSourceRequirementPlan(SourceRequirementPlanContent):
     sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
 
 class SourceRequirementReview(RequirementReview):
+    run_after_check: bool = False
+    statistics_task: TaskView | None = None
     source_mapping: list[dict]
     check: SourceRequirementCheck | None
     result: ConfirmedSourceRequirementPlan | None

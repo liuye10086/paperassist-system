@@ -1,4 +1,4 @@
-import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import ManuscriptWriting from './ManuscriptWriting'
 import {manuscriptFixture} from './manuscriptFixtures'
@@ -61,6 +61,7 @@ it.each(['受控写作关键词（每行一项）','受控写作致谢'])('keeps
 it('opens controlled writing without authorizing or executing, and invalidates it on a session change',async()=>{
  const fetcher=vi.fn(async(url:string,_init?:RequestInit)=>Response.json(url.endsWith('/manuscripts')?{items:[manuscriptFixture]}:url.endsWith('/writing-previews')?{items:[],capabilities:{real_calls_enabled:false,credential_status:'missing'}}:{items:[]}));vi.stubGlobal('fetch',fetcher)
  render(<ManuscriptWriting {...props}/>);fireEvent.click(screen.getByRole('button',{name:'受控写作与人工审核'}))
+ fireEvent.click(await screen.findByText('批量写作与已有授权'))
  await screen.findByText('尚未授权',{selector:'p'})
  expect(screen.getByRole('button',{name:'提交已授权写作'}).matches(':disabled')).toBe(true)
  expect(fetcher.mock.calls.every(c=>c.length===1||!(c[1] as RequestInit)?.method)).toBe(true)
@@ -79,7 +80,11 @@ it.each([false,true])('requires an explicit original-key retry for an unconfirme
   }
   return Response.json(url.endsWith('/manuscripts')?{items:[manuscriptFixture]}:url.endsWith('/writing-previews')?{items:[bundle],capabilities:{real_calls_enabled:true}}:url.endsWith('/writing-authorizations')?{items:[authorization]}:{items:[]})
  });vi.stubGlobal('fetch',fetcher)
- render(<WritingLive {...props}/>);await screen.findByRole('option',{name:/b1 · 完整七部分初稿/});await waitFor(()=>expect(screen.getByLabelText('选择已冻结预览').matches(':disabled')).toBe(false));fireEvent.change(screen.getByLabelText('选择已冻结预览'),{target:{value:'b1'}});await screen.findByText('完整 wire 字节与 SHA 已核对。');fireEvent.click(screen.getByRole('button',{name:'读取同项目稿件与授权'}));await screen.findByRole('option',{name:'auth1 · 有效'});fireEvent.change(screen.getByLabelText('明确选择已有授权'),{target:{value:'auth1'}});fireEvent.change(screen.getByLabelText('授权逻辑任务'),{target:{value:'task-1'}});expect(screen.getByRole('button',{name:'提交已授权写作'}).matches(':disabled')).toBe(true);fireEvent.click(screen.getByLabelText('我确认执行当前精确 SHA；失败或未知不会自动重发。'));fireEvent.click(screen.getByRole('button',{name:'提交已授权写作'}));
+ render(<WritingLive {...props}/>);await screen.findByRole('option',{name:/b1 · 完整七部分初稿/});await waitFor(()=>expect(screen.getByLabelText('选择已冻结预览').matches(':disabled')).toBe(false));fireEvent.change(screen.getByLabelText('选择已冻结预览'),{target:{value:'b1'}});await screen.findByText('完整 wire 字节与 SHA 已核对。');fireEvent.click(screen.getByText('批量写作与已有授权'));fireEvent.click(screen.getByRole('button',{name:'读取同项目稿件与授权'}));await screen.findByRole('option',{name:'auth1 · 有效'});fireEvent.change(screen.getByLabelText('明确选择已有授权'),{target:{value:'auth1'}});fireEvent.change(screen.getByLabelText('授权逻辑任务'),{target:{value:'task-1'}});expect(screen.getByRole('button',{name:'提交已授权写作'}).matches(':disabled')).toBe(false);expect(screen.queryByLabelText(/我确认执行当前精确/)).toBeNull()
+ const run=within(screen.getByRole('group',{name:'明确执行一个已授权任务'}))
+ expect(run.getByText(/将写作材料.*发给/)).toBeTruthy()
+ expect(run.getByText('查看发送范围和费用说明')).toBeTruthy()
+ fireEvent.click(run.getByRole('button',{name:'提交已授权写作'}))
  if(interrupted){
   await screen.findByRole('alert')
   expect(posts).toHaveLength(1)

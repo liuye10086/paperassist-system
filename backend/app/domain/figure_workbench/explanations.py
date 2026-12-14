@@ -47,9 +47,17 @@ def _legacy_payload(bundle):
     return {'schema_version':2,'language':figure['language'],'facts':facts,'required_references':{'purpose':['figure.title'],'data':['data.total','data.valid','data.excluded','data.original_n'],'methods':['method.summary'],'results':required or ['data.valid'],'interpretation':['method.summary'],'paper_text':['figure.title','data.valid']}}
 
 
-def version_for(figure,*,version=None):
-    pair=(figure.get('engine',{}).get('id'),figure.get('presentation',{}).get('schema_version'))
-    allowed=(LATEST_VERSION,) if pair==('openai_figure_workbench_v4',3) else (V3_VERSION,V4_VERSION,LATEST_VERSION) if pair==('openai_figure_workbench_v3',2) else (V2_VERSION,) if pair==('openai_figure_workbench_v2',1) else (VERSION,)
+def _supported_versions(figure):
+    pair = figure.get('engine', {}).get('id'), figure.get('presentation', {}).get('schema_version')
+    return {
+        ('openai_figure_workbench_v4', 3): (LATEST_VERSION,),
+        ('openai_figure_workbench_v3', 2): (V3_VERSION, V4_VERSION, LATEST_VERSION),
+        ('openai_figure_workbench_v2', 1): (V2_VERSION,),
+    }.get(pair, (VERSION,))
+
+
+def version_for(figure, *, version=None):
+    allowed = _supported_versions(figure)
     if version is not None and version not in allowed:raise StorageError('task_source_conflict','解释版本与冻结图表不一致。',409)
     return allowed[-1] if version is None else version
 
@@ -127,19 +135,23 @@ def _artifact_payload(bundle, version, provenance):
     return manuscript_payload(build_payload(bundle, version=version), provenance.get('skills_trace'), bundle)
 
 
-def _approved_forest_renderer(payload, provenance):
+def _approved_renderer(payload, provenance, approval_base=None):
+    from app.domain.figure_workbench import boxplot_reading
     from app.domain.figure_workbench.explanation_v5 import LOGISTIC_FOREST_RENDERERS, statistical_reading_version
     if 'method.outcome_encoding' in payload['facts']:
         return LOGISTIC_FOREST_RENDERERS[statistical_reading_version(provenance.get('skills_trace'))]
+    if boxplot_reading.supports(payload) and (boxplot_reading.MARKER in (approval_base or '')
+                                             or provenance.get('section_renderer') == boxplot_reading.RENDERER):
+        return boxplot_reading.RENDERER
     return None
 
 
-def render(bundle,draft,provenance,*,version=None):
+def render(bundle,draft,provenance,*,version=None,approval_base=None):
     figure=bundle['figure'];version=version_for(figure,version=version);payload=_artifact_payload(bundle,version,provenance)
     if version in (V2_VERSION,V3_VERSION,V4_VERSION):
         from app.domain.figure_workbench.explanation_facts import validate_draft
         validate_draft(draft,payload)
-    renderer = _approved_forest_renderer(payload, provenance)
+    renderer = _approved_renderer(payload, provenance, approval_base)
     if renderer and not provenance.get('reuse_only'):
         provenance = {**provenance, 'section_renderer': renderer}
     sections = _render_sections(draft, payload, version, figure, provenance.get('section_renderer'),
@@ -154,9 +166,13 @@ def render(bundle,draft,provenance,*,version=None):
 
 
 def _render_sections(draft, payload, version, figure, section_renderer, *, skills_trace=None):
+    from app.domain.figure_workbench import boxplot_reading
     if payload.get('paper_text_format') == 'roc_manuscript_v1':
         from app.domain.figure_workbench.roc_reading import sections
         return sections(draft,payload)
+    if section_renderer == boxplot_reading.RENDERER and version == LATEST_VERSION and boxplot_reading.supports(payload):
+        from app.domain.figure_workbench.explanation_v5 import render_sections_v5
+        return render_sections_v5(draft, payload, boxplot_reading=True)
     if section_renderer is not None:
         if version != LATEST_VERSION or 'method.outcome_encoding' not in payload['facts']:
             raise ValueError('Unsupported explanation section renderer')
@@ -179,8 +195,10 @@ def validate_saved(bundle,value):
     figure=bundle['figure']
     try:
         version=version_for(figure,version=value['engine']['id']);payload=_artifact_payload(bundle,version,value['provenance'])
+        from app.domain.comparison.measurements import saved_pair_labels
+        payload = saved_pair_labels(bundle['result'], payload, value['payload_sha256'])
         section_renderer = value['provenance'].get('section_renderer')
-        expected_renderer = _approved_forest_renderer(payload, value['provenance'])
+        expected_renderer = _approved_renderer(payload, value['provenance'])
         # Some 1.2.1 artifacts predate the first dedicated forest renderer.
         if section_renderer != expected_renderer and (section_renderer or expected_renderer != 'logistic_forest_v1'):
             raise ValueError()
@@ -212,17 +230,69 @@ def validate_saved(bundle,value):
     return value
 
 
-def reuse(old,new,explanation):
-    from app.adapters.figure_workbench_store import semantic,text_identity
-    validate_saved(old,explanation)
-    version=explanation['engine']['id']
-    a=old['configuration']['config'];b=new['configuration']['config']
-    if semantic(a)!=semantic(b) or text_identity(a)!=text_identity(b) or build_payload(old,version=version)!=build_payload(new,version=version):raise StorageError('task_source_conflict','仅可为事实及文字完全一致的纯样式变化复用解释。',409)
+def _reuse_identity(bundle, version):
+    from app.domain.figure_workbench.contracts import semantic
+    config = bundle['configuration']['config']
+    labels = {key: config['style'][key] for key in ('title', 'caption', 'aliases', 'display_order')}
+    return semantic(config), labels, build_payload(bundle, version=version)
+
+
+def suggest_reuse(versions, result):
+    """Return exact local matches. A GET never creates an explanation or a task."""
+    sources = {}
+    for entry in versions:
+        original = entry['explanation']
+        if original and not original.get('derived_from'):
+            if result.get('selection', {}).get('method') == 'paired_t':
+                bundle = {'result': result, 'figure': entry['figure'], 'configuration': entry['version'],
+                          'projection': entry['projection']}
+                if original['payload_sha256'] != digest(_artifact_payload(bundle, original['engine']['id'], original['provenance'])):
+                    continue
+            sources.setdefault(entry['projection']['id'], []).append(entry)
+    if not sources:
+        return
+
+    identities = {}
+
+    def identity(entry, engine):
+        key = (entry['version']['id'], engine)
+        if key not in identities:
+            bundle = {'result': result, 'figure': entry['figure'], 'configuration': entry['version'],
+                      'projection': entry['projection']}
+            identities[key] = _reuse_identity(bundle, engine)
+        return identities[key]
+
+    for entry in versions:
+        if entry['explanation'] or not entry['figure']:
+            continue
+        supported = _supported_versions(entry['figure'])
+        matches = {}
+        for prior in sources.get(entry['projection']['id'], ()):
+            saved = prior['explanation']
+            engine = saved['engine']['id']
+            if engine not in supported or (engine == LATEST_VERSION and entry.get('explanation_reuse_blocked')):
+                continue
+            if identity(prior, engine) == identity(entry, engine):
+                matches[saved['id']] = engine
+        if len(matches) == 1 and next(iter(matches.values())) == supported[-1]:
+            entry['reusable_explanation_id'] = next(iter(matches))
+        elif matches:
+            # An older engine or several distinct drafts require an explicit choice.
+            entry['compatible_explanation_ids'] = list(matches)
+
+
+def reuse(old, new, explanation):
+    validate_saved(old, explanation)
+    version = explanation['engine']['id']
+    if _reuse_identity(old, version) != _reuse_identity(new, version):
+        raise StorageError('task_source_conflict', '仅可为事实及文字完全一致的纯样式变化复用解释。', 409)
     original = explanation['provenance']
     provenance = {'reuse_only': True, 'original_provenance': original}
     for key in ('skills_trace', 'section_renderer'):
         if key in original:
             provenance[key] = original[key]
     provenance['compatibility_sha256'] = digest(_artifact_payload(new, version, provenance))
+    if new['result'].get('selection', {}).get('method') == 'paired_t' and explanation['payload_sha256'] != provenance['compatibility_sha256']:
+        raise StorageError('task_source_conflict', '原解释使用旧版零差值说明，不能用于当前图表。', 409)
     value=render(new,explanation['draft'],provenance,version=version)
     value['derived_from']=explanation['id'];value['engine']['provider']='local_reuse';return value

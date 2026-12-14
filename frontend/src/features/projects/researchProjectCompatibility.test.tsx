@@ -1,5 +1,7 @@
 import {afterEach,expect,it,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+// Compile the real lazy entry during collection, as in test/preloadWorkspaces.
+import '../research-results/ResearchWorkspace'
 import ProjectWorkspace from './ProjectWorkspace'
 import {apiFetch} from '../../shared/api/client'
 import {workflowStateFixture} from '../../test/fixtures/workflowStateFixture'

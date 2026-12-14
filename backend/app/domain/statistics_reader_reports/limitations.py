@@ -96,7 +96,7 @@ def _within_analysis(result, language):
     return localized(language, '', ' ').join(notes)
 
 
-def report_limitations(results, language):
+def report_limitations(results, language, *, note_declaration=False):
     """Keep analytical scope separate from the availability of a study design declaration."""
     by_scope = {}
     missing = []
@@ -127,6 +127,10 @@ def report_limitations(results, language):
                            f'For {labels(missing)}, the study design was not reported. ')
     else:
         design = localized(language, '研究设计已有声明。', 'The study design was reported. ')
+    if note_declaration and len(missing) < len(results):
+        notice = localized(language, '已填写的研究设计信息由用户声明，未独立核实。',
+                           'Study design details were reported by the user and were not independently verified. ')
+        design = design + notice if missing else notice
     paragraphs.append(design + localized(language,
         '结论能否推广到其他对象，取决于样本的取得方式以及纳入对象能否代表目标总体。',
         'Generalizability depends on how the observations were sampled and whether the included units represent the target population.'))

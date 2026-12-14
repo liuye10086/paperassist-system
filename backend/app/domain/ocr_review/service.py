@@ -405,15 +405,6 @@ def retry_ocr_review_in_transaction(store,db,task,expected_revision):
     return store.public_task(task)
 
 
-def retry_ocr_review_task(store,task_id,expected_revision):
-    with store.connection(write=True) as db:
-        task = store.require_task(db,task_id)
-        repeated = db.execute("SELECT seq FROM task_events WHERE task_id=%s AND seq=%s AND event_type='requeued' AND reason_code='retry_requested'",(task_id,expected_revision+1)).fetchone()
-        if repeated:
-            return store.public_task(task)
-        return retry_ocr_review_in_transaction(store,db,task,expected_revision)
-
-
 def review_source(row,document):
     return OcrReviewSource(file_id=row['file_id'],parse_id=row['id'],parse_version=row['version'],
         source_sha256=row['source_sha256'],document_sha256=row['result_json']['object']['sha256'],

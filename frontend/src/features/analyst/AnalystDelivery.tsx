@@ -1,3 +1,4 @@
+import type {ReportDelivery} from './reportDelivery'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useI18n } from '../../shared/i18n'
 import { projectBase } from '../research-intake/api'
@@ -29,6 +30,7 @@ function PublishSnapshot({ projectId, assignmentRevision, snapshot, workspace }:
   </div>
   if (!workspace.value) return null
   if (workspace.value.requirement?.id !== snapshot.requirement_version_id) return <p>{t('请关联客户最新提交的需求，重新确认交付内容后再发布。')}</p>
+  const unresolved=snapshot.completeness!=='complete'
   return <form className="analyst-delivery-row analyst-delivery-publish" onSubmit={event => {
     event.preventDefault()
     if (!workspace.busy && title.trim()) {
@@ -36,14 +38,15 @@ function PublishSnapshot({ projectId, assignmentRevision, snapshot, workspace }:
       workspace.publish(snapshot.id, title)
     }
   }}>
+    {unresolved && <p className="warning-panel">{t('仍有缺口或人工未决项，请核对上方清单。发布后客户可以下载所列文件。')}</p>}
     <label>{t('交付标题')}<input value={title} required maxLength={200} disabled={workspace.busy} onChange={event => setTitle(event.target.value)}/></label>
-    <button type="submit" className="button-primary" disabled={workspace.busy || !title.trim()}>{t('发布给客户')}</button>
+    <button type="submit" className="button-primary" disabled={workspace.busy || !title.trim()}>{t(unresolved?'已核对未决项，发布给客户':'发布给客户')}</button>
     {submitted && workspace.busy && <p role="status">{t('正在发布给客户……')}</p>}
   </form>
 }
 
-export default function AnalystDelivery({ projectId, active, snapshotId, deliveryId, onSelect, registerLeaveGuard, workspace, onBackToResults, headerAction }: {
-  projectId: string; active: boolean; deliveryId?: string; snapshotId?: string
+export default function AnalystDelivery({ projectId, active, snapshotId, deliveryId, reportDelivery, onSelect, registerLeaveGuard, workspace, onBackToResults, headerAction }: {
+  projectId: string; active: boolean; deliveryId?: string; snapshotId?: string; reportDelivery?:ReportDelivery
   onSelect: (delivery: string, snapshot: string) => void; registerLeaveGuard?: RegisterLeaveGuard
   workspace?: AnalystWorkspace; onBackToResults: () => void; headerAction: ReactNode
 }) {
@@ -65,6 +68,8 @@ export default function AnalystDelivery({ projectId, active, snapshotId, deliver
     {intake.data && !delivery && <p>{t('暂无分析交付登记。')}</p>}
     {delivery && <DeliveryPackagePanel projectId={projectId} deliveryId={delivery.id} analysisOnly
       active={active} snapshotId={deliveryId === delivery.id ? snapshotId : undefined} onSelect={snapshot => onSelect(delivery.id, snapshot)}
+      reportDelivery={reportDelivery} publishReviewed={workspace?.publishReviewed} publishing={workspace?.busy}
+      publicationError={workspace?.error}
       requiredVersionId={workspace ? workspace.value?.requirement?.id ?? '' : undefined}
       registerLeaveGuard={registerLeaveGuard}
       publicationHistory={workspace && <>

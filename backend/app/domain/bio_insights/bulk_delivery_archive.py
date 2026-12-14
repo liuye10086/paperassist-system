@@ -12,7 +12,7 @@ from app.domain.files import require_file
 
 from .bulk_results import BULK_DIRECTIONS, bulk_row_class
 from .contracts import BulkSelection
-from .reproducibility import BioInsightReproductionService
+from .reproducibility import BioInsightReproductionService, matching_environment
 from .results import checked_members
 from .sources import InsightSourceReader
 
@@ -99,9 +99,25 @@ def add_filtered_tables(archive, path, source_sha256, contrasts):
         raise invalid() from exc
 
 
+def archive_reusable(metadata):
+    # No need to recheck environments already preserved inside the verified ZIP.
+    missing = metadata.get('missing_environments')
+    return missing is not None and not any(matching_environment(**request)[0] for request in missing)
+
+
+def archive_metadata(package, facts_digest, restricted):
+    return dict(facts_digest=facts_digest, manifest_sha256=package['manifest_sha256'],
+                analysis_inputs_self_contained=package['analysis_inputs_self_contained'],
+                restricted_materials=list(restricted), reproduction_state=package['reproduction_state'],
+                missing_environments=package['missing_environments'])
+
+
 class BulkDeliveryArchive(BioInsightReproductionService):
-    def _add_reproduction(self, archive, project, identifier, *, resource=False):
+    def _add_reproduction(self, archive, project, identifier, missing, *, resource=False):
         package = self.export(project, identifier, resource=resource, allow_data_only=True)
+        runtime = package['missing_environment']
+        if runtime and runtime not in missing:
+            missing.append(runtime)
         name = ('resources' if resource else 'results') + f'/{identifier}.zip'
         with package['file'] as handle:
             record = add_generated(archive, name, handle)
@@ -120,6 +136,16 @@ class BulkDeliveryArchive(BioInsightReproductionService):
                     break
                 cursor = page['next_cursor']
             archive.add_json(f'tasks/{task_id}-events.json', dict(task_id=task_id, events=events))
+
+    def restrictions(self, project, facts):
+        if not facts['evidence']:
+            return ()
+        with self.store.connection() as db:
+            return self.restricted_material_shas(db, project, facts['evidence'])
+
+    def verify_restrictions(self, project, facts, expected):
+        if self.restrictions(project, facts) != tuple(expected):
+            raise invalid('bio_insight_source_incomplete', 410)
 
     def restricted_material_shas(self, db, project, evidence):
         hashes = [item['sha256'] for item in evidence if item['kind'] == 'experimental_material']
@@ -198,8 +224,9 @@ class BulkDeliveryArchive(BioInsightReproductionService):
                     raise invalid('bio_insight_source_incomplete', 410)
                 self._add_evidence(archive, db, project, facts['evidence'], restricted)
 
-            packages = [self._add_reproduction(archive, project, version_id) for version_id in results]
-            packages.extend(self._add_reproduction(archive, project, row['id'], resource=True) for row in resource_rows)
+            missing = []
+            packages = [self._add_reproduction(archive, project, version_id, missing) for version_id in results]
+            packages.extend(self._add_reproduction(archive, project, row['id'], missing, resource=True) for row in resource_rows)
             self._add_task_events(archive, task_ids)
             if change_table is not None:
                 add_generated(archive, 'sensitivity/feature-changes.tsv', change_table)
@@ -221,7 +248,10 @@ class BulkDeliveryArchive(BioInsightReproductionService):
             if report_identity is not None:
                 manifest['report'] = report_identity
             handle, manifest_sha256 = archive.finish(manifest)
-            return dict(file=handle, manifest_sha256=manifest_sha256, analysis_inputs_self_contained=self_contained)
+            states = {item['reproduction_state'] for item in packages}
+            return dict(file=handle, manifest_sha256=manifest_sha256, analysis_inputs_self_contained=self_contained,
+                        reproduction_state=next(iter(states)) if len(states) == 1 else 'partial',
+                        missing_environments=missing)
         except BaseException:
             archive.close()
             raise

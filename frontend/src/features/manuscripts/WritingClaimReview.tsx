@@ -3,10 +3,11 @@ import {useI18n} from '../../shared/i18n'
 import {evidenceBase,evidencePage,validClaim,validEvidence,validEvidencePage,validReview,validReviewInput,type Claim,type Evidence,type ReviewInput,type Review} from '../literature/evidenceApi'
 import type {Page} from '../literature/literatureApi'
 import type {ClaimFragment} from '../literature/citationApi'
-import {type LocalManifest} from './writingLiveTypes'
+import type {LocalManifest} from './writingLiveTypes'
 import {useWritingOperation} from './useWritingOperation'
 import type {ProjectEvidenceOption} from './writingEvidenceOptions'
-import ParagraphReferenceExcerpts,{readingScopeLabels as scopeLabels} from './ParagraphReferenceExcerpts'
+import ParagraphReferenceExcerpts from './ParagraphReferenceExcerpts'
+import {readingScopeLabels as scopeLabels} from './readingScopeLabels'
 type Option={key:string;label:string;title:string;scope:Evidence['reading_scope'];texts:string[];project_reference_id:string;metadata_version_id:string;frozen:boolean;origin:Record<string,unknown>}
 type Props={projectId:string;text:string;context:string;language:'en'|'zh-CN';manifest:LocalManifest;onBinding:(claim:ClaimFragment|null,evidence:Evidence[])=>void
  /** Customer view (B03 task 7): the paragraph name, project literature added after freezing, and the trip to add more. */

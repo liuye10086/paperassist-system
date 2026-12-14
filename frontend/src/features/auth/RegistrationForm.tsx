@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { apiFetch } from '../../shared/api/client'
 import { STANDARD_REQUEST_TIMEOUT_MS } from '../../shared/api/requestTimeouts'
-import { apiError, useI18n } from '../../shared/i18n'
+import { apiError, useI18n } from '../../shared/i18n/auth'
 
 type Submission = { controller: AbortController; timeout: number }
 

@@ -37,9 +37,13 @@ const BioObservationMapping=forwardRef<MappingPreparation,MappingProps>(function
  async function inspect(){if(!fileId||busy||!valid)return;const c=new AbortController();request.current=c;setBusy(true);setError('');setPreview(null);try{const v=await bioRequest<Preview>(`${base}/bio-observation-map-table-previews`,{...jsonRequest({raw_source:source,file_id:fileId,sheet:/^\d+$/.test(sheet)?Number(sheet):sheet,mapping:Object.fromEntries(Object.entries(columns).filter(([key,v])=>v.trim()&&(!tableFiles||key!=='sample_id'||designVersionId))),design_version_id:designVersionId}),signal:c.signal});if(alive.current&&!c.signal.aborted)setPreview({...v,designId:designVersionId})}catch(cause){if(alive.current&&!c.signal.aborted)setError(safeError(cause,'映射预览失败，请核对列名。'))}finally{if(alive.current)setBusy(false);if(request.current===c)request.current=null}}
  async function loadFixed(){const targetSet=saved?.set_id??currentSetId,targetVersion=saved?.id??currentVersionId;if(!targetSet||!targetVersion||busy||!valid)return;const c=new AbortController();request.current=c;setBusy(true);setError('');try{let all:MappingRow[]=[],p=1,first:BioMap|null=null;do{const value:BioMap=await bioRequest<BioMap>(`${base}/bio-observation-maps/${encodeURIComponent(targetSet)}/versions/${encodeURIComponent(targetVersion)}?page=${p}&page_size=50`,{signal:c.signal});if(!alive.current||c.signal.aborted)return;if(value.id!==targetVersion||value.set_id!==targetSet||value.raw_source.project_id!==projectId||value.raw_source.dataset_version_id!==source.dataset_version_id||!Array.isArray(value.rows)||value.rows.length===0&&all.length<value.total)throw Error('format');first??=value;all=[...all,...value.rows];if(all.length>20000)throw Error('limit');p++}while(all.length<first!.total);if(alive.current&&!c.signal.aborted){rememberComplete(first!,all);setDraftHead(targetVersion);setSaved(first);setRows(all);setAllLoaded(true);setDirty(false);setPage(1)}}catch(cause){if(alive.current&&!c.signal.aborted)setError(safeError(cause,'映射读取失败，请重试。'))}finally{if(alive.current)setBusy(false);if(request.current===c)request.current=null}}
  const mapConflict=dirty&&draftHead!==currentVersionId
- useEffect(()=>{
-  if(!dirty&&draftHead!==currentVersionId){setSaved(null);setRows([]);setTableSource(null);setAllLoaded(true);setDraftHead(currentVersionId)}
- },[currentVersionId,dirty,draftHead])
+ if(!dirty&&draftHead!==currentVersionId){
+  setSaved(null)
+  setRows([])
+  setTableSource(null)
+  setAllLoaded(true)
+  setDraftHead(currentVersionId)
+ }
  async function readDetails(target:MapDetails){
   if(!alive.current)return
   recovering.current=target;setRecovery(target);if(request.current)return

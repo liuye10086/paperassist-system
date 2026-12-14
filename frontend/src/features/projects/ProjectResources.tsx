@@ -1,23 +1,23 @@
-import BioInsightsWorkspace from '../bio-insights/BioInsightsWorkspace'
+import { OnFirstVisit } from '../../shared/components/OnFirstVisit'
+import { AnalysisSetup, BioImports, BioInsightsWorkspace, ProjectRequirements } from './projectPanels'
 import BulkWorkflowWorkspace,{BulkWorkflowNav} from '../bio-insights/BulkWorkflowWorkspace'
 import {bulkRoute,continueBulkRoute} from '../bio-insights/bulkWorkflow'
 import {isInsightView} from '../bio-insights/state'
 import {STANDARD_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
 import BioUpload from '../bioinformatics/BioUpload'
-import BioImports from '../bioinformatics/BioImports'
 import BioReaderReportWorkspace from '../bio-reader-reports/BioReaderReportWorkspace'
 import type { AnalysisNavigation } from './analysisViews'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { onApiSessionChanged } from '../../shared/api/client'
 import { useI18n } from '../../shared/i18n'
 import BatchUpload from '../files/BatchUpload'
 import ExcelPreview from '../files/ExcelPreview'
 import type { SavedPreviewState } from '../files/ExcelPreview'
 import ProjectFileLibrary from '../files/ProjectFileLibrary'
-import { fileRequest } from '../files/fileLibraryApi'
+import { fileRequest, isAnalysisWorkbook } from '../files/fileLibraryApi'
 import type { ProjectFile } from '../files/fileLibraryApi'
-import AnalysisSetup from '../analysis/AnalysisSetup'
-import ProjectRequirements from '../analysisPlan/ProjectRequirements'
+import type { PreparedDatasetAnalysisSource } from '../analysis/datasetSource'
+import { PreparedAnalysisContext } from '../datasetPreparation/preparedAnalysisContext'
 import type { ProjectSection } from './WorkspaceShell'
 import type { ResourceNavigation } from './resourceViews'
 import type { RegisterLeaveGuard } from './useDraftLeaveGuard'
@@ -36,7 +36,7 @@ import { AnalystMaterialsRequest } from '../analyst/AnalystProgress'
 import type { AnalystWorkspace } from '../analyst/useAnalystWorkspace'
 import type { NativeDeliveryTarget } from '../analyst/NativeDeliveryArtifact'
 
-type Props = { analysisOnly?:boolean; assigned?:boolean; assignmentRevision?:number; onDeliveries?:()=>void; analystWorkspace?:AnalystWorkspace; headerAction?:ReactNode; allowNewAnalysis?:boolean; savedRequirement?:Version|null; onRequirements?: (panel?:'materials') => void; projectId: string; onSaved: () => void; section: ProjectSection; onSectionChange: (section: ProjectSection) => void; active?: boolean; outputLanguage?:'zh-CN'|'en'; bulkOverviewRevision?:number
+type Props = { researchTopic?:string; analysisOnly?:boolean; assigned?:boolean; assignmentRevision?:number; onDeliveries?:()=>void; analystWorkspace?:AnalystWorkspace; headerAction?:ReactNode; allowNewAnalysis?:boolean; savedRequirement?:Version|null; onRequirements?: (panel?:'materials') => void; projectId: string; onSaved: () => void; section: ProjectSection; onSectionChange: (section: ProjectSection) => void; active?: boolean; outputLanguage?:'zh-CN'|'en'; bulkOverviewRevision?:number
   onBackToResults?: () => void
   navigationSequence?: number
   analysisNavigation?: AnalysisNavigation; onAnalysisNavigate?: (next:AnalysisNavigation)=>void; resourceNavigation?: ResourceNavigation; onResourceNavigate?: (next: ResourceNavigation) => void; registerLeaveGuard?: RegisterLeaveGuard }
@@ -50,23 +50,24 @@ function ResourceScope({ projectId, onSaved, section, onSectionChange, active = 
   return <ResourceContent projectId={projectId} onSaved={onSaved} section={section} onSectionChange={onSectionChange} active={active} onUnavailable={denied} {...navigationProps} />
 }
 
-function ResourceContent({ projectId, onSaved, section, onSectionChange, onUnavailable, active, resourceNavigation, onResourceNavigate, registerLeaveGuard, analysisNavigation, onAnalysisNavigate, onRequirements, onDeliveries, analystWorkspace, headerAction, onBackToResults, assignmentRevision, savedRequirement, allowNewAnalysis=true, outputLanguage, bulkOverviewRevision=0, navigationSequence=0, analysisOnly=false, assigned=false }: Props & { onUnavailable: () => void }) {
+function ResourceContent({ researchTopic, projectId, onSaved, section, onSectionChange, onUnavailable, active, resourceNavigation, onResourceNavigate, registerLeaveGuard, analysisNavigation, onAnalysisNavigate, onRequirements, onDeliveries, analystWorkspace, headerAction, onBackToResults, assignmentRevision, savedRequirement, allowNewAnalysis=true, outputLanguage, bulkOverviewRevision=0, navigationSequence=0, analysisOnly=false, assigned=false }: Props & { onUnavailable: () => void }) {
   const { t } = useI18n()
   const [localNavigation, setLocalNavigation] = useState<ResourceNavigation>({ view: 'list', fileId: '' })
   const [uploadKind, setUploadKind] = useResearchDraft<'documents'|'bio'>(projectId,'resource-upload-kind',()=> 'documents')
   const navigation = resourceNavigation ?? localNavigation
-  const [uploadVisited, setUploadVisited] = useState(navigation.view === 'upload')
-  const [previewVisited, setPreviewVisited] = useState(navigation.view === 'preview')
-  if (navigation.view === 'upload' && !uploadVisited) setUploadVisited(true)
-  if (navigation.view === 'preview' && !previewVisited) setPreviewVisited(true)
   function navigate(next: ResourceNavigation) { if (onResourceNavigate) onResourceNavigate(next); else setLocalNavigation(next) }
   function openMaterials() { navigate({ view: 'list', fileId: '' }) }
   const [localAnalysis,setLocalAnalysis]=useState<AnalysisNavigation>({view:'overview',fileId:''})
   const analysis=analysisNavigation??localAnalysis
-  const [requirementsVisited,setRequirementsVisited]=useState(analysis.view==='research-request')
-  if(analysis.view==='research-request'&&!requirementsVisited)setRequirementsVisited(true)
   function navigateAnalysis(next:AnalysisNavigation){(onAnalysisNavigate??setLocalAnalysis)(continueBulkRoute(analysis,next))}
   const analysisActive=!!active&&section==='analysis'
+  const [requestedSource, setRequestedSource] = useState<PreparedDatasetAnalysisSource>()
+  const consumeRequestedSource = useCallback(() => setRequestedSource(undefined), [])
+  // Routing and the explicit version choice are batched. Drop the choice immediately
+  // if a leave guard rejected the route, or the user opened another file or view.
+  if (requestedSource && (!analysisActive || analysis.view !== 'setup' || analysis.fileId !== requestedSource.file_id)) {
+    setRequestedSource(undefined)
+  }
   const bulkHome=analysis.view==='bulk-workflow'
   const intake=useResearchRead<Intake>(`${projectBase(projectId)}/research-intake`,Boolean(active)&&(section==='analysis'||section==='files'))
   const fixed=useResearchRead<Version>(analysis.entry?`${projectBase(projectId)}/requirements/${encodeURIComponent(analysis.entry.requirementVersionId)}`:'',analysisActive&&!!analysis.entry)
@@ -104,7 +105,17 @@ function ResourceContent({ projectId, onSaved, section, onSectionChange, onUnava
     if (section === 'files') navigate({view:'quality',fileId:'',bio:next})
     else navigateAnalysis(next)
   }
-  const [files, setFiles] = useState<ProjectFile[]>([])
+  const [attempt, setAttempt] = useState(0)
+  const needsFiles = filesActive || analysisActive
+  const fileRead = useMemo(() => ({ projectId, needsFiles, attempt }), [projectId, needsFiles, attempt])
+  const [settled, setSettled] = useState<{
+    request: typeof fileRead; section: ProjectSection; files: ProjectFile[]; error: string
+  } | null>(null)
+  const files = settled?.files ?? []
+  // Materials and analysis share a verified list. Parsing and failed reads need another check on entry.
+  const incomplete = files.some(file => file.parse_status !== 'parsed' && file.parse_status !== 'stored')
+  const loading = needsFiles && (settled?.request !== fileRead || (settled.section !== section && (incomplete || !!settled.error)))
+  const error = !loading && settled?.request === fileRead ? settled.error : ''
   const imports=useEntryImports(projectId,Boolean(active)&&(section==='files'||section==='analysis')&&files.some(file=>file.parse_status==='stored'),section==='analysis'?analysis.view:navigation.view)
   const requestedTypes=current?analysisScopes(current).filter(scope=>scope.id.startsWith('customer.type.')):[]
   const assignedOverview=assigned && section==='analysis' && !analysis.entry && analysis.view==='overview'
@@ -116,15 +127,12 @@ function ResourceContent({ projectId, onSaved, section, onSectionChange, onUnava
   const suggestTriplet=assigned&&analysis.intent==='single_cell_import'&&!analysis.fileId&&entryAvailable
   const initialFileIds=linkedOriginal?[analysis.fileId]:suggestTriplet?singleCellMtxFiles(files).map(file=>file.id):undefined
   const mappingFiles=assigned?files.filter(file=>
-    file.file_type==='xlsx'&&file.parse_status==='parsed' ||
+    isAnalysisWorkbook(file) ||
     file.file_type==='bio_component'&&/\.(csv|tsv)$/i.test(file.filename)&&!/^(features|genes|barcodes)\.tsv$/i.test(file.filename)
   ):undefined
   const design=intake.data?.current_design
   const sampleDesignId=Array.isArray(design?.content.samples)&&design.content.samples.length?design.id:undefined
-  const [attempt, setAttempt] = useState(0)
   const [uploadVersion, setUploadVersion] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [requestView, setRequestView] = useState<{section:ProjectSection; sequence:number} | null>(null)
   const atRequest = requestView?.section === section && requestView.sequence === navigationSequence
@@ -136,31 +144,50 @@ function ResourceContent({ projectId, onSaved, section, onSectionChange, onUnava
     setOpened({ id: navigation.fileId, request: 0 })
   }
 
-  function refresh() { setLoading(true); setError(''); setAttempt(value => value + 1) }
+  function refresh() { setAttempt(value => value + 1) }
   useEffect(() => {
-    if (!active || (section !== 'files' && section !== 'analysis')) {
-      setLoading(false)
-      setError('')
-      return undefined
-    }
+    if (!loading) return
     const controller = new AbortController()
     let live = true
     const timeout = window.setTimeout(() => controller.abort(), STANDARD_REQUEST_TIMEOUT_MS)
-    void fileRequest<ProjectFile[]>(`/api/v1/projects/${projectId}/files`, controller.signal, onUnavailable)
+    void fileRequest<ProjectFile[]>(`/api/v1/projects/${fileRead.projectId}/files`, controller.signal, onUnavailable)
       .then(result => {
         if (!Array.isArray(result)) throw new Error('format')
-        if (live && !controller.signal.aborted) setFiles(result)
+        if (!live || controller.signal.aborted) return
+        setSettled({ request: fileRead, section, files: result, error: '' })
       })
-      .catch(() => { if (live) setError('文件列表读取失败，请确认后端服务正常后重试。') })
-      .finally(() => { window.clearTimeout(timeout); if (live) setLoading(false) })
+      .catch(() => {
+        if (live) setSettled(previous => ({
+          request: fileRead, section, files: previous?.files ?? [], error: '文件列表读取失败，请确认后端服务正常后重试。',
+        }))
+      })
+      .finally(() => window.clearTimeout(timeout))
     return () => { live = false; controller.abort(); window.clearTimeout(timeout) }
-  }, [active, projectId, attempt, onUnavailable, section])
+  }, [fileRead, loading, section, onUnavailable])
 
   function batchChanged() { setUploadVersion(value => value + 1); refresh(); onSaved() }
   function refreshMaterials(){refresh();imports.refresh()}
   function openUpload(){openResource({view:'upload',fileId:''})}
   function openBulkUpload(){setUploadKind('bio');openUpload()}
   const canContinueMaterials=!loading&&!error&&files.some(file=>file.parse_status==='stored'||file.parse_status==='parsed')
+  function openTableQuality(fileId: string) {
+    const tableEntry = analysis.intent === 'table' ? analysis.entry : undefined
+    openResource({view:'quality', fileId, tableEntry})
+  }
+  function tableSetup(): AnalysisNavigation {
+    const {fileId, tableEntry} = navigation
+    return tableEntry ? {view:'setup', fileId, entry:tableEntry, intent:'table'} : {view:'setup', fileId}
+  }
+  const mayOpenTable = filesActive && allowNewAnalysis && !onBackToResults && !loading && !error
+    && (navigation.tableEntry || !analysis.entry || analysis.intent === 'table') && files.some(file =>
+      file.id === navigation.fileId && isAnalysisWorkbook(file))
+  function openPreparedAnalysis(source: PreparedDatasetAnalysisSource) {
+    if (!mayOpenTable || source.file_id !== navigation.fileId) return
+    const next = tableSetup()
+    setRequestedSource(source)
+    if (onAnalysisNavigate) onAnalysisNavigate(next)
+    else { setLocalAnalysis(next); onSectionChange('analysis') }
+  }
   const canRequestMaterials = analystWorkspace && analystWorkspace.value?.status !== 'delivered'
     && (analystWorkspace.value?.requirement || atRequest)
   const materialsRequestOpen = !onBackToResults && atRequest && !!canRequestMaterials
@@ -168,7 +195,7 @@ function ResourceContent({ projectId, onSaved, section, onSectionChange, onUnava
   const materialActions = analysisOnly && <div className="analyst-material-actions">
     {onBackToResults && <button type="button" className="button-quiet" onClick={onBackToResults}>{t('返回成果列表')}</button>}
     {!onBackToResults && (section === 'files'
-      ? <button type="button" onClick={() => { setRequestView(null); navigateAnalysis(analysis) }}>{t('返回执行分析')}</button>
+      ? <button type="button" onClick={() => { setRequestView(null); navigateAnalysis(navigation.tableEntry ? tableSetup() : analysis) }}>{t('返回执行分析')}</button>
       : <button type="button" onClick={() => { setRequestView(null); openMaterials() }}>{t('查看客户资料')}</button>)}
     {!onBackToResults && canRequestMaterials && <nav className="analyst-work-views" aria-label={t('分析员工作视图')}>
       {(!guidedOverview || materialsRequestOpen)&&<button type="button" aria-pressed={!materialsRequestOpen} onClick={() => setRequestView(null)}>{t(section === 'files' ? '客户资料' : '执行分析')}</button>}
@@ -183,6 +210,7 @@ function ResourceContent({ projectId, onSaved, section, onSectionChange, onUnava
     </header> : materialActions}
     {(analysisActive || filesActive) && materialsRequestOpen && analystWorkspace &&
       <AnalystMaterialsRequest projectId={projectId} workspace={analystWorkspace}/>}
+    <OnFirstVisit active={filesActive}>
     <section hidden={section !== 'files' || materialsRequestOpen} aria-label={analysisOnly ? t('客户资料') : undefined}>
       <nav className="material-view-actions resource-view-nav" aria-label={t('材料视图')}>
           {!analysisOnly && <button type="button" aria-current={navigation.view === 'upload' ? 'page' : undefined} onClick={openUpload}>{t('上传文件')}</button>}
@@ -197,18 +225,22 @@ function ResourceContent({ projectId, onSaved, section, onSectionChange, onUnava
       </div>}
       {filesActive && navigation.view==='quality' && !navigation.fileId && !navigation.bio && qualityPanel}
       {navigation.view==='list'&&<section className="upload-preparation-summary" aria-label={t('材料准备状态')}>{imports.error&&<p role="alert">{t(imports.error)}</p>}{loading?<p role="status">{t('正在核对材料状态……')}</p>:error?<p role="alert">{t(error)} <button type="button" onClick={refreshMaterials}>{t('重新读取材料')}</button></p>:<ul>{Object.entries(files.reduce<Record<string,number>>((counts,file)=>{const label=file.parse_status==='stored'&&imports.unknown?'材料状态尚未核实':filePreparation(file,imports.data??[]).label;counts[label]=(counts[label]??0)+1;return counts},{})).map(([label,count])=><li key={label}>{t(label)} · {count}</li>)}</ul>}</section>}
-      {!analysisOnly && <><div className="upload-mode-bar" hidden={navigation.view !== 'upload'}>
+      {!analysisOnly && <OnFirstVisit active={filesActive && navigation.view === 'upload'}>
+      <div className="upload-mode-bar" hidden={navigation.view !== 'upload'}>
         <div className="upload-kind-options" role="group" aria-label={t('选择上传材料类型')}>{([['documents','表格、报告与图片'],['bio','组学与生信数据包']] as const).map(([kind,label])=><button type="button" key={kind} aria-pressed={uploadKind===kind} onClick={()=>setUploadKind(kind)}>{t(label)}</button>)}</div>
       </div>
-      <div className="resource-upload-panel" hidden={navigation.view !== 'upload' || uploadKind !== 'documents'}>{uploadVisited && <BatchUpload embedded projectId={projectId} active={filesActive && navigation.view === 'upload' && uploadKind==='documents'} onUnavailable={onUnavailable} onChanged={batchChanged} registerLeaveGuard={registerLeaveGuard} />}</div>
-      <div className="resource-upload-panel" hidden={!filesActive||navigation.view!=='upload'||uploadKind!=='bio'}><BioUpload embedded active={filesActive&&navigation.view==='upload'&&uploadKind==='bio'} projectId={projectId} onChanged={batchChanged} registerLeaveGuard={registerLeaveGuard}/></div></>}
+      <div className="resource-upload-panel" hidden={navigation.view !== 'upload' || uploadKind !== 'documents'}><BatchUpload embedded projectId={projectId} active={filesActive && navigation.view === 'upload' && uploadKind==='documents'} onUnavailable={onUnavailable} onChanged={batchChanged} registerLeaveGuard={registerLeaveGuard} /></div>
+      <div className="resource-upload-panel" hidden={!filesActive||navigation.view!=='upload'||uploadKind!=='bio'}><BioUpload embedded active={filesActive&&navigation.view==='upload'&&uploadKind==='bio'} projectId={projectId} onChanged={batchChanged} registerLeaveGuard={registerLeaveGuard}/></div>
+      </OnFirstVisit>}
+      <PreparedAnalysisContext.Provider value={mayOpenTable ? openPreparedAnalysis : null}>
       <ProjectFileLibrary projectId={projectId} active={filesActive} allowLifecycle={!assigned} uploadVersion={uploadVersion} busy={busy} resourceNavigation={navigation} onResourceNavigate={navigate} registerLeaveGuard={registerLeaveGuard} onReloadMaterials={refreshMaterials}
         previewState={previewState} onUnavailable={onUnavailable} onPreview={id => {
           setPreviewState({ id, status: 'loading' }); setOpened({ id, request: ++openSequence.current })
           navigate({ view: 'preview', fileId: id })
         }} />
+      </PreparedAnalysisContext.Provider>
       <div className="resource-upload-panel" hidden={navigation.view !== 'preview'}>
-        {previewVisited && <ExcelPreview embedded projectId={projectId} savedFile={opened} uploadVisible={false} onUnavailable={onUnavailable} onBusyChange={setBusy} onSavedPreviewChange={setPreviewState} />}
+        <OnFirstVisit active={filesActive && navigation.view === 'preview'}><ExcelPreview embedded projectId={projectId} savedFile={opened} uploadVisible={false} onUnavailable={onUnavailable} onBusyChange={setBusy} onSavedPreviewChange={setPreviewState} /></OnFirstVisit>
       </div>
       {!analysisOnly && ['upload','list','detail','preview'].includes(navigation.view)&&<footer className="upload-preparation-summary" aria-label={t('上传后的下一步')}>
         {loading?<p>{t('正在核对材料状态……')}</p>:error?<p>{t('材料状态尚未核实，请重新读取材料后继续。')}</p>:canContinueMaterials?<>
@@ -220,6 +252,8 @@ function ResourceContent({ projectId, onSaved, section, onSectionChange, onUnava
       </footer>}
       </div>
     </section>
+    </OnFirstVisit>
+    <OnFirstVisit active={analysisActive}>
     <div className={bioView?'analysis-content analysis-bio-header':'analysis-content'} hidden={section !== 'analysis' || materialsRequestOpen}>
       <nav hidden={!!onBackToResults||analysis.view==='overview'||!!analysis.entry} className="analysis-overview-nav" aria-label={t('分析工作区')}>
         <button type="button" onClick={()=>navigateAnalysis({view:'overview',fileId:analysis.fileId,entry:analysis.entry,intent:analysis.intent})}>← {t('返回分析入口')}</button>
@@ -236,13 +270,17 @@ function ResourceContent({ projectId, onSaved, section, onSectionChange, onUnava
         {analysisOnly && analysisActive && analysis.view==='overview' && !analysis.entry && !guidedOverview && qualityPanel}
         <AnalysisGuide guidedRna={guidedRna} alternateQuality={guidedOverview?qualityPanel:undefined} embedded={analysisOnly} assigned={assigned} projectId={projectId} onUpload={analysisOnly ? undefined : openUpload} version={requirement} scopeId={analysis.entry?.scopeItemId} loading={analysis.entry?fixed.loading:intake.loading&&!current} error={analysis.entry?fixedError:intake.error} onRefresh={analysis.entry?fixed.refresh:intake.refresh} files={files} filesLoading={loading} filesError={error} onReloadFiles={refreshMaterials} imports={imports.data??[]} importsUnknown={imports.unknown} importsError={imports.error} onFile={openFile} onNavigate={navigateAnalysis} onRequirements={onRequirements} onDeliveries={onDeliveries}/>
       </div>
-      {!assigned&&<div hidden={analysis.view!=='research-request'}>{requirementsVisited&&<ProjectRequirements projectId={projectId} files={files.filter((file):file is ProjectFile & {parse_status:'queued'|'parsing'|'parsed'|'failed'}=>file.parse_status!=='stored')} registerLeaveGuard={registerLeaveGuard}/>}</div>}
+      {!assigned&&<div hidden={analysis.view!=='research-request'}><OnFirstVisit active={analysisActive && analysis.view === 'research-request'}><ProjectRequirements projectId={projectId} files={files.filter((file):file is ProjectFile & {parse_status:'queued'|'parsing'|'parsed'|'failed'}=>file.parse_status!=='stored')} registerLeaveGuard={registerLeaveGuard}/></OnFirstVisit></div>}
       <div hidden={!entryAvailable||analysis.view==='overview'||analysis.view==='research-request'||bioView||insightView||researchView||readerReportView||bulkHome}>
-      <AnalysisSetup active={analysisActive} analysisOnly={analysisOnly} requireQuality={assigned} onOpenQuality={fileId=>openResource({view:'quality',fileId})} projectId={projectId} files={files.filter((file):file is ProjectFile & {parse_status:'queued'|'parsing'|'parsed'|'failed'}=>file.parse_status!=='stored'&&file.file_type==='xlsx')} filesLoading={loading} filesError={error} onReloadFiles={refresh}
+      <AnalysisSetup tableScope={entryAvailable && analysis.intent==='table' ? analysis.entry?.scopeItemId : undefined}
+        defaults={{question:researchTopic??'',output_language:outputLanguage??'zh-CN'}}
+        requestedSource={allowNewAnalysis ? requestedSource : undefined} onRequestedSourceConsumed={consumeRequestedSource}
+        active={analysisActive&&entryAvailable&&['setup','plan','profile','statistics','figure','explanation','report'].includes(analysis.view)} analysisOnly={analysisOnly} requireQuality={assigned} onOpenQuality={openTableQuality} projectId={projectId} files={files.filter((file):file is ProjectFile & {parse_status:'queued'|'parsing'|'parsed'|'failed'}=>file.parse_status!=='stored'&&file.file_type==='xlsx')} filesLoading={loading} filesError={error} onReloadFiles={refresh}
         onOpenFiles={analysisOnly ? undefined : () => onSectionChange('files')} stage={analysis.view==='overview'||analysis.view==='research-request'||analysis.view==='research-findings'||analysis.view.startsWith('bio-')||bulkHome?'setup':analysis.view as import('../analysis/analysisWorkflowContext').AnalysisStage} onStageChange={view=>navigateAnalysis({...analysis,view})} fileId={analysis.fileId} onFileChange={fileId=>navigateAnalysis({...analysis,fileId})} registerLeaveGuard={registerLeaveGuard} />
       </div>
     </div>
     </div>
+    </OnFirstVisit>
     <div className={section==='files'?'resource-bio-body':'analysis-bio-body'} hidden={!sharedBioActive || materialsRequestOpen}>
       {qualityBioActive && navigation.bio?.view!=='bio-datasets' && <div className="resource-subview-actions"><button type="button" onClick={()=>navigateBio({view:'bio-datasets',fileId:''})}>{t('返回数据集与记录')}</button></div>}
       <BioImports sampleDesignId={sampleDesignId} mappingFiles={mappingFiles} analysisOnly={analysisOnly} allowCloud={!assigned} allowNewAnalysis={allowNewAnalysis} deliveryTarget={sharedBioActive?deliveryTarget:undefined}

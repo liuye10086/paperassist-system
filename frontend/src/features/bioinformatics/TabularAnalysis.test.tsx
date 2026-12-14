@@ -24,7 +24,7 @@ const setup:TabularSetup={id:'setup1',name:'Measured metabolites',revision:1,raw
 const processed:TabularProcessed={id:'processed1',source:{kind:'bio_processed_dataset_version',schema_version:2,project_id:'p1',processed_dataset_version_id:'processed1',analysis_run_id:'run1',raw_source:raw,recipe_version_id:'recipe1',setup_id:'setup1',manifest_sha256:'a'.repeat(64),engine_version:'tabular_quantitative_v1.0.0',environment_digest:'b'.repeat(64),assay:'metabolomics',observation_level:'sample'},manifest_sha256:'a'.repeat(64),shape:{observations:8,features:3},steps:[{key:'pca',status:'not_computable',reason:'insufficient_complete_features',params:{}}],tables:[{key:'sample_qc',label:'样本QC',status:'completed',reason:null}],members:[],figures:[],manifest:{assay:'metabolomics',scale:capability.scale,summary:{raw_observations:8,retained_observations:8,excluded_observations:0,raw_features:3,retained_features:3,excluded_features:0}}}
 
 it('creates the tabular recipe from the fixed raw version without a spatial mapping',async()=>{
- vi.mocked(apiFetch).mockImplementation(async(_url,init)=>Response.json(init?.method==='POST'?setup.current_recipe:capability))
+ vi.mocked(apiFetch).mockImplementation(async(url,init)=>Response.json(init?.method==='POST'?setup.current_recipe:String(url).endsWith('/setup1')?setup:capability))
  const nav=vi.fn();render(<BioNewAnalysis projectId="p1" source={raw} onNavigate={nav}/>)
  fireEvent.click(await screen.findByText('新建定量分析配置'))
  await waitFor(()=>expect(nav).toHaveBeenCalledWith({view:'bio-analysis-setup',fileId:'',setupId:'setup1'}))
@@ -67,7 +67,7 @@ it('shows sample QC, unavailable PCA and the actual quantitative layers without 
  expect(options).toEqual(['analysis','display'])
  expect(screen.queryByText('空间与人工注释')).toBeNull()
  expect(screen.queryByText('探索性 marker')).toBeNull()
- fireEvent.click(screen.getByRole('button',{name:'准备详细报告'}))
+ fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
  const report=vi.mocked(apiFetch).mock.calls.find(([url])=>String(url).endsWith('/bio-reader-reports/prepare'))
  expect(JSON.parse(String(report?.[1]?.body)).selection).toEqual({
   kind:'processed',processed_version_id:processed.id,annotation_version_id:null,figure_version_ids:[],
@@ -235,4 +235,48 @@ it('selects a readable experimental design version and sends its exact internal 
  await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.some(([,init])=>init?.method==='POST')).toBe(true))
  const call=vi.mocked(apiFetch).mock.calls.find(([,init])=>init?.method==='POST')
  expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({design_version_id:'design-internal-uuid',expected_revision:1,raw_source:raw})
+})
+
+it('starts from the fixed raw version with edited parameters and no intermediate setup page',async()=>{
+ const nav=vi.fn(),posts:{url:string;body:Record<string,unknown>}[]=[]
+ const params={...capability.default_params,pca_components:5}
+ const recipe={...setup.current_recipe,params}
+ vi.mocked(apiFetch).mockImplementation(async(url,init)=>{
+  if(init?.method==='POST'){
+   posts.push({url:String(url),body:JSON.parse(String(init.body))})
+   return Response.json(String(url).endsWith('/bio-analysis-setups')?recipe:{id:'run1'})
+  }
+  return Response.json(String(url).endsWith('/setup1')?{...setup,current_recipe:recipe}:capability)
+ })
+ const props={projectId:'p1',source:raw,onNavigate:nav}
+ const page=render(<BioNewAnalysis {...props}/>)
+ fireEvent.change(await screen.findByLabelText('PCA 成分数'),{target:{value:'5'}})
+ expect(posts).toEqual([])
+ const start=screen.getByRole('button',{name:'开始分析'})
+ fireEvent.click(start)
+ fireEvent.click(start)
+ await waitFor(()=>expect(nav).toHaveBeenCalledWith({view:'bio-analysis',fileId:'',runId:'run1'}))
+ expect(nav).toHaveBeenCalledTimes(1)
+ expect(posts).toHaveLength(2)
+ expect(posts[0]).toMatchObject({url:'/api/v1/projects/p1/bio-analysis-setups',body:{raw_source:raw,params,expected_revision:0}})
+ expect(posts[1]).toEqual({url:'/api/v1/projects/p1/bio-analysis-runs',body:{raw_source:raw,recipe_version_id:'recipe1',expected_setup_revision:1}})
+ page.unmount()
+ render(<BioNewAnalysis {...props}/>)
+ await waitFor(()=>expect(screen.getByLabelText('PCA 成分数')).toHaveProperty('value','5'))
+ fireEvent.click(screen.getByRole('button',{name:'开始分析'}))
+ await waitFor(()=>expect(nav).toHaveBeenCalledTimes(2))
+ expect(posts).toHaveLength(3)
+ expect(posts[2]).toEqual(posts[1])
+})
+
+it('does not start or remember an unrelated setup after a new quantitative save',async()=>{
+ const nav=vi.fn()
+ const api=vi.mocked(apiFetch).mockImplementation(async(_url,init)=>Response.json(init?.method==='POST'?
+  {...setup.current_recipe,raw_source:{...raw,dataset_version_id:'other'}}:capability))
+ render(<BioNewAnalysis projectId="p1" source={raw} onNavigate={nav}/>)
+ fireEvent.click(await screen.findByRole('button',{name:'开始分析'}))
+ expect(await screen.findByText('固定来源身份不匹配，请重新打开。')).toBeTruthy()
+ expect(nav).not.toHaveBeenCalled()
+ expect(api.mock.calls.filter(([,i])=>i?.method==='POST')).toHaveLength(1)
+ expect(sessionStorage.length).toBe(0)
 })

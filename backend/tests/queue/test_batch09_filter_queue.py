@@ -6,6 +6,8 @@ import os
 import shutil
 from pathlib import Path
 import pytest
+
+from tests.queue.delivery_crash_support import replay_published
 from app.core.config import local_config
 from app.core.paths import PROJECT_ROOT
 from app.db.database import database_connection
@@ -73,9 +75,7 @@ def test_linux_filter_restart_revision_confirmation_and_duplicate_delivery(clien
     assert result['source']['schema_version']==3
     assert client.get(result['impact_download_url']).content==frozen
     assert client.post('/api/v1/tasks/'+task['id']+'/dataset-preparation/decision',json=body,headers={'Idempotency-Key':'filter-approve'}).json()==accepted
-    # The real dispatcher republishes already completed task messages.
-    with database_connection(write=True) as db:
-        db.execute('UPDATE task_outbox SET published_at=NULL,available_at=clock_timestamp() WHERE task_id=%s',(task['id'],))
+    replay_published(stack, worker_stack, task['id'])
     _v4_restart_flow(client,stack,override,base,parent,result)
     with database_connection() as db:
         assert db.execute('SELECT count(*) AS n FROM prepared_dataset_versions WHERE task_id=%s',(task['id'],)).fetchone()['n']==1

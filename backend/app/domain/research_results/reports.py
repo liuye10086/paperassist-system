@@ -1,4 +1,5 @@
 """Fixed report intents and atomic multi-format publication."""
+from contextlib import nullcontext
 import json
 
 from app.adapters.research_results_store import ResearchResultsStore,base,insert,identity,now,invalid
@@ -21,6 +22,16 @@ from app.core.exceptions import StorageError
 OUTPUT_POLICY='no_generated_pdf_v1'
 
 
+def report_renderer_identity(content):
+    """Use the statistical layout for native reports and direct statistical findings."""
+    sources = content['finding']['content']['sources']
+    if sources and all(s['source_kind'] in ('statistics_report_context', 'analysis_run') for s in sources):
+        from app.domain.statistics_reader_reports.render import renderer_identity
+    else:
+        from app.adapters.research_report_render import renderer_identity
+    return renderer_identity()
+
+
 def narrative_required(language):
     message=('Generate a reader narrative for this report before exporting.' if language=='en'
              else '请先生成此报告的详细解读，再导出报告。')
@@ -34,14 +45,19 @@ class ResearchReportService(ResearchResultsStore):
 
     @phase_guard
     def _freeze_in_phase(self,db,project,request,*,phase,progress=None,frozen_pdf_id=None,legacy_content=False,
-                         attach_reader=True,legacy_table_schema=False):
+                         attach_reader=True,legacy_table_schema=False,collection_snapshot=None):
         require_phase(phase,db,self.assets,project)
         if progress is not None:progress()
         reader=ResearchSourceReader(self.assets)
         found=self.require(db,'research_finding_versions',project,request.finding_version_id)
         # One complete validation of this binding already checks the finding's
         # exact source closure. Pin the row read above, then only format its view.
-        binding=reader._read_source_in_phase(project,dict(source_kind='research_finding_version',source_id=found['id'],sha256=found['content_sha256']),db=db,phase=phase,progress=progress)
+        material = {}
+        selection = dict(source_kind='research_finding_version', source_id=found['id'], sha256=found['content_sha256'])
+        binding = reader._read_source_in_phase(project, selection, db=db, phase=phase, progress=progress, export=material)
+        if collection_snapshot is not None:
+            from app.domain.report_collections.contracts import verify_collection_contents
+            verify_collection_contents(collection_snapshot, material.get('collection_snapshot'))
         verified=self.verify_content(found)
         if binding.content!=verified:raise invalid()
         finding=ResearchFindingService.format_view(found,verified)
@@ -54,9 +70,8 @@ class ResearchReportService(ResearchResultsStore):
         if native:
             if len(native)!=1 or len(finding['content']['sources'])!=1 or finding['content']['sources'][0]['source_kind']!='bio_report_context' or request.figure_version_ids:
                 raise invalid('research_source_conflict',422)
-            from app.domain.bio_reader_reports import BioReaderReportService
-            native_material=BioReaderReportService(self.assets).export_material(db,project,native[0]['source_id'],phase=phase,progress=progress)
-            if native_material['language']!=request.language:
+            native_material = material
+            if native_material.get('language') != request.language:
                 raise invalid('research_source_conflict',422)
             figures=native_material['figures'];images=native_material['images'];files=native_material['files']
         statistics=[source for source in source_closure(finding['content']['sources']) if source['source_kind']=='statistics_report_context']
@@ -67,8 +82,13 @@ class ResearchReportService(ResearchResultsStore):
             from app.domain.statistics_reader_reports.service import StatisticsReaderReportService
             statistics_service=StatisticsReaderReportService(self.assets)
             statistics_id=statistics[0]['source_id']
-            statistics_material=statistics_service.export_material(db,project,statistics_id,phase=phase,progress=progress)
-            if statistics_material['language']!=request.language:
+            statistics_material = material
+            if statistics_material.get('language') != request.language:
+                raise invalid('research_source_conflict',422)
+            if statistics_material.get('summary_only') and (
+                    not attach_reader or request.reader_narrative_id or request.root_id
+                    or request.title != statistics_material['title']
+                    or not statistics_service.prepared_finding(db,project,statistics_id,request.finding_version_id)):
                 raise invalid('research_source_conflict',422)
             figures=statistics_material['figures'];images=statistics_material['images'];files=statistics_material['files']
         for index,identifier in enumerate(request.figure_version_ids,1):
@@ -146,7 +166,12 @@ class ResearchReportService(ResearchResultsStore):
             payload['statistics_pairs']=statistics_material['paired_readings']
         return content,bindings,payload
 
-    def create(self,project,request,key,root_id=None):
+    def create(self, project, request, key, root_id=None):
+        identifier, status = self.enqueue_report(project, request, key, root_id)
+        return self.get(project, identifier), status
+
+    def enqueue_report(self, project, request, key, root_id=None, *, connection=None):
+        """Admit a local export inside either the HTTP or narrative publication transaction."""
         require_key(key)
         request=ResearchReportRequest.model_validate(request.model_dump(mode='json') if isinstance(request,ResearchReportRequest) else request)
         body=request.model_dump(mode='json')
@@ -155,7 +180,8 @@ class ResearchReportService(ResearchResultsStore):
             body.pop('reader_narrative_id')
         sha=digest(body)
         if root_id and root_id!=request.root_id:raise invalid('research_revision_conflict')
-        with self.store.connection(write=True) as db:
+        transaction = nullcontext(connection) if connection is not None else self.store.connection(write=True)
+        with transaction as db:
             self.lock(db,project,'report:'+str(request.root_id or key))
             replay=db.execute('SELECT * FROM research_report_versions WHERE project_id=%s AND user_id=%s AND request_key=%s',(project,self.store.user_id,key)).fetchone()
             if not replay:
@@ -187,13 +213,11 @@ class ResearchReportService(ResearchResultsStore):
                 if same_head_request:
                     sources=content['finding']['content']['sources']
                     if len(sources)!=1 or sources[0]['source_kind']!='bio_report_context':raise invalid('research_revision_conflict')
-                if not request.reader_narrative_id and content.get('reader_report',{}).get('origin')!='saved_explanation_reuse':
+                if not request.reader_narrative_id and content.get('reader_report',{}).get('origin') not in (
+                        'saved_explanation_reuse', 'statistics_summary'):
                     raise narrative_required(request.language)
                 identifier=identity(project,'report',key);task_id=identity(project,'report-task',key);moment=now()
-                from app.adapters.research_report_render import renderer_identity
-                if any(s['source_kind']=='statistics_report_context' for s in content['finding']['content']['sources']):
-                    from app.domain.statistics_reader_reports.render import renderer_identity
-                snapshot=dict(schema_version=1,kind='research_report',workflow_version='research_report_v1',project_id=project,report_version_id=identifier,renderer_identity=renderer_identity(),
+                snapshot=dict(schema_version=1,kind='research_report',workflow_version='research_report_v1',project_id=project,report_version_id=identifier,renderer_identity=report_renderer_identity(content),
                     request=body,output_policy=OUTPUT_POLICY,content_sha256=digest(content),source_file_ids=sorted({f for s in bindings for f in s.source_file_ids}),
                     output_language=request.language,real_model_calls=False,real_network_calls=False)
                 signature=dict(content_sha256=snapshot['content_sha256'],renderer_identity=snapshot['renderer_identity'],output_policy=OUTPUT_POLICY)
@@ -214,7 +238,7 @@ class ResearchReportService(ResearchResultsStore):
                     for source in bindings:self.bind(db,project,'report',identifier,source)
                     append_checkpoint(db,task,'check','check',dict(input_version=input_version(task),stage='report'))
                     self.store.append_event(db,task,'created');self.store.enqueue(db,task);status=201
-        return self.get(project,identifier),status
+        return identifier, status
 
     def _reusable_report(self,db,project,request,snapshot,parent):
         rows=db.execute("""SELECT r.* FROM research_report_versions r JOIN tasks t ON t.id=r.task_id

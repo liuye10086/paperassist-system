@@ -14,7 +14,7 @@ test('comparison plot opens v5 external preview and waits for an independent sen
  const preview={version:5,provider:'openai',task_type:'boxplot',source_digest:'digest',has_saved_result:false,source:{filename:'synthetic.xlsx',sheet_name:source.sheet_name,dataset_version:source.dataset_version,parent_dataset_version:source.parent_dataset_version,dataset_kind:'prepared'},summary:{valid_count:6,excluded_count:1,group_count:2,figure_kind:'group_boxplot',method:'welch_t',mode:null,output_language:'en',variable_count:1,variables:comparisonResult.variables,design:'independent',paired_direction:null,posthoc:'none',observation_basis:'independent_rows'},labels:[{key:'field:C',value:'Outcome'},{key:'unit:C',value:'kg'},{key:'group:0',value:'Treatment'},{key:'group:1',value:'Control'}]}
  const fetch=vi.fn(async(url:string,_init?:RequestInit)=>Response.json(url.endsWith('/plot-config')?{configured:true,message:'',model:'synthetic'}:url.endsWith('/disclosure')?preview:{current_revision:2,is_current:true,figure:null,job:null,task:null}));vi.stubGlobal('fetch',fetch)
  render(<BoxplotFigure {...props} filename="synthetic.xlsx" figureKind="group_boxplot"/>)
- await userEvent.click(await screen.findByRole('button',{name:'使用 OpenAI 生成组间箱线图'}))
+ await userEvent.click(await screen.findByRole('button',{name:'查看或修改外发名称'}))
  expect(await screen.findByRole('button',{name:'确认发送并生成'})).toBeTruthy()
  expect(screen.getByLabelText('分组 1 名称')).toBeTruthy()
  expect(fetch.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0)

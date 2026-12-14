@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from types import SimpleNamespace
 import pytest
+import sys
 from tests.domain.test_analysis_plan import sample,selection
 
 @pytest.fixture(autouse=True)
@@ -32,3 +33,34 @@ def test_new_engine_cannot_downgrade_when_execution_task_is_missing(monkeypatch)
     monkeypatch.setattr(verification,'_storage_connection',no_row)
     with pytest.raises(StorageError):verification.require_receipt(SimpleNamespace(db_config=None),'p','f',{'id':'r','engine':{'execution_contract':'fixed_statistics_v2'}})
     assert verification.require_receipt(SimpleNamespace(db_config=None),'p','f',{'id':'old','engine':{'id':'legacy'}}) is False
+
+@pytest.mark.skipif(sys.platform!='linux',reason='requires the real Linux worker')
+def test_profile_bootstrap_preserves_exact_precision_checks_without_loading_model_libraries():
+    import json
+    import subprocess
+    from app.adapters.fixed_statistics_process import run_statistics_isolated
+
+    # Exercise the actual bootstrap in a fresh process so previous tests cannot hide extra imports.
+    child = subprocess.run([sys.executable, '-c', '''
+import sys
+from app.adapters.fixed_statistics_runner import prepare_runtime
+prepare_runtime('profile_numeric')
+assert 'app.domain.dataset_profile.numeric' in sys.modules
+for name in ('numpy', 'scipy', 'statsmodels', 'fastapi', 'openpyxl'):
+    assert name not in sys.modules, name
+'''], capture_output=True, text=True, timeout=15)
+    assert child.returncode == 0, child.stderr
+
+    def profile(values):
+        rows = [dict(row=i, column=4, value=v) for i, v in enumerate(values, 2)]
+        body = json.dumps(dict(task_type='profile_numeric', rows=rows, selection={})).encode()
+        value = run_statistics_isolated(body, timeout_seconds=8, bootstrap_kind='profile_numeric')
+        assert value['status'] == 'ok', value
+        return value['result']
+
+    clean = profile(['0', '1', '2', '3', '20'])
+    assert clean['numeric']['median'] == 2 and clean['numeric']['upper_fence'] == '6'
+    assert clean['outlier_rows'] == [6] and clean['precision_rows'] == []
+    rejected = profile(['9007199254740992', '1e-600', '1e500', '1'])
+    assert rejected['numeric']['status'] == 'unavailable'
+    assert rejected['precision_rows'] == [2, 3, 4]

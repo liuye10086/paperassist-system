@@ -4,6 +4,45 @@ import useDeliveryOperation from './useDeliveryOperation'
 import {clearApiSession} from '../../shared/api/client'
 const base='/api/v1/projects/p1/deliveries/d1'
 afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals()})
+it('keeps the original key and draft if an acceptance receipt names another frozen snapshot',async()=>{
+ const body={snapshot_sha256:'a'.repeat(64),scope:'Scope',kind:'accept',comment:'Details'}
+ const receive=vi.fn(),fetcher=vi.fn(async()=>Response.json({id:'event',...body,snapshot_id:'s2'}))
+ vi.stubGlobal('fetch',fetcher)
+ const h=renderHook(()=>useDeliveryOperation('p1','d1','acceptance:s1',receive))
+ await act(()=>h.result.current.submit('acceptance',base+'/snapshots/s1/acceptances',body,base+'/snapshots/s1/acceptances'))
+ expect(receive).not.toHaveBeenCalled()
+ expect(h.result.current.unknown).toBe(true)
+ expect(h.result.current.pendingBody).toEqual(body)
+ expect(h.result.current.value).toBeNull()
+ expect(fetcher).toHaveBeenCalledTimes(1)
+})
+it('changes pending intent with the project without retrying the previous project or losing its key',async()=>{
+ const fetcher=vi.fn(async()=>{throw Error('lost')})
+ vi.stubGlobal('fetch',fetcher)
+ const h=renderHook(({id}:{id:string})=>useDeliveryOperation(id,'d1','freeze'),{initialProps:{id:'p1'}})
+ await act(()=>h.result.current.submit('freeze',base+'/snapshots',{change_note:'Private note'},base+'/snapshots/requests/{key}'))
+ expect(h.result.current.unknown).toBe(true)
+ h.rerender({id:'p2'})
+ expect(h.result.current.unknown).toBe(false)
+ expect(h.result.current.pendingBody).toBeUndefined()
+ await act(()=>h.result.current.lookup())
+ expect(fetcher).toHaveBeenCalledTimes(1)
+ h.rerender({id:'p1'})
+ expect(h.result.current.unknown).toBe(true)
+ expect(h.result.current.pendingBody).toEqual({change_note:'Private note'})
+})
+it('does not restore a pending operation from another snapshot in the same delivery',async()=>{
+ const fetcher=vi.fn(async()=>{throw Error('lost')});vi.stubGlobal('fetch',fetcher)
+ const first=renderHook(()=>useDeliveryOperation('p1','d1','package:s1'))
+ await act(()=>first.result.current.submit('package',base+'/snapshots/s1/package',{},base+'/snapshots/s1/package'))
+ first.unmount()
+ const storage=Object.keys(sessionStorage).find(key=>key.endsWith('package:s1'))!
+ sessionStorage.setItem(storage.replace('package:s1','package:s2'),sessionStorage.getItem(storage)!)
+ const second=renderHook(()=>useDeliveryOperation('p1','d1','package:s2'))
+ await act(()=>second.result.current.lookup())
+ expect(fetcher).toHaveBeenCalledTimes(1)
+ expect(second.result.current.unknown).toBe(false)
+})
 it('requires an original-key lookup before retrying a lost freeze and retains its exact body after remount',async()=>{
  let posts=0
  const fetcher=vi.fn(async(_url:string,init?:RequestInit)=>{if(init?.method==='POST'){posts++;if(posts===1)throw Error('lost');return Response.json({id:'saved'})}return Response.json({detail:{code:'research_source_not_found'}},{status:404})});vi.stubGlobal('fetch',fetcher)

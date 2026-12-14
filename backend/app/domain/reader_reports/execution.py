@@ -17,15 +17,7 @@ from app.domain.tasks.errors import classify_read_error
 from app.domain.tasks.waits import allowed_recovery_actions, get_open_wait, resolve_open_wait
 
 from .contracts import CALL_KEY, TASK_TYPE
-from .service import ReaderReportService, artifact_sha, input_version
-
-
-def _checkpoint(db, task):
-    row = db.execute('SELECT * FROM task_checkpoints WHERE task_id=%s ORDER BY seq DESC LIMIT 1',
-                     (task['id'],)).fetchone()
-    if not row or row['state_json'].get('input_digest') != task['input_digest']:
-        raise source_conflict()
-    return row
+from .service import ReaderReportService, artifact_sha, input_version, narrative_checkpoint
 
 
 def _call(db, task):
@@ -114,7 +106,7 @@ def _execute(repository, lease, provider):
     with repository.connection() as db:
         task = repository.require_lease(db, lease)
         repository.require_owner(db, task)
-        _checkpoint(db, task)
+        narrative_checkpoint(db, task)
         service = ReaderReportService(scoped_store(task['user_id'], repository.config, repository.assets.directory))
         identifier = input_version(task)['narrative_id']
         row, _ = service.row(db, task['project_id'], identifier)
@@ -193,10 +185,31 @@ def _execute(repository, lease, provider):
         if result == {'validation_status': 'invalid'}:
             repository._finish(db, task, 'failed', 'model_response_invalid')
         else:
-            previous = _checkpoint(db, task)
-            append_checkpoint(db, task, 'done', 'done', previous['state_json'], previous)
+            previous = narrative_checkpoint(db, task)
             repository._finish(db, task, 'succeeded', None)
+            state = dict(previous['state_json'])
+            if fresh['request_json'].get('export_when_ready'):
+                state['export'] = _export(db, service, fresh)
+            append_checkpoint(db, task, 'done', 'done', state, previous)
         return service.store.public_task(task)
+
+
+def _export(db, service, narrative):
+    """Keep the paid, verified interpretation even when local admission needs a new version."""
+    from app.domain.research_results.reports import ResearchReportService
+
+    report = {**narrative['request_json']['report'], 'reader_narrative_id': narrative['id']}
+    db.execute('SAVEPOINT reader_export')
+    try:
+        identifier, _ = ResearchReportService(service.assets).enqueue_report(
+            narrative['project_id'], report, 'reader-export:' + narrative['id'], connection=db)
+    except StorageError as error:
+        db.execute('ROLLBACK TO SAVEPOINT reader_export')
+        result = dict(error_code=error.code)
+    else:
+        result = dict(report_id=identifier, root_id=report['root_id'], expected_revision=report['expected_revision'])
+    db.execute('RELEASE SAVEPOINT reader_export')
+    return result
 
 
 def retry_in_transaction(store, db, task, expected_revision, *, assets=None):
@@ -225,7 +238,7 @@ def retry_in_transaction(store, db, task, expected_revision, *, assets=None):
         )
     if not call or not call['provider_response_id']:
         service.require_no_replacement(db, row, has_reservation=bool(call and call['status'] == 'reserved'))
-    _checkpoint(db, task)
+    narrative_checkpoint(db, task)
     task.update(status='queued', revision=expected_revision+1, reason_code='retry_requested', error_code=None,
                 updated_at=max(now(), task['updated_at']), _retry_reason='manual_retry')
     store.update_task(db, task, expected_revision)

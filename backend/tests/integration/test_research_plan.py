@@ -214,6 +214,8 @@ def test_research_lineage_tampering_is_rejected(client, target):
             value = copy.deepcopy(view['result']); value.pop('sha256'); value['research_request']['question'] = 'forged'
             db.execute('UPDATE confirmed_analysis_plans SET plan_json=%s WHERE task_id=%s', (Jsonb(value), task['id']))
     assert client.get('/api/v1/tasks/'+task['id']+'/analysis-plan').status_code == 409
+    response = client.get(base+'/analysis-setup')
+    assert response.status_code == 409 and 'LOCAL-RESEARCH-SENTINEL' not in response.text
     assert statistics_post(client, base+'/analysis-runs', json={'expected_revision': 1}).status_code == 409
 
 

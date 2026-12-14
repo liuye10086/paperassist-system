@@ -28,6 +28,16 @@ it('isolates accepted requirements between projects rather than deriving them fr
   act(()=>result.current.acceptServices(['analysis']));expect(result.current.reason('analysis')).toBe('')
   rerender({id:'p2'});expect(result.current.reason('analysis')).toContain('选择并保存需求');expect(result.current.reason('artifacts')).toBe('')
 })
+it('does not resurrect a local choice after the project was replaced',()=>{
+ const {result,rerender}=renderHook(({id})=>useProjectFlow({...project,id},'overview','settings'),{initialProps:{id:'p1'}})
+ act(()=>result.current.acceptServices(['sci_draft']))
+ expect(result.current.hasAnalysis).toBe(false)
+ rerender({id:'p2'})
+ rerender({id:'p1'})
+ expect(result.current.hasAnalysis).toBe(true)
+ expect(result.current.reason('analysis')).toBe('')
+})
+
 it('does not use visited analysis pages to bypass upload or a saved requirement',()=>{
  expect(flowBlockReason(2,{hasFiles:false,requirementSaved:false,reached:4,existingResults:false})).toContain('文件上传/整理')
  expect(flowBlockReason(3,{hasFiles:true,requirementSaved:false,reached:4,existingResults:false})).toContain('选择并保存需求')

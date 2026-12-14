@@ -55,7 +55,10 @@ def test_tabular_plot_writes_png_tiff_svg_without_pdf(tmp_path):
     from app.adapters.bio_engine.tabular_assays import _figure
     from app.adapters.bio_engine.manifest import Writer
     writer=Writer(tmp_path)
+    from matplotlib import pyplot as plt
+    before={key:plt.rcParams[key] for key in ('font.family','axes.unicode_minus')}
     _figure(writer,'tiny','Fixture',lambda ax:ax.plot([0,1],[1,0]),{'values':[1,0]},SimpleNamespace(output_language='en'))
+    assert {key:plt.rcParams[key] for key in before}==before
     assert {m['format'] for m in writer.artifacts}=={'png','tiff','svg','json'}
     assert json.loads((tmp_path/'tiny_manifest.json').read_text())['formats']==['png','tiff','svg']
 

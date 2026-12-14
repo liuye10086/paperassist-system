@@ -149,14 +149,19 @@ def test_worker_returns_specific_layout_size_error(tmp_path, monkeypatch):
 
     output = tmp_path / 'worker-output'
     output.mkdir()
-    request = json.dumps(dict(kind='bio_insight_figure', config={'kind': 'figure', 'figure_type': 'upset'},
-                              output_directory=str(output))).encode()
+    payload = fixture(tmp_path)
+    payload['config'].update(
+        figure_type='upset', result_source_ids=['r', 's'], intersection_mode='all',
+        selected_sets=[dict(result_source_id=key, contrast_id='c', label=key) for key in ('r', 's')],
+    )
+    request = json.dumps(dict(**payload, output_directory=str(output))).encode()
     response = io.BytesIO()
     monkeypatch.setattr(worker.sys, 'stdin', SimpleNamespace(buffer=io.BytesIO(struct.pack('!I', len(request)) + request)))
     monkeypatch.setattr(worker.sys, 'stdout', SimpleNamespace(buffer=response))
     monkeypatch.setattr(worker.signal, 'signal', lambda *args: None)
     monkeypatch.setattr(worker.signal, 'setitimer', lambda *args: None)
-    def cannot_fit(_):
+    def cannot_fit(_, formats):
+        assert formats == payload['config']['formats']
         raise ValueError('figure_layout_too_small')
     monkeypatch.setattr(worker, 'warm_render_environment', cannot_fit)
     worker.main()

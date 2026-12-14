@@ -23,7 +23,10 @@ import pytest
     ('bio_feature_extract', {'kind': 'feature_extract'},
      ('app.domain.bio_insights.feature_contracts',), ('pydeseq2', 'gseapy', 'rpy2')),
     ('bio_insight_figure', {'kind': 'figure', 'figure_type': 'volcano', 'result_source_id': 'fixed'},
-     ('matplotlib.pyplot',), ('pydeseq2', 'gseapy', 'rpy2', 'skbio')),
+     ('matplotlib.pyplot',), ('pydeseq2', 'gseapy', 'rpy2', 'skbio', 'app.adapters.bio_insights_engine.topic_figures')),
+    ('bio_insight_figure', {'kind': 'figure', 'figure_type': 'topic_cellchat', 'result_source_id': 'fixed'},
+     ('matplotlib.pyplot', 'app.adapters.bio_insights_engine.topic_figures'),
+     ('pydeseq2', 'gseapy', 'rpy2', 'skbio', 'app.adapters.bio_insights_engine.microbiome_figures')),
     pytest.param('bio_comparison', {'kind': 'comparison', 'schema_version': 4},
                  ('skbio', 'app.adapters.bio_engine.tabular_assays'), ('pydeseq2', 'gseapy', 'rpy2'), id='microbiome'),
 ])

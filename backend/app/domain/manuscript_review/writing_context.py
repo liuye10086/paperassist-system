@@ -3,11 +3,29 @@
 This object is server supplied, never accepted from review request JSON. It only
 projects exact unchanged v2 content into the existing local numerical checker.
 """
+import re
 from copy import deepcopy
 from dataclasses import dataclass
 from app.adapters.task_store import source_conflict
 
 V2_WORKFLOW_MESSAGE='该版本已完成 v2 科学与语言审核。此处仅可重新检查；修改或发布请返回受控的 v2 科学与语言审核工作区。'
+
+
+_TABLE_LOCATION = re.compile(r'(s[1-9][0-9]*)\.result_tables\[(?:0|[1-9][0-9]*)\]')
+_INDEX = r'(?:0|[1-9][0-9]*)'
+_TABLE_CELL = re.compile(fr'/(?:columns/{_INDEX}|rows/{_INDEX}/{_INDEX}|raw_cells/{_INDEX}/value)')
+
+
+def _numeric_origin_matches(context, saved, paragraph, path):
+    if context.get('origin') != 'source_table':
+        return context.get('origin') in ('user_provided', 'frozen_illustration')
+    # The catalog is reconstructed from the reviewed bundle. Its local table
+    # must still belong to the same source as this unchanged paragraph.
+    match = _TABLE_LOCATION.fullmatch(context.get('location', ''))
+    if not match or not _TABLE_CELL.fullmatch(path):
+        return False
+    source = saved['aliases'].get(match[1])
+    return bool(source and context.get('source_ids') == [source] and source in paragraph['source_ids'])
 
 
 def has_review_edits(request):
@@ -34,6 +52,7 @@ class WritingCheckContext:
     sources: dict
     tables: dict
     check_version: int = 1
+    source_table_checks: bool = True
 
     def exact_sources(self,ids,sources):
         return all(sid in self.sources and sources.get(sid)==self.sources[sid] for sid in ids)
@@ -63,7 +82,9 @@ class WritingCheckContext:
                 context=saved.get('numeric_context',{}).get(binding['source_alias'],{})
                 allowed={(item['fact_path'],numeric_value(item['value']) if signed else item['value']) for item in context.get('values',[])}
                 if (saved.get('numeric_contract_version')!=2 or context.get('kind')!='provided_context'
-                    or context.get('origin') not in ('user_provided','frozen_illustration') or binding.get('evidence_id') is not None
+                    or (context.get('origin') == 'source_table' and not self.source_table_checks)
+                    or not _numeric_origin_matches(context, saved, paragraph, binding['fact_path'])
+                    or binding.get('evidence_id') is not None
                     or (binding['fact_path'],binding['value']) not in allowed):raise ValueError('Context differs from its original frozen science catalog')
                 # Typed authority comes from the exact scientific artifact, not a
                 # statistical fact or a literature-support decision.

@@ -68,16 +68,28 @@ function mockServer({unknown = false, lookupMissing = false, waiting = false, te
 }
 
 async function confirmNarrative(label = '生成详细解读') {
-  fireEvent.click(screen.getByRole('button', {name: label}))
-  const consent = await screen.findByRole('checkbox', {name: '我同意发送上述材料以生成详细解读'})
-  const confirm = screen.getByRole('button', {name: '确认材料并生成解读'})
-  expect(confirm).toHaveProperty('disabled', true)
-  expect(screen.getByText(/vision-model.*0\.125/)).toBeTruthy()
+  expect(await screen.findByText(/vision-model.*0\.125/)).toBeTruthy()
+  const confirm = screen.getByRole('button', {name: label})
+  expect(screen.queryByRole('checkbox', {name: /同意发送/})).toBeNull()
+  expect(confirm).toHaveProperty('disabled', false)
   expect(screen.getByText('结果摘要包含 4 项内容，图片 1 张。')).toBeTruthy()
-  fireEvent.click(consent)
   fireEvent.click(confirm)
   fireEvent.click(confirm)
 }
+
+it.each([true,false])('reads only the exact compatible saved interpretation even after a policy change (matched task %s)', async matched => {
+  const fetch = mockServer({enabled:false, cached:true, previewExtra:{
+    bundle_sha256: 'e'.repeat(64), reserved_micro_usd:0,
+    reusable:{id:record.id, task_id:matched ? record.task.id : 'another-task', bundle_sha256:record.bundle_sha256},
+  }})
+  render(<ResearchReport {...props} onSelect={vi.fn()}/>)
+  fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
+  await screen.findByText(matched ? record.result.narrative.abstract : '详细解读与当前报告内容不一致。')
+  expect(screen.getByRole('button',{name:'生成固定报告与成果包'})).toHaveProperty('disabled',!matched)
+  expect(screen.queryByRole('button',{name:'生成详细解读'})).toBeNull()
+  expect(fetch.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(0)
+  expect(fetch.mock.calls.filter(([url]) => url === endpoint + '/preview')).toHaveLength(1)
+})
 
 it.each(['research-findings', 'research-figures'])('announces source verification while %s loads without blocking a report with no selected figures', async pending => {
   let resolve!: (response: Response) => void
@@ -90,9 +102,10 @@ it.each(['research-findings', 'research-figures'])('announces source verificatio
   render(<ResearchReport {...props} onSelect={vi.fn()}/>)
   const status = await screen.findByRole('status')
   expect(status.textContent).toBe(RESEARCH_LOADING_MESSAGE)
-  expect(screen.getByRole('button',{name:'下一步：确认生成'})).toHaveProperty('disabled',false)
-  fireEvent.click(screen.getByRole('button',{name:'下一步：确认生成'}))
-  expect(screen.getByRole('button',{name:'生成详细解读'})).toHaveProperty('disabled',false)
+  expect(screen.getByRole('button',{name:'查看报告材料与费用'})).toHaveProperty('disabled',false)
+  fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
+  expect(screen.getByText('正在核对解读材料与任务。')).toBeTruthy()
+  expect(screen.getByRole('button',{name:'上一步'})).toHaveProperty('disabled',false)
   fireEvent.click(screen.getByRole('button',{name:'上一步'}))
   resolve(Response.json({items: [], total: 0, page: 1, page_size: 20}))
   await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
@@ -102,7 +115,7 @@ it('shows actual model scope and only exports Word after displaying a matching i
   const fetch = mockServer(), onSelect = vi.fn()
   render(<ResearchReport {...props} onSelect={onSelect}/>)
   fireEvent.click(await screen.findByRole('checkbox', {name: /Spatial panel/}))
-  fireEvent.click(screen.getByRole('button', {name: '下一步：确认生成'}))
+  fireEvent.click(screen.getByRole('button', {name: '查看报告材料与费用'}))
   const exportButton = screen.getByRole('button', {name: '生成固定报告与成果包'})
   expect(exportButton).toHaveProperty('disabled', true)
   await confirmNarrative()
@@ -126,9 +139,8 @@ it('discloses the caption and bound facts of each outgoing image in report order
     {number:2,title:'Spatial panel',source_caption:'空间分组图注原文',caption_facts:[]},
   ]}})
   render(<ResearchReport {...props} onSelect={vi.fn()}/>)
-  fireEvent.click(screen.getByRole('button',{name:'下一步：确认生成'}))
-  fireEvent.click(screen.getByRole('button',{name:'生成详细解读'}))
-  const review = await screen.findByRole('region',{name:'确认外发材料与费用'})
+  fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
+  const review = await screen.findByRole('region',{name:'外发材料与费用'})
   expect(within(review).getByText('结果摘要包含 0 项内容，图片 2 张。')).toBeTruthy()
   expect(review.querySelector('details, summary')).toBeNull()
   expect(within(review).getByRole('button',{name:'将发送的图片与图注'}).getAttribute('aria-pressed')).toBe('true')
@@ -152,9 +164,8 @@ it('keeps readable metric names in the main outgoing facts and their inherited f
   mockServer({previewExtra:{fact_count:1,facts:{facts:[{measure:{kind:'field',field_path:'summary.raw_features'},value:58735,source:'公开空间结果'}],
     inherited_findings:[{facts:[{measure:{kind:'field',field_path:'overall.mean'},value:3.2}]}]}}})
   render(<ResearchReport {...props} onSelect={vi.fn()}/>)
-  fireEvent.click(screen.getByRole('button',{name:'下一步：确认生成'}))
-  fireEvent.click(screen.getByRole('button',{name:'生成详细解读'}))
-  const review = await screen.findByRole('region',{name:'确认外发材料与费用'})
+  fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
+  const review = await screen.findByRole('region',{name:'外发材料与费用'})
   expect(review.querySelector('details, summary')).toBeNull()
   fireEvent.click(within(review).getByRole('button',{name:'将发送的结果摘要'}))
   expect(screen.getByRole('rowheader',{name:'原始特征数'})).toBeTruthy()
@@ -167,7 +178,7 @@ it('restores unknown submission by its original key and invalidates the result a
   const fetch = mockServer({unknown:true}), onSelect = vi.fn()
   const view = render(<ResearchReport {...props} onSelect={onSelect}/>)
   fireEvent.click(await screen.findByRole('checkbox', {name: /Spatial panel/}))
-  fireEvent.click(screen.getByRole('button', {name: '下一步：确认生成'}))
+  fireEvent.click(screen.getByRole('button', {name: '查看报告材料与费用'}))
   await confirmNarrative()
   await screen.findByRole('button', {name: '查询原请求结果'})
   view.unmount()
@@ -197,12 +208,12 @@ it('discards an interpretation when the figure order changes even if the same fi
   render(<ResearchReport {...props} onSelect={vi.fn()}/>)
   fireEvent.click(await screen.findByRole('checkbox',{name:/Spatial panel/}))
   fireEvent.click(screen.getByRole('checkbox',{name:/Second plot/}))
-  fireEvent.click(screen.getByRole('button',{name:'下一步：确认生成'}))
+  fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
   await confirmNarrative()
   await screen.findByText(record.result.narrative.abstract)
   fireEvent.click(screen.getByRole('button',{name:'上一步'}))
   fireEvent.click(screen.getAllByRole('button',{name:'下移'})[0])
-  fireEvent.click(screen.getByRole('button',{name:'下一步：确认生成'}))
+  fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
   expect(screen.queryByText(record.result.narrative.abstract)).toBeNull()
   expect(screen.getByRole('button',{name:'生成固定报告与成果包'})).toHaveProperty('disabled',true)
   expect(fetch.mock.calls.filter(([url])=>url===endpoint)).toHaveLength(1)
@@ -211,7 +222,7 @@ it('discards an interpretation when the figure order changes even if the same fi
 it('resends only the original fixed request after a missing submission lookup', async () => {
   const fetch = mockServer({unknown:true,lookupMissing:true})
   render(<ResearchReport {...props} onSelect={vi.fn()}/>)
-  fireEvent.click(screen.getByRole('button', {name:'下一步：确认生成'}))
+  fireEvent.click(screen.getByRole('button', {name:'查看报告材料与费用'}))
   await confirmNarrative()
   fireEvent.click(await screen.findByRole('button', {name:'查询原请求结果'}))
   fireEvent.click(await screen.findByRole('button', {name:'用原键重试固定请求'}))
@@ -225,7 +236,7 @@ it('resends only the original fixed request after a missing submission lookup', 
 it('resumes the original task and restores its completed interpretation on reload', async () => {
   const fetch = mockServer({waiting:true})
   const view = render(<ResearchReport {...props} onSelect={vi.fn()}/>)
-  fireEvent.click(screen.getByRole('button', {name:'下一步：确认生成'}))
+  fireEvent.click(screen.getByRole('button', {name:'查看报告材料与费用'}))
   await confirmNarrative()
   fireEvent.click(await screen.findByRole('button', {name:'继续查看原解读任务'}))
   expect(await screen.findByText(record.result.narrative.abstract)).toBeTruthy()
@@ -240,7 +251,7 @@ it('resumes the original task and restores its completed interpretation on reloa
 it('requires a fresh explicit confirmation and request key to regenerate invalid terminal output', async () => {
   const fetch = mockServer({terminalInvalid:true})
   render(<ResearchReport {...props} onSelect={vi.fn()}/>)
-  fireEvent.click(screen.getByRole('button', {name:'下一步：确认生成'}))
+  fireEvent.click(screen.getByRole('button', {name:'查看报告材料与费用'}))
   await confirmNarrative()
   const label = '重新生成详细解读（会再次调用模型）'
   await screen.findByRole('button',{name:label})
@@ -254,11 +265,56 @@ it('requires a fresh explicit confirmation and request key to regenerate invalid
 })
 
 it.each([false,true])('disables live submissions when configured off and permits cached reuse (%s)', async cached => {
-  const fetch = mockServer({enabled:false,cached})
+  const fetch = mockServer({enabled:false,cached,previewExtra:cached?{
+    reusable:{id:record.id, task_id:record.task.id, bundle_sha256:record.bundle_sha256}, reserved_micro_usd:0,
+  }:{}})
   render(<ResearchReport {...props} onSelect={vi.fn()}/>)
-  fireEvent.click(screen.getByRole('button', {name:'下一步：确认生成'}))
-  fireEvent.click(screen.getByRole('button', {name:'生成详细解读'}))
-  fireEvent.click(await screen.findByRole('checkbox', {name:cached?'确认使用上述材料的已保存解读':'我同意发送上述材料以生成详细解读'}))
-  expect(screen.getByRole('button', {name:'确认材料并生成解读'})).toHaveProperty('disabled', !cached)
+  fireEvent.click(screen.getByRole('button', {name:'查看报告材料与费用'}))
+  if (cached) {
+    await screen.findByText(record.result.narrative.abstract)
+    expect(screen.queryByRole('button',{name:'生成详细解读'})).toBeNull()
+  } else {
+    expect(await screen.findByRole('button', {name:'生成详细解读'})).toHaveProperty('disabled', true)
+  }
+  expect(screen.getByRole('button',{name:'生成固定报告与成果包'})).toHaveProperty('disabled', !cached)
   expect(fetch.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(0)
+})
+
+it('generates from the selection step and opens only the matching ready report', async () => {
+  const fetch = mockServer(), onSelect = vi.fn()
+  render(<ResearchReport {...props} onSelect={onSelect}/>)
+  fireEvent.click(await screen.findByRole('checkbox',{name:/Spatial panel/}))
+  const start=screen.getByRole('button',{name:'生成完整报告'})
+  fireEvent.click(start); fireEvent.click(start)
+  await waitFor(()=>expect(onSelect).toHaveBeenCalledWith('saved-report'))
+  const posts=fetch.mock.calls.filter(([,init])=>init?.method==='POST')
+  expect(posts.map(([url])=>url)).toEqual([endpoint+'/preview',endpoint,base+'/research-reports'])
+  expect(JSON.parse(String(posts[1][1]?.body))).toMatchObject({confirmed_external_processing:true,export_when_ready:true,
+    report:{figure_version_ids:['figure1'],finding_version_id:'finding'}})
+})
+
+it('does not carry an earlier generate click to different materials with a cached interpretation', async () => {
+  const server=mockServer({waiting:true}), onSelect=vi.fn()
+  const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url===endpoint+'/preview' && JSON.parse(String(init?.body)).language==='en') {
+      return Response.json({binding_sha256:record.binding_sha256,bundle_sha256:record.bundle_sha256,model:'cached-model',
+        fact_count:4,figures:[],real_calls_enabled:true,cached:true,
+        reusable:{id:'english',task_id:record.task.id,bundle_sha256:record.bundle_sha256}})
+    }
+    if(url===endpoint+'/english')return Response.json({...record,id:'english'})
+    return server(url,init)
+  })
+  vi.stubGlobal('fetch',fetch)
+  render(<ResearchReport {...props} onSelect={onSelect}/>)
+  fireEvent.click(await screen.findByRole('checkbox',{name:/Spatial panel/}))
+  fireEvent.click(screen.getByRole('button',{name:'生成完整报告'}))
+  await waitFor(()=>expect(fetch.mock.calls.some(([url])=>url===endpoint+'/'+record.id)).toBe(true))
+  fireEvent.change(screen.getByLabelText('报告语言'),{target:{value:'en'}})
+  await screen.findByText(record.result.narrative.abstract)
+  expect(fetch.mock.calls.filter(([url])=>url===endpoint)).toHaveLength(1)
+  expect(fetch.mock.calls.filter(([url,init])=>url===base+'/research-reports'&&init?.method==='POST')).toHaveLength(0)
+  expect(onSelect).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'生成固定报告与成果包'}))
+  await waitFor(()=>expect(onSelect).toHaveBeenCalledWith('saved-report'))
+  expect(fetch.mock.calls.filter(([url,init])=>url===base+'/research-reports'&&init?.method==='POST')).toHaveLength(1)
 })

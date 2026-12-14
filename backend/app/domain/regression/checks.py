@@ -1,10 +1,10 @@
 from decimal import Decimal
-from openpyxl.utils.cell import column_index_from_string,get_column_letter
+from openpyxl.utils.cell import get_column_letter
 from app.core.exceptions import StorageError
 from app.domain.dataset_profile.scan import missing
 from app.domain.analysis_plan.profile import PlanProfileScan as ProfileScan
 from app.domain.datasets.contracts import rectangle
-from app.domain.dataset_rows import source_rows
+from app.domain.dataset_rows import selected_cells, source_rows
 from app.domain.dataset_analysis import binary64
 from app.domain.comparison.contracts import GroupIdentity
 from app.domain.regression.common import NumericError,payload
@@ -37,7 +37,14 @@ def selected_records(sheet,selection):
     if any(c not in fields for c in cols):raise StorageError('invalid_column','字段不存在。',422)
     start,end=rectangle(sheet.data_range)
     if end[0]-start[0]+1>10000:raise StorageError('numeric_row_limit','建模统计最多10000行。',422)
-    cells={(c.row,c.column):c for c in sheet.cells};rows=[];included=[];excluded=[];ids=set();level_counts={c['column']:{str((l['kind'],l['value'])):0 for l in c['levels']} for c in s.get('covariates',[]) if c['type']=='categorical'}
+    cells = selected_cells(sheet, cols)
+    if kind == 'regression':
+        numeric_columns = {item['column'] for item in s['covariates'] if item['type'] == 'continuous'}
+        if s['method'] == 'ols':
+            numeric_columns.add(s['outcome_column'])
+    else:
+        numeric_columns = {s['score_column'] if kind == 'roc' else s['time_column']}
+    rows=[];included=[];excluded=[];ids=set();level_counts={c['column']:{str((l['kind'],l['value'])):0 for l in c['levels']} for c in s.get('covariates',[]) if c['type']=='categorical'}
     def identity(cell):
         try:return GroupIdentity(kind=cell.kind,value=('true' if cell.value else 'false') if cell.kind=='boolean' else cell.value).model_dump(mode='json')
         except Exception as exc:raise StorageError('numeric_encoding','非法类别身份。',422) from exc
@@ -46,13 +53,12 @@ def selected_records(sheet,selection):
         try:return binary64(Decimal(cell.value),c,row,cell.value)
         except Exception as exc:raise StorageError('numeric_precision',f'{c}{row}数值非法。',422) from exc
     for row in source_rows(sheet):
-        values={c:cells.get((row,column_index_from_string(c))) for c in cols};absent=[f'{c}{row}' for c,v in values.items() if missing(v)]
+        values={c:column.get(row) for c,column in cells.items()};absent=[f'{c}{row}' for c,v in values.items() if missing(v)]
         # Validate every nonmissing numeric/encoding cell even in incomplete records.
         parsed={}
         for c,v in values.items():
             if missing(v):continue
-            numeric=(kind=='regression' and (s['method']=='ols' and c==s['outcome_column'] or any(x['column']==c and x['type']=='continuous' for x in s['covariates'])) or kind=='roc' and c==s['score_column'] or kind=='survival' and c==s['time_column'])
-            parsed[c]=number(v,c,row) if numeric else identity(v)
+            parsed[c]=number(v,c,row) if c in numeric_columns else identity(v)
         if kind=='regression':
             if s['method']=='logistic' and s['outcome_column'] in parsed and parsed[s['outcome_column']] not in [s['positive'],s['negative']]:raise StorageError('numeric_encoding','未知二元结局编码。',422)
             for c in s['covariates']:
@@ -93,25 +99,31 @@ def selected_records(sheet,selection):
     variables=[dict(column=c,name=fields[c].name,unit=units.get(c,'')) for c in cols]
     return rows,variables,dict(included_rows=included,excluded_rows=excluded,missing_policy='complete_cases',encoding_counts=level_counts)
 
-def build_check(sheet,selection,research):
+def build_check(sheet,selection,research,*,source=None):
     from app.domain.analysis_plan.contracts import ModernPlanCheck
     from app.domain.analysis_plan.research import missing_research
     from app.domain.regression.bounded import compute_bounded
-    s=payload(selection);module=__import__('app.domain.'+s['task_type']+'.contracts',fromlist=['selected_columns']);profile=ProfileScan(sheet,selected_columns=module.selected_columns(selection));selected=[];issues=[];missing_fields=missing_roles(selection)+missing_research(research);n=excluded_count=0
+    s=payload(selection);module=__import__('app.domain.'+s['task_type']+'.contracts',fromlist=['selected_columns'])
+    chosen = module.selected_columns(selection)
+    profile=ProfileScan(sheet,selected_columns=chosen);selected=[];issues=[];missing_fields=missing_roles(selection)+missing_research(research);n=excluded_count=0
     if research['observation_structure']!='independent' and 'observation_structure' not in missing_fields:missing_fields.append('observation_structure')
     units={c['column']:c['unit'] for c in s.get('covariates',[])}
     if s['task_type']=='regression' and s['outcome_column']:units[s['outcome_column']]=s['outcome_unit']
     if s['task_type']=='survival' and s['time_column']:units[s['time_column']]=s['time_unit']
     def issue(code,message,count=1,coords=(),resolution=None,field=None):issues.append(dict(id=code+':'+(field or 'all'),code=code,field=field,count=count,severity='warning' if resolution else 'blocking',message=message,coordinates=list(coords)[:5],allowed_resolutions=[resolution] if resolution else []))
     for f in profile.fields:
-        if f['letter'] not in module.selected_columns(selection):continue
+        if f['letter'] not in chosen:continue
         label=units.get(f['letter'],'');numeric=f['numeric'] or {}
         selected.append(dict(letter=f['letter'],name=f['name'],type_counts=f['type_counts'],missing_count=f['missing_count'],non_missing_count=f['non_missing_count'],prepared_unit=f['unit'],declared_unit=dict(status='label' if label else 'unknown',value=label or None),observed_min=numeric.get('min'),observed_max=numeric.get('max')))
         if f['letter'] in units and f['unit']['status']=='confirmed' and f['unit']['value']!=label:issue('unit_conflict','所声明单位与整理单位不同。',field=f['letter'])
         elif f['letter'] in units and f['unit']['status']=='unconfirmed':issue('unit_unconfirmed','声明单位仅为标签，不转换数值。',resolution='declare_label' if label else 'unknown',field=f['letter'])
     if not missing_fields:
         try:
-            rows,_,audit=selected_records(sheet,selection);n=len(rows);excluded_count=len(audit['excluded_rows']);compute_bounded(s['task_type'],rows,s)
+            rows,_,audit=selected_records(sheet,selection)
+            n=len(rows)
+            excluded_count=len(audit['excluded_rows'])
+            # The run can use this verified computation only for exactly the same source, rows and settings.
+            compute_bounded(s['task_type'],rows,s,cache_identity=source)
             for reason,resolution,message in [('selected_missing','exclude_selected_missing','完整记录缺失排除保留来源审计。'),('group_not_selected','retain','非参与组排除；不会作为缺失记录。')]:
                 excluded=[r for r in audit['excluded_rows'] if r['reason']==reason]
                 if excluded:issue(reason,message,len(excluded),[c for r in excluded for c in r['coordinates']],resolution)

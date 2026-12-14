@@ -458,3 +458,51 @@ it('submits an automatic Word directly when the adopted school version already h
  await waitFor(()=>expect(exportPosts(fetcher)).toHaveLength(1))
  expect(previewCalls(fetcher)).toHaveLength(0)
 })
+
+it('gives a deliberate Word regeneration a new key after a successful plain export', async()=>{
+ const keys:string[]=[]
+ const items:StoredExport[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url===base&&init?.method==='POST'){
+   const key=new Headers(init.headers).get('Idempotency-Key')!
+   keys.push(key)
+   const id='export-'+key
+   const item={...exportFixture,id,download_url:exportFixture.download_url.replace(exportFixture.id,id)}
+   items.unshift(item)
+   return Response.json(item)
+  }
+  return Response.json({items:url===base?items:[]})
+ }))
+ render(<ManuscriptExports {...props} customerSci/>)
+ fireEvent.click(await screen.findByRole('button',{name:'生成 Word'}))
+ const again=await screen.findByRole('button',{name:'重新生成 Word'})
+ expect(keys).toHaveLength(1)
+ fireEvent.click(again)
+ await waitFor(()=>expect(keys).toHaveLength(2))
+ expect(keys[0]).toBeTruthy()
+ expect(keys[1]).toBeTruthy()
+ expect(keys[1]).not.toBe(keys[0])
+})
+
+it('reuses the signed school Word and allows repair after a missing download',async()=>{
+ const version={...sealedVersion,snapshot:{...sealedVersion.snapshot,writing_provenance:{
+  ...sealedVersion.snapshot.writing_provenance!,school_final_render:{asset_id:'render1'},school_docx_sha256:exportFixture.sha256,
+ }}}
+ const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+   if(url===exportFixture.download_url)return Response.json({detail:{code:'report_missing'}},{status:410})
+   if(url===base&&init?.method==='POST')return Response.json({...exportFixture,id:'restored',download_url:exportFixture.download_url.replace('export1','restored')})
+   return Response.json({items:[exportFixture]})
+ })
+ vi.stubGlobal('fetch',fetcher)
+ render(<ManuscriptExports {...props} version={version} customerThesis autoStart/>)
+ const source=await screen.findByRole('link',{name:'下载这份 Word'})
+ expect(screen.queryByRole('button',{name:'重新生成 Word'})).toBeNull()
+ expect(screen.getByText('这份 Word 与正式审核时的文件一致，可直接下载。')).toBeTruthy()
+ expect(exportPosts(fetcher)).toHaveLength(0)
+ fireEvent.click(source)
+ const restore=await screen.findByRole('button',{name:'恢复正式稿 Word'})
+ expect(exportPosts(fetcher)).toHaveLength(0)
+ fireEvent.click(restore)
+ await waitFor(()=>expect(exportPosts(fetcher)).toHaveLength(1))
+ expect(previewCalls(fetcher)).toHaveLength(0)
+})

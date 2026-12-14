@@ -196,9 +196,9 @@ def test_existing_worker_retrieves_same_receipt_without_reserving_or_posting(mon
     context_calls = []
     def context(repository, lease):
         context_calls.append('source_revalidated_after_get')
-        return task, SimpleNamespace(assets=None), None, None, None, FIXTURE['payload'], None
+        return task, SimpleNamespace(payload=FIXTURE['payload'], bundle=FIXTURE['bundle'], material=None)
     monkeypatch.setattr(worker, '_context', context)
-    monkeypatch.setattr(worker, 'read_bundle', lambda assets, project, figure: FIXTURE['bundle'])
+    monkeypatch.setattr(worker, 'read_bundle', lambda *args: pytest.fail('source bundle already verified'))
     def publish(repository, lease, bundle, value):
         assert e.validate_saved(bundle, value) == value
         assert value['draft'] == FIXTURE['draft']

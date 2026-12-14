@@ -116,6 +116,11 @@ def require_file(db, project_id, file_id, *, lock=False, material_filter=''):
     return row
 
 
+def require_project_file(db, store, project_id, file_id, *, lock=False):
+    require_project(db, store, project_id)
+    return require_file(db, project_id, file_id, lock=lock, material_filter=store.material_filter)
+
+
 def batch_summaries(db, store, project_id, rows):
     if not rows:
         return {}
@@ -204,8 +209,7 @@ def read_file_details(store, project_id, file_id):
     from app.domain.delivery_packages.reader_files import analyst_file_names
 
     with store.connection() as db:
-        require_project(db, store, project_id)
-        row = require_file(db, project_id, file_id, material_filter=store.material_filter)
+        row = require_project_file(db, store, project_id, file_id)
         result = metadata_record(db, store, row)
         result['filename'] = analyst_file_names(db, store, project_id, [file_id]).get(file_id, row['filename'])
         references = dict(db.execute(REFERENCES, (project_id, file_id, project_id, file_id, file_id, file_id, file_id)).fetchone())
@@ -227,8 +231,7 @@ def read_file_details(store, project_id, file_id):
 
 def assign_file_purposes(store, project_id, file_id, changes: FilePurposesInput):
     with store.connection(write=True) as db:
-        require_project(db, store, project_id)
-        row = require_file(db, project_id, file_id, lock=True, material_filter=store.material_filter)
+        row = require_project_file(db, store, project_id, file_id, lock=True)
         current = metadata_record(db, store, row)
         if changes.expected_revision != row['metadata_revision']:
             if changes.expected_revision < row['metadata_revision'] and set(changes.purposes) == set(current['purposes']):

@@ -134,6 +134,12 @@ class FileObjects:
                 raise changed()
             return content
 
+    def original_prefix(self, record: dict, max_bytes: int) -> bytes:
+        """Read a bounded preview after verifying the immutable original, including its tail."""
+        with self._reading_original(record) as (key, size, digest):
+            self.port.verify(key, size, digest)
+            return self.port.read(key, min(size, max_bytes))
+
     def verify_original(self, record: dict) -> None:
         with self._reading_original(record) as (key, size, digest):
             self.port.verify(key, size, digest)

@@ -1,5 +1,5 @@
 import {reconcileRun} from './api'
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useEffectEvent,useRef,useState} from 'react'
 import {apiFetch,onApiSessionChanged} from '../../shared/api/client'
 import {jsonRequest,projectBase} from '../bioinformatics/api'
 import useDraftLeaveGuard from '../projects/useDraftLeaveGuard'
@@ -10,40 +10,75 @@ const terminal=new Set(['completed','failed','cancelled'])
 const providerTerminal=new Set(['FAILED','CANCELLED','DELETED','COMPLETED'])
 const canCancel=(run:CloudRun)=>!providerTerminal.has(run.provider_state??'')&&!['completed','cancelled'].includes(run.status)&&(run.status!=='failed'||!!run.provider_run_id)
 const statusNames:Record<string,string>={queued:'排队中',submitting:'正在提交',submission_unknown:'提交结果未知',pending:'云端等待',running:'分析中',cancelling:'取消中',cancelled:'已取消',collecting:'获取/验证结果',completed:'云计算完成，待矩阵审核',failed:'失败',blocked:'阻塞',uploading:'上传中',created:'等待上传'}
-export default function BioCloudWorkspace({projectId,active,onSelectMatrix,registerLeaveGuard}:{projectId:string;active:boolean;onSelectMatrix:(roles:Record<'matrix'|'features'|'barcodes',string>)=>void;registerLeaveGuard?:RegisterLeaveGuard}){
+type Props = {projectId:string;active:boolean;onSelectMatrix:(roles:Record<'matrix'|'features'|'barcodes',string>)=>void;registerLeaveGuard?:RegisterLeaveGuard}
+
+export default function BioCloudWorkspace(props: Props) {
+ return <ProjectCloudWorkspace key={props.projectId} {...props}/>
+}
+
+function profileSettings(cap: Capabilities | null, id: string) {
+ const profile = cap?.profiles.find(item => item.id === id && item.account_verified)
+ return JSON.stringify([cap?.enabled, cap?.provider, cap?.region, profile?.engine, profile?.species,
+   profile?.reference_id, profile?.chemistries, profile?.max_input_bytes, profile?.estimated_run_cost_usd])
+}
+
+function ProjectCloudWorkspace({projectId,active,onSelectMatrix,registerLeaveGuard}: Props) {
  const [providerIds,setProviderIds]=useState<Record<string,string>>({})
  const [client]=useState(()=>new CloudClient(projectId))
  const [cap,setCap]=useState<Capabilities|null>(null),[uploads,setUploads]=useState<Upload[]>([]),[runs,setRuns]=useState<CloudRun[]>([])
- const [valid,setValid]=useState(true),[busy,setBusy]=useState(false),[unknown,setUnknown]=useState(!!client.pending),[error,setError]=useState(''),[attempt,setAttempt]=useState(0)
+ const [valid,setValid]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[attempt,setAttempt]=useState(0)
+ const [readError,setReadError]=useState('')
  const [draft,setDraft]=useState<RunDraft>(newRunDraft),[file,setFile]=useState<File|null>(null),[uploadId,setUploadId]=useState(()=>{try{return sessionStorage.getItem(client.storageKey+':upload')??''}catch{return ''}}),[progress,setProgress]=useState('')
- const controllers=useRef(new Set<AbortController>()),local=useRef<AbortController|null>(null),live=useRef(true)
- const stop=()=>{controllers.current.forEach(c=>c.abort());controllers.current.clear();local.current?.abort();local.current=null}
- useEffect(()=>{live.current=true;const unsubscribe=onApiSessionChanged(()=>{stop();setValid(false);setBusy(false);setUnknown(false);setCap(null);setUploads([]);setRuns([]);setDraft(newRunDraft());setProviderIds({});setFile(null);setError('会话已改变，请重新进入项目。')});return()=>{live.current=false;stop();unsubscribe()}},[])
- useEffect(()=>{if(!active){stop();setBusy(false)}},[active])
+ const local = useRef<AbortController | null>(null)
+ function stopLocal() {
+  local.current?.abort()
+  local.current = null
+ }
+ useEffect(() => onApiSessionChanged(() => {
+  stopLocal()
+  setValid(false); setBusy(false); setCap(null); setUploads([]); setRuns([])
+  setDraft(newRunDraft()); setProviderIds({}); setFile(null); setProgress(''); setUploadId('')
+  setReadError(''); setError('会话已改变，请重新进入项目。')
+ }), [])
+ useEffect(() => {
+  if (active) return stopLocal
+ }, [active])
+ if (!active && busy) setBusy(false)
+ // The client owns the durable request key, including after a local abort.
+ const unknown = valid && !busy && !!client.pending
  const dirty=JSON.stringify(draft)!==JSON.stringify(newRunDraft())||!!file||Object.values(providerIds).some(Boolean)
  useDraftLeaveGuard(registerLeaveGuard,dirty,busy||unknown)
+ const applyCapabilities = useEffectEvent((abilities: Capabilities) => {
+  if (draft.profile_id && profileSettings(cap, draft.profile_id) !== profileSettings(abilities, draft.profile_id)) {
+   setDraft(previous => ({ ...previous, profile_id: '', chemistry: '' }))
+   setError('云流程配置已变更，请重新核对流程和建库方式。')
+  }
+  setCap(abilities)
+ })
  useEffect(()=>{
-  if(!active||!valid)return
-  const c=new AbortController();controllers.current.add(c);let timer=0
+  if(!active||!valid||busy)return
+  const c=new AbortController()
+  let timer=0
   async function load(){try{
    const [abilities,uploaded,computed]=await Promise.all([client.request<Capabilities>('/capabilities',{signal:c.signal}),client.request<{items:Upload[]}>('/uploads',{signal:c.signal}),client.request<{items:CloudRun[]}>('/runs',{signal:c.signal})])
-   if(c.signal.aborted||!live.current)return
-   setCap(abilities);setUploads(uploaded.items);setRuns(computed.items)
+   if(c.signal.aborted)return
+   applyCapabilities(abilities);setUploads(uploaded.items);setRuns(computed.items);setReadError('')
    if(computed.items.some(run=>!terminal.has(run.status)))timer=window.setTimeout(()=>void load(),5000)
-  }catch{if(!c.signal.aborted&&live.current)setError('云工作区读取失败，请刷新重试。')}}
-  void load();return()=>{c.abort();controllers.current.delete(c);window.clearTimeout(timer)}
- },[client,active,valid,attempt])
- const enabled=!!cap?.enabled&&cap.profiles.some(profile=>profile.account_verified)&&cap.part_size===PART_SIZE
+  }catch{if(!c.signal.aborted)setReadError('云工作区读取失败，请刷新重试。')}}
+  void load()
+  return()=>{c.abort();window.clearTimeout(timer)}
+ },[client,active,valid,attempt,busy])
+ const enabled=!readError&&!!cap?.enabled&&cap.profiles.some(profile=>profile.account_verified)&&cap.part_size===PART_SIZE
  const blocked=!active||!valid||busy||unknown
  const profile=cap?.profiles.find(item=>item.id===draft.profile_id&&item.account_verified)
  let body:ReturnType<typeof runBody>|null=null
  try{if(profile)body=runBody(draft,profile)}catch{/* Incomplete drafts remain editable. */}
  const complete=uploads.filter(upload=>upload.status==='completed')
  const rememberUpload=(upload:Upload)=>{setUploads(items=>[upload,...items.filter(item=>item.id!==upload.id)]);setUploadId(upload.id);try{sessionStorage.setItem(client.storageKey+':upload',upload.id)}catch{/* Server list remains authoritative. */}}
- async function action(work:(c:AbortController)=>Promise<void>){if(blocked||local.current)return;const c=new AbortController();local.current=c;setBusy(true);setError('');try{await work(c)}catch{if(!c.signal.aborted&&live.current)setError(client.pending?'提交结果未知，请查回原请求；不要重复提交。':'操作未完成，草稿已保留；请核对文件、参数和状态后重试。')}finally{if(local.current===c)local.current=null;if(live.current&&!c.signal.aborted){setBusy(false);setUnknown(!!client.pending);setAttempt(v=>v+1)}}}
+ async function action(work:(c:AbortController)=>Promise<void>){if(blocked||local.current)return;const c=new AbortController();local.current=c;setBusy(true);setError('');try{await work(c)}catch{if(!c.signal.aborted)setError(client.pending?'提交结果未知，请查回原请求；不要重复提交。':'操作未完成，草稿已保留；请核对文件、参数和状态后重试。')}finally{if(local.current===c)local.current=null;if(!c.signal.aborted){setBusy(false);setAttempt(v=>v+1)}}}
  async function createUpload(){if(!enabled||!file||!/\.(fastq|fq)\.gz$/i.test(file.name)||file.size<=0)return;await action(async c=>{const upload=await client.create<Upload>('upload',{filename:file.name,size_bytes:file.size},c.signal);if(!c.signal.aborted){rememberUpload(upload);await transfer(file,upload,c)}})}
  async function transfer(selected:File,upload:Upload,c:AbortController){const result=await resumeUpload(selected,upload,client.request,c.signal,fetch,(part,total)=>{if(!c.signal.aborted)setProgress(`${part} / ${total} 分片已核对`)});if(!c.signal.aborted)rememberUpload(result)}
- async function lookup(){if(!active||!valid||busy||!client.pending)return;const kind=client.pending.kind,c=new AbortController();local.current=c;setBusy(true);setError('');try{const value=await client.lookup<Upload|CloudRun>(c.signal);if(!c.signal.aborted){if(kind==='upload')rememberUpload(value as Upload);else setRuns(items=>[value as CloudRun,...items.filter(item=>item.id!==value.id)]);setUnknown(false);setAttempt(v=>v+1)}}catch{if(!c.signal.aborted)setError('原请求尚未查回，请继续使用原请求身份查询，不重新提交。')}finally{if(local.current===c)local.current=null;if(live.current&&!c.signal.aborted)setBusy(false)}}
+ async function lookup(){if(!active||!valid||busy||local.current||!client.pending)return;const kind=client.pending.kind,c=new AbortController();local.current=c;setBusy(true);setError('');try{const value=await client.lookup<Upload|CloudRun>(c.signal);if(!c.signal.aborted){if(kind==='upload')rememberUpload(value as Upload);else setRuns(items=>[value as CloudRun,...items.filter(item=>item.id!==value.id)]);setAttempt(v=>v+1)}}catch{if(!c.signal.aborted)setError('原请求尚未查回，请继续使用原请求身份查询，不重新提交。')}finally{if(local.current===c)local.current=null;if(!c.signal.aborted)setBusy(false)}}
  async function download(fileId:string){await action(async c=>{const response=await apiFetch(`${projectBase(projectId)}/files/${encodeURIComponent(fileId)}/download`,{signal:c.signal});if(!response.ok)throw Error('download');const blob=await response.blob();if(c.signal.aborted)return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=runs.flatMap(run=>run.outputs).find(output=>output.file_id===fileId)?.filename??'cloud-output';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),0)})}
  const change=<K extends keyof RunDraft>(key:K,value:RunDraft[K])=>setDraft(previous=>({...previous,[key]:value}))
  return <section className="bio-cloud-workspace" aria-label="FASTQ 云端工作区">
@@ -51,7 +86,7 @@ export default function BioCloudWorkspace({projectId,active,onSelectMatrix,regis
   <p>官方文档支持、代码接入与真实运行分别核对。真实云验证未执行；账号、地域、参考与建库适用性仍需核验。</p>
   {!enabled&&<p role="status">未开通/未核验，当前阻塞上传和云分析。{cap?.blockers?.length?' 阻塞项：'+cap.blockers.join('、'):''}</p>}
   {cap&&<p>提供商：{cap.provider} · 地域：{cap.region??'未配置'} · 文档支持：{cap.evidence.documentation_supported?'是':'否'} · 代码接入：{cap.evidence.code_integrated?'是':'否'}</p>}
-  {error&&<p role="alert">{error}</p>}
+  {(error || readError) && <p role="alert">{error || readError}</p>}
   <button type="button" disabled={!active||!valid||busy} onClick={()=>setAttempt(v=>v+1)}>刷新云状态</button>
   {unknown&&<p>存在结果待确认的请求。<button type="button" disabled={!active||!valid||busy} onClick={()=>void lookup()}>查回原请求</button></p>}
   <fieldset disabled={blocked||!enabled}><legend>FASTQ 分片上传与续传</legend>
@@ -62,7 +97,7 @@ export default function BioCloudWorkspace({projectId,active,onSelectMatrix,regis
    <button type="button" disabled={!file||!uploadId||uploads.find(u=>u.id===uploadId)?.status==='completed'} onClick={()=>{const upload=uploads.find(u=>u.id===uploadId);if(file&&upload)void action(c=>transfer(file,upload,c))}}>继续所选上传</button>
    <button type="button" disabled={!uploadId} onClick={()=>void action(async c=>{const value=await client.request<Upload>(`/uploads/${encodeURIComponent(uploadId)}/cancel`,{...jsonRequest({}),signal:c.signal});if(!c.signal.aborted)rememberUpload(value)})}>取消所选上传</button>
   </fieldset>
-  {busy&&<button type="button" onClick={()=>{local.current?.abort();local.current=null;setBusy(false);setUnknown(!!client.pending);setAttempt(v=>v+1)}}>停止本地传输/等待</button>}{progress&&<p role="status">{progress}</p>}
+  {busy&&<button type="button" onClick={()=>{local.current?.abort();local.current=null;setBusy(false);setAttempt(v=>v+1)}}>停止本地传输/等待</button>}{progress&&<p role="status">{progress}</p>}
   <ul aria-label="已登记 FASTQ">{uploads.map(upload=><li key={upload.id}>{upload.filename} · {statusNames[upload.status]??upload.status}{upload.error_code?' · 上传存在错误，请核对后续传或取消。':''}</li>)}</ul>
   <fieldset disabled={blocked||!enabled}><legend>单样本单文库云分析</legend><p>本批支持 L001 的一对 R1/R2；不宣称完整多 lane 支持。仅使用已核验 profile。</p>
    <label>云流程<select value={draft.profile_id} onChange={e=>setDraft(previous=>({...previous,profile_id:e.target.value,chemistry:''}))}><option value="">选择流程</option>{cap?.profiles.filter(p=>p.account_verified).map(p=><option key={p.id} value={p.id}>{p.name??p.id} · {p.species} · {p.reference_id??'参考未配置'}</option>)}</select></label>

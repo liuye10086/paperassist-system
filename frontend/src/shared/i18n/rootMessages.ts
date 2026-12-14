@@ -1,31 +1,5 @@
-import {correlationMessages} from './correlationMessages'
-import { authUiMessages } from './authUiMessages'
-import { workspaceMessages } from './workspaceMessages'
-import { projectContentMessages } from './projectContentMessages'
-import { analysisUiMessages } from './analysisUiMessages'
-import { artifactUiMessages } from './artifactUiMessages'
-import { summaryUiMessages } from './summaryUiMessages'
-import { modelUsageMessages } from './modelUsageMessages'
-import { taskMessages } from './taskMessages'
-import { fileLibraryMessages } from './fileLibraryMessages'
-import { preparationMessages } from './preparationMessages'
-import { analysisPlanMessages } from './analysisPlanMessages'
-import { profileMessages } from './profileMessages'
-
 export const rootMessages: Record<string, string> = {
-  ...correlationMessages,
-  ...profileMessages,
-  ...preparationMessages,
-  ...analysisPlanMessages,
-  ...authUiMessages,
-  ...workspaceMessages,
-  ...projectContentMessages,
-  ...analysisUiMessages,
-  ...artifactUiMessages,
-  ...summaryUiMessages,
-  ...modelUsageMessages,
-  ...taskMessages,
-  ...fileLibraryMessages,
+  '正在加载工作台……': 'Loading workspace…',
   '科研论文辅助系统': 'Research paper assistant',
   '请求失败，请重试。': 'Request failed. Please try again.',
   '项目中心': 'Projects',

@@ -23,17 +23,16 @@ import {ReportNarrativeView} from '../research-results/ResearchReportNarrative'
 import StatisticsReportDownloads from '../reports/StatisticsReportDownloads'
 import {statisticsFormalReportHref,validStatisticsReaderExport} from '../reports/statisticsReaderExport'
 import TaskModelUsage from '../model-usage/TaskModelUsage'
+import { supportsTaskUsage } from '../model-usage/modelUsageTypes'
 import TaskEvents from './TaskEvents'
 import TaskPendingAction from './TaskPendingAction'
 import ExplanationVerificationNotice from './ExplanationVerificationNotice'
-import { isWorkspace, taskPhaseName, taskDisplayName, taskNames, type TaskView, type TaskWorkspace } from './taskTypes'
-import { taskErrorMessage, taskRequest, TaskRequestError } from './taskApi'
+import { isLiveTask, isWorkspace, taskPhaseName, taskDisplayName, taskNames, type TaskView, type TaskWorkspace } from './taskTypes'
+import { pollTaskRead, reconnectMessage, taskErrorMessage, taskRequest, TaskRequestError } from './taskApi'
 import { useDocumentVisible } from './useDocumentVisible'
 
 /** `embedded`: the host page owns the heading and focus (customer legacy task, review task panels). */
 type Props = { allowUsage?: boolean; customerView?: boolean; embedded?: boolean; active?: boolean; view?: TaskDetailView; taskReportReturn?:AnalysisNavigation; onViewChange?: (view: TaskDetailView) => void; registerLeaveGuard?: RegisterLeaveGuard; projectId: string; taskId: string; onChanged: () => void; onOpenFiles?: () => void; onOpenManuscripts?:()=>void; onOpenJournals?:()=>void; onOpenLiterature?: (searchId:string)=>void }
-const pollIntervalMs = 5000
-const reconnectMessage = '暂时连不上服务，正在自动重连。'
 const historicalErrorReasons: Record<string, string> = {
   task_failed: '旧任务执行失败。',
   explanation_invalid: '旧任务的解释未通过事实核验，未保存内容。',
@@ -72,48 +71,36 @@ function Detail({ projectId, taskId, onChanged, onOpenFiles, onOpenLiterature, o
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [sessionValid, setSessionValid] = useState(true)
-  const request = useRef<AbortController | null>(null)
+  const stop = useRef<(() => void) | null>(null)
   const heading = useRef<HTMLHeadingElement | null>(null)
   useEffect(() => { if (active && !embedded) heading.current?.focus({ preventScroll: true }) }, [active, embedded])
   useEffect(() => onApiSessionChanged(() => {
-    request.current?.abort(); setSessionValid(false); setData(null); setError(''); setLoading(false)
+    stop.current?.(); setSessionValid(false); setData(null); setError(''); setLoading(false)
   }), [])
   useEffect(() => {
     if (!active || !sessionValid || !visible) return
-    let mounted = true; let timer = 0
-    let retryDelay = pollIntervalMs
-    async function load() {
-      const controller = new AbortController()
-      request.current = controller
-      try {
-        const value = await taskRequest(`/api/v1/tasks/${encodeURIComponent(taskId)}/workspace`, controller,
-          (result): result is TaskWorkspace => isWorkspace(result, projectId, taskId), '任务详情读取失败，请重试。')
-        if (!mounted || controller.signal.aborted) return
+    stop.current = pollTaskRead(
+      controller => taskRequest(`/api/v1/tasks/${encodeURIComponent(taskId)}/workspace`, controller,
+        (result): result is TaskWorkspace => isWorkspace(result, projectId, taskId), '任务详情读取失败，请重试。'),
+      value => {
         setData(value); setError('')
-        retryDelay = pollIntervalMs
-        if (!['succeeded', 'failed', 'cancelled'].includes(value.task.status)) timer = window.setTimeout(() => void load(), pollIntervalMs)
-      } catch (cause) {
-        if (!mounted) return
-        if (cause instanceof TypeError || cause instanceof TaskRequestError &&
-          (cause.status === 408 || cause.status === 429 || cause.status >= 500)) {
-          setError(reconnectMessage)
-          timer = window.setTimeout(() => void load(), retryDelay)
-          retryDelay = Math.min(retryDelay * 2, 30000)
-          return
-        }
-        if (cause instanceof TaskRequestError && [401, 403, 404].includes(cause.status)) setData(null)
-        setError(cause instanceof TaskRequestError && cause.status === 404 ? '任务不存在或无权访问，请选择其他任务。'
+        return isLiveTask(value.task)
+      },
+      (cause, reconnecting, unavailable) => {
+        if (unavailable) setData(null)
+        setError(reconnecting ? reconnectMessage
+          : cause instanceof TaskRequestError && cause.status === 404 ? '任务不存在或无权访问，请选择其他任务。'
           : taskErrorMessage(cause, '任务详情读取失败，请重试。', customerView))
-      } finally { if (mounted) setLoading(false) }
-    }
-    void load()
-    return () => { mounted = false; request.current?.abort(); window.clearTimeout(timer) }
+      },
+      () => setLoading(false),
+    )
+    return stop.current
   }, [projectId, taskId, active, sessionValid, visible, attempt, customerView])
-  function refresh() { request.current?.abort(); setLoading(true); setError(''); setAttempt(value => value + 1) }
+  function refresh() { stop.current?.(); setLoading(true); setError(''); setAttempt(value => value + 1) }
   const shown = (name: TaskDetailView) => (name !== 'usage' || allowUsage) && (view === undefined || view === name)
   const actionActive = active && shown('actions')
   const viewLabels: Record<TaskDetailView, string> = { overview: '概况', actions: '待处理', result: '成果', events: '事件', usage: '用量' }
-  const live = !!data && !['succeeded', 'failed', 'cancelled'].includes(data.task.status)
+  const live = !!data && isLiveTask(data.task)
   const statisticalExport = data?.artifacts.reader_export
   const customerWordTitle = data?.task.task_type === 'review_document_export' ? '意见成果'
     : data?.task.task_type === 'manuscript_docx' ? '稿件' : '分析报告'
@@ -172,7 +159,12 @@ function Detail({ projectId, taskId, onChanged, onOpenFiles, onOpenLiterature, o
       {data.task.task_type!=='review_ocr'&&<section className="task-artifacts" aria-label={t('此任务的成果')}><h3>{t('此任务的成果')}</h3>
         {data.artifacts.literature_assistance?.result&&<article><p className="warning-panel">{translateForLocale('模型建议，尚非人工决定',data.task.input_version.output_language??locale)}</p><AssistanceResult outputLanguage={data.task.input_version.output_language} kind={data.artifacts.literature_assistance.kind} result={data.artifacts.literature_assistance.result}/></article>}
         {data.artifacts.literature&&<p>{t('检索结果：已获取 {retrieved} 篇；匹配 {matched} 篇。',{retrieved:data.artifacts.literature.retrieved_count,matched:data.artifacts.literature.matched_count??t('尚未返回')})}</p>}
-        {data.artifacts.analysis&&<StatisticsTaskArtifact result={data.artifacts.analysis}/>}
+        {data.artifacts.analysis&&<AnalysisActivity registerLeaveGuard={registerLeaveGuard}>
+          <StatisticsTaskArtifact result={data.artifacts.analysis}
+            projectId={!customerView&&data.task.origin!=='legacy'&&data.task.task_type==='statistics_compute'
+              &&data.task.status==='succeeded'&&data.task.result_analysis_run_id===data.artifacts.analysis.id?projectId:undefined}
+            disabled={!active||!shown('result')||loading||!!error}/>
+        </AnalysisActivity>}
         {data.artifacts.figure && <article><h4>{data.artifacts.figure.title}</h4><p>{data.artifacts.figure.caption}</p>
           <ProjectDownloadLink href={data.artifacts.figure.download_url} filename={hasFigurePackage?t('图表与说明')+'.zip':t('箱线图')+'.png'}>{t(hasFigurePackage?'下载图表与说明包':'下载此任务的 PNG')}</ProjectDownloadLink></article>}
         {data.artifacts.explanation && <article className="task-saved-explanation"><p className="warning-panel">{t('AI 草稿，需人工审核。')}</p>
@@ -192,8 +184,10 @@ function Detail({ projectId, taskId, onChanged, onOpenFiles, onOpenLiterature, o
       </div>
       {data.task.origin !== 'legacy' && <><div className="task-events-view" hidden={!shown('events')}>{(data.task.task_type==='research_report'||data.task.task_type==='delivery_package')&&<TaskCheckpointProgress projectId={projectId} taskId={taskId} taskType={data.task.task_type} active={active&&shown('events')}/>}<TaskEvents active={active && shown('events')} customerView={customerView} taskId={taskId} taskType={data.task.task_type} live={live} refreshKey={attempt} /></div>
         <div className="task-usage-view" hidden={!shown('usage')}>
-        {!['research_figure','research_report','research_fact_draft','delivery_package','review_revision','review_document_export','review_round_plan','journal_adaptation','journal_format_check','journal_recommendation','school_template_parse','layout_docx','pdf_export','manuscript_draft','manuscript_docx','literature_search','statistics_compute','parse_file', 'extract_dataset', 'prepare_dataset', 'analysis_plan', 'analysis_recommendation', 'review_ocr'].includes(data.task.task_type) && <TaskModelUsage layered={view!==undefined} active={active && shown('usage')} taskId={taskId} refreshKey={attempt + data.task.revision} />}
-        {shown('usage') && ['research_figure','research_report','research_fact_draft','delivery_package','review_revision','review_document_export','review_round_plan','journal_adaptation','journal_format_check','journal_recommendation','school_template_parse','layout_docx','pdf_export','manuscript_draft','manuscript_docx','literature_search','statistics_compute','parse_file','extract_dataset','prepare_dataset','analysis_plan','analysis_recommendation','review_ocr'].includes(data.task.task_type) && view !== undefined && <p className="task-empty">{t('此任务未提供独立模型用量视图。')}</p>}</div></>}
+          {allowUsage && supportsTaskUsage(data.task.task_type)
+            ? <TaskModelUsage layered={view !== undefined} active={active && shown('usage')} taskId={taskId} refreshKey={attempt + data.task.revision} />
+            : shown('usage') && view !== undefined && <p className="task-empty">{t('此任务未提供独立模型用量视图。')}</p>}
+        </div></>}
     </>}
   </section>
 }

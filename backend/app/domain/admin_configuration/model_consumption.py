@@ -30,6 +30,32 @@ def selected(version,domain):
     return without_budget_fields(deepcopy(entry['execution'])) if entry else None
 
 
+def artifact_configuration(domain, *, local_policy, require_key, unavailable):
+    """Show the current token estimate without exposing provider settings or creating a call."""
+    from app.db.database import database_connection
+    from app.domain.model_usage.contracts import ModelPolicy
+    from app.domain.model_usage.pricing import reserve_micro_usd
+
+    with database_connection() as db:
+        version = resolve(db)
+    try:
+        if version is None:
+            frozen = local_policy()
+        else:
+            if not version['bundle']['models']['real_calls_enabled']:
+                raise StorageError('model_configuration_disabled', '当前配置已停用真实模型调用。', 409)
+            require_key()
+            frozen = selected(version, domain)
+        if not frozen:
+            raise unavailable()
+        policy = ModelPolicy.model_validate(frozen['policy'])
+        estimate = reserve_micro_usd(policy, frozen['input_token_allowance'])
+    except StorageError as error:
+        return dict(configured=False, model=None, message=error.message, message_code=error.code, message_params={})
+    return dict(configured=True, model=policy.model, token_cost_limit_micro_usd=estimate,
+                message='', message_code=None, message_params={})
+
+
 def execution(version,domain,payload=None,*,result=None,figure=False):
     value=selected(version,domain)
     if value is None:return None

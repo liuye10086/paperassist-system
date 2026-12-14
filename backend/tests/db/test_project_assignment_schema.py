@@ -40,3 +40,26 @@ def test_assignment_upgrade_preserves_existing_customer_uploads_and_progress(pos
             WHERE requirement_version_id='legacy-requirement' ''').fetchone()
         assert dict(progress) == {'status': 'needs_materials', 'note': 'Original request', 'assignment_revision': None}
         assert db.execute('SELECT version_num FROM alembic_version').fetchone()['version_num'] == SCHEMA_HEAD
+
+def test_release_audit_does_not_attribute_historical_publications_to_a_new_assignee(postgres_migration_config):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from tests.api.test_customer_workspace import create_customer_project, freeze_delivery, sign_in, write_requirements
+
+    with TestClient(app) as customer:
+        owner = sign_in(customer, 'legacy-release@assignments.test', 'customer')
+        project = create_customer_project(customer)
+        requirement = write_requirements(customer, project, 1, 'confirm')
+        _, snapshot, _, _ = freeze_delivery(customer, project, owner, requirement['id'])
+    settings = alembic_config()
+    settings.attributes['database_config'] = postgres_migration_config
+    with migration_connection(write=True) as db:
+        settings.attributes['connection'] = db.raw_connection
+        command.downgrade(settings, '0096_statistics_report_context')
+        db.execute('''INSERT INTO customer_delivery_publications (snapshot_id,project_id,delivery_id,title)
+                      VALUES (%s,%s,%s,'Historical delivery')''',
+                   (snapshot['id'],snapshot['project_id'],snapshot['delivery_id']))
+        command.upgrade(settings, SCHEMA_HEAD)
+        saved = db.execute('''SELECT title,assignment_revision,preview_sha256 FROM customer_delivery_publications
+                              WHERE snapshot_id=%s''',(snapshot['id'],)).fetchone()
+        assert dict(saved) == {'title':'Historical delivery', 'assignment_revision':None, 'preview_sha256':None}

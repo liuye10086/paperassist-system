@@ -28,6 +28,13 @@ def input_limit(version=None, *, sci_initial=False):
     return min(ceiling, version['bundle']['models']['writing']['execution']['input_token_allowance'])
 
 
+def call_estimate(version=None, *, sci_initial=False):
+    """Per-call projection available before any draft or writing bundle exists."""
+    from app.domain.model_usage.pricing import reserve_micro_usd
+    model = ModelPolicy.model_validate(version['bundle']['models']['writing']['execution']['policy']) if version else policy()
+    return reserve_micro_usd(model, input_limit(version, sci_initial=sci_initial))
+
+
 def capabilities(version=None, *, sci_initial=False):
     from app.core.config import local_config
     config=local_config()
@@ -39,6 +46,7 @@ def capabilities(version=None, *, sci_initial=False):
                 model=execution['policy']['model'] if execution else MODEL,
                 price_version=execution['policy']['price']['version'] if execution else PRICE_VERSION,
                 max_input_tokens=input_limit(version, sci_initial=sci_initial),
+                writing_call_estimate_micro_usd=call_estimate(version, sci_initial=sci_initial),
                 max_output_tokens=execution['policy']['max_output_tokens'] if execution else MAX_OUTPUT,
                 batch_max_posts=models['batch_max_posts'] if models else MAX_POSTS,
                 publish_requires_review=True,

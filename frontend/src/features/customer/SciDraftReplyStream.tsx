@@ -1,4 +1,4 @@
-import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
+import {useEffect, useEffectEvent, useLayoutEffect, useMemo, useState} from 'react'
 import type {DraftReplyPart, Section} from './useSciDraftRead'
 
 const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, {granularity: 'grapheme'}) : null
@@ -16,28 +16,37 @@ function characterStarts(text: string) {
   return starts
 }
 
-export default function SciDraftReplyStream({parts, sections, onReveal}: {
+function measureReply(parts: DraftReplyPart[]) {
+  const chunks = []
+  let total = 0
+  for (const part of parts) {
+    const starts = characterStarts(part.text)
+    chunks.push({...part, offset: total, starts})
+    total += starts.length
+  }
+  return {chunks, total}
+}
+
+type Props = {
   parts: DraftReplyPart[]
   sections: Pick<Section, 'id' | 'heading'>[]
   onReveal?: () => void
-}) {
-  const {chunks, total} = useMemo(() => {
-    let total = 0
-    const chunks = parts.map(part => {
-      const starts = characterStarts(part.text)
-      const chunk = {...part, offset: total, starts}
-      total += starts.length
-      return chunk
-    })
-    return {chunks, total}
-  }, [parts])
+}
+
+export default function SciDraftReplyStream(props: Props) {
+  return <Reply key={props.parts[0]?.section_id ?? 'advice'} {...props}/>
+}
+
+function Reply({parts, sections, onReveal}: Props) {
+  const {chunks, total} = useMemo(() => measureReply(parts), [parts])
   const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-  const revealed = useRef(0)
   const [count, setCount] = useState(0)
   const visible = reducedMotion ? total : Math.min(count, total)
+  const readVisible = useEffectEvent(() => visible)
+  const reveal = useEffectEvent(() => onReveal?.())
 
   useEffect(() => {
-    const start = Math.min(revealed.current, total)
+    const start = readVisible()
     const pending = total - start
     if (reducedMotion || pending === 0) return
     const duration = Math.min(maxRevealMs, pending * msPerCharacter)
@@ -46,29 +55,30 @@ export default function SciDraftReplyStream({parts, sections, onReveal}: {
     function advance(now: number) {
       firstFrame ??= now
       const next = start + Math.min(pending, Math.max(1, Math.floor(pending * (now - firstFrame) / duration)))
-      if (next !== revealed.current) {
-        revealed.current = next
-        setCount(next)
-      }
+      setCount(next)
       if (next < total) frame = requestAnimationFrame(advance)
     }
     frame = requestAnimationFrame(advance)
     return () => cancelAnimationFrame(frame)
   }, [total, reducedMotion])
 
+  const displayed = chunks.flatMap(part => {
+    const length = visible - part.offset
+    if (length <= 0 || !part.text) return []
+    const heading = chunks.length > 1 ? sections.find(section => section.id === part.section_id)?.heading : undefined
+    return [{section: part.section_id, heading, text: part.text.slice(0, part.starts[length])}]
+  })
+  // Polling may replace a reply with different prose of the same length.
+  const signature = displayed.length ? JSON.stringify(displayed) : ''
   useLayoutEffect(() => {
-    if (visible) onReveal?.()
-  }, [visible, onReveal])
+    if (signature) reveal()
+  }, [signature])
 
-  if (!visible) return null
+  if (!displayed.length) return null
   return <div className="sci-revision-preview-reply" aria-live="off">
-    {chunks.map(part => {
-      const length = visible - part.offset
-      if (length <= 0 || !part.text) return null
-      return <div key={part.section_id ?? 'advice'}>
-        {chunks.length > 1 && <strong>{sections.find(section => section.id === part.section_id)?.heading}</strong>}
-        <p>{part.text.slice(0, part.starts[length])}</p>
-      </div>
-    })}
+    {displayed.map(part => <div key={part.section ?? 'advice'}>
+      {part.heading && <strong>{part.heading}</strong>}
+      <p>{part.text}</p>
+    </div>)}
   </div>
 }

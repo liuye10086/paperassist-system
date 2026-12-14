@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { apiFetch, captureApiSession, onApiSessionChanged } from '../../shared/api/client'
-import { apiError, message, useI18n } from '../../shared/i18n'
+import { apiError, message, useI18n } from '../../shared/i18n/auth'
 
 type Props = { mode: 'change' | 'reset'; onCancel: () => void; onSuccess: () => void }
 const passwordRule = '新密码须为12–128个字符。'

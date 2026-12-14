@@ -163,16 +163,8 @@ def submit_explanation(project_id, file_id, run_id, request, project_store, idem
 
 
 def retry_explanation_task(store, task_id, expected_revision):
-    with store.connection(write=True) as db:
-        task = store.require_task(db, task_id)
-        if task['task_type'] != 'explanation':
-            raise StorageError('task_transition_invalid', '此任务不支持解释恢复。', 409)
-        repeated = db.execute('''SELECT seq FROM task_events WHERE task_id=%s AND seq=%s
-            AND event_type='requeued' AND reason_code IN ('retry_requested','confirmation_received')''',
-            (task_id, expected_revision + 1)).fetchone()
-        if repeated:
-            return store.public_task(task)
-        return retry_explanation_in_transaction(store, db, task, expected_revision)
+    from app.domain.tasks.resume import retry_original_task
+    return retry_original_task(store, task_id, expected_revision, expected_type='explanation')
 
 
 def retry_explanation_in_transaction(store, db, task, expected_revision):

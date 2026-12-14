@@ -79,7 +79,18 @@ def test_processed_context_reuses_identity_and_preserves_exact_table_and_figure_
         svc.get(create_project(client)['id'], view['id'])
     assert error.value.status == 404
     with svc.store.connection() as db:
-        content, _, payload = ResearchReportService(svc.assets).freeze(db, project, ResearchReportRequest(**view['report']))
+        from app.domain.bio_reader_reports import BioReaderReportService
+        reads = []
+        original = BioReaderReportService.read_blob
+
+        def record_read(self, db, project, blob):
+            reads.append(blob['sha256'])
+            return original(self, db, project, blob)
+
+        with monkeypatch.context() as capture:
+            capture.setattr(BioReaderReportService, 'read_blob', record_read)
+            content, _, payload = ResearchReportService(svc.assets).freeze(db, project, ResearchReportRequest(**view['report']))
+        assert len(reads) == len(payload['table_raws']) + len(payload['figures'])
         assert content['figures'] and all(f['native_source']['source_kind'] == 'bio_analysis_artifact' for f in content['figures'])
         assert payload['table_raws'] and all(t['expected_rows'] > 0 for t in content['tables'])
         assert db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n'] == 0

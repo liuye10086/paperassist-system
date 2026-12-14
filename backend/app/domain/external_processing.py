@@ -5,6 +5,7 @@ import json
 import unicodedata
 
 from app.core.exceptions import StorageError
+from app.domain.comparison.measurements import comparison_count, measurement_fields, paired_direction
 
 
 def digest(value):
@@ -51,8 +52,7 @@ def default_labels(snapshot, task_type):
     from app.domain.artifact_contracts import modern_artifact
     if result.get('result_type') in ('correlation', 'group_comparison','regression','roc','survival'):
         labels = {}
-        for variable in result['variables']:
-            if variable['column']==result['selection'].get('id_column'): continue
+        for variable in measurement_fields(result):
             labels['field:' + variable['column']] = variable['name']
             labels['unit:' + variable['column']] = variable['unit'] or ''
         if result.get('result_type') == 'group_comparison':
@@ -92,17 +92,14 @@ def disclosure(snapshot, task_type, user_id, *, has_saved_result=False):
     summary = {'valid_count': result['check']['valid_count'], 'excluded_count': result['check']['excluded_count'],
                'group_count': len(result.get('groups', []))}
     if modern_artifact(result):
+        fields = measurement_fields(result) if result.get('variables') else []
         summary.update(figure_kind=figure_kind(result), output_language=artifact_language(result),
             method=result.get('statistics', {}).get('method', 'descriptive'),
-            mode=result.get('selection', {}).get('mode'), variable_count=len(result.get('variables', [])),
-            variables=result.get('variables', []))
+            mode=result.get('selection', {}).get('mode'), variable_count=len(fields), variables=fields)
         if result.get('result_type') == 'group_comparison':
             summary.update(design=result['selection']['design'], posthoc=result['selection']['posthoc'],
-                paired_direction='before_minus_after' if result['selection']['design']=='paired' else None,
+                valid_count=comparison_count(result), paired_direction=paired_direction(result['selection']),
                 observation_basis='complete_pairs' if result['selection']['design']=='paired' else 'independent_rows')
-    if result.get('result_type') in ('regression','roc','survival'):
-        summary['variables']=[v for v in result['variables'] if v['column']!=result['selection'].get('id_column')]
-        summary['variable_count']=len(summary['variables'])
     if result.get('result_type')=='survival': summary['group_count']=len(result['statistics']['groups'])
     if result.get('result_type') in ('regression','roc','survival'):
         summary.update(verification_scope='local_effect_projection' if result['result_type']=='regression' else 'independent_curve_calculation',
@@ -154,7 +151,7 @@ def validate_labels(snapshot, task_type, labels):
     if set(labels) != set(default_labels(snapshot, task_type)):
         raise invalid()
     if snapshot['result'].get('result_type') in ('correlation', 'group_comparison','regression','roc','survival'):
-        fields = [labels['field:'+variable['column']] for variable in snapshot['result']['variables'] if variable['column']!=snapshot['result']['selection'].get('id_column')]
+        fields = [labels['field:'+variable['column']] for variable in measurement_fields(snapshot['result'])]
         if len(fields) != len(set(fields)):
             raise invalid()
         if snapshot['result'].get('result_type') in ('correlation','regression','roc'): return labels

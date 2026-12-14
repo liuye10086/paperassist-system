@@ -304,7 +304,7 @@ class _SchoolPagination2:
         self.apply(section,spec)
 
 
-CUSTOMER_SCHOOL_LAYOUT_VERSION = 'school_customer_layout_v1'
+CUSTOMER_SCHOOL_LAYOUT_VERSION = 'school_customer_layout_v2'
 
 
 def _section_content_width(section):
@@ -450,12 +450,8 @@ def build_school_docx(snapshot,images,plan,*,source_map=None,excluded_chapter_id
             value=fields.get(key) or profile.get(key) or ''
             paragraph=document.add_paragraph(label+'：'+(value or ('' if clean_copy else '待填写')))
             mark(paragraph,identity=True)
-        if not customer_revision and not clean_copy:
-            if planned:
-                document.add_paragraph('Please review the cover details and required signatures.' if snapshot['output_language']=='en'
-                                       else '请核对封面信息及所需签名。')
-            else:
-                document.add_paragraph('Only determined cover rules are applied; formal cover, identity and signatures require explicit user material.' if mapping and snapshot['output_language']=='en' else '封面仅应用可确定规则；原模板未确定的正式封面、身份和签名须人工补齐。')
+        if not planned and not customer_revision and not clean_copy:
+            document.add_paragraph('Only determined cover rules are applied; formal cover, identity and signatures require explicit user material.' if mapping and snapshot['output_language']=='en' else '封面仅应用可确定规则；原模板未确定的正式封面、身份和签名须人工补齐。')
     elif not submission_forms:
         document.add_paragraph(snapshot['title'],style='Title')
         _front_fields(document,plan,None,sections['__cover__']['id'],mark=mark,section_settings=pagination.apply if pagination else None,clean_copy=clean_copy)

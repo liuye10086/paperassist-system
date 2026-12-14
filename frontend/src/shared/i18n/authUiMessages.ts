@@ -1,4 +1,5 @@
 export const authUiMessages: Record<string, string> = {
+  '此功能加载失败。请先保存其他页面的修改，再刷新重试。': 'This feature could not load. Save any changes on other pages, then refresh to try again.',
   '账号': 'Account',
   '科研，从容开始': 'Research, with clarity',
   '让研究更有条理，': 'Bring clarity to research,',
@@ -13,6 +14,7 @@ export const authUiMessages: Record<string, string> = {
   '显示密码': 'Show password',
   '隐藏密码': 'Hide password',
   '确认密码': 'Confirm password',
+  '两次输入的密码不一致。': 'The passwords do not match.',
   '密码须为 12–128 个字符。': 'Use 12–128 characters.',
   '单位或团队（选填）': 'Organization or team (optional)',
   '正在提交申请……': 'Submitting application…',

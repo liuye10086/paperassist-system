@@ -3,9 +3,14 @@
 .preparation-field { display: grid; grid-template-columns: 2rem repeat(2, minmax(100px, 1fr)); gap: .7rem; padding: .8rem 0; border-bottom: 1px solid #e4e0eb; align-items: start; }
 .preparation-field label { display: flex; gap: .3rem; flex-direction: column; }
 .preparation-field label:has(input[type=checkbox]) { flex-direction: row; align-items: center; }
+.preparation-review-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.preparation-review-heading h4 { scroll-margin-top: 36px; margin: 0; }
 .preparation-panel table { width: 100%; border-collapse: collapse; margin: 1rem 0; }
 .preparation-panel td, .preparation-panel th { text-align: left; padding: .5rem; border-bottom: 1px solid #e4e0eb; }
 .preparation-panel pre { white-space: pre-wrap; word-break: break-word; }
+.preparation-field-names { overflow-wrap: anywhere; margin: .3rem 0 0; }
+.preparation-details { margin: .8rem 0; }
+.preparation-details > summary { cursor: pointer; font-weight: 600; }
 .quality-field, .quality-reason { display: flex; flex-wrap: wrap; gap: .7rem; align-items: start; padding: .7rem 0; border-bottom: 1px solid #e4e0eb; }
 .quality-reason label { flex: 1 1 18rem; display: flex; flex-direction: column; gap: .4rem; }
 .quality-impacts small { display: block; margin-top: .3rem; }

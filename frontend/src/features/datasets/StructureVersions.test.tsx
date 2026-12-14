@@ -1,4 +1,5 @@
-import { lifecycleResponse } from '../files/lifecycleFixtures'
+import { assessmentFixture, lifecycleResponse } from '../files/lifecycleFixtures'
+import { StrictMode } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import StructureVersions from './StructureVersions';
@@ -18,6 +19,134 @@ it('explicitly generates structure and rereads an unknown response without autom
 });
 import { cleanup } from '@testing-library/react';
 import { dataset, page, rowPage, version } from './datasetFixtures';
+import { baseVersion, rootSource } from '../datasetPreparation/batch07Fixtures'
+function firstStructure(extra: Record<string, number> = {}) {
+ const impact = assessmentFixture('f1', 'reparse')
+ Object.assign(impact.counts, {parse_versions:1,tasks:1,task_outbox:1,task_events:3,task_attempts:1}, extra)
+ const task = {id:'parse',origin:'task',task_type:'parse_file',status:'succeeded',created_at:'2026-12-12',
+  sources:[{kind:'parse_versions',id:'parse1',version:1}],has_newer_version:false,source_status:'frozen_source',stale_reasons:[]}
+ const tasks = {page:1,page_size:10,items:[task],total:1,counts:impact.counts}
+ const posts:RequestInit[]=[]
+ const list = {items:[],total:0,page:1,page_size:5,latest_version:0}
+ const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.includes('/lifecycle/assessment'))return Response.json(impact)
+  if(url.includes('/lifecycle/tasks'))return Response.json(tasks)
+  if(init?.method==='POST'){posts.push(init);return Response.json(version)}
+  return Response.json(url.includes('/rows?')?rowPage():posts.length?page:list)
+ })
+ vi.stubGlobal('fetch',fetch)
+ return {posts,fetch,tasks,impact}
+}
+it('checks both impact reads on explicit first generation and posts once without a second confirmation',async()=>{
+ const {posts,fetch}=firstStructure()
+ render(<StrictMode><StructureVersions projectId="p1" fileId="f1" filename="data.xlsx" active onUnavailable={()=>{}}/></StrictMode>)
+ await screen.findByText('尚未生成结构版本。')
+ expect(fetch.mock.calls.some(([url])=>url.includes('/lifecycle/'))).toBe(false)
+ const generate=screen.getByRole('button',{name:'生成结构版本'})
+ fireEvent.click(generate);fireEvent.click(generate)
+ await screen.findByText('结构生成任务已建立。')
+ expect(fetch.mock.calls.some(([url])=>url.includes('/lifecycle/assessment?action=reparse'))).toBe(true)
+ expect(fetch.mock.calls.some(([url])=>url.includes('/lifecycle/tasks?'))).toBe(true)
+ expect(screen.queryByRole('dialog')).toBeNull()
+ expect(posts).toHaveLength(1)
+ expect(JSON.parse(String(posts[0].body))).toEqual({expected_latest_version:0,expected_assessment_revision:'a'.repeat(64)})
+ expect(new Headers(posts[0].headers).get('Idempotency-Key')).toBeTruthy()
+ fireEvent.click(await screen.findByRole('button',{name:'生成新版本'}))
+ await screen.findByRole('dialog',{name:'重解析影响确认'})
+ expect(screen.queryByText('结构生成任务已建立。')).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'取消'}))
+ expect(posts).toHaveLength(1)
+})
+it('uses the frozen initial submission for an explicit retry when the first response is lost',async()=>{
+ const {posts,fetch}=firstStructure()
+ const normal=fetch.getMockImplementation()!
+ fetch.mockImplementation(async(url,init)=>{
+  if(init?.method==='POST'&&!posts.length){posts.push(init);throw new TypeError('offline')}
+  return normal(url,init)
+ })
+ render(<StructureVersions projectId="p1" fileId="f1" filename="data.xlsx" active onUnavailable={()=>{}}/>)
+ await screen.findByText('尚未生成结构版本。')
+ fireEvent.click(screen.getByRole('button',{name:'生成结构版本'}))
+ await screen.findByText('提交结果尚未确认，请使用同一请求确认结果。')
+ expect(posts).toHaveLength(1)
+ expect(screen.queryByRole('dialog')).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'使用同一请求确认生成结果'}))
+ await screen.findByText('结构生成任务已建立。')
+ expect(posts).toHaveLength(2)
+ expect(posts[1].body).toBe(posts[0].body)
+ expect(new Headers(posts[1].headers).get('Idempotency-Key')).toBe(new Headers(posts[0].headers).get('Idempotency-Key'))
+})
+it.each(['model_calls','analysis_setups','structure_versions','unknown_reference'])('keeps explicit review for %s and shows technical counters on demand',async field=>{
+ const {posts}=firstStructure({[field]:1})
+ render(<StructureVersions projectId="p1" fileId="f1" filename="data.xlsx" active onUnavailable={()=>{}}/>)
+ await screen.findByText('尚未生成结构版本。')
+ fireEvent.click(screen.getByRole('button',{name:'生成结构版本'}))
+ await screen.findByText('解析版本 · 版本 v1')
+ expect(posts).toHaveLength(0)
+ expect(screen.getByRole('button',{name:'确认并开始重解析'})).toBeTruthy()
+ expect(screen.queryByText('任务派发记录')).toBeNull()
+ expect(screen.queryByText(/所选 OCR 页/)).toBeNull()
+ if(field==='model_calls') expect(screen.getByText('模型调用记录')).toBeTruthy()
+ if(field==='unknown_reference') expect(screen.getByText('其他关联记录')).toBeTruthy()
+ fireEvent.click(screen.getByRole('button',{name:'全部计数'}))
+ expect(screen.getByText('任务派发记录')).toBeTruthy()
+ expect(posts).toHaveLength(0)
+})
+it.each(['mismatched-counts','wrong-task','additional-reason','later-version'])('declines initial generation for %s',async condition=>{
+ const {posts,tasks,impact}=firstStructure()
+ if(condition==='mismatched-counts') tasks.counts={...tasks.counts,model_calls:1}
+ if(condition==='wrong-task') tasks.items[0].task_type='extract_dataset'
+ if(condition==='additional-reason'){
+  impact.reasons.push({code:'research_material_history_retained'})
+  impact.deletion_status='blocked'
+ }
+ if(condition==='later-version') impact.latest_versions.structure_versions=1
+ render(<StructureVersions projectId="p1" fileId="f1" filename="data.xlsx" active onUnavailable={()=>{}}/>)
+ await screen.findByText('尚未生成结构版本。')
+ fireEvent.click(screen.getByRole('button',{name:'生成结构版本'}))
+ await screen.findByText('解析版本 · 版本 v1')
+ expect(screen.getByRole('button',{name:'确认并开始重解析'})).toBeTruthy()
+ expect(posts).toHaveLength(0)
+})
+it('leaving while the initial impact check is pending cancels that intent, including on return',async()=>{
+ const {posts,fetch,impact}=firstStructure()
+ const normal=fetch.getMockImplementation()!
+ let respond!:(r:Response)=>void
+ fetch.mockImplementation((url,init)=>url.includes('/lifecycle/assessment')?new Promise<Response>(r=>{respond=r}):normal(url,init))
+ const panel=(active:boolean)=><StructureVersions projectId="p1" fileId="f1" filename="data.xlsx" active={active} onUnavailable={()=>{}}/>
+ const view=render(panel(true))
+ await screen.findByText('尚未生成结构版本。')
+ fireEvent.click(screen.getByRole('button',{name:'生成结构版本'}))
+ await screen.findByText('正在读取文件影响……')
+ view.rerender(panel(false))
+ await act(async()=>respond(Response.json(impact)))
+ fetch.mockImplementation(normal)
+ view.rerender(panel(true))
+ await waitFor(()=>expect(screen.getByRole('button',{name:'生成结构版本'}).hasAttribute('disabled')).toBe(false))
+ expect(screen.queryByRole('dialog')).toBeNull()
+ expect(posts).toHaveLength(0)
+ expect(fetch.mock.calls.filter(([url])=>url.includes('/lifecycle/assessment'))).toHaveLength(1)
+})
+it('reads field suggestions once on entering preparation and keeps a changed draft when returning', async () => {
+ const fetch = vi.fn(async (url: string, _init?: RequestInit) => Response.json(
+   url.includes('/preparation-defaults?') ? { source: rootSource, recipe: baseVersion.recipe } :
+   url.includes('/rows?') ? rowPage() : page))
+ vi.stubGlobal('fetch', fetch)
+ render(<StrictMode><StructureVersions projectId="p1" fileId="f1" filename="data.xlsx" active onUnavailable={vi.fn()} /></StrictMode>)
+ const open = await screen.findByRole('button', { name: '整理数据' })
+ const reads = () => fetch.mock.calls.filter(([url]) => url.includes('/preparation-defaults?'))
+ expect(reads()).toHaveLength(0)
+ fireEvent.click(open)
+ const name = await screen.findByLabelText('字段名称 A')
+ expect(reads()).toHaveLength(1)
+ expect(name).toHaveProperty('value', 'Measure')
+ fireEvent.change(name, {target:{value:'我的字段'}})
+ fireEvent.click(screen.getByRole('button', {name:'返回原始结构'}))
+ fireEvent.click(await screen.findByRole('button', {name:'整理数据'}))
+ expect(await screen.findByLabelText('字段名称 A')).toHaveProperty('value', '我的字段')
+ expect(reads()).toHaveLength(1)
+ expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+})
 import { setApiSession } from '../../shared/api/client';
 afterEach(cleanup);
 it('unknown generation remains replayable after reread discovers the active task created by that request',async()=>{

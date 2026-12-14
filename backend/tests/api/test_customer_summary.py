@@ -94,6 +94,22 @@ def test_thesis_without_requirements_opens_details_and_new_sci_starts_with_mater
         assert landing(customer, sci) == ('materials_needed', 'customer', 'materials')
 
 
+def test_sci_summary_resumes_an_explicit_empty_figure_plan_without_requiring_uploads():
+    from tests.api.test_sci_resources import confirm_template
+
+    with TestClient(app) as customer:
+        sign_in(customer, 'sci-empty-figures@summary.test', 'customer')
+        project = project_path(create(customer, 'sci', **project_body('sci', sci_settings=SCI_SETTINGS)))
+        assert landing(customer, project) == ('materials_needed', 'customer', 'materials')
+        template = confirm_template(customer, project, 'standard-sci-research-v1', workflow=True)
+        resources = customer.get(project + '/sci-resources').json()
+        assert resources['revision'] == template['revision'] and resources['figures'] == []
+        saved = customer.put(project + '/sci-resources', json=dict(expected_revision=resources['revision'], placements=[]))
+        assert saved.status_code == 200 and saved.json()['placements'] == []
+        assert landing(customer, project) == ('continue_writing', 'customer', 'manuscripts')
+        assert summary(customer, project)['target'] == TARGET
+
+
 def test_summary_is_customer_only_and_owner_scoped():
     with TestClient(app) as customer, TestClient(app) as other, TestClient(app) as analyst, TestClient(app) as admin:
         sign_in(customer, 'scope-customer@summary.test', 'customer')
@@ -297,12 +313,15 @@ def test_sci_preparation_and_retry_keep_the_landing_on_drafts_without_uploads():
 
 def test_sci_summary_counts_only_customer_visible_uploads():
     from tests.api.test_customer_sci_workflow import sci_project, upload_docx
+    from tests.api.test_sci_resources import confirm_template
     from tests.api.test_customer_thesis_permissions import hide
     with TestClient(app) as customer, TestClient(app) as other:
         sign_in(customer, 'sci-visible@summary.test', 'customer')
         actor = sign_in(other, 'sci-private@summary.test', 'customer')
         project = sci_project(customer)
         file = upload_docx(customer, project, 'private.docx', 'Private synthetic text.')
+        assert landing(customer, project) == ('sci_template_needed', 'customer', 'sci-template')
+        confirm_template(customer, project, 'standard-sci-research-v1')
         assert landing(customer, project) == ('continue_writing', 'customer', 'manuscripts')
         hide(file['id'], actor)
         assert landing(customer, project) == ('materials_needed', 'customer', 'materials')

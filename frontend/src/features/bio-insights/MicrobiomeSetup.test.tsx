@@ -1,9 +1,9 @@
 import {useState} from 'react'
 import {cleanup,fireEvent,render,screen} from '@testing-library/react'
 import {afterEach,expect,it} from 'vitest'
-import MicrobiomeSetup,{defaultMicrobiomeConfig} from './MicrobiomeSetup'
+import MicrobiomeSetup from './MicrobiomeSetup'
 import type {Config} from './contracts'
-import {buildPlan,planIssues} from './state'
+import {buildPlan,planIssues,defaultMicrobiomeConfig} from './state'
 afterEach(cleanup)
 it('freezes typed microbiome source, closure and design without permitting paired unrestricted beta',()=>{
  function Editor(){const [config,onChange]=useState<Config>({...defaultMicrobiomeConfig(),beta_inference:true});return <MicrobiomeSetup config={config} onChange={onChange} sources={[{source_kind:'bio_processed_dataset_version',source_id:'micro',sha256:'a'.repeat(64),role:'processed',locator:{kind:'object'}}]}/>}

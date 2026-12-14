@@ -132,8 +132,10 @@ it('switches historical artifact notices and download names without translating 
       : url.endsWith('/report') ? { current_revision: 2, is_current: false, ready: false, issues: ['当前结果属于旧配置，请先完成当前配置的统计、图表和解释。'], report }
         : { current_revision: 2, is_current: false, figure, job: null }))
   vi.stubGlobal('fetch', fetch)
-  render(<BoxplotFigure base="/file" runId="run" revision={2} canGenerate={false} disabled={false} onBusyChange={() => {}} />)
+  // The selected historical run retains revision 1 while the current setup has advanced to revision 2.
+  render(<BoxplotFigure base="/file" runId="run" revision={figure.setup_revision} canGenerate={false} disabled={false} onBusyChange={() => {}} />)
   await screen.findByRole('link', { name: '下载 Word 报告' })
+  expect(screen.getByRole('link', { name: '下载 Word 报告' }).getAttribute('href')).toBe('/file/analysis-runs/run/report/report/download')
   const calls = fetch.mock.calls.length
   locale('en')
   expect(screen.getByText('This chart belongs to an older setup and is available to view and download.')).toBeTruthy()

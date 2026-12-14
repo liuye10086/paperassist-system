@@ -97,7 +97,7 @@ class ArticleContract(StrictContract):
     scope_figure_input: DraftChatFlag = None
     sci_initial_capacity: DraftChatFlag = None
     sci_numeric_catalog_version: Literal[1] | None = Field(default=None, exclude_if=lambda value: value is None)
-    sci_citation_placement_version: Literal[1] | None = Field(default=None, exclude_if=lambda value: value is None)
+    sci_citation_placement_version: Literal[1, 2] | None = Field(default=None, exclude_if=lambda value: value is None)
     sci_figure_title_version: Literal[1] | None = Field(default=None, exclude_if=lambda value: value is None)
     policy:ModelPolicy
     max_input_allowance:Annotated[int,Field(strict=True,ge=1,le=installed.SCI_INITIAL_MAX_INPUT)]

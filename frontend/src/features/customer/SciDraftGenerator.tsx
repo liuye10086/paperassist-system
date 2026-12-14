@@ -9,10 +9,10 @@ import {articleHeading} from '../manuscripts/articleStructure'
 import {useAnalysisWritingTransfer} from '../manuscripts/analysisWritingTransfer'
 import {emptyInput, manuscriptBase, validCandidates, validManuscript, type Candidates, type Manuscript, type ManuscriptInput} from '../manuscripts/manuscriptTypes'
 import {defaultPaperFiles, preparePaperDraft, type DraftReference} from '../manuscripts/preparePaperDraft'
-import {findPaperDraft, isPaperDraftRejected, isWritingPreviewStale, submitPaperDraft, type DraftWritingReview} from '../manuscripts/submitPaperDraft'
+import {findPaperDraft, isPaperDraftRejected, isWritingPreviewStale, submitPaperDraft} from '../manuscripts/submitPaperDraft'
 import SciLengthTarget from './SciLengthTarget'
 import ThesisLengthTarget from './ThesisLengthTarget'
-import CustomerWritingConfirm from '../manuscripts/CustomerWritingConfirm'
+import WritingNotice from '../manuscripts/WritingNotice'
 import {validThesisInput, type SchoolPurpose} from '../manuscripts/thesisTypes'
 import {canonicalJson, frozenWritingEvidence, writableSchoolPurpose} from '../manuscripts/writingLiveTypes'
 import type {Project} from '../projects/projectTypes'
@@ -142,12 +142,11 @@ function Generator({project, settings, requirements, searchView, initialSearchId
   const [tableRoles, setTableRoles] = useResearchDraft<Record<string,boolean>>(id, 'thesis-result-tables', () => ({}))
   const [omittedCitation, setOmittedCitation] = useResearchDraft(id, 'thesis-omitted-citation', () => '')
   const transfer = useAnalysisWritingTransfer()
-  const [page, setPage] = useState(1), [selectedOnly, setSelectedOnly] = useState(false)
+  const [requestedPage, setPage] = useState(1), [selectedOnly, setSelectedOnly] = useState(false)
   const [readingReference, setReadingReference] = useState<Reference | null>(null)
   const [refresh, setRefresh] = useState(0), [projectRefresh, setProjectRefresh] = useState(0)
   const [busy, setBusy] = useState(''), [error, setError] = useState('')
   const [needsEvidence, setNeedsEvidence] = useState(false)
-  const [writingReview, setWritingReview] = useState<(DraftWritingReview & {accept: () => void; cancel: () => void}) | null>(null)
   const [failedRecovery, setFailedRecovery] = useState('')
   const operation = useRef<AbortController | null>(null)
   const searchKey = useRef({signature:'', key:''})
@@ -171,20 +170,25 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     ? '保存检索结果时中断了。点「重新检索」可继续原任务，已选文献仍然保留。'
     : stoppedSearch ? apiError({code:savedSearch.task.error_code},
     apiError({code:savedSearch.task.reason_code}, '检索未完成，请核对条件后重试。')) : ''
+  const readPage = (value: unknown, number: number): value is Page<Reference> =>
+    validPage(value, id, number, row => validReference(row, id))
+  const shortlist = useEvidenceResource<Page<Reference>>(lit + '/references?page=1&selection=shortlisted',
+    (v): v is Page<Reference> => readPage(v, 1), refresh, ignoreDenied, {keepDataOnRefresh: true})
+  // Bind both pages of a valid selection before the click, and reuse those same
+  // pages for the selected view. More than 20 rows may still be browsed and removed.
+  const needsSecondPage = !!shortlist.data && shortlist.data.total > shortlist.data.page_size && shortlist.data.total <= maxPapers
+  const secondPage = useEvidenceResource<Page<Reference>>(needsSecondPage ? lit + '/references?page=2&selection=shortlisted' : null,
+    (v): v is Page<Reference> => readPage(v, 2), refresh, ignoreDenied, {keepDataOnRefresh: true})
+  const chosenPapers = [...(shortlist.data?.items ?? []), ...(needsSecondPage ? secondPage.data?.items ?? [] : [])]
+  const page = selectedOnly && shortlist.data
+    ? Math.min(requestedPage, Math.max(1, Math.ceil(shortlist.data.total / shortlist.data.page_size))) : requestedPage
+  const selectedPage = !selectedOnly ? null : page === 1 ? shortlist : page === 2 && needsSecondPage ? secondPage : null
   const params = new URLSearchParams({page: String(page)})
   if (selectedOnly) params.set('selection', 'shortlisted')
   else if (searchId) params.set('search_id', searchId)
-  const readPage = (value: unknown, number: number): value is Page<Reference> =>
-    validPage(value, id, number, row => validReference(row, id))
-  const records = useEvidenceResource<Page<Reference>>(loadingSearch && !selectedOnly ? null : lit + '/references?' + params,
+  const otherPage = useEvidenceResource<Page<Reference>>(selectedPage || loadingSearch && !selectedOnly ? null : lit + '/references?' + params,
     (v): v is Page<Reference> => readPage(v, page), refresh + (savedSearch?.retrieved_count ?? 0), ignoreDenied, {keepDataOnRefresh: true})
-  const shortlist = useEvidenceResource<Page<Reference>>(lit + '/references?page=1&selection=shortlisted',
-    (v): v is Page<Reference> => readPage(v, 1), refresh, ignoreDenied, {keepDataOnRefresh: true})
-  useEffect(() => {
-    if (!selectedOnly || records.loading || !records.data) return
-    const lastPage = Math.max(1, Math.ceil(records.data.total / records.data.page_size))
-    if (page > lastPage) setPage(lastPage)
-  }, [selectedOnly, records.loading, records.data, page])
+  const records = selectedPage ?? otherPage
   const candidates = useEvidenceResource<Candidates>(base + '/candidates',
     (v): v is Candidates => validCandidates(v, id) && (v.project_type === 'thesis') === school, projectRefresh, ignoreDenied)
   const history = useEvidenceResource<{items: Manuscript[]}>(base,
@@ -204,7 +208,6 @@ function Generator({project, settings, requirements, searchView, initialSearchId
   const materials = thesisMaterial ? {...thesisMaterial, hasResult:false} :
     candidates.data ? draftMaterials(project, candidates.data, current) : null
   const kind = candidates.data?.paper_plan?.kind ?? settings?.article_type
-  const reviewBeforeWriting = school || kind !== 'narrative_review'
   const plan = candidates.data?.paper_plan
   const lengthTarget = !ticket && plan?.length_requirement
   const needsSciTemplate = !school && !!onOpenOrganizer && !plan?.sci_template
@@ -214,6 +217,11 @@ function Generator({project, settings, requirements, searchView, initialSearchId
   const academicFigureTitles = plan?.sci_figure_title_version === 1
   const tooManySciFigures = !school && (formalFigures?.length ?? 0) > maxSciFigures
   const reviewFigures = !formalFigures && !needsSciResources && plan?.kind === 'narrative_review' ? plan.materials.filter(material => material.kind === 'figure') : []
+  const sourceLabels = school ? [] : materials?.input.sources.flatMap(source => {
+    if (materials.parsing.some(file => file.file_id === source.file_id)) return []
+    const candidate = candidates.data?.items.find(item => item.id === source.id && item.kind === source.kind)
+    return candidate ? [candidate] : []
+  }) ?? []
   const sourceCount = new Set([...(materials?.input.sources.map(source => source.id) ?? []),
     ...(formalFigures?.map(figure => figure.figure_id) ?? []),
     ...(plan?.kind !== 'research' ? plan?.materials.map(material => material.selection.id) ?? [] : [])]).size
@@ -232,18 +240,24 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     : kind === 'narrative_review' && !count ? '请至少勾选一篇有摘要的文献。'
     : count > maxPapers ? '一次最多使用 20 篇文献，请减少勾选数量。'
     : sourceCount > 50 ? '本项目超过单次写作可使用的 50 项资料。' : ''
-  const ready = !!materials && !!history.data && !shortlist.loading && count !== undefined && !missing
+  const selectionLoaded = !shortlist.loading && count !== undefined &&
+    (!needsSecondPage || !!secondPage.data && !secondPage.loading)
+  const selectionChanged = selectionLoaded && count <= maxPapers && !shortlist.error &&
+    (needsSecondPage && secondPage.data?.total !== count || chosenPapers.length !== count ||
+      new Set(chosenPapers.map(item => item.id)).size !== count)
+  const ready = !!materials && !!history.data && selectionLoaded && !selectionChanged && !missing
   const failed = current?.versions.find(version => version.revision === current.current_revision && version.status === 'failed')
   const savedPapers = new Set(failed?.snapshot.references.map(ref => ref.project_reference_id))
   const samePapers = carryCitation && canonicalJson(citation) === canonicalJson(failed?.input.citation_draft) ||
-    count === savedPapers.size && shortlist.data?.items.every(item => savedPapers.has(item.id))
+    count === savedPapers.size && chosenPapers.length === count && chosenPapers.every(item => savedPapers.has(item.id))
   const sameFiles = failed && materials && failed.input.sources.length === materials.input.sources.length &&
     failed.input.sources.every(old => materials.input.sources.some(item => item.id === old.id && item.kind === old.kind && item.role === old.role))
   const recoverable = failed && !failed.current_changes.length && samePapers && sameFiles &&
     failed.input.paper_plan_token === materials?.input.paper_plan_token && (!school ||
       canonicalJson({...failed.input,expected_revision:0,citation_draft:null}) === canonicalJson({...materials?.input,expected_revision:0,citation_draft:null}))
   const refreshPage = () => setRefresh(revision => revision + 1)
-  const searchIssue = error || records.error || shortlist.error || search.error
+  const searchIssue = error || records.error || shortlist.error || secondPage.error || search.error ||
+    (selectionChanged ? '已选文献发生变化，请重新生成。' : '')
   const issue = needsSciTemplate && !ticket ? searchIssue : searchIssue || candidates.error || history.error
   const issueNotice = issue && <p role="alert">{t(issue)} <button type="button" className="button-accent"
     onClick={() => {setError(''); setNeedsEvidence(false); refreshPage(); setProjectRefresh(v => v + 1); search.refresh()}}>{t('刷新')}</button>
@@ -341,11 +355,17 @@ function Generator({project, settings, requirements, searchView, initialSearchId
         for (let number = 2; number <= Math.ceil(first.total / first.page_size); number++) {
           const next = await literatureRequest(lit + '/references?page=' + number + '&selection=shortlisted', controller,
             (v): v is Page<Reference> => readPage(v, number))
+          if (next.total !== count) {refreshPage(); throw new Error('已选文献发生变化，请重新生成。')}
           selected.push(...next.items)
         }
       }
       signal.throwIfAborted()
-      if (selected.length !== count || new Set(selected.map(item => item.id)).size !== count) {
+      if (selected.length !== count || new Set(selected.map(item => item.id)).size !== count ||
+          selected.some((item, index) => {
+            const shown = chosenPapers[index]
+            return item.id !== shown.id || item.source.search_id !== shown.source.search_id ||
+              item.source.receipt_id !== shown.source.receipt_id || item.selection.revision !== shown.selection.revision
+          })) {
         refreshPage(); throw new Error('已选文献发生变化，请重新生成。')
       }
       if (recover && (!recoverable || !current || selected.some(item => !savedPapers.has(item.id)))) {
@@ -377,17 +397,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
           setTicket(current => current && {...current,writingStarted:true})
           setBusy('正在提交初稿……')
         },
-        confirmWriting: review => new Promise<void>((resolve, reject) => {
-          signal.throwIfAborted()
-          const abort = () => {setWritingReview(null); reject(signal.reason)}
-          signal.addEventListener('abort', abort, {once:true})
-          setWritingReview({...review, accept: () => {
-            signal.removeEventListener('abort', abort)
-            setWritingReview(null)
-            setBusy('正在提交初稿……')
-            resolve()
-          }, cancel: () => controller.abort()})
-        })})
+      })
       signal.throwIfAborted()
       setTicket(null); onSubmitted(result.manuscriptId, result.version.revision, receipt.id)
     } catch (cause) {
@@ -476,7 +486,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
         : requirements?.length_target && <ThesisLengthTarget target={requirements.length_target}/>)}
       {!school && lengthTarget && <p>{t('本次稿件篇幅要求')} · <SciLengthTarget target={lengthTarget}/></p>}
       {issueNotice}
-      {busy && !writingReview && <p role="status">{t(busy)}</p>}
+      {busy && <p role="status">{t(busy)}</p>}
       {school && !ticket && <div>
         <p>{t('可以先用题目和现有资料生成工作稿。学校模板、结果表、图件和文献可随后补充，缺项会标在工作稿里。')}</p>
         {needsThesisResources && <p>{t('有图件尚未配置入稿章节或图注，本次暂不使用这些配置。')}{' '}
@@ -507,14 +517,17 @@ function Generator({project, settings, requirements, searchView, initialSearchId
           {!!figure.title && !!figure.caption && (!academicFigureTitles || figure.caption !== figure.title) && <p>{figure.caption}</p>}
         </li>)}</ul>
       </section>}
-      {writingReview ? (
-        <CustomerWritingConfirm bundle={writingReview.bundle} version={writingReview.version} capabilities={writingReview.capabilities}
-          customerThesis={school} generated={false} edited={false} unknown={false} previewUnknown={false} busy={false}
-          onSubmit={async () => writingReview.accept()} onCancel={writingReview.cancel}/>
-      ) : <>
-      {!receiptPending && <p className="muted">{t(reviewBeforeWriting ? '准备材料免费，确认后才提交写作。' : formalFigures?.length
-        ? '点击生成即同意将入稿图件、写作资料和所选摘要发送至外部写作服务。服务商将保存生成记录，本次写作会产生费用。'
-        : '点击生成即同意将本项目的写作资料和所选摘要发送至外部写作服务。服务商将保存生成记录，本次写作会产生费用。')}</p>}
+      {(!receiptPending || receiptMissing) && <WritingNotice action="draft" split={school}
+        estimate={candidates.data?.writing_call_estimate_micro_usd}>
+        {ticket ? <p>{t('继续会沿用上次保存的资料和篇幅。要使用当前设置，请返回修改后重新生成。')}</p> :
+          <><p>{t('本次使用 {sections} 节已填写内容、{materials} 项关联资料和 {references} 篇文献。', {
+            sections:plan?.sections.filter(section => section.text.trim()).length ?? 0,
+            materials:sourceCount, references:carryCitation ? last?.snapshot.references.length ?? 0 : chosenPapers.length,
+          })}</p>
+          {selectionLoaded && !selectionChanged && chosenPapers.length > 0 && <ol>{chosenPapers.map(ref => <li key={ref.id}>{ref.record.title} · PMID {ref.pmid}</li>)}</ol>}
+          {sourceLabels.length > 0 && <ul>{sourceLabels.map(source =>
+            <li key={source.id}>{source.label}</li>)}</ul>}</>}
+      </WritingNotice>}
       {!ticket && failed && !recoverable && ready && <p>{t('当前资料已变更，请使用当前资料生成。')}</p>}
       {receiptPending && <>{receiptMissing
         ? <p role="status">{t('还没有找到这次提交的记录。请稍后再查看提交结果；不会自动重新提交。')}</p>
@@ -525,18 +538,14 @@ function Generator({project, settings, requirements, searchView, initialSearchId
           })}>{t('查看提交结果')}</button>
       </>}
       {(!receiptPending || receiptMissing) && <button type="button" className="button-accent sci-generate-action" disabled={!!busy || !ticket && !ready}
-        onClick={() => void perform('正在准备写作材料预览……', controller => generate(controller, !!recoverable && !(school && failedRecovery === failed?.id)))}>
-        {t(reviewBeforeWriting
-          ? ticket ? '继续核对本次材料' : recoverable && !(school && failedRecovery === failed?.id) ? '恢复原整理任务并核对材料' : '核对写作材料'
-          : ticket ? '继续本次生成' : recoverable ? '恢复原整理任务并生成初稿' : failed ? '使用当前资料生成' : !missing && materials?.parsing.length ? '使用现有资料继续生成' : '生成初稿')}</button>}
-      {ticket && (!receiptPending || receiptMissing && legacyPreview) && (reviewBeforeWriting || ticket.needsSkillsConfirmation) && <>
-        {ticket.preparedId && <p className="muted">{t('继续会沿用上次保存的资料和篇幅。要使用当前设置，请返回修改后重新生成。')}</p>}
+        onClick={() => void perform('正在整理写作材料……', controller => generate(controller, !!recoverable && !(school && failedRecovery === failed?.id)))}>
+        {t(ticket ? '继续本次生成' : recoverable && !(school && failedRecovery === failed?.id)
+          ? '恢复原整理任务并生成初稿' : failed ? '使用当前资料生成' : '生成初稿')}</button>}
+      {ticket && (!receiptPending || receiptMissing && legacyPreview) &&
         <button type="button" className="button-accent" disabled={!!busy}
-          onClick={() => void perform('正在查看提交结果……', controller => returnToMaterials(ticket, controller))}>{t('返回修改')}</button>
-      </>}
+          onClick={() => void perform('正在查看提交结果……', controller => returnToMaterials(ticket, controller))}>{t('返回修改')}</button>}
       {!school && !ticket && recoverable && failedRecovery === failed?.id && <button type="button" className="button-accent" disabled={!!busy || !ready}
-        onClick={() => void perform('正在准备写作材料预览……', controller => generate(controller))}>{t(reviewBeforeWriting ? '核对当前资料' : '使用当前资料生成')}</button>}
-      </>}
+        onClick={() => void perform('正在整理写作材料……', controller => generate(controller))}>{t('使用当前资料生成')}</button>}
     </div>
     {school && literatureResults}
   </section>

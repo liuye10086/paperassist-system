@@ -65,7 +65,31 @@ def test_tabular_raw_and_processed_publish_through_existing_tasks(client,monkeyp
     assert preview.status_code==200,preview.text
     assert preview.json()['observations']==['s1','s2','s3']
     assert preview.json()['values'][0]==[1,2,3]
-    capabilities=client.get(base+'/bio-analysis-capabilities',params=dict(dataset_id=source['dataset_id'],version_id=source['dataset_version_id']))
+    from app.adapters.bio_objects import BioObjects
+    from app.adapters.bio_dataset_store import BioDatasetStore
+    language = 'en' if assay == 'normalized_expression' else 'zh-CN'
+    if language != project['default_output_language']:
+        changed = client.patch(base+'/language', json={'default_output_language': language})
+        assert changed.status_code == 200, changed.text
+    with monkeypatch.context() as check:
+        manifests = []
+        require_version = BioDatasetStore.require_version
+        def track_version(*args):
+            manifests.append(args[-1])
+            return require_version(*args)
+        check.setattr(BioDatasetStore, 'require_version', track_version)
+        capabilities = client.get(base+'/bio-analysis-capabilities', params=dict(
+            dataset_id=source['dataset_id'], version_id=source['dataset_version_id']))
+        assert capabilities.json()['default_params']['output_language'] == language
+        assert manifests == [source['dataset_version_id']]
+        # Summary reads still hash the original members, without materializing the matrix.
+        read = BioObjects.read
+        def read_metadata(self, member):
+            assert 'role' not in member
+            return read(self, member)
+        check.setattr(BioObjects, 'read', read_metadata)
+        detail = client.get(base+f"/bio-datasets/{source['dataset_id']}/versions/{source['dataset_version_id']}")
+        assert detail.status_code == 200 and detail.json()['members'], detail.text
     assert capabilities.status_code==200,capabilities.text
     assert capabilities.json()['assay']==assay and capabilities.json()['scale']['kind']==scale
     assert capabilities.json()['sample_ids'] == ['s1', 's2', 's3']

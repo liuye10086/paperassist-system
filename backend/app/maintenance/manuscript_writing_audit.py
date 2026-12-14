@@ -7,8 +7,7 @@ def audit_manuscript_writing(db):
     for row in rows:
         try:
             service=WritingService(scoped_store(row['user_id'],db.config))
-            saved,task=service.row(db,row['project_id'],row['manuscript_id'],row['task_id'])
-            if (saved['candidate_json'] is not None)!=(task['status']=='succeeded'): raise ValueError('Candidate completion drift')
+            _,task=service.row(db,row['project_id'],row['manuscript_id'],row['task_id'])
             base=service.manuscripts.version(db,row['project_id'],row['manuscript_id'],row['request_json']['base_revision'])
             if base['id']!=row['base_version_id'] or base['snapshot_json']!=row['input_snapshot']['base_snapshot']: raise ValueError('Base drift')
             if row['published_revision']:

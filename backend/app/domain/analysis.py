@@ -15,6 +15,7 @@ from app.adapters.storage import ProjectStore
 from app.domain.analysis_sources import DATASET_ENGINE, statistics_engine
 from app.domain.dataset_preparation.contracts import PreparationUnit
 from app.domain.analysis_plan.references import PlannedAnalysisSource
+from app.domain.analysis_plan.research import ResearchRequest
 
 from app.domain.correlation.contracts import CorrelationSelection
 from app.domain.comparison.contracts import ComparisonSelection
@@ -44,6 +45,7 @@ class CheckSelection(AnalysisSelection):
 
 class SaveSelection(CheckSelection):
     expected_revision: int = Field(ge=0)
+    run_after_save: bool = False
 
 
 class ColumnProfile(BaseModel):
@@ -96,6 +98,10 @@ class SavedSetup(PlannedAnalysisSource):
     updated_at: str
     selection: RegressionSelection | RocSelection | SurvivalSelection | ComparisonSelection | CorrelationSelection | AnalysisSelection
     check: SelectionCheck
+
+
+class SetupDetails(SavedSetup):
+    research_request: ResearchRequest | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def cell_kind(cell):
@@ -250,7 +256,10 @@ def check_selection(project_id: str, file_id: str, selection: AnalysisSelection,
 
 
 def get_setup(project_id: str, file_id: str, store: ProjectStore):
-    saved = store.analysis_setup(project_id, file_id)
+    saved, plan = store.analysis_setup_with_plan(project_id, file_id)
+    if plan is not None:
+        # The plan validator already opened and checked this exact dataset.
+        return {**saved, 'research_request': plan.get('research_request')}
     if saved and statistics_engine(saved) != "descriptive_statistics_v1":
         from app.domain.dataset_analysis import load_dataset
         load_dataset(store, project_id, file_id, saved['source']['dataset_id'], expected_source=saved['source'])
@@ -260,11 +269,14 @@ def get_setup(project_id: str, file_id: str, store: ProjectStore):
 
 
 def save_setup(project_id: str, file_id: str, request: SaveSelection, store: ProjectStore, settings: ExcelSettings):
-    selection = AnalysisSelection(**request.model_dump(exclude={'expected_revision', 'dataset_id'}))
+    selection = AnalysisSelection(**request.model_dump(exclude={'expected_revision', 'dataset_id', 'run_after_save'}))
     frozen = {}
     if request.dataset_id is not None:
         from app.domain.dataset_analysis import load_dataset, scan_dataset
         record, frozen_source, sheet = load_dataset(store, project_id, file_id, request.dataset_id)
+        if request.run_after_save and frozen_source['kind'] != 'dataset_version':
+            from app.core.exceptions import StorageError
+            raise StorageError('analysis_plan_required', '整理版本请从分析方案开始分析。', 409)
         profile, scan = scan_dataset(sheet, selection)
         frozen = {'source': frozen_source}
     else:
@@ -272,10 +284,8 @@ def save_setup(project_id: str, file_id: str, request: SaveSelection, store: Pro
     check = scan.check(profile)
     if not check.ready:
         fail('invalid_analysis_selection', ' '.join(check.issues))
-    if request.dataset_id is not None:
-        load_dataset(store, project_id, file_id, request.dataset_id, expected_source=frozen_source)
     return store.save_analysis_setup(project_id, file_id, request.expected_revision, {
         **frozen,
         'file_id': file_id, 'source_sha256': record['sha256'], 'status': 'configured',
         'selection': selection.model_dump(), 'check': check.model_dump(),
-    })
+    }, run_after_save=request.run_after_save)

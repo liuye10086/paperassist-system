@@ -1,6 +1,7 @@
 import {afterEach,expect,it,vi} from 'vitest'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {apiFetch} from '../../shared/api/client'
+import BioAnalysisSetup from './BioAnalysisSetup'
 import BioSpatialWorkspace from './BioSpatialWorkspace'
 import {capabilitiesFixture,rawFixture,recipeFixture,setupFixture} from './spatialFixtures'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:()=>()=>{}}))
@@ -52,4 +53,15 @@ it('waits for the recovered recipe head and never starts an old recipe during ex
  await act(async()=>finishRoot(Response.json({...setupFixture,revision:2,current_recipe_version_id:'recipe2',current_recipe:{...recipeFixture,id:'recipe2',revision:2}})))
  await waitFor(()=>expect((screen.getByRole('button',{name:'开始分析'}) as HTMLButtonElement).disabled).toBe(false))
  expect(vi.mocked(apiFetch).mock.calls.every(([,init])=>init?.method!=='POST')).toBe(true)
+})
+
+it('discards the prior setup draft when switching between spatial setups without a route remount', async()=>{
+ const other={...setupFixture,id:'setup2',name:'Spatial 2',current_recipe:{...recipeFixture,setup_id:'setup2',params:{...recipeFixture.params,min_counts:9}}}
+ vi.mocked(apiFetch).mockImplementation(async url=>String(url).endsWith('/setup2')?Response.json(other):response(url))
+ const view=render(<BioAnalysisSetup projectId="p1" setupId="setup1" onNavigate={()=>{}}/>)
+ fireEvent.change(await screen.findByLabelText('最低 counts'),{target:{value:'4'}})
+ view.rerender(<BioAnalysisSetup projectId="p1" setupId="setup2" onNavigate={()=>{}}/>)
+ await screen.findByText('Spatial 2')
+ expect((screen.getByLabelText('最低 counts') as HTMLInputElement).value).toBe('9')
+ expect(screen.getByRole('button',{name:'保存新配方版本'})).toHaveProperty('disabled',true)
 })

@@ -63,13 +63,17 @@ it('opens the submitted single-cell import with its own matrix flow and draft',a
 })
 it('opens an existing single-cell UMAP through the scoped processing history',async()=>{
  const rawSource={...runFixture.raw_source,parser_version:'single_cell_import_v1'}
- const completed={...runFixture,raw_source:rawSource,task:{...runFixture.task,status:'succeeded'},result_source:processedFixture.source}
+ const completed={...runFixture,raw_source:rawSource,task:{...runFixture.task,status:'succeeded'},
+  result_source:{...processedFixture.source,raw_source:rawSource}}
+ const visium={...completed,id:'visium',raw_source:runFixture.raw_source,
+  result_source:{...processedFixture.source,analysis_run_id:'visium',processed_dataset_version_id:'visium-results'}}
  vi.mocked(apiFetch).mockImplementation(async url=>Response.json(String(url).endsWith('/files')?[]:{
-  items:String(url).includes('/bio-analysis-runs?')?[completed,{...completed,id:'visium',raw_source:runFixture.raw_source}]:[],total:2,
+  items:String(url).includes('/bio-analysis-runs?')?[completed,visium]:[],total:2,
  }))
  const navigate=vi.fn(),entry={requirementVersionId:'submitted',scopeItemId:'customer.figure.single_cell.umap'}
  render(<BioImports projectId="p1" active sectioned qualityMode={false} navigation={{view:'bio-datasets',fileId:'',intent:'single_cell_results',entry}} onNavigate={navigate}/>)
  fireEvent.click(await screen.findByRole('button',{name:'打开固定处理结果'}))
+ expect(screen.queryByRole('alert')).toBeNull()
  expect(screen.queryByRole('button',{name:'查看空间分析运行与 QC 确认'})).toBeNull()
  expect(navigate).toHaveBeenCalledWith({view:'bio-result',fileId:'',entry,intent:'single_cell_results',processedId:processedFixture.id,tab:'embedding'})
 })
@@ -84,7 +88,7 @@ it('explains the analysis source and blocker without exposing runtime codes',asy
  expect(document.querySelector('details, summary')).toBeNull()
 })
 it('preserves modified recipe inputs on a revision conflict',async()=>{vi.mocked(apiFetch).mockImplementation(async(url,init)=>init?.method==='POST'?Response.json({detail:{code:'bio_revision_conflict'}},{status:409}):Response.json(String(url).includes('capabilities')?capabilitiesFixture:setupFixture));render(<BioAnalysisSetup projectId="p1" setupId="setup1" onNavigate={()=>{}}/>);const input=await screen.findByLabelText('最低 counts');fireEvent.change(input,{target:{value:'12'}});fireEvent.click(screen.getByText('保存新配方版本'));await screen.findByText('版本已更新；草稿已保留，请重新读取最新版本后核对。');expect((input as HTMLInputElement).value).toBe('12');const call=vi.mocked(apiFetch).mock.calls.find(c=>c[1]?.method==='POST');expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({expected_revision:1,raw_source:capabilitiesFixture.raw_source,params:{min_counts:12}})})
-it('requires explicit QC acceptance and submits the frozen checkpoint identity',async()=>{vi.mocked(apiFetch).mockResolvedValue(Response.json(runFixture));render(<BioAnalysisReview projectId="p1" runId="run1" onNavigate={()=>{}}/>);const button=await screen.findByText('确认此 QC 候选并继续计算');expect((button as HTMLButtonElement).disabled).toBe(true);expect(screen.queryByText('处理版本已发布')).toBeNull();fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(button);await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.some(c=>c[1]?.method==='POST')).toBe(true));const call=vi.mocked(apiFetch).mock.calls.find(c=>c[1]?.method==='POST');expect(JSON.parse(String(call?.[1]?.body))).toEqual({task_revision:2,checkpoint_id:'checkpoint1',wait_id:'wait1',candidate_sha256:'d'.repeat(64),expected_setup_revision:1})})
+it('requires explicit QC acceptance and submits the frozen checkpoint identity',async()=>{vi.mocked(apiFetch).mockImplementation(async(_url,init)=>Response.json(init?.method==='POST'?{id:runFixture.task.id}:runFixture));render(<BioAnalysisReview projectId="p1" runId="run1" onNavigate={()=>{}}/>);const button=await screen.findByText('确认此 QC 候选并继续计算');expect((button as HTMLButtonElement).disabled).toBe(false);expect(screen.queryByText('处理版本已发布')).toBeNull();expect(screen.queryByRole('checkbox')).toBeNull();expect(vi.mocked(apiFetch).mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);fireEvent.click(button);await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.some(c=>c[1]?.method==='POST')).toBe(true));const call=vi.mocked(apiFetch).mock.calls.find(c=>c[1]?.method==='POST');expect(JSON.parse(String(call?.[1]?.body))).toEqual({task_revision:2,checkpoint_id:'checkpoint1',wait_id:'wait1',candidate_sha256:'d'.repeat(64),expected_setup_revision:1})})
 it('shows the QC summary first and leaves advanced data and result files in separate views',async()=>{
  vi.mocked(apiFetch).mockResolvedValue(Response.json(processedFixture))
  const navigate=vi.fn()
@@ -121,5 +125,46 @@ it('distinguishes the saved marker figure pages without exposing their storage n
  fireEvent.click(screen.getByRole('button',{name:'打开固定单图版本'}))
  expect(onNavigate).toHaveBeenCalledWith({view:'bio-figure',fileId:'',figureId:figures[1].id})
 })
-it('requires new acceptance when a reread returns a different QC candidate digest',async()=>{let read=0;vi.mocked(apiFetch).mockImplementation(async()=>Response.json(++read===1?runFixture:{...runFixture,candidate:{...runFixture.candidate,sha256:'f'.repeat(64)}}));render(<BioAnalysisReview projectId="p1" runId="run1" onNavigate={()=>{}}/>);const checkbox=await screen.findByRole('checkbox');fireEvent.click(checkbox);expect((checkbox as HTMLInputElement).checked).toBe(true);fireEvent.click(screen.getByText('重新读取'));await waitFor(()=>expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false));expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);expect((screen.getByText('确认此 QC 候选并继续计算') as HTMLButtonElement).disabled).toBe(true)})
+it('replaces the decision action for a reread and only accepts the new checkpoint on a new click',async()=>{
+ let read=0
+ const api=vi.mocked(apiFetch).mockImplementation(async(_url,init)=>{
+  if(init?.method==='POST')return Response.json({id:runFixture.task.id,status:'queued'})
+  return Response.json(++read===1?runFixture:{...runFixture,checkpoint_id:'c2',wait_id:'w2',
+   task:{...runFixture.task,revision:7},candidate:{...runFixture.candidate,sha256:'f'.repeat(64)}})
+ })
+ render(<BioAnalysisReview projectId="p1" runId="run1" onNavigate={()=>{}}/>)
+ const accept='确认此 QC 候选并继续计算'
+ const old=await screen.findByText(accept)
+ fireEvent.click(screen.getByText('重新读取'))
+ await waitFor(()=>expect(old.isConnected).toBe(false))
+ fireEvent.click(old)
+ expect(api.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
+ fireEvent.click(screen.getByText(accept))
+ await waitFor(()=>expect(api.mock.calls.filter(([,i])=>i?.method==='POST')).toHaveLength(1))
+ const post=api.mock.calls.find(([,i])=>i?.method==='POST')![1]!
+ expect(JSON.parse(String(post.body))).toEqual({task_revision:7,checkpoint_id:'c2',wait_id:'w2',candidate_sha256:'f'.repeat(64),expected_setup_revision:1})
+})
 it('keeps recipe inputs visible after a same-source reread fails',async()=>{let failed=false;vi.mocked(apiFetch).mockImplementation(async url=>{if(String(url).includes('capabilities'))return Response.json(capabilitiesFixture);if(failed)throw new TypeError('network');return Response.json(setupFixture)});render(<BioAnalysisSetup projectId="p1" setupId="setup1" onNavigate={()=>{}}/>);const input=await screen.findByLabelText('最低 counts');fireEvent.change(input,{target:{value:'12'}});failed=true;fireEvent.click(screen.getByText('重新读取最新版本（保留草稿）'));await screen.findByText('空间分析读取失败，请重试。');expect((screen.getByLabelText('最低 counts') as HTMLInputElement).value).toBe('12')})
+
+it('retains the decision key when a 202 response is unreadable and opens the matching QC result after lookup',async()=>{
+ const nav=vi.fn()
+ let found=false
+ const api=vi.mocked(apiFetch).mockImplementation(async(url,init)=>{
+  if(init?.method==='POST')return new Response('{',{status:202})
+  if(String(url).includes('/bio-requests/')){
+   found=true
+   return Response.json({kind:'confirmation',id:'run1',task_id:runFixture.task.id})
+  }
+  return Response.json(!found?runFixture:{...runFixture,task:{...runFixture.task,status:'succeeded'},
+   result_source:{processed_dataset_version_id:'v1'}})
+ })
+ render(<BioAnalysisReview projectId="p1" runId="run1" onNavigate={nav}/>)
+ const accept=await screen.findByText('确认此 QC 候选并继续计算')
+ fireEvent.click(accept)
+ const lookup=await screen.findByText('按原请求身份核对')
+ expect(accept).toHaveProperty('disabled',true)
+ expect(nav).not.toHaveBeenCalled()
+ fireEvent.click(lookup)
+ await waitFor(()=>expect(nav).toHaveBeenCalledWith({view:'bio-result',fileId:'',processedId:'v1',tab:'qc'}))
+ expect(api.mock.calls.filter(([,i])=>i?.method==='POST')).toHaveLength(1)
+})

@@ -2,19 +2,28 @@ import '../research-results/researchLayout.css'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
 import {deliveryMemberContainsPdf as retiredCandidate} from '../../shared/pdfDelivery'
 import ReadableDetails from '../../shared/components/ReadableDetails'
+import ReviewedRelease from '../analyst/ReviewedRelease'
+import {reportFiles,type ReportDelivery,type ReviewedPublication} from '../analyst/reportDelivery'
 import {useEffect,useId,useRef,useState,type ReactNode} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError,useI18n} from '../../shared/i18n'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
+import {AnalystZip,PackageAndAcceptance} from './SnapshotPackage'
 import useDraftLeaveGuard,{type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import useResearchDraft from '../research-results/useResearchDraft'
+import useEmbeddedDraftGuard from '../research-results/useEmbeddedDraftGuard'
 import {Notices,OperationStatus} from '../research-results/ResearchShared'
-import {useDocumentVisible} from '../tasks/useDocumentVisible'
 import {intakeRequest,jsonRequest} from './api'
 import useDeliveryOperation from './useDeliveryOperation'
-import {completenessLabels,deliveryBase,deliveryHref,deliveryStageLabels,selectionKey,type AcceptanceEvent,type AcceptanceWrite,type Candidate,type DeliveryCandidates,type DeliveryPackage,type DeliverySnapshot,type SnapshotWrite} from './deliveryPackageContracts'
-type Props={projectId:string;deliveryId:string;active:boolean;snapshotId?:string;onSelect:(id:string)=>void;registerLeaveGuard?:RegisterLeaveGuard;analysisOnly?:boolean;requiredVersionId?:string;renderSnapshotActions?:(snapshot:DeliverySnapshot)=>ReactNode;publicationHistory?:ReactNode}
-const stageName=(stage:string)=>({first:'首次交付',revision:'修订交付',final:'最终交付阶段'}[stage]??'交付阶段待核对')
+import useDeliveryRead from './useDeliveryRead'
+import {DeliveryMemberDetails, DeliverySourceNotices} from './DeliverySourceNotices'
+import {completenessLabels,deliveryBase,deliveryHref,selectionKey,stageName,type Candidate,type DeliveryCandidates,type DeliveryPreview,type DeliverySnapshot,type SnapshotWrite} from './deliveryPackageContracts'
+type Props={
+ reportDelivery?:ReportDelivery
+ publishReviewed?:(value:ReviewedPublication,done:(id:string)=>void)=>void
+ publishing?:boolean
+ publicationError?:string
+ projectId:string;deliveryId:string;active:boolean;snapshotId?:string;onSelect:(id:string)=>void;registerLeaveGuard?:RegisterLeaveGuard;analysisOnly?:boolean;requiredVersionId?:string;renderSnapshotActions?:(snapshot:DeliverySnapshot)=>ReactNode;publicationHistory?:ReactNode}
 const modeName=(mode:string)=>mode==='blind'?'盲审交付':'普通交付'
 const formatName=(format:string)=>({docx:'Word 文档',pdf:'PDF 文档',png:'PNG 图片',tiff:'TIFF 图片',jpg:'JPG 图片',jpeg:'JPEG 图片',svg:'SVG 矢量图',zip:'ZIP 压缩包',csv:'CSV 数据表',tsv:'TSV 数据表',xlsx:'Excel 数据表'}[format]??'其他格式文件')
 const reviewName=(mode?:string)=>mode==='blind'?'盲审版':mode==='identified'?'署名版':mode?'审阅模式待核对':''
@@ -23,28 +32,79 @@ const noticeText=(text:string)=>text.replace(/required_format:/g,'缺少必需�
 const emptyDraft=():SnapshotWrite=>({stage:'first',parent_snapshot_id:null,expected_revision:0,requirement_version_id:'',change_note:'',opinion_round:'',opinion_round_id:null,opinion_round_event_id:null,mode:'complete',required_formats:[],quality_items:[],members:[]})
 const lines=(value:string)=>value.split(/[,，\n]/).map(s=>s.trim()).filter(Boolean)
 export default function DeliveryPackagePanel(props:Props){return <Panel key={`${props.projectId}:${props.deliveryId}`} {...props}/>}
-function Panel({projectId,deliveryId,active,snapshotId='',onSelect,registerLeaveGuard,analysisOnly=false,requiredVersionId,renderSnapshotActions,publicationHistory}:Props){
- const {t,locale}=useI18n(),base=deliveryBase(projectId,deliveryId),[candidates,setCandidates]=useState<DeliveryCandidates|null>(null),[history,setHistory]=useState<DeliverySnapshot[]>([]),[selected,setSelected]=useState<DeliverySnapshot|null>(null),[readId,setReadId]=useState(snapshotId),[editing,setEditing]=useState(false),[deliveryView,setDeliveryView]=useState(analysisOnly&&!snapshotId?'candidates':'snapshot'),[valid,setValid]=useState(true),[loading,setLoading]=useState(false),[error,setError]=useState(''),[reload,setReload]=useState(0),[preview,setPreview]=useState<DeliverySnapshot|null>(null),[previewSignature,setPreviewSignature]=useState('')
- const [freezeCheck,setFreezeCheck]=useState<{signature:string;containsPdf:boolean}|null>(null)
+function Panel({reportDelivery,publishReviewed,publishing=false,publicationError,projectId,deliveryId,active,snapshotId='',onSelect,registerLeaveGuard,analysisOnly=false,requiredVersionId,renderSnapshotActions,publicationHistory}:Props){
+ const {t,locale}=useI18n(),base=deliveryBase(projectId,deliveryId)
+ const [valid,setValid]=useState(true),[reload,setReload]=useState(0),[editing,setEditing]=useState(false)
+ const destination=JSON.stringify([snapshotId,reportDelivery])
+ const [readId,setReadId]=useState(snapshotId),[route,setRoute]=useState(destination)
+ const [view,setDeliveryView]=useState('')
+ if(route!==destination){
+  setRoute(destination);setReadId(snapshotId);setDeliveryView('')
+ }
  const publishHintId=useId()
- const [savedDraft,setDraft]=useResearchDraft(projectId,`delivery:${deliveryId}`,emptyDraft),freeze=useDeliveryOperation<DeliverySnapshot>(projectId,deliveryId,'freeze'),previewController=useRef<AbortController|null>(null),latest=history[0]
+ const child=useEmbeddedDraftGuard(registerLeaveGuard)
+ const [savedDraft,setDraft]=useResearchDraft(projectId,`delivery:${deliveryId}`,emptyDraft)
+ const [checked,setChecked]=useState<{signature:string;catalog:DeliveryCandidates;snapshot:DeliveryPreview}|null>(null)
+ const [checking,setChecking]=useState(false),[checkError,setCheckError]=useState('')
+ const previewController=useRef<AbortController|null>(null)
+ function showSaved(id:string) {
+  setDraft(emptyDraft());setChecked(null);setEditing(false);setCheckError('')
+  setReload(r=>r+1)
+  if(active){setReadId(id);setDeliveryView('snapshot');onSelect(id)}
+ }
+ const freeze=useDeliveryOperation<DeliverySnapshot>(projectId,deliveryId,'freeze',result=>showSaved(result.id))
+ useEffect(()=>onApiSessionChanged(()=>{previewController.current?.abort();setValid(false);setChecked(null)}),[])
+ const enabled=active&&valid&&freeze.valid
+ const catalog=useDeliveryRead(enabled?JSON.stringify([base,reload]):null,async signal=>{
+  const [candidates,snapshots]=await Promise.all([
+   intakeRequest<DeliveryCandidates>(base+'/candidates',{signal}),
+   intakeRequest<{items:DeliverySnapshot[]}>(base+'/snapshots',{signal}),
+  ])
+  return {candidates,history:snapshots.items}
+ },'交付来源读取失败，请重试。')
+ const detail=useDeliveryRead(enabled&&readId?JSON.stringify([base,reload,readId]):null,async signal=>{
+  const value=await intakeRequest<DeliverySnapshot>(base+'/snapshots/'+encodeURIComponent(readId),{signal})
+  if(value.id!==readId)throw Error('Snapshot identity mismatch')
+  return value
+ },'固定快照读取失败，请重新核对。')
+ const history=catalog.data?.history??[],latest=history[0],candidates=catalog.data?.candidates
+ const selected=candidates&&detail.data?.id===readId?detail.data:null
  const hasDraft=JSON.stringify(savedDraft)!==JSON.stringify(emptyDraft())
- // Blind delivery was removed (2026-11-19): every new snapshot is complete, even when an older saved draft said blind.
- const draft:SnapshotWrite={...(analysisOnly&&!hasDraft&&!latest&&requiredVersionId
-  ?{...savedDraft,requirement_version_id:requiredVersionId,opinion_round:'分析交付'}
-  :savedDraft),mode:'complete'}
- const signature=JSON.stringify(draft)
- useDraftLeaveGuard(registerLeaveGuard,(analysisOnly||editing)&&hasDraft,loading||freeze.busy||freeze.unknown)
- useEffect(()=>{setReadId(snapshotId);if(analysisOnly)setDeliveryView(snapshotId?'snapshot':'candidates')},[analysisOnly,snapshotId])
- useEffect(()=>()=>previewController.current?.abort(),[])
- useEffect(()=>onApiSessionChanged(()=>{previewController.current?.abort();setValid(false);setCandidates(null);setHistory([]);setSelected(null);setPreview(null);setEditing(false)}),[])
- useEffect(()=>{setPreview(null);setPreviewSignature('');previewController.current?.abort()},[signature])
- useEffect(()=>{if(!active||!valid)return;const c=new AbortController();let live=true;setLoading(true);void Promise.all([intakeRequest<DeliveryCandidates>(base+'/candidates',{signal:c.signal}),intakeRequest<{items:DeliverySnapshot[]}>(base+'/snapshots',{signal:c.signal})]).then(([a,b])=>{if(live){setCandidates(a);setHistory(b.items);setError('')}}).catch(e=>{if(live)setError(safeError(e,'交付来源读取失败，请重试。'))}).finally(()=>{if(live)setLoading(false)});return()=>{live=false;c.abort()}},[base,active,valid,reload])
- useEffect(()=>{if(!analysisOnly)setSelected(null);if(!active||!valid||!readId)return;const c=new AbortController();let live=true;void intakeRequest<DeliverySnapshot>(base+'/snapshots/'+encodeURIComponent(readId),{signal:c.signal}).then(s=>{if(live)setSelected(s)}).catch(e=>{if(live)setError(safeError(e,'固定快照读取失败，请重新核对。'))});return()=>{live=false;c.abort()}},[base,readId,active,valid,reload,analysisOnly])
- useEffect(()=>{if(!freeze.value)return;const result=freeze.value;setSelected(result);setReadId(result.id);setEditing(false);setDeliveryView('snapshot');setDraft(emptyDraft());setPreview(null);setReload(r=>r+1);onSelect(result.id)},[freeze.value])
- const blocked=loading||freeze.busy||freeze.unknown||!freeze.valid||!valid
- function edit(p:Partial<SnapshotWrite>){setDraft({...draft,...p});setPreview(null);freeze.clearError()}
- function derive(s:DeliverySnapshot){if(blocked)return;const binding=analysisOnly?undefined:s.opinion_round_binding;setDraft({stage:'revision',parent_snapshot_id:s.id,expected_revision:s.revision,requirement_version_id:s.requirement_version_id,change_note:'',opinion_round:analysisOnly?'分析交付':s.opinion_round,opinion_round_id:binding?.status==='fixed_existing_event'?String(binding.round_id):null,opinion_round_event_id:binding?.status==='fixed_existing_event'?String(binding.event_id):null,mode:'complete',required_formats:s.required_formats,quality_items:s.quality_items,members:s.members.map(m=>m.selection)});setEditing(true);setPreview(null)}
+ const first=analysisOnly&&!hasDraft&&!latest&&requiredVersionId
+ const linked=first && candidates && reportDelivery?.forRequirement===requiredVersionId
+  && candidates.requirements.some(item=>item.id===requiredVersionId)
+  ? reportFiles(reportDelivery,candidates.items) : null
+ const deliveryView=view || (!analysisOnly || snapshotId ? 'snapshot' : linked ? 'draft' : 'candidates')
+ // An incoming report is a suggestion until the analyst edits or releases it.
+ const draft:SnapshotWrite={...savedDraft,mode:'complete',
+  ...(first ? {requirement_version_id:first,opinion_round:'分析交付'} : {}),
+  ...(linked ? {members:linked.members,change_note:t('首次交付 {name}',{name:linked.name})} : {})}
+ const signature=JSON.stringify([draft,requiredVersionId,readId])
+ const initial=useDeliveryRead(enabled&&linked&&!freeze.unknown?JSON.stringify([base,signature,reload]):null,
+  signal=>intakeRequest<DeliveryPreview>(base+'/snapshots/preview',{...jsonRequest(draft),signal}),
+  '核对失败，草稿已保留。')
+ const preview=checked?.signature===signature&&checked.catalog===candidates?checked.snapshot:initial.data
+ useEffect(()=>()=>previewController.current?.abort(),[signature,enabled,reload])
+ useDraftLeaveGuard(registerLeaveGuard,(analysisOnly||editing)&&hasDraft,freeze.busy||freeze.unknown)
+ const loading=checking||catalog.loading||detail.loading||initial.loading
+ const busy=loading||freeze.busy||freeze.unknown||publishing
+ const blocked=busy||!enabled||!candidates||detail.denied
+ function edit(p:Partial<SnapshotWrite>){if(linked)setDeliveryView(deliveryView);setDraft({...draft,...p});setChecked(null);setCheckError('');freeze.clearError()}
+ function derive(s:DeliverySnapshot){
+  if(blocked)return
+  const binding=analysisOnly?undefined:s.opinion_round_binding
+  const fixed=binding?.status==='fixed_existing_event'
+  setDraft({
+   stage:'revision',parent_snapshot_id:s.id,expected_revision:s.revision,
+   requirement_version_id:s.requirement_version_id,change_note:'',
+   opinion_round:analysisOnly?'分析交付':s.opinion_round,
+   opinion_round_id:fixed?String(binding.round_id):null,
+   opinion_round_event_id:fixed?String(binding.event_id):null,
+   mode:'complete',required_formats:s.required_formats,quality_items:s.manual_quality_items??s.quality_items,
+   members:s.members.map(m=>m.selection),
+  })
+  setEditing(true);setChecked(null);setCheckError('')
+ }
  function toggle(c:Candidate,checked:boolean){edit({members:checked?[...draft.members,c.selection]:draft.members.filter(m=>selectionKey(m)!==selectionKey(c.selection))})}
  const knownMembers=[...history.flatMap(s=>s.members),...(selected?.members??[]),...(preview?.members??[])]
  // Historical blind exports never enter an ordinary delivery.
@@ -53,38 +113,40 @@ function Panel({projectId,deliveryId,active,snapshotId='',onSelect,registerLeave
  const pdfRequired=draft.required_formats.some(format=>format.toLowerCase()==='pdf')
  const pendingFreeze=freeze.pendingBody as Partial<SnapshotWrite>|undefined
  const retiredFreeze=pendingFreeze?.required_formats?.some(format=>format.toLowerCase()==='pdf')||pendingFreeze?.members?.some(m=>m.kind==='pdf_export'||[...(candidates?.items??[]),...knownMembers].some(c=>selectionKey(c.selection)===selectionKey(m)&&retiredCandidate(c)))
- const freezeSignature=JSON.stringify(freeze.pendingBody)
- useEffect(()=>{
-  setFreezeCheck(null)
-  if(!active||!valid||!freeze.valid||freeze.busy||!freeze.retryable||retiredFreeze||!candidates||loading||!freeze.pendingBody)return
-  const c=new AbortController();let live=true
-  void intakeRequest<DeliverySnapshot>(base+'/snapshots/preview',{...jsonRequest(freeze.pendingBody),signal:c.signal}).then(result=>{if(live&&!c.signal.aborted)setFreezeCheck({signature:freezeSignature,containsPdf:result.members.some(retiredCandidate)})}).catch(cause=>{if(live&&!c.signal.aborted)setError(safeError(cause,'固定交付快照读取失败，请重试。'))})
-  return()=>{live=false;c.abort()}
- },[base,active,valid,freeze.valid,freeze.busy,freeze.retryable,freeze.pendingBody,freezeSignature,retiredFreeze,candidates,loading])
+ const retryCheck=useDeliveryRead(enabled&&freeze.retryable&&!freeze.busy&&!retiredFreeze&&candidates&&!loading&&freeze.pendingBody
+  ?JSON.stringify([base,reload,freeze.pendingBody]):null,async signal=>{
+   const result=await intakeRequest<DeliverySnapshot>(base+'/snapshots/preview',{...jsonRequest(freeze.pendingBody),signal})
+   return {containsPdf:result.members.some(retiredCandidate)}
+  },'固定交付快照读取失败，请重试。')
+ const freezeCheck=retryCheck.data
+ const error=catalog.error||detail.error||retryCheck.error||checkError||(!preview&&initial.error)||publicationError
  const ready=!retiredPdf&&!pdfRequired&&!!draft.requirement_version_id&&(requiredVersionId===undefined||draft.requirement_version_id===requiredVersionId)&&!!draft.change_note.trim()&&!!draft.opinion_round.trim()&&!!draft.members.length&&(!draft.opinion_round_id||!!draft.opinion_round_event_id)&&(!analysisOnly||!draft.members.some(member=>member.kind==='manuscript_export'))
  async function check(){
-  if(blocked||!ready)return
-  previewController.current?.abort()
+  if(blocked||!ready||!candidates||previewController.current)return
   const c=new AbortController()
   previewController.current=c
   const input=signature
-  setPreview(null);setPreviewSignature('');freeze.clearError();setLoading(true);setError('')
+  setChecked(null);freeze.clearError();setChecking(true);setCheckError('')
   try{
-   const value=await intakeRequest<DeliverySnapshot>(base+'/snapshots/preview',{...jsonRequest(draft),signal:c.signal})
-   if(!c.signal.aborted){setPreview(value);setPreviewSignature(input)}
+   const value=await intakeRequest<DeliveryPreview>(base+'/snapshots/preview',{...jsonRequest(draft),signal:c.signal})
+   if(!c.signal.aborted)setChecked({snapshot:value,signature:input,catalog:candidates})
   }catch(e){
-   if(!c.signal.aborted)setError(safeError(e,'核对失败，草稿已保留。'))
+   if(!c.signal.aborted)setCheckError(safeError(e,'核对失败，草稿已保留。'))
   }finally{
-   if(previewController.current===c){previewController.current=null;setLoading(false)}
+   if(previewController.current===c){previewController.current=null;setChecking(false)}
   }
  }
  const round=candidates?.opinion_rounds?.find(r=>r.id===draft.opinion_round_id)
  if(!valid||!freeze.valid)return <p role="alert">{t('会话已改变，请重新打开项目。')}</p>
- const refresh=<button type="button" disabled={blocked} onClick={()=>setReload(r=>r+1)}>{t(analysisOnly?'刷新交付记录':'读取服务器历史并保留草稿')}</button>
+ const refresh=<button type="button" disabled={busy} onClick={()=>{if(!child.canReplace())return;setChecked(null);setCheckError('');setReload(r=>r+1)}}>{t(analysisOnly?'刷新交付记录':'读取服务器历史并保留草稿')}</button>
  const count=<span>{t('已选择成员数')} <output aria-label={t('已选择成员数')}>{draft.members.length}</output></span>
  const snapshotLabel=(s:DeliverySnapshot)=>[t(stageName(s.stage)),!analysisOnly&&`${t('版本')} ${s.revision}`,new Date(s.created_at).toLocaleString(locale)].filter(Boolean).join(' · ')
- const openSnapshot=(id:string)=>{setReadId(id);onSelect(id)}
- const visibleSnapshot=analysisOnly&&selected?.id!==readId?null:selected
+ const openSnapshot=(id:string)=>{
+  if(busy||!child.canReplace())return false
+  setReadId(id);onSelect(id)
+  return true
+ }
+ const visibleSnapshot=selected
  // A historical blind snapshot stays readable but is never the parent of a new snapshot.
  const startRevision=visibleSnapshot&&visibleSnapshot.mode!=='blind'&&<button type="button" disabled={blocked} onClick={()=>{derive(visibleSnapshot);setDeliveryView(analysisOnly?'candidates':'draft')}}>{t(analysisOnly?'沿用这次交付进行修订':'从此快照派生新版本')}</button>
  const olderSnapshot=visibleSnapshot&&latest&&visibleSnapshot.id!==latest.id&&<p className="warning-panel">{t('正在查看历史交付。修订前请核对最近的交付：')}{snapshotLabel(latest)}</p>
@@ -98,7 +160,7 @@ function Panel({projectId,deliveryId,active,snapshotId='',onSelect,registerLeave
    {!analysisOnly&&<><label>{t('意见轮次说明或不适用原因')}<input maxLength={200} value={draft.opinion_round} onChange={e=>edit({opinion_round:e.target.value})}/></label>
    <label>{t('绑定已有意见轮次')}<select value={draft.opinion_round_id??''} onChange={e=>edit({opinion_round_id:e.target.value||null,opinion_round_event_id:null})}><option value="">{t('不绑定；上述说明仅为人工标签')}</option>{candidates?.opinion_rounds?.map(r=><option key={r.id} value={r.id}>{t('第')} {r.round_number} {t('轮')} · {r.label}</option>)}</select></label>
    {round&&<label>{t('固定意见事件')}<select value={draft.opinion_round_event_id??''} onChange={e=>edit({opinion_round_event_id:e.target.value||null})}><option value="">{t('请选择已保存事件')}</option>{round.events.map(e=><option key={e.id} value={e.id}>{t('已保存事件')} · {t('版本')} {e.revision}</option>)}</select></label>}</>}
-   <label>{t(analysisOnly?'人工未决质量项':'人工未决质量项（每行一项）')}<textarea rows={2} placeholder={analysisOnly?t('选填，每行一项'):undefined} value={draft.quality_items.map(text=>(selected?.members??[]).reduce((result,member)=>result.replaceAll(member.id,member.name),noticeText(text))).join('\n')} onChange={e=>edit({quality_items:e.target.value.split('\n')})}/></label>
+   <label>{t(analysisOnly?'人工未决质量项':'人工未决质量项（每行一项）')}<textarea rows={2} placeholder={analysisOnly?t('选填，每行一项'):undefined} value={draft.quality_items.join('\n')} onChange={e=>edit({quality_items:e.target.value.split('\n')})}/></label>
  </>
  const available=candidates?.items.filter(eligible)??[]
  function candidate(c:Candidate){
@@ -132,10 +194,15 @@ function Panel({projectId,deliveryId,active,snapshotId='',onSelect,registerLeave
  }
  const missing=draft.members.filter(m=>!available.some(c=>selectionKey(c.selection)===selectionKey(m))).map(m=>
   <p key={selectionKey(m)} className="warning-panel">{t('原选择当前不可选，请明确移除或核对来源')} {t('此前选定的成果')} {draft.members.indexOf(m)+1} <button type="button" onClick={()=>edit({members:draft.members.filter(s=>selectionKey(s)!==selectionKey(m))})}>{t('移除此原选择')}</button></p>)
- const canFreeze=preview&&previewSignature===signature&&ready&&!freeze.error
+ const canFreeze=preview&&ready&&!freeze.error
+ const unresolved=preview?.completeness==='quality_unresolved' && preview.quality_items.length>0
+ const releaseHash=canFreeze && publishReviewed && (preview.completeness==='complete' || unresolved) && !missing.length &&
+  preview.requirement_version_id===requiredVersionId && preview.members.length===draft.members.length &&
+  draft.members.every(m=>preview.members.some(p=>selectionKey(m)===selectionKey(p.selection))) &&
+  preview.preview_sha256?.match(/^[a-f0-9]{64}$/)?.[0]
  const checkButton=<button type="button" className={analysisOnly&&!canFreeze?'button-primary':undefined} disabled={blocked||!ready} onClick={()=>void check()}>{t('核对所选成员与缺口')}</button>
- const freezeButton=canFreeze&&<button type="button" className={analysisOnly?'button-primary':undefined} disabled={blocked} onClick={()=>void freeze.submit('freeze',base+'/snapshots',draft,base+'/snapshots/requests/{key}')}>{t(analysisOnly?'确认交付内容':'冻结本次交付快照')}</button>
- const operationStatus=<>{freeze.unknown&&(retiredFreeze||freezeCheck?.containsPdf)&&<p>{t('此历史交付包含 PDF，仅保留状态与原请求查询。')}</p>}<OperationStatus operation={{...freeze,retryable:freeze.retryable&&!retiredFreeze&&!loading&&!!candidates&&freezeCheck?.signature===freezeSignature&&!freezeCheck.containsPdf}}/></>
+ const freezeButton=canFreeze&&<button type="button" className={analysisOnly&&!releaseHash?'button-primary':undefined} disabled={blocked} onClick={()=>{if(child.canReplace())void freeze.submit('freeze',base+'/snapshots',draft,base+'/snapshots/requests/{key}')}}>{t(releaseHash?'仅保存交付版本':analysisOnly?'确认交付内容':'冻结本次交付快照')}</button>
+ const operationStatus=<>{freeze.unknown&&(retiredFreeze||freezeCheck?.containsPdf)&&<p>{t('此历史交付包含 PDF，仅保留状态与原请求查询。')}</p>}<OperationStatus operation={{...freeze,retryable:freeze.retryable&&!retiredFreeze&&!loading&&!!candidates&&!!freezeCheck&&!freezeCheck.containsPdf}}/></>
 
  if(analysisOnly){
   const canEdit=!!candidates&&(!latest||hasDraft||editing)
@@ -143,6 +210,10 @@ function Panel({projectId,deliveryId,active,snapshotId='',onSelect,registerLeave
   const moveToPublication=<button type="button" onClick={()=>setDeliveryView('snapshot')}>{t('查看已确认的交付内容')}</button>
   return <section hidden={!active} className="analyst-delivery-panel" aria-busy={loading||freeze.busy}>
    {error&&<p role="alert" className="error-panel">{t(error)}</p>}
+   {reportDelivery && candidates && !linked && !view && <p className="analyst-delivery-hint">{t(hasDraft
+     ? '已保留交付草稿，请手动选择要追加的文件。' : latest ? '已有交付版本，请核对后准备修订交付。'
+     : '需求或报告已变化，请从交付候选中重新选择。')}</p>}
+   {initial.loading && <p role="status">{t('正在核对交付内容……')}</p>}
    <ModuleViews label={t('交付流程')} value={deliveryView} onChange={setDeliveryView}>
     <ModuleView id="candidates" title={t('交付候选')}>
      <div className="analyst-delivery-bar"><p>{t('勾选本次要交付的文件。')}</p>{refresh}</div>
@@ -171,10 +242,16 @@ function Panel({projectId,deliveryId,active,snapshotId='',onSelect,registerLeave
       </div>
       <div className="analyst-delivery-bar">
        <span>{count}{!ready&&<small> · {t('请先选定成员并填写本次修改说明。')}</small>}</span>
-       <div className="analyst-delivery-actions">{checkButton}{freezeButton}{renderSnapshotActions&&<>
+       <div className="analyst-delivery-actions">{!canFreeze&&checkButton}{freezeButton}{!releaseHash&&renderSnapshotActions&&<>
         <span className="analyst-delivery-hint" id={publishHintId}>{t('先确认交付内容')}</span>
         <button type="button" disabled aria-describedby={publishHintId}>{t('发布给客户')}</button></>}</div>
       </div>
+      {releaseHash && preview && <ReviewedRelease key={releaseHash} disabled={blocked} unresolved={unresolved}
+       name={linked?.name || preview.members[0]?.display_name?.replace(/\.[^.]+$/,'') || t('分析交付')}
+       onRelease={title=>{if(child.canReplace())publishReviewed?.({
+        delivery_id:deliveryId,preview_sha256:releaseHash,snapshot:draft,title,
+        ...(unresolved?{reviewed_quality_items:true}:{}),
+       },showSaved)}}/>}
      </div>:candidates&&<div className="analyst-delivery-bar">
       <p>{t(waitForRequirement?'客户尚未提交需求。':'沿用已确认的交付内容后，可调整本次要交付的文件。')}</p>
       {!waitForRequirement&&moveToPublication}
@@ -194,16 +271,17 @@ function Panel({projectId,deliveryId,active,snapshotId='',onSelect,registerLeave
       {visibleSnapshot&&<>
        {renderSnapshotActions?.(visibleSnapshot)}
        {olderSnapshot}
+       <div className="analyst-delivery-bar">
+        <AnalystZip key={visibleSnapshot.id+':'+visibleSnapshot.sha256} projectId={projectId}
+         deliveryId={deliveryId} snapshot={visibleSnapshot} active={active&&valid&&deliveryView==='snapshot'}
+         registerLeaveGuard={child.register}/>
+        <a href={deliveryHref(projectId,deliveryId,visibleSnapshot.id)}>{t('此快照的固定链接')}</a>
+       </div>
        <SnapshotFacts snapshot={visibleSnapshot} candidates={available}/>
-       <div className="analyst-delivery-actions"><a href={deliveryHref(projectId,deliveryId,visibleSnapshot.id)}>{t('此快照的固定链接')}</a>
-        <button type="button" onClick={()=>setDeliveryView('package')}>{t('生成和下载 ZIP')}</button></div>
       </>}
       {publicationHistory&&<div className="analyst-delivery-history">{publicationHistory}</div>}
      </div>
     </ModuleView>
-    {visibleSnapshot&&<ModuleView id="package" title={t('生成和下载 ZIP')}>
-     <PackageAndAcceptance key={visibleSnapshot.id} projectId={projectId} deliveryId={deliveryId} snapshot={visibleSnapshot} active={active&&valid&&deliveryView==='package'} registerLeaveGuard={registerLeaveGuard} analysisOnly/>
-    </ModuleView>}
    </ModuleViews>
    {operationStatus}
   </section>
@@ -213,7 +291,7 @@ function Panel({projectId,deliveryId,active,snapshotId='',onSelect,registerLeave
   <h3>{t('固定交付快照与接受记录')}</h3>{refresh}{error&&<p role="alert">{t(error)}</p>}
   <ModuleViews label={t('固定交付快照与接受记录')} value={deliveryView} onChange={setDeliveryView}>
    <ModuleView id="snapshot" title={t('固定交付快照')}>
-    <h4>{t('历史快照')}</h4><ul className="research-record-list">{history.map(s=><li key={s.id}><a href={deliveryHref(projectId,deliveryId,s.id)} onClick={()=>openSnapshot(s.id)}>{t(stageName(s.stage))} · {t('版本')} {s.revision} · {t(modeName(s.mode))} · {new Date(s.created_at).toLocaleString(locale)}</a></li>)}</ul>
+    <h4>{t('历史快照')}</h4><ul className="research-record-list">{history.map(s=><li key={s.id}><a href={deliveryHref(projectId,deliveryId,s.id)} onClick={e=>{if(!openSnapshot(s.id))e.preventDefault()}}>{t(stageName(s.stage))} · {t('版本')} {s.revision} · {t(modeName(s.mode))} · {new Date(s.created_at).toLocaleString(locale)}</a></li>)}</ul>
     {!history.length&&candidates&&<button type="button" disabled={blocked||requiredVersionId===''} onClick={()=>{setEditing(true);setDeliveryView('draft')}}>{t('准备首次交付')}</button>}
     {!editing&&hasDraft&&<button type="button" disabled={blocked} onClick={()=>{setEditing(true);setDeliveryView('draft')}}>{t('继续已保留的交付草稿')}</button>}
     {selected&&<><SnapshotFacts snapshot={selected}/><p><a href={deliveryHref(projectId,deliveryId,selected.id)}>{t('此快照的固定链接')}</a></p>{startRevision}{olderSnapshot}{renderSnapshotActions?.(selected)}</>}
@@ -223,8 +301,8 @@ function Panel({projectId,deliveryId,active,snapshotId='',onSelect,registerLeave
      <h4>{t('选择已有成员')}</h4>{available.map(candidate)}<p>{count}</p>{missing}{checkButton}
     </fieldset>{canFreeze&&<><SnapshotFacts snapshot={preview}/>{freezeButton}</>}</>}
    </ModuleView>
-   <ModuleView id="package" title={t('封包与接受')}>{selected&&<PackageAndAcceptance key={selected.id} projectId={projectId}
-    deliveryId={deliveryId} snapshot={selected} active={active&&valid} registerLeaveGuard={registerLeaveGuard} analysisOnly={false}/>}</ModuleView>
+   <ModuleView id="package" title={t('封包与接受')}>{selected&&<PackageAndAcceptance key={selected.id+':'+selected.sha256} projectId={projectId}
+    deliveryId={deliveryId} snapshot={selected} active={active&&valid} registerLeaveGuard={child.register}/>}</ModuleView>
   </ModuleViews>
   {operationStatus}
  </section>
@@ -232,7 +310,7 @@ function Panel({projectId,deliveryId,active,snapshotId='',onSelect,registerLeave
 function SnapshotFacts({snapshot:s,candidates}:{snapshot:DeliverySnapshot;candidates?:Candidate[]}){
  const{t,locale}=useI18n()
  const memberLabel=(member:DeliverySnapshot['members'][number])=>member.display_name??candidates?.find(c=>selectionKey(c.selection)===selectionKey(member.selection))?.label??t('交付文件')
- const displayNotice=(text:string)=>s.members.reduce((result,member)=>result.replaceAll(member.name,memberLabel(member)).replaceAll(member.id,memberLabel(member)),noticeText(text))
+ const displayNotice=(text:string)=>s.manual_quality_items?.includes(text)?text:s.members.reduce((result,member)=>result.replaceAll(member.name,memberLabel(member)).replaceAll(member.id,memberLabel(member)),noticeText(text))
  if(candidates)return <section aria-label={t('交付内容与缺口核对')} className="analyst-delivery-review">
   <div className="analyst-delivery-bar">
    <h3>{t(s.sha256?'已确认的交付内容':'交付内容尚未确认')}</h3>
@@ -245,7 +323,7 @@ function SnapshotFacts({snapshot:s,candidates}:{snapshot:DeliverySnapshot;candid
   </li>)}</ul>
   <Notices title="必需格式缺口" items={s.gaps.map(displayNotice)}/>
   <Notices title="质量待核对事项" items={s.quality_items.map(displayNotice)}/>
-  {Boolean(s.source_notices?.length)&&<div className="analyst-delivery-records"><h4>{t('来源限制与材料声明')}</h4><ReadableDetails value={s.source_notices} readerView/></div>}
+  {Boolean(s.source_notices?.length)&&<div className="analyst-delivery-records"><h4>{t('来源限制与材料声明')}</h4><DeliverySourceNotices snapshot={s} memberLabel={memberLabel}/></div>}
   {s.sha256&&<ModuleViews label={t('快照资料')} lazy>
    <ModuleView id="changes" title={t('本次调整')}>
     <p>{s.change_note}</p><p>{t('新增')} {s.changes.added.length} · {t('移除')} {s.changes.removed.length} · {t('替换')} {s.changes.replaced.length}</p>
@@ -253,7 +331,7 @@ function SnapshotFacts({snapshot:s,candidates}:{snapshot:DeliverySnapshot;candid
    <ModuleView id="source" title={t('质量与限制')}>
     <p>{t('本次必需格式')} {s.required_formats.map(format=>t(formatName(format))).join('、')||t('未指定')}</p>
     {s.members.map(m=><div key={m.id} className="analyst-delivery-records">
-     <h4>{memberLabel(m)}</h4><ReadableDetails value={{image:m.image,presentation:m.presentation,source_metadata:m.source_metadata}} readerView/>
+     <h4>{memberLabel(m)}</h4><DeliveryMemberDetails snapshot={s} member={m}/>
     </div>)}
    </ModuleView>
   </ModuleViews>}
@@ -263,23 +341,15 @@ function SnapshotFacts({snapshot:s,candidates}:{snapshot:DeliverySnapshot;candid
  <ModuleView id="quality" title={t('质量与限制')}><p>{t('本次必需格式')} {s.required_formats.map(format=>t(formatName(format))).join('、')||t('未指定')}</p><Notices title="必需格式缺口" items={s.gaps.map(displayNotice)}/><Notices title="质量待核对事项" items={s.quality_items.map(displayNotice)}/><h4>{t('来源限制与材料声明')}</h4><ReadableDetails value={s.source_notices??[]}/><p>{t('最终交付阶段、任务成功与格式齐备均不自动代表客户接受。')}</p></ModuleView>
  <ModuleView id="changes" title={t('版本变更')}><p>{s.change_note} · {s.opinion_round}</p><p>{t('新增')} {s.changes.added.length} · {t('移除')} {s.changes.removed.length} · {t('替换')} {s.changes.replaced.length}</p><p>{s.changes.reason}</p>{s.opinion_round_binding&&<><h4>{t('意见轮次绑定说明')}</h4><ReadableDetails value={s.opinion_round_binding}/></>}</ModuleView></ModuleViews></section>
 }
-function PackageAndAcceptance({projectId,deliveryId,snapshot:s,active,registerLeaveGuard,analysisOnly}:{projectId:string;deliveryId:string;snapshot:DeliverySnapshot;active:boolean;registerLeaveGuard?:RegisterLeaveGuard;analysisOnly:boolean}){
- const{t,locale}=useI18n(),base=deliveryBase(projectId,deliveryId)+'/snapshots/'+encodeURIComponent(s.id),visible=useDocumentVisible(),[pack,setPack]=useState<DeliveryPackage|null>(null),[events,setEvents]=useState<AcceptanceEvent[]>([]),[error,setError]=useState(''),[reload,setReload]=useState(0),[valid,setValid]=useState(true)
- const containsPdf=s.members.some(retiredCandidate)
- const packageOp=useDeliveryOperation<DeliveryPackage>(projectId,deliveryId,'package:'+s.id),acceptOp=useDeliveryOperation<AcceptanceEvent>(projectId,deliveryId,'acceptance:'+s.id),[accept,setAccept]=useResearchDraft<AcceptanceWrite>(projectId,`delivery-acceptance:${deliveryId}:${s.id}`,()=>({snapshot_sha256:s.sha256,kind:'accept',scope:'',reservations:'',comment:'',customer_reply:null,corrects_event_id:null}))
- useDraftLeaveGuard(registerLeaveGuard,!!accept.scope||!!accept.comment,packageOp.busy||packageOp.unknown||acceptOp.busy||acceptOp.unknown)
- useEffect(()=>onApiSessionChanged(()=>{setValid(false);setEvents([]);setPack(null)}),[])
- useEffect(()=>{if(!active||!visible||!valid)return;const c=new AbortController();let live=true,timer=0;async function read(){try{const [p,a]=await Promise.all([intakeRequest<DeliveryPackage>(base+'/package',{signal:c.signal}),analysisOnly?Promise.resolve({items:[]}):intakeRequest<{items:AcceptanceEvent[]}>(base+'/acceptances',{signal:c.signal})]);if(live){setPack(p);setEvents(a.items);setError('');if(p.task&&['queued','running'].includes(p.task.status))timer=window.setTimeout(()=>void read(),3000)}}catch(e){if(live)setError(safeError(e,'封包或接受历史读取失败，请重试。'))}}void read();return()=>{live=false;c.abort();window.clearTimeout(timer)}},[base,active,visible,valid,reload,analysisOnly])
- useEffect(()=>{if(packageOp.value){setPack(packageOp.value);setReload(r=>r+1)}},[packageOp.value])
- useEffect(()=>{if(acceptOp.value){setEvents(old=>[...old.filter(e=>e.id!==acceptOp.value!.id),acceptOp.value!]);setAccept({...accept,scope:'',reservations:'',comment:'',customer_reply:null,corrects_event_id:null,kind:'accept'})}},[acceptOp.value])
- if(!valid)return null
- return <>{error&&<p role="alert">{t(error)}</p>}<button type="button" disabled={packageOp.busy||acceptOp.busy||!active} onClick={()=>setReload(r=>r+1)}>{t(analysisOnly?'刷新 ZIP 状态':'读回原封包与接受记录')}</button><ModuleViews label={t(analysisOnly?'生成和下载 ZIP':'封包与接受')}><ModuleView id="download" title={t('封包与鉴权下载')}>
-  {pack?.task?<><p role="status">{t(pack.task.status==='succeeded'?'已完成':pack.task.status==='failed'?'执行失败':pack.task.status==='queued'?'待执行':'运行中')} · {t(pack.progress?.stage?deliveryStageLabels[pack.progress.stage]??'阶段信息待核对':'尚无阶段记录')}{pack.progress?.stage==='source_verification'&&typeof pack.progress.total_members==='number'&&<span> {pack.progress.completed_members??'—'} / {pack.progress.total_members} {t('所选成员')}</span>}</p>{typeof pack.progress?.stage_elapsed_seconds==='number'&&<p>{t('此阶段已记录耗时')} {pack.progress.stage_elapsed_seconds.toFixed(1)} {t('秒')} · {t('第几次尝试')} {pack.progress.attempt_no??'—'}</p>}{pack.progress?.stages&&<section aria-label={t('已记录阶段与耗时')}><ol>{pack.progress.stages.map((p,i)=><li key={i}>{t(deliveryStageLabels[p.stage]??'阶段信息待核对')} · {p.started_at} → {p.ended_at??t('尚未结束')} · {p.elapsed_seconds.toFixed(1)} {t('秒')}</li>)}</ol></section>}<a href={`#project=${encodeURIComponent(projectId)}&section=tasks&task=${encodeURIComponent(pack.task.id)}`}>{t(pack.task.status==='failed'&&!containsPdf?'查看任务并恢复原任务':'查看原封包任务')}</a></>:!containsPdf&&<button type="button" disabled={!pack||packageOp.busy||packageOp.unknown||!active} onClick={()=>void packageOp.submit('package',base+'/package',{},base+'/package')}>{t('创建此快照的统一 ZIP')}</button>}
-  {pack?.download_url&&!containsPdf&&<ProjectDownloadLink href={pack.download_url} filename={analysisOnly?`${t('分析交付')} - ${t(stageName(s.stage))} - ${new Date(s.created_at).toLocaleDateString('sv-SE')} ${new Date(s.created_at).toLocaleTimeString('sv-SE').replaceAll(':','-')}.zip`:`delivery-${s.id}.zip`}>{t('下载此固定交付 ZIP')}</ProjectDownloadLink>}<OperationStatus operation={{...packageOp,retryable:packageOp.retryable&&!containsPdf}}/>
-  </ModuleView>{!analysisOnly&&<ModuleView id="history" title={t('接受记录')}><h4>{t('独立接受事件（追加保存）')}</h4><p>{t('由当前有权用户记录；客户回复为所提供文本，不代表客户本人登录。')}</p><ul>{events.map(e=><li key={e.id}>{t(e.kind==='accept'?'接受记录':'纠正记录')} · {t('当前有权用户记录')} · {new Date(e.created_at).toLocaleString(locale)}<p>{e.scope}</p><p>{e.reservations}</p><p>{e.comment}</p>{e.customer_reply&&<blockquote>{e.customer_reply}</blockquote>}<p>{t('已绑定此交付版本')}{e.corrects_event_id&&' · '+t('包含对原接受事件的纠正')}</p></li>)}</ul>
-  </ModuleView>}{!analysisOnly&&<ModuleView id="acceptance" title={t('追加接受或纠正记录')}><fieldset disabled={acceptOp.busy||acceptOp.unknown||!active}><legend>{t('追加接受或纠正记录')}</legend><label>{t('记录类型')}<select value={accept.kind} onChange={e=>setAccept({...accept,kind:e.target.value as AcceptanceWrite['kind'],corrects_event_id:null})}><option value="accept">{t('接受明确范围')}</option><option value="correction">{t('追加纠正说明')}</option></select></label>{accept.kind==='correction'&&<label>{t('纠正的原事件')}<select value={accept.corrects_event_id??''} onChange={e=>setAccept({...accept,corrects_event_id:e.target.value||null})}><option value="">{t('请选择原接受事件')}</option>{events.map(e=><option key={e.id} value={e.id}>{new Date(e.created_at).toLocaleString(locale)} · {e.scope}</option>)}</select></label>}
-   <label>{t('明确接受范围')}<textarea value={accept.scope} maxLength={8000} onChange={e=>setAccept({...accept,scope:e.target.value})}/></label><label>{t('保留项')}<textarea value={accept.reservations} maxLength={8000} onChange={e=>setAccept({...accept,reservations:e.target.value})}/></label><label>{t('接受或纠正意见')}<textarea value={accept.comment} maxLength={8000} onChange={e=>setAccept({...accept,comment:e.target.value})}/></label><label>{t('所提供的客户回复（可空）')}<textarea value={accept.customer_reply??''} maxLength={16000} onChange={e=>setAccept({...accept,customer_reply:e.target.value||null})}/></label><p>{t('本次记录绑定当前查看的固定交付版本')} {s.revision}</p><button type="button" disabled={!accept.scope.trim()||!accept.comment.trim()||accept.kind==='correction'&&!accept.corrects_event_id} onClick={()=>void acceptOp.submit('acceptance',base+'/acceptances',{...accept,snapshot_sha256:s.sha256},base+'/acceptances')}>{t('追加本次记录')}</button>
-  </fieldset></ModuleView>}</ModuleViews>{!analysisOnly&&<OperationStatus operation={acceptOp}/>}</>
-}
 
-function DelimitedInput({value,onChange,placeholder}:{value:string[];onChange:(value:string[])=>void;placeholder?:string}){const canonical=value.join(','),[raw,setRaw]=useState(canonical);useEffect(()=>{if(lines(raw).join(',')!==canonical)setRaw(canonical)},[canonical]);return <input value={raw} placeholder={placeholder} onChange={e=>{setRaw(e.target.value);onChange(lines(e.target.value))}}/>}
+function DelimitedInput({value,onChange,placeholder}:{value:string[];onChange:(value:string[])=>void;placeholder?:string}){
+ const canonical=value.join(',')
+ const [input,setInput]=useState({raw:canonical,canonical})
+ const displayed=input.canonical===canonical?input.raw:canonical
+ if(input.canonical!==canonical)setInput({raw:canonical,canonical})
+ return <input value={displayed} placeholder={placeholder} onChange={e=>{
+  const raw=e.target.value,parts=lines(raw)
+  setInput({raw,canonical:parts.map(v=>v.toLowerCase()).join(',')})
+  onChange(parts)
+ }}/>
+}

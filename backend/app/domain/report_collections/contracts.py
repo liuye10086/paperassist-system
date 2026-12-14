@@ -64,6 +64,11 @@ def json_value(value):
     return json.loads(json.dumps(value,ensure_ascii=False,allow_nan=False,default=encode))
 
 
+def verify_collection_contents(snapshot, current):
+    if not current or any(snapshot.get(key) != value for key, value in current.items()):
+        raise invalid()
+
+
 def freeze_collection(bundles, *, language, title):
     """Freeze already authenticated bundles, retaining separate n/plan/figure bindings."""
     if not 1 <= len(bundles) <= 30 or language not in ('zh-CN','en'):

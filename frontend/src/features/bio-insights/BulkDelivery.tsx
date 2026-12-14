@@ -1,4 +1,7 @@
-import {useState} from 'react'
+import {bulkEnrichmentReason} from './bulkEnrichment'
+import {newBulkSelectionDraft,toBulkSelection,type BulkSelectionDraft,bulkComparisonOption} from './bulkSelection'
+import {useEffect,useEffectEvent,useRef,useState} from 'react'
+import {figureName} from '../bioinformatics/bioPresentation'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
 import {useI18n} from '../../shared/i18n'
 import type {NativeDeliveryTarget} from '../analyst/NativeDeliveryArtifact'
@@ -10,16 +13,15 @@ import type {ProjectFile} from '../files/fileLibraryApi'
 import type {AnalysisNavigation} from '../projects/analysisViews'
 import useResearchDraft from '../research-results/useResearchDraft'
 import {insightBase} from './api'
-import {bulkComparisonLabel,bulkFigureLabels,type BulkFigureType,type BulkSelection} from './bulk'
+import {bulkComparisonLabel,bulkFigureLabels,isBulkFigureType,sampleExclusionLabel,type BulkSelection} from './bulk'
 import {
   bulkEvidenceKinds,bulkRoute,bulkWorkflowBase,bulkWorkflowStatuses,compatibleBulkAttachments,
   type BulkDeliveryFacts,type BulkDeliveryRequest,type BulkEvidence,type BulkSensitivityRequest,
   type BulkWorkflowComparison,type BulkWorkflowDescendant,
 } from './bulkWorkflow'
 import {useBulkRequest} from './bulkWorkflowHooks'
-import BulkSelectionFields,{BulkSelectionSummary,newBulkSelectionDraft,toBulkSelection,type BulkSelectionDraft} from './BulkSelectionFields'
-import {bulkComparisonOption,BulkSensitivitySummary} from './BulkSensitivity'
-import {bulkEnrichmentReason} from './BulkEnrichmentResult'
+import BulkSelectionFields,{BulkSelectionSummary} from './BulkSelectionFields'
+import {BulkSensitivitySummary} from './BulkSensitivity'
 import {kindLabels,type Page,type SourceItem} from './contracts'
 import {useInsightRead} from './hooks'
 import {DataDetails,Field,Paging,ReadState} from './InsightShared'
@@ -39,16 +41,17 @@ type Draft = {
 const evidencePageSize=20
 
 export default function BulkDelivery({projectId,comparisons,initialId,onNavigate,sensitivity,reportContextId,...props}:Props) {
-  const {t}=useI18n()
-  const [savedId,setSavedId]=useResearchDraft(projectId,'bulk-delivery-comparison',()=> '')
-  const selectedId=initialId??savedId
+  const {t,locale}=useI18n()
+  const [savedId,setSavedId]=useResearchDraft<string|null>(projectId,'bulk-delivery-comparison',()=>null)
+  const current=comparisons.filter(item=>!item.stale&&item.status==='succeeded'&&item.refs.result_version_id)
+  const selectedId=initialId??savedId??(current.length===1?current[0].refs.result_version_id:'')??''
   const selected=comparisons.find(item=>item.refs.result_version_id===selectedId)
   const fixed=useBioReportContext(projectId,reportContextId,true,context=>
     context.selection.kind==='bulk'&&context.selection.delivery.comparison_version_id===selectedId)
   const restored=fixed.data??undefined
   return <section className="analysis-detail" aria-label={t('Bulk Word 与完整复现包')}>
     <h3>{t('Bulk Word 与完整复现包')}</h3>
-    <p>{t('选择主比较与兼容固定结果。预览会核对来源、确认、科学口径和局限。')}</p>
+    <p>{t('选定主比较后自动核对来源和筛选条件。可按需添加结果或佐证。')}</p>
     {!comparisons.length&&<p>{t('暂无可用的固定 Bulk 比较结果。')}</p>}
     {!!comparisons.length&&<Field label="报告主比较固定版本" value={selectedId} onChange={value=>{
       setSavedId(value)
@@ -57,7 +60,7 @@ export default function BulkDelivery({projectId,comparisons,initialId,onNavigate
       <option value="">{t('请选择')}</option>
       {selectedId&&!selected&&<option value={selectedId}>{t('原选比较当前不可用')}</option>}
       {comparisons.map(item=><option key={item.refs.result_version_id!} value={item.refs.result_version_id!}>
-        {bulkComparisonOption(item)}{item.stale?` · ${t('历史固定版本')}`:''}
+        {bulkComparisonOption(item,locale)}{item.stale?` · ${t('历史固定版本')}`:''}
       </option>)}
     </Field>}
     {selectedId&&!selected&&<p role="alert">{t('所选主比较固定版本当前不可用。')}</p>}
@@ -89,7 +92,7 @@ function SelectedBulkDelivery({projectId,selected,descendants,files,outputLangua
     filters:fixed?.selections??[],editingFilter:null,includeSensitivity:!!fixed?.sensitivity,
     attachedSensitivity:fixed?.sensitivity,evidence:fixed?.evidence??[],
   })
-  const [savedDraft,update]=useResearchDraft<Draft>(projectId,scope,initialDraft)
+  const [savedDraft,saveDraft]=useResearchDraft<Draft>(projectId,scope,initialDraft)
   const draft=showFixed?initialDraft():savedDraft
   const [approval,saveApproval]=useResearchDraft<{signature:string;digest:string}|null>(projectId,scope+':preview',()=>null)
   const [preparing,setPreparing]=useState(false)
@@ -107,7 +110,7 @@ function SelectedBulkDelivery({projectId,selected,descendants,files,outputLangua
     language:fixed.language,selections:fixed.selections,sensitivity:fixed.sensitivity,evidence:fixed.evidence}
   const digest=showFixed?fixed?.facts_digest:checked?facts.facts_digest:approval?.signature===signature?approval.digest:
     fixed&&JSON.stringify(restoredBody)===signature?fixed.facts_digest:null
-  const exportBody=showFixed?fixed:digest&&!draft.editingFilter&&!read.busy&&read.valid?{...body,facts_digest:digest}:null
+  const exportBody=showFixed?fixed:digest&&!missing.length&&!missingSensitivity&&!draft.editingFilter&&!read.busy&&read.valid?{...body,facts_digest:digest}:null
   const base=`${bulkWorkflowBase(projectId)}/delivery`
   const editing=draft.editingFilter
   const pendingFilter=editing&&toBulkSelection(editing,selected.contrasts)
@@ -115,28 +118,44 @@ function SelectedBulkDelivery({projectId,selected,descendants,files,outputLangua
   function toggleAttachment(versionId:string,include:boolean) {
     update(current=>({...current,attachments:include?[...current.attachments,versionId]:current.attachments.filter(item=>item!==versionId)}))
   }
+  const lastPreview=useRef('')
+  function update(next:Parameters<typeof saveDraft>[0]){
+    // The preview only reads fixed data. A changed selection supersedes the previous check.
+    if(read.busy)read.cancel()
+    lastPreview.current=''
+    saveDraft(next)
+  }
+  const available=!showFixed&&!missing.length&&!missingSensitivity&&!editing&&!read.busy&&read.valid&&!preparing
   async function preview(){
-    if(showFixed||missing.length||missingSensitivity||editing||read.busy||!read.valid||preparing)return
+    if(!available)return
+    lastPreview.current=signature
     saveApproval(null)
     const response=await read.submit(`${base}/preview`,body,signature)
     if(agreesWithPreview(response,projectId,body))saveApproval({signature,digest:response.facts_digest})
   }
 
+  const inspect=useEffectEvent(preview)
+  useEffect(()=>{
+    if(!available||digest||signature===lastPreview.current)return
+    // Read-only. A failed or cancelled check waits for a manual retry or a changed selection.
+    const timer=window.setTimeout(()=>void inspect(),400)
+    return ()=>window.clearTimeout(timer)
+  },[available,digest,signature])
+
   return <>
-    <p>{bulkComparisonOption(selected)}{selected.stale&&<> · {t('历史结果')}</>}</p>
+    {selected.stale&&<p className="warning-panel">{t('历史结果')}</p>}
     <div className="intake-actions">
       <button type="button" onClick={()=>onNavigate({view:'bio-insight-result',fileId:'',bulkView:'differential',resultVersionId:id})}>{t('查看主比较固定结果')}</button>
       <button type="button" onClick={()=>onNavigate(bulkRoute('differential',id))}>{t('查看稳健性对照设置')}</button>
     </div>
     {restored&&<ReportSelectionToggle editing={editingReport} onToggle={()=>setEditingReport(value=>!value)}/>}
     <form onSubmit={event=>{event.preventDefault();void preview()}}>
-      <fieldset className="bulk-workflow-fields" disabled={showFixed||read.busy||!read.valid||preparing}>
+      <fieldset className="bulk-workflow-fields" disabled={showFixed||!read.valid||preparing}>
         <Field label="报告语言" value={draft.language} onChange={language=>update({...draft,language:language as Draft['language']})}>
           <option value="zh">{t('简体中文')}</option><option value="en">English</option>
         </Field>
-        <fieldset><legend>{t('附入兼容固定结果')}</legend>
+        {(compatible.length>0||missing.length>0)&&<fieldset><legend>{t('附入兼容固定结果')}</legend>
           <p>{t('只列出同一主比较或其质控来源的可交付图件、候选与功能结果。')}</p>
-          {!compatible.length&&<p>{t('暂无兼容的可交付附件。')}</p>}
           {compatible.map(item=>{
             const versionId=item.refs.result_version_id!
             const included=draft.attachments.includes(versionId)
@@ -149,7 +168,7 @@ function SelectedBulkDelivery({projectId,selected,descendants,files,outputLangua
           })}
           {missing.map(versionId=><p role="status" key={versionId}>{t('固定版本当前不可用')}{' '}
             <button type="button" onClick={()=>toggleAttachment(versionId,false)}>{t('移除')}</button></p>)}
-        </fieldset>
+        </fieldset>}
         <fieldset><legend>{t('报告筛选口径')}</legend>
           {!draft.filters.length&&<p>{t('使用固定比较的默认筛选口径。')}</p>}
           {draft.filters.map(value=><p key={value.contrast_id}><code>{value.contrast_id}</code> · <BulkSelectionSummary value={value}/>{' '}
@@ -174,20 +193,20 @@ function SelectedBulkDelivery({projectId,selected,descendants,files,outputLangua
         {missingSensitivity&&<p role="status">{t('所选稳健性对照当前不可用。')}</p>}
         <EvidencePicker projectId={projectId} comparisonId={id} descendants={descendants} files={files} value={draft.evidence}
           onChange={evidence=>update({...draft,evidence})}/>
-        <button className="button-primary" type="submit" disabled={!!missing.length||missingSensitivity||!!editing}>{t('预览报告事实')}</button>
+        <button type="submit" disabled={!available}>{t('预览报告事实')}</button>
       </fieldset>
     </form>
     {!showFixed&&read.busy&&<p role="status">{t('正在核验固定来源，大文件可能需要数分钟。')} <button type="button" onClick={read.cancel}>{t('取消等待')}</button></p>}
     {!showFixed&&read.error&&<p role="alert">{t(read.error)}</p>}
     {!showFixed&&facts&&!checked&&<p role="alert">{t('固定来源身份不匹配，请重新打开。')}</p>}
-    {checked&&<BulkFactsPreview facts={facts}/>}
     {exportBody&&<section>
-      <p>{t('完整包包含统计表、筛选表、对象、参数、任务日志、软件与资源版本以及复现说明。')}</p>
-      <p>{t('包内清单标明复现支持。匹配运行环境未留存时，交付包含固定数据与来源记录。')}</p>
       <BioReaderReport key={digest} {...{projectId,location,deliveryTarget,restored}} fixedEditing={editingReport}
        title="Bulk RNA-seq 分析报告" onPrepareBlocked={setPreparing}
        selection={{kind:'bulk',delivery:exportBody}}/>
+      <p>{t('完整包包含统计表、筛选表、对象、参数、任务日志、软件与资源版本以及复现说明。')}</p>
+      <p>{t('包内清单标明复现支持。匹配运行环境未留存时，交付包含固定数据与来源记录。')}</p>
     </section>}
+    {checked&&<BulkFactsPreview facts={facts}/>}
   </>
 }
 
@@ -249,6 +268,15 @@ function BulkFactsPreview({facts}:{facts:BulkDeliveryFacts}) {
         const value=facts.qc.summary[key]
         return typeof value==='number'?<div key={key}><dt>{t(label)}</dt><dd>{value}</dd></div>:null
       })}</dl>
+      {facts.design.samples&&<p><strong>{t('最终纳入样本')} · {facts.design.samples.length}</strong>
+        {facts.design.group_sizes&&<> · {Object.entries(facts.design.group_sizes).map(([group,n])=>group+' ('+n+')').join(', ')}</>}
+      </p>}
+      {!!facts.design.exclusions?.length&&<>
+        <h5>{t('排除样本及原因')} · {facts.design.exclusions.length}</h5>
+        <ul className="bulk-exclusions">{facts.design.exclusions.map(item=><li key={item.processed_version_id+':'+item.sample_id}>
+          {item.sample_id} · {t(sampleExclusionLabel(item.reason))}
+        </li>)}</ul>
+      </>}
       <p>{facts.design.formula&&<code>{facts.design.formula}</code>} · {t('设计秩')} {facts.design.rank??'—'} · {t('残差自由度')} {facts.design.residual_df??'—'}</p>
       <p>{t('物种分类号')} {facts.design.species_taxon_id??'—'} · {t('标识体系')} {facts.design.namespace??'—'} · {t('参考版本')} {facts.design.reference_version??'—'}</p>
       {confirmation&&<p>{t('方案确认时间')} · <time dateTime={confirmation.confirmed_at}>
@@ -262,7 +290,7 @@ function BulkFactsPreview({facts}:{facts:BulkDeliveryFacts}) {
         </div>)}</dl>
       </section>)}
       {facts.figures.length>0&&<><h5>{t('固定图件与来源')}</h5><ul>{facts.figures.map(item=><li key={`${item.version_id}:${item.figure_type}:${item.panel??''}`}>
-        {item.title||t(bulkFigureLabels[item.figure_type as BulkFigureType]??item.figure_type)}
+        {item.title||(isBulkFigureType(item.figure_type)?t(bulkFigureLabels[item.figure_type]):figureName(item.figure_type,t))}
       </li>)}</ul></>}
       {facts.enrichments.length>0&&<><h5>{t('功能分析实际状态')}</h5><ul>{facts.enrichments.map(item=><li key={item.version_id}>
         {t(kindLabels[item.kind as keyof typeof kindLabels]??item.kind)} · {t(bulkWorkflowStatuses[item.status]??item.status)}

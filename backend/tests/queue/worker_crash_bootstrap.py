@@ -19,7 +19,7 @@ append_event = TaskStore.append_event
 
 
 def crash_first_publication(db, task, event_type):
-    if event_type == 'succeeded' and task['current_attempt'] == 1:
+    if event_type == 'succeeded' and task['task_type'] == 'word_report' and task['current_attempt'] == 1:
         marker = Path('/data/.test-worker-crashed')
         temporary = marker.with_name(marker.name + '.writing')
         # Publish complete evidence before the host observes marker.exists().

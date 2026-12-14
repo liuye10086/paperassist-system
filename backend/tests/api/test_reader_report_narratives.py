@@ -246,6 +246,8 @@ def test_reader_needs_no_budget_and_reuses_paid_pre_upgrade_result(client, monke
     assert saved['artifact_sha256'] and saved['result']['figures'] == []
     assert saved['model_calls'][0]['provider_provenance'] == 'synthetic_fixture'
     assert preview['cached'] is True and preview['reserved_micro_usd'] == 0
+    assert preview['reusable'] == dict(id=queued['id'], task_id=task['id'], bundle_sha256=previous_request['bundle_sha256'])
+    assert preview['reusable']['bundle_sha256'] != preview['bundle_sha256']
     assert client.get('/api/v1/tasks/' + done['id'] + '/workspace').status_code == 200
     for usage_path in (endpoint.rsplit('/', 1)[0], '/api/v1/tasks/' + done['id']):
         usage = client.get(usage_path + '/model-usage')
@@ -291,6 +293,7 @@ def test_reader_reuses_saved_result_when_only_the_skill_pack_changes(client, mon
     preview = response.json()
     assert preview['bundle_sha256'] != prior_request['bundle_sha256']
     assert preview['cached'] and preview['reserved_micro_usd'] == 0
+    assert preview['reusable'] == dict(id=queued['id'], task_id=queued['task']['id'], bundle_sha256=prior_request['bundle_sha256'])
     for key, request in [('older-confirmation', prior_request),
                          ('new-confirmation', prior_request | {'bundle_sha256': preview['bundle_sha256']})]:
         replay = client.post(endpoint, json=request, headers={'Idempotency-Key': key})
@@ -307,6 +310,9 @@ def test_unknown_submission_cannot_create_another_billable_attempt(client):
     assert task['status'] == 'waiting_confirmation' and task['reason_code'] == 'submission_unknown'
     path = endpoint + '/' + queued['id']
     assert client.get(path).json()['allowed_actions'] == []
+    preview = client.post(endpoint + '/preview', json=report).json()
+    assert not preview['cached']
+    assert preview['reusable'] == dict(id=queued['id'], task_id=task['id'], bundle_sha256=request['bundle_sha256'])
     assert client.post(path + '/retry', json={'expected_revision': task['revision']}).status_code == 409
     replay = client.post(endpoint, json=request, headers={'Idempotency-Key': 'new-key-same-material'})
     assert replay.status_code == 200 and replay.json()['id'] == queued['id']
@@ -602,3 +608,63 @@ def test_account_erasure_includes_sealed_narrative_and_receipts(client):
         for table in ('reader_report_narratives', 'reader_report_narrative_requests', 'model_calls', 'model_budgets', 'tasks'):
             assert not db.execute(f'SELECT 1 FROM {table} WHERE user_id=%s', (owner,)).fetchone()
         assert db.execute('SELECT id FROM users WHERE id=%s', (admin['id'],)).fetchone()
+
+@pytest.mark.parametrize('outcome', ['success', 'invalid_narrative', 'export_blocked'])
+def test_request_complete_report_advances_once_and_keeps_paid_output(client, monkeypatch, outcome):
+    from app.core.exceptions import StorageError
+    from app.domain.research_results.reports import ResearchReportService
+
+    endpoint, report = report_request(client)
+    reports = endpoint.rsplit('/', 1)[0] + '/research-reports'
+    preview = client.post(endpoint + '/preview', json=report).json()
+    request = dict(report=report, bundle_sha256=preview['bundle_sha256'], confirmed_external_processing=True,
+                   export_when_ready=True)
+    headers = {'Idempotency-Key': 'make-complete-report'}
+    assert client.post(endpoint, json=request | {'export_when_ready': 1}, headers=headers).status_code == 422
+    created = client.post(endpoint, json=request, headers=headers)
+    assert created.status_code == 202, created.text
+    queued = created.json()
+    assert queued['result'] is None and queued['export'] is None
+    assert client.post(endpoint, json=request | {'export_when_ready': False}, headers=headers).status_code == 409
+    alias = client.post(endpoint, json=request, headers={'Idempotency-Key': 'another-click'})
+    assert alias.status_code == 200 and alias.json()['id'] == queued['id']
+    with database_connection() as db:
+        assert not db.execute('SELECT id FROM research_report_versions').fetchone()
+    provider = Fixture({} if outcome == 'invalid_narrative' else narrative_fixture())
+    with monkeypatch.context() as patch:
+        if outcome == 'export_blocked':
+            enqueue = ResearchReportService.enqueue_report
+            def fail_after_enqueue(self, *args, **kwargs):
+                enqueue(self, *args, **kwargs)
+                raise StorageError('research_revision_conflict', 'Version changed', 409)
+            patch.setattr(ResearchReportService, 'enqueue_report', fail_after_enqueue)
+        task = worker(queued, provider)
+        assert worker(queued, provider) is None
+    assert len(provider.posts) == 1
+    value = client.get(endpoint + '/requests/make-complete-report').json()
+    assert client.post(endpoint, json=request, headers=headers).json()['export'] == value['export']
+    with database_connection() as db:
+        versions = db.execute('SELECT id,task_id FROM research_report_versions').fetchall()
+        jobs = db.execute("SELECT id, status, input_snapshot FROM tasks WHERE task_type='research_report'").fetchall()
+        assert len(jobs) == len(versions) == (1 if outcome == 'success' else 0)
+        if jobs:
+            assert jobs[0]['id'] == versions[0]['task_id'] and jobs[0]['status'] == 'queued'
+            assert jobs[0]['input_snapshot']['request']['reader_narrative_id'] == queued['id']
+            assert jobs[0]['input_snapshot']['real_model_calls'] is False
+            assert len(db.execute('SELECT id FROM task_outbox WHERE task_id=%s', (jobs[0]['id'],)).fetchall()) == 1
+    if outcome == 'invalid_narrative':
+        assert task['status'] == 'failed' and value['result'] is None and value['export'] is None
+        return
+    assert task['status'] == 'succeeded' and value['result']['narrative'] == provider.draft['narrative']
+    if outcome == 'export_blocked':
+        assert value['export'] == {'error_code': 'research_revision_conflict'}
+    else:
+        assert value['export'] == {'report_id': versions[0]['id'], 'root_id': None, 'expected_revision': 0}
+    local = client.post(reports, json=report | {'reader_narrative_id': queued['id']},
+                        headers={'Idempotency-Key': 'retry-local-only'})
+    assert local.status_code == (201 if outcome == 'export_blocked' else 200), local.text
+    if versions:
+        assert local.json()['id'] == versions[0]['id']
+    with database_connection() as db:
+        assert len(db.execute('SELECT id FROM model_calls WHERE task_id=%s', (task['id'],)).fetchall()) == 1
+        assert len(db.execute('SELECT id FROM research_report_versions').fetchall()) == 1

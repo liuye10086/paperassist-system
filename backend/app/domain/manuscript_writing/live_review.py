@@ -130,7 +130,9 @@ class LiveReviewService:
             version=validation_version(review['report_json'].get('numeric_validation_version',1))
             candidate,parts=prepare(raw['candidate_json'],snap,bundle,review['request_json'],frozen_claim,numeric_version=NUMERIC_VERSION if strict_numeric else version)
             _,mapping=citation_body(candidate,parts)
-            rebuilt,report=finish(candidate,raw['candidate_json'],snap,review['request_json'],citation,mapping,review['id'],numeric_version=version,school_bundle=bundle,inherited_context=school_inherited(self,db,project,identity,snap))
+            rebuilt,report=finish(candidate,raw['candidate_json'],snap,review['request_json'],citation,mapping,review['id'],numeric_version=version,school_bundle=bundle,
+                                  inherited_context=school_inherited(self,db,project,identity,snap),
+                                  source_table_checks=review['report_json'].get('source_table_validation_version')==1)
             if rebuilt!=review['reviewed_candidate_json'] or report!=review['report_json']: raise source_conflict()
             if strict_numeric:
                 seen=set(seen or ())
@@ -203,7 +205,9 @@ class LiveReviewService:
                 rebuilt.update(**{k:citation[k] for k in ('draft_id','version_id','revision')})
                 if rebuilt!=citation: raise source_conflict()
             elif citation_input['paragraphs']: raise source_conflict()
-            rebuilt,report=finish(candidate,raw['candidate_json'],snap,review['request_json'],citation,mapping,review['id'],numeric_version=validation_version(review['report_json'].get('numeric_validation_version',1)),school_bundle=bundle,inherited_context=school_inherited(self,db,project,identity,snap))
+            rebuilt,report=finish(candidate,raw['candidate_json'],snap,review['request_json'],citation,mapping,review['id'],numeric_version=validation_version(review['report_json'].get('numeric_validation_version',1)),school_bundle=bundle,
+                                  inherited_context=school_inherited(self,db,project,identity,snap),
+                                  source_table_checks=review['report_json'].get('source_table_validation_version')==1)
             if rebuilt!=review['reviewed_candidate_json'] or report!=review['report_json']: raise source_conflict()
             self.assert_inherited_numeric_safe(db,project,identity,snap,{request_id})
         except (ValueError,KeyError,TypeError) as exc: raise invalid(exc) from exc

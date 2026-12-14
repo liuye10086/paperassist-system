@@ -1,8 +1,9 @@
+import {BULK_TABULAR_LIMITS,newTabularDraft,prepareTabularImport} from './tabularImport'
 import {afterEach, expect, it, vi} from 'vitest'
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {apiFetch} from '../../shared/api/client'
 import BioImports from './BioImports'
-import TabularImportFields,{BULK_TABULAR_LIMITS,newTabularDraft,prepareTabularImport} from './TabularImportFields'
+import TabularImportFields from './TabularImportFields'
 
 vi.mock('../../shared/api/client', () => ({apiFetch:vi.fn(), getApiUserId:()=>'owner1', onApiSessionChanged:()=>()=>{}}))
 afterEach(()=>{cleanup();vi.clearAllMocks();sessionStorage.clear()})
@@ -155,4 +156,60 @@ it('protects sample-axis-only and scale-only drafts before any original or name 
  expect(dirty()).toBe(true)
  fireEvent.change(screen.getByLabelText('导入核对流程'),{target:{value:'v1'}})
  expect(dirty()).toBe(true)
+})
+
+async function selectMatrix(load:(id:string)=>Promise<Response>) {
+ const originals=[...files,{id:'counts',filename:'公开数据.tsv',file_type:'bio_component'}]
+ vi.mocked(apiFetch).mockImplementation(async(url,init)=>{
+  if(init?.method==='POST')return Response.json({id:'import-new'})
+  const id=String(url).match(/\/files\/([^/]+)\/tabular-header$/)?.[1]
+  if(id)return load(id)
+  return Response.json(String(url).endsWith('/files')?originals:{items:[],total:0})
+ })
+ const navigation={view:'bio-datasets',fileId:'',bulkView:'data',intent:'bulk_import'} as const
+ render(<BioImports projectId="p1" analysisOnly sectioned active qualityMode={false} navigation={navigation} onNavigate={vi.fn()}/>)
+ const matrix=await screen.findByRole('combobox',{name:'定量矩阵原件'})
+ fireEvent.change(matrix,{target:{value:'counts'}})
+ return {matrix,samples:screen.getByRole('textbox',{name:/样本列名/}),name:screen.getByRole('textbox',{name:'数据集名称'})}
+}
+
+it('uses a matching identifier column and the original sample order for preview and submission', async()=>{
+ const load=vi.fn(async()=>Response.json({columns:['S9','feature_id','S2']}))
+ const {samples,name}=await selectMatrix(load)
+ await waitFor(()=>expect(samples).toHaveProperty('value','S9\nS2'))
+ expect(name).toHaveProperty('value','公开数据')
+ fireEvent.change(screen.getByRole('combobox',{name:'样本信息原件'}),{target:{value:'samples'}})
+ fireEvent.change(screen.getByRole('textbox',{name:'上游定量与处理方法'}),{target:{value:'Recorded source'}})
+ fireEvent.click(screen.getByRole('button',{name:'开始定量矩阵核对'}))
+ await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.filter(([,i])=>i?.method==='POST')).toHaveLength(1))
+ const init=vi.mocked(apiFetch).mock.calls.find(([,i])=>i?.method==='POST')![1]!
+ expect(JSON.parse(String(init.body))).toMatchObject({name:'公开数据',feature_id_column:'feature_id',sample_columns:['S9','S2']})
+ expect(load).toHaveBeenCalledTimes(1)
+})
+
+it('requires explicit identification for a different header and does not carry automatic samples to another matrix', async()=>{
+ const {matrix,samples,name}=await selectMatrix(async id=>Response.json({columns:id==='counts'?['case','ID','control']:['ID','Z']}))
+ const feature=await screen.findByRole('combobox',{name:'特征标识列名'})
+ expect(samples).toHaveProperty('value','')
+ expect(feature).toHaveProperty('value','')
+ fireEvent.change(feature,{target:{value:'ID'}})
+ expect(samples).toHaveProperty('value','case\ncontrol')
+ fireEvent.change(name,{target:{value:'原有研究名称'}})
+ fireEvent.change(matrix,{target:{value:'features'}})
+ await waitFor(()=>expect(samples).toHaveProperty('value','Z'))
+ expect(name).toHaveProperty('value','原有研究名称')
+ expect(vi.mocked(apiFetch).mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
+})
+
+it('keeps manual input when the header arrives after the analyst types',async()=>{
+ let resolve!:(r:Response)=>void
+ const {samples}=await selectMatrix(()=>new Promise(done=>{resolve=done}))
+ fireEvent.change(samples,{target:{value:'manual'}})
+ resolve(Response.json({columns:['feature_id','A','B']}))
+ await screen.findByRole('combobox',{name:'特征标识列名'})
+ expect(samples).toHaveProperty('value','manual')
+ fireEvent.change(samples,{target:{value:''}})
+ expect(samples).toHaveProperty('value','')
+ fireEvent.click(screen.getByRole('button',{name:'按表头重新填入'}))
+ expect(samples).toHaveProperty('value','A\nB')
 })

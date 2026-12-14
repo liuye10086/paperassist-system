@@ -10,6 +10,10 @@ export type ProjectFile = {
   id: string; filename: string; file_type: string; size_bytes: number; uploaded_at: string
   parse_status: 'queued' | 'parsing' | 'parsed' | 'failed' | 'stored'; parse_revision?: number; error: { code: string; message: string } | null
 }
+export function isAnalysisWorkbook(file: Pick<ProjectFile, 'file_type' | 'parse_status'>) {
+  return file.file_type === 'xlsx' && file.parse_status === 'parsed'
+}
+
 export type UploadBatchSummary = { created_at: string; item_count: number; item_position: number }
 export type LibraryFile = ProjectFile & { purposes: FilePurpose[]; metadata_revision: number; uploader_recorded: boolean; upload_batch?: UploadBatchSummary | null }
 export type FilePage = { items: LibraryFile[]; total: number; page: number; page_size: number }

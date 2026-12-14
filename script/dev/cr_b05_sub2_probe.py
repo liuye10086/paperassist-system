@@ -18,7 +18,8 @@ def digest(value):
 def inherited_report(old,baseline,actual,parent,tabular_digest,image,provenance):
     if old['status']!='passed' or old['code_digest']!=baseline['insight_code_digest'] or old['lock_sha256']!=baseline['insight_lock_digest']:
         raise ValueError('Accepted report and image baseline differ')
-    environment={k:old[k] for k in ('python','packages','native_libraries','lock_sha256','limits')}
+    from app.domain.bio_insights.settings import recorded_environment
+    environment = recorded_environment(old)
     runtime=actual['runtime_identity']
     if runtime.get('available') is not True or runtime['environment_digest']!=digest(environment) or runtime['lock_sha256']!=old['lock_sha256']:
         raise ValueError('Scientific environment differs; inherited checks cannot be reused')

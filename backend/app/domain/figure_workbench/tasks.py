@@ -1,6 +1,7 @@
 """Durable task intents, immutable source guards and receipt-aware recovery."""
 from copy import deepcopy
 from contextlib import nullcontext
+from dataclasses import dataclass
 from datetime import datetime,timezone
 from uuid import uuid4
 from pathlib import Path
@@ -69,10 +70,31 @@ def validate_policy(value,payload,*,explanation=False,instructions=None):
     return value
 
 
-def require_task_sources(repository,db,task):
+def generation_digest(version_id, figure_id, external, binding):
+    request = {'version_id': version_id, 'figure_id': figure_id,
+               'external': {key: external[key] for key in ('confirmed', 'payload_sha256')}}
+    if binding is not None:
+        request['projection_binding'] = binding
+    return digest(request)
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedFigureSources:
+    """Material bound to one checked task lease and source version."""
+    store: FigureWorkbenchStore
+    configuration: dict
+    result: dict
+    projection: dict
+    payload: dict
+    expected: dict
+    bundle: dict | None
+    material: dict | None
+
+
+def require_task_sources(repository,db,task) -> VerifiedFigureSources:
     repository.require_owner(db,task) if hasattr(repository,'require_owner') else TaskStore(task['user_id'],repository.config).require_project(db,task['project_id'])
     snapshot=task['input_snapshot'];assets=assets_for(repository,task['user_id']);workbench=FigureWorkbenchStore(assets)
-    bundle = None
+    bundle = material = None
     try:
         result=snapshot['result'];v=snapshot['figure_workbench']['version_id']
         row,current,computed,payload,expected=workbench.material(task['project_id'],result['file_id'],result['id'],v)
@@ -86,11 +108,17 @@ def require_task_sources(repository,db,task):
             payload=build_payload(bundle,version=task_version(snapshot))
         external=snapshot['external_processing']
         if external['confirmed'] is not True or external['version_id']!=v:raise ValueError()
+        if task['task_type'] == 'figure_workbench':
+            # The optional binding is part of the submitted digest. Reconstruct it
+            # from the verified projection, never from unverified request data.
+            binding = projection_binding(row, current, projection) if 'projection_sha256' in snapshot['figure_workbench'] else None
+            if generation_digest(v, None, external, binding) != task['input_digest']:
+                raise ValueError()
         if 'skills_snapshot' in snapshot or external.get('version') == 8:
-            skill_approval.replay(db, task, payload, bundle)
+            material = skill_approval.replay(db, task, payload, bundle)
         elif external['confirmed_by']!=task['user_id'] or external['payload_sha256']!=digest(payload):raise ValueError()
     except (KeyError,TypeError,ValueError):raise source_conflict() from None
-    return snapshot
+    return VerifiedFigureSources(workbench, row, current, projection, payload, expected, bundle, material)
 
 
 def submit(workbench,project_id,file_id,run_id,version_id,request,*,figure_id=None,db=None,direct_explanation=False):
@@ -113,8 +141,7 @@ def submit(workbench,project_id,file_id,run_id,version_id,request,*,figure_id=No
         # additionally return the exact projection identity from its preview.
         binding=request.projection_binding.model_dump() if request.projection_binding is not None else None
         if binding is not None and (explanation or binding!=projection_binding(row,result,projection)):raise source_conflict()
-        input_hash=digest({'version_id':version_id,'figure_id':figure_id,'external':external,
-            **({'projection_binding':binding} if binding is not None else {})})
+        input_hash = generation_digest(version_id, figure_id, external, binding)
         old=workbench.tasks.find_request(db,project_id,kind,request.idempotency_key)
         if old:
             if old['input_digest']!=input_hash:raise StorageError('task_idempotency_conflict','请求标识已用于不同输入。',409)
@@ -185,10 +212,14 @@ def _call(db,task):
 
 def local_reuse_blocked(db, project_id, version_id, figure_id, *, lock=False):
     """The caller holds the version lock while choosing between local and hosted publication."""
+    # Both approval formats (with and without a Skill) publish into the same
+    # figure/engine slot. A still-open call must finish before a local copy wins.
+    from app.domain.figure_workbench.explanations import LATEST_VERSION
     query = """SELECT id,status FROM tasks WHERE project_id=%s AND task_type='figure_explanation'
         AND input_snapshot->'figure_workbench'->>'version_id'=%s AND input_snapshot->'figure'->>'id'=%s
-        AND input_snapshot->'external_processing'->>'version'='8' ORDER BY id"""
-    rows = db.execute(query + (' FOR UPDATE' if lock else ''), (project_id, version_id, figure_id)).fetchall()
+        AND input_snapshot->'explanation_policy'->'policy'->>'prompt_version'=%s ORDER BY id"""
+    rows = db.execute(query + (' FOR UPDATE' if lock else ''),
+                      (project_id, version_id, figure_id, LATEST_VERSION)).fetchall()
     if not rows:
         return False
     if any(row['status'] not in ('succeeded','failed','cancelled') for row in rows):
@@ -244,26 +275,32 @@ def retry_in_transaction(store,db,task,expected_revision):
     resolve_open_wait(db,task)
     return store.public_task(task)
 
-def task_source(store,db,task):
-    """Read-only workspace guard also supports an unapproved projection task."""
-    store.require_project(db,task['project_id']);assets=assets_for(store,task['user_id']);workbench=FigureWorkbenchStore(assets)
-    snapshot=task['input_snapshot'];result=snapshot['result']
-    if task['task_type']=='figure_projection':
+def task_source(store, db, task):
+    """Validate the workspace source once, including projections awaiting approval."""
+    store.require_project(db, task['project_id'])
+    snapshot = task['input_snapshot']
+    result = snapshot['result']
+    if snapshot['schema_version'] != 2:
+        raise source_conflict()
+    if task['task_type'] == 'figure_projection':
         from app.domain.figure_workbench.sources import load_source
         from app.adapters.figure_workbench_store import projection_request_digest
-        current,_=load_source(assets,task['project_id'],result['file_id'],result['id'])
-        row=workbench._version(db,task['project_id'],result['file_id'],result['id'],snapshot['figure_workbench']['version_id'])
-        if current!=result or snapshot['source']!=result['source'] or snapshot['schema_version']!=2:raise source_conflict()
-        if task['workflow_version']=='figure_projection_v2':
-            pending=workbench._pending(db,row)
-            if not pending or pending[0]['id']!=task['id'] or task['input_digest']!=projection_request_digest(row):raise source_conflict()
-        return {'file_id':result['file_id'],'filename':result['filename'],'analysis_run_id':result['id'],'is_current':True,'dataset_source':result['source']}
-    row,current,computed,_,_=workbench.material(task['project_id'],result['file_id'],result['id'],snapshot['figure_workbench']['version_id'])
-    if current!=result or snapshot['source']!=result['source'] or snapshot['schema_version']!=2:raise source_conflict()
-    if task['task_type']!='figure_projection':
+        assets = assets_for(store, task['user_id'])
+        workbench = FigureWorkbenchStore(assets)
+        current, _ = load_source(assets, task['project_id'], result['file_id'], result['id'])
+        row = workbench._version(db, task['project_id'], result['file_id'], result['id'],
+                                 snapshot['figure_workbench']['version_id'])
+        if current != result or snapshot['source'] != result['source']:
+            raise source_conflict()
+        if task['workflow_version'] == 'figure_projection_v2':
+            pending = workbench._pending(db, row)
+            if not pending or pending[0]['id'] != task['id'] or task['input_digest'] != projection_request_digest(row):
+                raise source_conflict()
+    else:
         from app.adapters.task_execution_store import TaskExecutionStore
-        require_task_sources(TaskExecutionStore(config=store.config),db,task)
-    return {'file_id':result['file_id'],'filename':result['filename'],'analysis_run_id':result['id'],'is_current':True,'dataset_source':result['source']}
+        require_task_sources(TaskExecutionStore(config=store.config), db, task)
+    return {'file_id': result['file_id'], 'filename': result['filename'], 'analysis_run_id': result['id'],
+            'is_current': True, 'dataset_source': result['source']}
 
 
 def task_artifacts(store,db,task):

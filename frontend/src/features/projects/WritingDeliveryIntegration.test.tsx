@@ -33,7 +33,13 @@ it('switches explicit SCI to thesis writing with the new delivery in the route',
   return Response.json(url.endsWith('/projects/p1')?project:{items:[project],total:1,page:1,page_size:5})
  }))
  window.history.replaceState(null,'','/#project=p1&section=artifacts');render(<ProjectWorkspace/>);fireEvent.click(await screen.findByRole('button',{name:'写作与交付'}));fireEvent.click(await screen.findByRole('button',{name:'继续写 SCI 论文'}))
- await waitFor(()=>expect((screen.getByLabelText('已启用的稿件交付') as HTMLSelectElement).value).toBe('sci'));expect(window.location.hash).toContain('writingDelivery=sci')
+ await waitFor(()=>{
+  expect((screen.getByLabelText('已启用的稿件交付') as HTMLSelectElement).value).toBe('sci')
+  expect(window.location.hash).toContain('writingDelivery=sci')
+ })
  fireEvent.click(screen.getByRole('button',{name:'第 5 步：查看结果'}));fireEvent.click(await screen.findByRole('button',{name:'写作与交付'}));fireEvent.click(await screen.findByRole('button',{name:'继续写毕业论文'}))
- await waitFor(()=>expect((screen.getByLabelText('已启用的稿件交付') as HTMLSelectElement).value).toBe('thesis'));expect(window.location.hash).toContain('writingDelivery=thesis')
+ await waitFor(()=>{
+  expect((screen.getByLabelText('已启用的稿件交付') as HTMLSelectElement).value).toBe('thesis')
+  expect(window.location.hash).toContain('writingDelivery=thesis')
+ })
 })

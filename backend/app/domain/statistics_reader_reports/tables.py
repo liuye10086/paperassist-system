@@ -5,9 +5,11 @@ import io
 import json
 
 from app.adapters.research_method_text import reader_internal_field, reader_label
+from app.domain.comparison.measurements import PAIRED_T_EXCLUSIONS, long_pair
 from app.domain.research_results.statistics_projection import metric_unit
 
-from .narrative import METHODS, clean, localized
+from .narrative import CURRENT_CONTEXT_SCHEMA, METHODS, clean, localized
+from .workbook_terms import FIELDS, INTERCEPT, VALUES
 
 SECTIONS = {
     'statistics': ('统计结果', 'Statistics'), 'overall': ('总体摘要', 'Overall summary'), 'groups': ('分组结果', 'Groups'),
@@ -98,43 +100,82 @@ def label(value, language):
     return localized(language, *names) if names else reader_label(value, language)
 
 
-def labeled_values(data, language, path='', labels=(), field='', parent=None):
-    if isinstance(data, dict):
-        for key, value in sorted(data.items()):
-            if key not in TECHNICAL_FIELDS and not reader_internal_field(key):
+def _intercept(row):
+    return isinstance(row, dict) and row.get('term') == 'intercept' and 'column' in row and row['column'] is None
+
+
+ROLE_FIELDS = {
+    'data_roles': ('数据角色', 'Data roles'), 'dose': ('剂量', 'Dose'),
+    'endpoint': ('测量终点', 'Endpoint'), 'individual_id': ('个体标识', 'Individual ID'),
+    'pair': ('配对标识', 'Pair ID'), 'structure': ('数据结构', 'Data structure'),
+    'test_family': ('检验族', 'Test family'), 'time_order': ('时点顺序', 'Visit order'),
+}
+
+
+def labeled_values(data, language, *, current=True, show_roles=False):
+    def visit(node, path='', labels=(), field='', parent=None):
+        if isinstance(node, dict):
+            for key, value in sorted(node.items()):
+                if key in TECHNICAL_FIELDS or reader_internal_field(key):
+                    continue
                 next_path = f'{path}.{key}' if path else key
-                yield from labeled_values(value, language, next_path, (*labels, label(key, language)), key, data)
-    elif isinstance(data, list):
-        for index, value in enumerate(data):
-            item = localized(language, f'第 {index + 1} 项', f'Item {index + 1}')
-            if isinstance(value, dict):
-                named = next((value[key] for key in ('label', 'name', 'term', 'group') if isinstance(value.get(key), str)), None)
-                item = clean(named) or item
-            yield from labeled_values(value, language, f'{path}[{index}]', (*labels, item), field, data)
-    else:
-        yield path, ' · '.join(labels), field, parent, data
+                names = FIELDS.get(key) if current else None
+                if show_roles and (key == 'data_roles' or path == 'data_roles'):
+                    names = ROLE_FIELDS.get(key, names)
+                if show_roles and key == 'zero_count' and node.get('zero_method') is None:
+                    names = PAIRED_T_EXCLUSIONS
+                if current and key == 'level' and 'low' in node and 'high' in node:
+                    names = ('置信水平', 'Confidence level')
+                title = localized(language, *names) if names else label(key, language)
+                yield from visit(value, next_path, (*labels, title), key, node)
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                item = localized(language, f'第 {index + 1} 项', f'Item {index + 1}')
+                if current and field == 'coefficients' and _intercept(value):
+                    item = localized(language, *INTERCEPT)
+                elif isinstance(value, dict):
+                    named = next((value[k] for k in ('label', 'name', 'term', 'group') if isinstance(value.get(k), str)), None)
+                    item = clean(named) or item
+                yield from visit(value, f'{path}[{index}]', (*labels, item), field, node)
+        else:
+            yield path, ' · '.join(labels), field, parent, node
+    yield from visit(data)
 
 
-def table(name, data, language, source_id, lookup_unit):
+def table(name, data, language, source_id, lookup_unit, *, context_schema_version):
+    # A table includes presentation in its hash. Archived contexts must still
+    # regenerate the same TSV, including the pre-v11 field names.
+    current = context_schema_version >= 11
     columns = ['Measure or item', 'Value', 'Unit', 'Availability'] if language == 'en' else ['指标或项目', '数值或内容', '单位', '可用性']
     stream = io.StringIO(newline='')
     writer = csv.writer(stream, delimiter='\t', lineterminator='\n')
     writer.writerow(columns)
     count = 0
-    for path, measure, field, parent, value in labeled_values(data, language):
+    values = labeled_values(data, language, current=current, show_roles=context_schema_version >= 14)
+    for path, measure, field, parent, value in values:
         availability = ''
         if value is None:
             reason = (parent.get('ci_reason') or parent.get('median_reason') or parent.get('reason')) if isinstance(parent, dict) else None
-            availability = label(reason, language) if isinstance(reason, str) and reason else localized(language, '未提供或不适用', 'Unavailable or not applicable')
+            reason_label = VALUES['reason'].get(reason) if current and isinstance(reason, str) else None
+            if reason_label:
+                availability = localized(language, *reason_label)
+            else:
+                availability = label(reason, language) if isinstance(reason, str) and reason else localized(language, '未提供或不适用', 'Unavailable or not applicable')
             value = 'NA'
         elif type(value) is bool:
             value = localized(language, '是', 'Yes') if value else localized(language, '否', 'No')
         elif type(value) in (int, float):
             value = json.dumps(value, allow_nan=False)
+        elif context_schema_version >= 14 and path == 'data_roles.structure' and value == 'paired_long':
+            value = localized(language, '长表配对', 'Long-format pairs')
         elif (field, value) in FIELD_VALUE_LABELS:
             value = localized(language, *FIELD_VALUE_LABELS[field, value])
         elif field in SETTING_TERMS and (value in LABELS or value in METHODS):
             value = label(value, language)
+        elif current and field == 'term' and _intercept(parent):
+            value = localized(language, *INTERCEPT)
+        elif current and (names := VALUES.get(field, {}).get(value)):
+            value = localized(language, *names)
         elif value == '':
             availability = localized(language, '空文本', 'Empty text')
         writer.writerow((measure, value, lookup_unit(path), availability))
@@ -145,6 +186,18 @@ def table(name, data, language, source_id, lookup_unit):
     return metadata, raw
 
 
+def paired_units(result, language):
+    if not long_pair(result.get('selection', {})):
+        return {}
+    rows = localized(language, '行', 'rows')
+    pairs = localized(language, '完整对', 'complete pairs')
+    return {
+        'check.row_count': rows, 'check.valid_count': rows, 'check.excluded_count': rows,
+        'statistics.sample_sizes[0]': pairs, 'statistics.sample_sizes[1]': pairs,
+        'statistics.p_value.value': localized(language, '无量纲', 'Dimensionless'),
+    }
+
+
 def reader_metric_unit(result, section, path):
     selection = result['selection']
     if section == 'statistics' and selection.get('method') == 'ols':
@@ -153,24 +206,37 @@ def reader_metric_unit(result, section, path):
     return metric_unit(result, section + '.' + path)
 
 
-def result_tables(source, position, language):
+def result_sheet_name(section, position, language):
+    names = SECTIONS[section]
+    return localized(language, f'分析{position:02d} {names[0]}', f'Run {position:02d} {names[1]}')
+
+
+def result_tables(source, position, language, *, context_schema_version=CURRENT_CONTEXT_SCHEMA):
     result = source.content['result']
-    for section, names in SECTIONS.items():
+    units = paired_units(result, language) if context_schema_version >= 14 else {}
+
+    def lookup_unit(path):
+        return units.get(section + '.' + path) or reader_metric_unit(result, section, path)
+
+    for section in SECTIONS:
         data = result.get(section, source.content.get(section))
         if data is None:
             continue
-        name = localized(language, f'分析{position:02d} {names[0]}', f'Run {position:02d} {names[1]}')
-        yield table(name, data, language, source.source_id, lambda path: reader_metric_unit(result, section, path))
+        name = result_sheet_name(section, position, language)
+        yield table(name, data, language, source.source_id, lookup_unit,
+                    context_schema_version=context_schema_version)
     research = result.get('analysis_context', {}).get('plan', {}).get('research_request', {})
     if research:
         fields = ('question', 'population', 'study_design', 'observation_unit', 'observation_structure', 'relationship_description')
         declaration = {field: clean(research.get(field)) or None for field in fields}
         name = localized(language, f'分析{position:02d} 研究说明', f'Run {position:02d} Study design')
-        yield table(name, declaration, language, source.source_id, lambda _: '')
+        yield table(name, declaration, language, source.source_id, lambda _: '',
+                    context_schema_version=context_schema_version)
 
 
-def projection_table(item, position, language):
+def projection_table(item, position, language, *, context_schema_version=CURRENT_CONTEXT_SCHEMA):
     axes = item['figure'].get('presentation', {}).get('axes') or {}
     name = localized(language, f'图{position:02d} 已确认投影', f'Fig {position:02d} Saved projection')
     return table(name, item['projection']['result'], language, item['result']['id'],
-                 lambda path: axes.get(path.rsplit('.', 1)[-1], {}).get('unit', ''))
+                 lambda path: axes.get(path.rsplit('.', 1)[-1], {}).get('unit', ''),
+                 context_schema_version=context_schema_version)

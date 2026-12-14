@@ -19,7 +19,22 @@ test.each([
   expect(serializeNavigation(parsed!)).toBe(hash)
 })
 
+test('restores a table requirement and scope only for the selected file', () => {
+  const hash='#project=p1&section=files&view=quality&file=f1&requirement=req1&scope=customer.analysis.excel_statistics.descriptive'
+  const parsed=parseNavigation(hash)
+  expect(parsed?.resourceNavigation).toEqual({
+    view:'quality', fileId:'f1', tableEntry:{requirementVersionId:'req1',scopeItemId:'customer.analysis.excel_statistics.descriptive'},
+  })
+  expect(serializeNavigation(parsed!)).toBe(hash)
+})
+
 test.each([
+  '#project=p1&section=files&view=quality&file=f1&requirement=req1',
+  '#project=p1&section=files&view=quality&file=f1&scope=qc',
+  '#project=p1&section=files&view=quality&file=f1&scope=bad..scope&requirement=req1',
+  '#project=p1&section=files&view=quality&file=f1&scope=qc&requirement=%2F',
+  '#project=p1&section=files&view=quality&requirement=req1&scope=qc',
+  '#project=p1&section=files&view=detail&file=f1&requirement=req1&scope=qc',
   '#project=p1&section=files&view=upload&quality=bio-datasets',
   '#project=p1&section=files&view=quality&quality=overview',
   '#project=p1&section=files&view=quality&quality=bio-import',

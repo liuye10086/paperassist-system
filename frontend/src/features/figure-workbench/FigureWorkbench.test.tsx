@@ -12,11 +12,54 @@ afterEach(()=>{cleanup();vi.unstubAllGlobals();setLocale('zh-CN')})
 const props={base:'/api/v1/projects/p1/files/f1',runId:correlationResult.id,setupRevision:correlationResult.setup_revision,source:correlationResult.source,language:'zh-CN' as const,resultType:'correlation',mode:'pair',disabled:false}
 const configHash='a'.repeat(64)
 const state={configurations:[],available_kinds:['scatter','line','bar','violin'],language:'zh-CN',fields:[{column:'A',name:'Time',unit:'',type:'number'},{column:'B',name:'Weight',unit:'kg',type:'number'}]}
+test('a successful save that returns the old revision cannot continue into its calculation',async()=>{
+ const old=versionEntry('v1',1,false)
+ const writes:string[]=[]
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==='POST')writes.push(url.split('/').at(-1)!)
+  return Response.json(url.endsWith('/configurations')?old:{...state,configurations:[old]})
+ }))
+ render(<FigureWorkbench {...props} view="figure"/>)
+ fireEvent.click(await screen.findByRole('button',{name:'打开图表 散点图'}))
+ fireEvent.click(screen.getByRole('button',{name:'编辑为新配置版本'}))
+ fireEvent.click(screen.getByRole('button',{name:'保存并检查计算'}))
+ expect(await screen.findByRole('alert')).toBeTruthy()
+ expect(writes).toEqual(['configurations'])
+})
+test('save and check focuses the new version, then a single paid action checks its binding and submits once',async()=>{
+ const writes:string[]=[]
+ let saved=false,confirmed=false
+ const entry=()=>versionEntry('v2',2,confirmed)
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==='POST')writes.push(url.split('/').at(-1)!)
+  if(url.endsWith('/configurations')){saved=true;return Response.json(entry())}
+  if(url.endsWith('/versions/v2/check'))return Response.json({version_id:'v2',input_sha256:'c'.repeat(64),requires_confirmation:true,check:{population_n:4,valid_n:4,excluded_n:0,missing_y_n:0,excluded:[],method:{kind:'scatter'}}})
+  if(url.endsWith('/versions/v2/confirm')){confirmed=true;return Response.json(entry().projection)}
+  if(url.endsWith('/ai/plot-config'))return Response.json({configured:true,model:'figure-model',token_cost_limit_micro_usd:2500})
+  if(url.endsWith('/versions/v2/external-preview'))return Response.json(figurePreview(entry()))
+  if(url.endsWith('/versions/v2/generate'))return Response.json({task:failedFigureTask})
+  return Response.json({...state,configurations:saved?[{...entry(),versions:[entry(),versionEntry()]}]:[versionEntry()]})
+ }))
+ render(<FigureWorkbench {...props} view="figure"/>)
+ fireEvent.click(await screen.findByRole('button',{name:'打开图表 散点图'}))
+ fireEvent.click(screen.getByRole('button',{name:'编辑为新配置版本'}))
+ fireEvent.click(screen.getByRole('button',{name:'保存并检查计算'}))
+ const approve=await screen.findByRole('button',{name:'独立确认并保存计算'})
+ expect((screen.getByLabelText('查看配置版本') as HTMLSelectElement).value).toBe('v2')
+ expect(writes).toEqual(['configurations','check'])
+ fireEvent.click(approve)
+ await screen.findByText(/figure-model.*0.0025/)
+ expect(writes).toEqual(['configurations','check','confirm'])
+ expect(screen.queryByLabelText('已核对本次材料并同意外发与费用')).toBeNull()
+ const generate=screen.getByRole('button',{name:'生成新图'})
+ fireEvent.click(generate);fireEvent.click(generate)
+ await waitFor(()=>expect(writes).toEqual(['configurations','check','confirm','external-preview','generate']))
+})
 test('saving a draft is local and does not authorize generation',async()=>{
  const fetch=vi.fn(async()=>Response.json(state));vi.stubGlobal('fetch',fetch)
  render(<FigureWorkbench {...props}/>)
  await screen.findByRole('button',{name:'保存配置草稿'})
- expect(screen.queryByRole('button',{name:'确认外发并生成新图'})).toBeNull()
+ expect(screen.queryByRole('button',{name:'生成新图'})).toBeNull()
  fireEvent.change(screen.getByLabelText('图型'),{target:{value:'line'}})
  expect(screen.getByText('请选择横轴字段。')).toBeTruthy()
  expect(fetch.mock.calls).toHaveLength(1)
@@ -40,6 +83,7 @@ test('projection approval and paid external approval remain separate requests',a
  const projection={id:'projection1',config_version_id:'v1',sha256:'c'.repeat(64),result:{audit:{}}}
  const entry=()=>({id:'c1',revision:1,version:{id:'v1',configuration_id:'c1',revision:1,sha256:configHash,config,source:props.source},projection:confirmed?projection:null,figure:null,task:queued?task:null})
  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.startsWith("/api/v1/ai/"))return Response.json({configured:true,model:"figure-model",token_cost_limit_micro_usd:2500})
   if(init?.method==='POST')posts.push(url.split('/').at(-1)!)
   if(url.endsWith('/check'))return Response.json({version_id:'v1',input_sha256:'a'.repeat(64),requires_confirmation:true,check:{population_n:4,valid_n:4,excluded_n:0,missing_y_n:0,excluded:[],method:{kind:'scatter'}}})
   if(url.endsWith('/confirm')){confirmed=true;expect(JSON.parse(String(init?.body))).toEqual({input_sha256:'a'.repeat(64),approved:true});return Response.json(projection)}
@@ -51,10 +95,10 @@ test('projection approval and paid external approval remain separate requests',a
  fireEvent.click(await screen.findByRole('button',{name:'检查计算与缺项'}))
  fireEvent.click(await screen.findByRole('button',{name:'独立确认并保存计算'}))
  fireEvent.click(await screen.findByRole('button',{name:'预览新图外发材料'}))
- const generate=await screen.findByRole('button',{name:'确认外发并生成新图'})
- expect((generate as HTMLButtonElement).disabled).toBe(true)
+ const generate=await screen.findByRole('button',{name:'生成新图'})
+ await waitFor(()=>expect((generate as HTMLButtonElement).disabled).toBe(false))
  expect(posts).toEqual(['check','confirm','external-preview'])
- fireEvent.click(screen.getByLabelText('已核对本次材料并同意外发与费用'))
+ expect(screen.queryByLabelText('已核对本次材料并同意外发与费用')).toBeNull()
  fireEvent.click(generate)
  await waitFor(()=>expect(posts).toEqual(['check','confirm','external-preview','generate']))
 })
@@ -77,9 +121,9 @@ function figurePreview(entry:Pick<ReturnType<typeof versionEntry>,'version'|'pro
    configuration_sha256:entry.version.sha256,projection_id:entry.projection!.id,projection_sha256:entry.projection!.sha256}}
 }
 async function approveFigure(){
- fireEvent.click(await screen.findByRole('button',{name:'预览新图外发材料'}))
- fireEvent.click(await screen.findByLabelText('已核对本次材料并同意外发与费用'))
- fireEvent.click(screen.getByRole('button',{name:'确认外发并生成新图'}))
+ const button=await screen.findByRole('button',{name:'生成新图'})
+ await waitFor(()=>expect((button as HTMLButtonElement).disabled).toBe(false))
+ fireEvent.click(button)
 }
 
 test.each(['zh-CN','en'] as const)('a historical explanation stays readable while an explicitly confirmed new explanation can be requested in %s',async locale=>{
@@ -89,6 +133,7 @@ test.each(['zh-CN','en'] as const)('a historical explanation stays readable whil
  let task={...failedFigureTask,task_type:'figure_explanation',status:'succeeded',display_status:'succeeded',error_code:null}
  const posts:string[]=[]
  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.startsWith("/api/v1/ai/"))return Response.json({configured:true,model:"figure-model",token_cost_limit_micro_usd:2500})
   if(init?.method==='POST')posts.push(url.split('/').at(-1)!)
   if(url.endsWith('/explanation-preview'))return Response.json({payload_sha256:'b'.repeat(64),payload:{figure_explanation_contract:4},requires_confirmation:true})
   if(url.endsWith('/explanations')){expect(JSON.parse(String(init?.body)).external_processing).toEqual({payload_sha256:'b'.repeat(64),confirmed:true});task={...task,status:'queued',display_status:'queued'};return Response.json({task})}
@@ -97,9 +142,9 @@ test.each(['zh-CN','en'] as const)('a historical explanation stays readable whil
  render(<FigureWorkbench {...props}/>);
  const label=locale==='en'?'Preview materials for a new explanation':'预览新版六节解释外发材料'
  fireEvent.click(await screen.findByRole('button',{name:label}))
- const generate=await screen.findByRole('button',{name:locale==='en'?'Confirm external processing and generate explanation':'确认外发并生成六节解释'})
- expect((generate as HTMLButtonElement).disabled).toBe(true);expect(posts).toEqual(['explanation-preview'])
- fireEvent.click(screen.getByLabelText(locale==='en'?'I reviewed these materials and agree to external processing and cost':'已核对本次材料并同意外发与费用'))
+ const generate=await screen.findByRole('button',{name:locale==='en'?'Generate updated six-section explanation':'生成新版六节解释'})
+ await waitFor(()=>expect((generate as HTMLButtonElement).disabled).toBe(false));expect(posts).toEqual(['explanation-preview'])
+ expect(screen.queryByLabelText(locale==='en'?'I reviewed these materials and agree to external processing and cost':'已核对本次材料并同意外发与费用')).toBeNull()
  fireEvent.click(generate)
  await waitFor(()=>expect(posts).toEqual(['explanation-preview','explanations']))
  await waitFor(()=>expect((screen.getByRole('button',{name:label}) as HTMLButtonElement).disabled).toBe(true))
@@ -121,25 +166,27 @@ test('shows a safe explanation diagnosis on the selected figure without starting
 test('an acknowledged failed task can be submitted again with a fresh key',async()=>{
  const keys:string[]=[]
  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.startsWith("/api/v1/ai/"))return Response.json({configured:true,model:"figure-model",token_cost_limit_micro_usd:2500})
   if(url.endsWith('/external-preview'))return Response.json(figurePreview())
   if(url.endsWith('/generate')){keys.push(JSON.parse(String(init?.body)).idempotency_key);return Response.json({task:failedFigureTask})}
   return Response.json({...state,configurations:[{...versionEntry(),task:keys.length?failedFigureTask:null}]})
  }))
  render(<FigureWorkbench {...props}/>);await approveFigure()
- await waitFor(()=>expect(screen.queryByRole('button',{name:'确认外发并生成新图'})).toBeNull())
+ await screen.findByText(/图表任务：执行失败/)
  await approveFigure();await waitFor(()=>expect(keys).toHaveLength(2))
  expect(keys[1]).not.toBe(keys[0])
 })
 test('an uncertain figure submission retains its key until the outcome is acknowledged',async()=>{
  const keys:string[]=[]
  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.startsWith("/api/v1/ai/"))return Response.json({configured:true,model:"figure-model",token_cost_limit_micro_usd:2500})
   if(url.endsWith('/external-preview'))return Response.json(figurePreview())
   if(url.endsWith('/generate')){keys.push(JSON.parse(String(init?.body)).idempotency_key);if(keys.length===1)throw new TypeError('offline');return Response.json({task:failedFigureTask})}
   return Response.json({...state,configurations:[versionEntry()]})
  }))
  render(<FigureWorkbench {...props}/>);await approveFigure()
  await screen.findByRole('alert')
- fireEvent.click(screen.getByRole('button',{name:'确认外发并生成新图'}))
+ fireEvent.click(screen.getByRole('button',{name:'核实并继续原请求'}))
  await waitFor(()=>expect(keys).toHaveLength(2));expect(keys[1]).toBe(keys[0])
 })
 test('a selected historical configuration can be checked, confirmed, generated and explained without substituting latest',async()=>{
@@ -148,6 +195,7 @@ test('a selected historical configuration can be checked, confirmed, generated a
  const figure={schema_version:5,id:'old-figure',analysis_run_id:props.runId,file_id:'f1',setup_revision:2,source:props.source,source_sha256:props.source.source_sha256,sha256:'d'.repeat(64),figure_kind:'scatter',figure_config_version_id:'v1',language:'zh-CN',title:'Historical figure',caption:'Frozen caption',numbering_mode:'external',figure_number:null,verification:{status:'matched'},engine:{id:'openai_figure_workbench_v1'}}
  const explanation={schema_version:5,id:'old-explanation',figure_id:figure.id,figure_sha256:figure.sha256,analysis_run_id:props.runId,language:'zh-CN',verification:{status:'references_checked'},sections:['purpose','data','methods','results','interpretation','paper_text'].map(key=>({key,title:key,text:'Historical explanation'})),limitations:[]}
  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.startsWith("/api/v1/ai/"))return Response.json({configured:true,model:"figure-model",token_cost_limit_micro_usd:2500})
   if(init?.method==='POST')posts.push(url)
   if(url.endsWith('/check'))return Response.json({version_id:'v1',input_sha256:'a'.repeat(64),requires_confirmation:true,check:{population_n:4,valid_n:4,excluded_n:0,missing_y_n:0,excluded:[],method:{kind:'scatter'}}})
   if(url.endsWith('/confirm')){confirmed=true;return Response.json(versionEntry().projection)}
@@ -165,9 +213,9 @@ test('a selected historical configuration can be checked, confirmed, generated a
  fireEvent.click(screen.getByRole('button',{name:'检查计算与缺项'}))
  fireEvent.click(await screen.findByRole('button',{name:'独立确认并保存计算'}))
  await approveFigure()
- fireEvent.click(await screen.findByRole('button',{name:'预览六节解释外发材料'}))
- fireEvent.click(await screen.findByLabelText('已核对本次材料并同意外发与费用'))
- fireEvent.click(screen.getByRole('button',{name:'确认外发并生成六节解释'}))
+ const explain=await screen.findByRole('button',{name:'生成六节解释'})
+ await waitFor(()=>expect((explain as HTMLButtonElement).disabled).toBe(false))
+ fireEvent.click(explain)
  await screen.findByText('查看绑定此图的六节解释')
  expect(posts).toHaveLength(6)
  expect(posts.every(url=>url.includes('/versions/v1/')||url.includes('/figures/old-figure/'))).toBe(true)
@@ -188,6 +236,7 @@ test('queued local projection survives a refresh and never exposes confirmation 
  let queued=false
  const task={...taskFixture,task_type:'figure_projection',status:'queued',display_status:'queued',reason_code:null,error_code:null,input_version:{kind:'dataset_analysis',source:props.source,setup_revision:2,output_language:'zh-CN'}}
  const fetch=vi.fn(async(url:string)=>{
+  if(url.startsWith("/api/v1/ai/"))return Response.json({configured:true,model:"figure-model",token_cost_limit_micro_usd:2500})
   if(url.endsWith('/check')){queued=true;return Response.json({version_id:'v1',status:'queued',input_sha256:null,requires_confirmation:false,check:null,diagnostics:[],task})}
   return Response.json({...state,configurations:[{...versionEntry('v1',1,false),projection_task:queued?task:null,projection_check:null}]})
  });vi.stubGlobal('fetch',fetch)
@@ -226,16 +275,17 @@ test.each([
 test('an external approval is cleared when a reload can no longer read the reviewed projection',async()=>{
  let sourceChanged=false
  const fetch=vi.fn(async(url:string)=>{
+  if(url.startsWith("/api/v1/ai/"))return Response.json({configured:true,model:"figure-model",token_cost_limit_micro_usd:2500})
   if(url.endsWith('/external-preview'))return Response.json(figurePreview(versionEntry(),{title:'Approved source'}))
   if(url.endsWith('/generate'))throw new Error('Unexpected external submission')
   return Response.json({...state,configurations:[versionEntry('v1',1,!sourceChanged)]})
  });vi.stubGlobal('fetch',fetch)
  render(<FigureWorkbench {...props}/>);
  fireEvent.click(await screen.findByRole('button',{name:'预览新图外发材料'}))
- fireEvent.click(await screen.findByLabelText('已核对本次材料并同意外发与费用'))
+ await screen.findByRole('region',{name:'本次外发材料'})
  sourceChanged=true;fireEvent.click(screen.getByRole('button',{name:'重新读取图表版本'}))
  await screen.findByText('图表配置版本 1 的投影来源已变化。请重新读取此版本，确认本地投影后重新预览外发材料。')
- expect(screen.queryByRole('button',{name:'确认外发并生成新图'})).toBeNull()
+ expect(screen.queryByRole('button',{name:'生成新图'})).toBeNull()
  expect(fetch.mock.calls.some(([url])=>url.endsWith('/generate'))).toBe(false)
 })
 
@@ -245,13 +295,14 @@ test.each([
  const entry=versionEntry()
  const preview=figurePreview(entry,{title:'Wrong source'})
  const fetch=vi.fn(async(url:string)=>{
+  if(url.startsWith("/api/v1/ai/"))return Response.json({configured:true,model:"figure-model",token_cost_limit_micro_usd:2500})
   if(url.endsWith('/external-preview'))return Response.json({...preview,projection_binding:{...preview.projection_binding,...mismatch}})
   return Response.json({...state,configurations:[entry]})
  });vi.stubGlobal('fetch',fetch)
  render(<FigureWorkbench {...props}/>)
  fireEvent.click(await screen.findByRole('button',{name:'预览新图外发材料'}))
  expect((await screen.findByRole('alert')).textContent).toContain('图表配置版本 1 的投影来源已变化')
- expect(screen.queryByRole('button',{name:'确认外发并生成新图'})).toBeNull()
+ expect(screen.queryByRole('button',{name:'生成新图'})).toBeNull()
  expect(fetch.mock.calls.some(([url])=>url.endsWith('/generate'))).toBe(false)
 })
 
@@ -260,6 +311,7 @@ test('a persisted worker candidate can be independently approved after refresh w
  const task={...taskFixture,task_type:'figure_projection',status:'waiting_confirmation',display_status:'waiting_confirmation',reason_code:'confirmation_required',input_version:{kind:'dataset_analysis',source:props.source,setup_revision:2,output_language:'zh-CN'}}
  const check={version_id:'v1',input_sha256:'a'.repeat(64),requires_confirmation:true,status:'waiting_confirmation',task,diagnostics:[],check:{population_n:4,valid_n:4,excluded_n:0,missing_y_n:0,excluded:[],method:{kind:'line'}}}
  const fetch=vi.fn(async(url:string)=>{
+  if(url.startsWith("/api/v1/ai/"))return Response.json({configured:true,model:"figure-model",token_cost_limit_micro_usd:2500})
   if(url.endsWith('/confirm')){approved=true;return Response.json({task:{...task,status:'queued',display_status:'queued',reason_code:'confirmation_received',revision:task.revision!+1}})}
   return Response.json({...state,configurations:[{...versionEntry('v1',1,false),projection_task:approved?{...task,status:'queued',display_status:'queued',reason_code:'confirmation_received'}:task,projection_check:check}]})
  });vi.stubGlobal('fetch',fetch)
@@ -272,7 +324,8 @@ test('a persisted worker candidate can be independently approved after refresh w
 })
 
 test('task views keep an unsaved figure draft while moving between list and explanation without creating work',async()=>{
- const fetcher=vi.fn(async()=>Response.json({...state,configurations:[versionEntry()]}));vi.stubGlobal('fetch',fetcher)
+ const fetcher=vi.fn(async(url:string,_init?:RequestInit)=>Response.json(url.endsWith('/ai/plot-config')?
+  {configured:true,model:'figure-model',token_cost_limit_micro_usd:2500}:{...state,configurations:[versionEntry()]}));vi.stubGlobal('fetch',fetcher)
  const view=render(<FigureWorkbench {...props} view="figure"/>)
  fireEvent.click(await screen.findByRole('button',{name:'新建独立图表'}))
  fireEvent.change(screen.getByLabelText('图标题'),{target:{value:'Unsaved local title'}})
@@ -287,7 +340,9 @@ test('task views keep an unsaved figure draft while moving between list and expl
  view.rerender(<FigureWorkbench {...props} view="figure"/>)
  fireEvent.click(screen.getByRole('button',{name:'继续编辑图表草稿'}))
  expect((screen.getByLabelText('图标题') as HTMLInputElement).value).toBe('Unsaved local title')
- expect(fetcher.mock.calls).toHaveLength(1)
+ expect(fetcher.mock.calls.map(([url,init])=>[url,init?.method??'GET'])).toEqual([
+  [props.base+'/analysis-runs/'+props.runId+'/figure-workbench','GET'],['/api/v1/ai/plot-config','GET'],
+ ])
 })
 
 test('task detail keeps the chosen configuration version after a newer configuration arrives',async()=>{
@@ -336,13 +391,35 @@ test('an uncertain figure request allows explicitly confirmed navigation and kee
  const confirm=vi.spyOn(window,'confirm').mockReturnValue(true),alert=vi.spyOn(window,'alert').mockImplementation(()=>{})
  const keys:string[]=[]
  vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url.startsWith("/api/v1/ai/"))return Response.json({configured:true,model:"figure-model",token_cost_limit_micro_usd:2500})
   if(url.endsWith('/external-preview'))return Response.json(figurePreview())
   if(url.endsWith('/generate')){keys.push(JSON.parse(String(init?.body)).idempotency_key);throw new TypeError('offline')}
   return Response.json({...state,configurations:[versionEntry()]})
  }))
  render(<FigureWorkbench {...props} registerLeaveGuard={register}/>);await approveFigure();await screen.findByRole('alert')
  expect(guard()).toBe(true);expect(confirm).toHaveBeenCalledTimes(1);expect(alert).not.toHaveBeenCalled()
- fireEvent.click(screen.getByRole('button',{name:'确认外发并生成新图'}))
+ fireEvent.click(screen.getByRole('button',{name:'核实并继续原请求'}))
  await waitFor(()=>expect(keys).toHaveLength(2));expect(keys[1]).toBe(keys[0])
  confirm.mockRestore();alert.mockRestore()
+})
+
+test('the figure toolbar distinguishes a new design from an actual unsaved draft',async()=>{
+ const fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
+  expect(init?.method??'GET').toBe('GET')
+  return Response.json(url.endsWith('/ai/plot-config')?{configured:true,model:'plot',token_cost_limit_micro_usd:2500}:
+   {...state,configurations:[versionEntry()]})
+ })
+ vi.stubGlobal('fetch',fetcher)
+ render(<FigureWorkbench {...props} view="figure"/>)
+ const open=await screen.findByRole('button',{name:'打开图表 散点图'})
+ expect(screen.queryByRole('button',{name:'继续编辑图表草稿'})).toBeNull()
+ fireEvent.click(open)
+ expect(screen.queryByRole('button',{name:'检查计算与缺项'})).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'编辑为新配置版本'}))
+ expect(screen.queryByRole('button',{name:'继续编辑图表草稿'})).toBeNull()
+ fireEvent.change(screen.getByLabelText('图标题'),{target:{value:'My local changes'}})
+ fireEvent.click(screen.getByRole('button',{name:'返回图表列表'}))
+ fireEvent.click(screen.getByRole('button',{name:'继续编辑图表草稿'}))
+ expect((screen.getByLabelText('图标题') as HTMLInputElement).value).toBe('My local changes')
+ expect(fetcher.mock.calls.every(([,init])=>!init?.method||init.method==='GET')).toBe(true)
 })

@@ -314,6 +314,7 @@ def _candidate(fig,ax,source,config,zh):
     return dict(rows=[r for r in data if r['feature_id'] in features],selected_features=features,missing_is_not_zero=True),not features
 
 
+@plt.rc_context()
 def run_figure(payload,writer):
     from app.domain.bio_insights.contracts import FigureConfig
     config=FigureConfig.model_validate(payload['config']);sources={s['source_id']:s for s in payload['sources']};source=sources[config.result_source_id]

@@ -10,6 +10,9 @@ const modelUsageTaskTypes = [
   'manuscript_writing', 'literature_assistance', 'figure_workbench', 'figure_explanation', 'boxplot',
   'explanation', 'word_report', 'analysis_recommendation', 'reader_report_narrative', 'school_rule_suggestion',
 ] as const
+export function supportsTaskUsage(type: unknown): type is (typeof modelUsageTaskTypes)[number] {
+  return modelUsageTaskTypes.some(kind => kind === type)
+}
 export type ModelCall = {
   provider_provenance?: 'synthetic_fixture' | 'openai_live' | null
   id: string; task_type: (typeof modelUsageTaskTypes)[number]; model: string
@@ -53,7 +56,7 @@ function isReconciliationSummary(value: unknown, total: number): value is Reconc
 }
 function isCall(value: unknown): value is ModelCall {
   return record(value) && typeof value.id === 'string' && value.id.length > 0 && typeof value.model === 'string'
-    && value.model.length > 0 && modelUsageTaskTypes.some(type => type === value.task_type)
+    && value.model.length > 0 && supportsTaskUsage(value.task_type)
     && ['reserved', 'submitting', 'submitted', 'submission_unknown', 'completed', 'failed', 'released'].includes(String(value.status))
     && (value.provider_status === null || typeof value.provider_status === 'string')
     && ['pending', 'estimated'].includes(String(value.usage_status)) && nullableAmount(value.estimated_cost_micro_usd)

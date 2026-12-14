@@ -21,8 +21,12 @@ export default function UploadQuality({ files, loading, error, onReload, onNavig
         <button type="button" onClick={() => onNavigate({view:'quality',fileId:'',bio:{view:'bio-datasets',fileId:''}})}>{t('进入生信质量控制')}</button></article>}
       {tables.map(file => <article className="upload-quality-card" key={file.id}><div><h3>{file.filename}</h3>
         <p>{t(parseStatusLabels[file.parse_status])} · {t('结构核对、数据整理与质量处理')}</p></div>
-        <button type="button" disabled={file.parse_status !== 'parsed'} onClick={() => onNavigate({view:'quality',fileId:file.id})}
-          aria-label={t('检查表格 {name}',{name:file.filename})}>{t(file.parse_status === 'parsed' ? '检查表格数据' : '等待解析完成')}</button></article>)}
+        {file.parse_status === 'failed'
+          ? <button type="button" onClick={() => onNavigate({view:'detail',fileId:file.id})}
+              aria-label={t('查看 {name} 的解析失败原因',{name:file.filename})}>{t('查看失败原因')}</button>
+          : <button type="button" disabled={file.parse_status !== 'parsed'} onClick={() => onNavigate({view:'quality',fileId:file.id})}
+              aria-label={t('检查表格 {name}',{name:file.filename})}>{t(file.parse_status === 'parsed' ? '检查表格数据' : '等待解析完成')}</button>}
+      </article>)}
       {!tables.length && !bioFiles.length && <div className="upload-quality-empty"><p>{t(files.length
         ? '当前材料没有可进行数据质控的表格或组学数据。报告和图片可在文件详情核对解析内容。'
         : analysisOnly ? '客户资料中暂无可用于质控的表格或组学数据。' : '先上传表格或组学数据，再进行质量控制。')}</p>

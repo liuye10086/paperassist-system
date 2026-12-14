@@ -1,4 +1,9 @@
 export const fileLifecycleMessages:Record<string,string>={
+ '影响摘要':'Impact summary',
+ '全部计数':'All counts',
+ '其他关联记录':'Other linked records',
+ '影响范围：整个文件。':'Scope: the entire file.',
+ '正在生成结构版本……':'Creating the structure version…',
  '生信分析历史引用了此文件。':'Bioinformatics analysis records reference this file.',
  '已有研究成果或交付记录引用了此文件。':'Research outputs or delivery records reference this file.',
  '已有研究资料记录引用了此文件。':'Research material records reference this file.',

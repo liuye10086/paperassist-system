@@ -4,6 +4,8 @@ export const journalViewsMessages: Record<string,string> = {
  '期刊名称或 ISSN':'Journal title or ISSN',
  '统计年份':'Publication year',
  '搜索 DOAJ':'Search DOAJ',
+ '查看已保存的期刊资料':'View saved journal details',
+ '重新查询年度统计':'Refresh annual count',
  '保存并查询年度统计':'Save and retrieve annual count',
  '正在查询期刊资料……':'Retrieving journal data…',
  'DOAJ 检索暂不可用，请稍后重试。':'DOAJ search is unavailable. Please try again later.',

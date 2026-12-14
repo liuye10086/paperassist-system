@@ -5,7 +5,7 @@ import {jsonRequest, projectBase, researchRequest, useResearchRead} from './api'
 import type {ReportDisclosureFact, ReportDisclosureMaterial, ReportRequest, ReportNarrative, ResearchTask} from './contracts'
 import useResearchOperation from './useResearchOperation'
 
-export type NarrativeBinding = {id: string | null; fingerprint: string; binding: string; bundle: string; taskId?: string}
+export type NarrativeBinding = {id: string | null; fingerprint: string; binding: string; bundle: string; taskId?: string; followExport?: boolean}
 type Preview = {
   bundle_sha256: string
   binding_sha256: string
@@ -16,6 +16,7 @@ type Preview = {
   figures: {number: number; title: string; source_caption?: string; caption_facts?: ReportDisclosureFact[]}[]
   real_calls_enabled: boolean
   cached?: boolean
+  reusable?: {id: string; task_id: string; bundle_sha256: string} | null
 }
 type NarrativeStatus = {
   id: string
@@ -26,6 +27,7 @@ type NarrativeStatus = {
   bundle_sha256: string
   allowed_actions?: string[]
   can_regenerate?: boolean
+  export?: {report_id:string; root_id:string|null; expected_revision:number} | {error_code:string} | null
 }
 
 export function useReportNarrative(projectId: string, scope: string, active: boolean, projection: ReportRequest,
@@ -34,10 +36,10 @@ export function useReportNarrative(projectId: string, scope: string, active: boo
   const fingerprint = JSON.stringify(projection)
   const matching = saved?.fingerprint === fingerprint ? saved : undefined
   const operation = useResearchOperation<NarrativeStatus>(projectId, 'report_narrative', scope, {
-    onResolved: result => save(old => old ? {...old, id: result.id} : old),
+    onResolved: result => save(old => old?.fingerprint === fingerprint
+      ? {...old, id: result.id, taskId: 'task' in result ? result.task.id : result.task_id} : old),
   })
   const [previewState, setPreview] = useState<{fingerprint: string; value: Preview} | null>(null)
-  const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<{fingerprint: string; text: string} | null>(null)
   const request = useRef<AbortController | null>(null)
@@ -50,7 +52,7 @@ export function useReportNarrative(projectId: string, scope: string, active: boo
   const read = useResearchRead<NarrativeStatus>(url, active, value => ['queued', 'running'].includes(value.task.status))
   const status = read.data && matching && read.data.id === matching.id && read.data.binding_sha256 === matching.binding
     && read.data.bundle_sha256 === matching.bundle && (!matching.taskId || read.data.task?.id === matching.taskId) ? read.data : null
-  const ready = status?.task.status === 'succeeded' && status.artifact_sha256 && status.result ? status : null
+  const ready = !read.loading && !read.error && status?.task.status === 'succeeded' && status.artifact_sha256 && status.result ? status : null
   const canRegenerate = status?.task.status === 'failed' && status.can_regenerate === true
   const preview = previewState?.fingerprint === fingerprint ? previewState.value : null
   const error = failure?.fingerprint === fingerprint ? failure.text : ''
@@ -72,21 +74,36 @@ export function useReportNarrative(projectId: string, scope: string, active: boo
     }
   }
 
-  function inspect() {
-    if (matching?.id && !canRegenerate) return
-    setConsent(false)
-    operation.clear()
-    return run<Preview>(`${base}/preview`, projection, value => setPreview({fingerprint, value}), '无法读取解读材料与费用，请重试。')
+  async function inspect(signal: AbortSignal) {
+    if (!active || operation.unresolved() || blocking || matching?.id && !canRegenerate) return
+    const fallback = '无法读取解读材料与费用，请重试。'
+    try {
+      const value = await researchRequest<Preview>(`${base}/preview`, {...jsonRequest(projection), signal})
+      if (signal.aborted || operation.unresolved()) return
+      const validHash = (sha:string) => /^[a-f0-9]{64}$/.test(sha)
+      const reuse = value.reusable
+      if (!validHash(value.binding_sha256) || !validHash(value.bundle_sha256) || !Array.isArray(value.figures)
+        || !value.model || !Number.isSafeInteger(value.fact_count) || (value.cached && !reuse)
+        || reuse && (!reuse.id || !reuse.task_id || !validHash(reuse.bundle_sha256))) {
+        setFailure({fingerprint, text:fallback})
+        return
+      }
+      if (reuse) {
+        save(() => ({id:reuse.id, taskId:reuse.task_id, fingerprint, binding:value.binding_sha256, bundle:reuse.bundle_sha256}))
+      } else setPreview({fingerprint, value})
+    } catch (cause) {
+      if (!signal.aborted) setFailure({fingerprint, text:safeError(cause, fallback)})
+    }
   }
 
-  async function submit() {
+  async function submit(complete = false) {
     if (!active || !preview || request.current || operation.unresolved() || blocking) return
     if (matching?.id && !canRegenerate) return
-    if (!consent || !preview.real_calls_enabled && !preview.cached) return
-    save(() => ({id: null, fingerprint, binding: preview.binding_sha256, bundle: preview.bundle_sha256}))
+    if (preview.real_calls_enabled !== true || preview.cached || preview.reusable) return
+    save(() => ({id: null, fingerprint, binding: preview.binding_sha256, bundle: preview.bundle_sha256, followExport: complete}))
     setPreview(null)
-    setConsent(false)
-    await operation.submit(base, {report: projection, bundle_sha256: preview.bundle_sha256, confirmed_external_processing: true}, {silent: true})
+    await operation.submit(base, {report: projection, bundle_sha256: preview.bundle_sha256, confirmed_external_processing: true,
+      ...(complete && {export_when_ready:true})}, {silent: true})
   }
 
   async function retry() {
@@ -94,6 +111,15 @@ export function useReportNarrative(projectId: string, scope: string, active: boo
     await run<NarrativeStatus>(`${url}/retry`, {expected_revision: status.task.revision}, read.refresh, '未能确认解读重试状态，请刷新。')
   }
 
-  return {operation, preview, consent, setConsent, inspect, submit, retry, ready, status, read, error, busy, blocking, canRegenerate,
-    matching, cancelPreview: () => { setPreview(null); setConsent(false) }}
+  const delivery = ready?.export
+  const exported = delivery && 'report_id' in delivery && delivery.root_id === projection.root_id
+    && delivery.expected_revision === projection.expected_revision ? delivery.report_id : undefined
+  const exportError = delivery && 'error_code' in delivery ? delivery.error_code : undefined
+  function acknowledgeExport() {
+    save(old => old?.fingerprint === fingerprint ? {...old, followExport:false} : old)
+  }
+
+  return {operation, preview, fingerprint, inspect, submit, retry, ready, status, read, error, busy, blocking, canRegenerate,
+    exported, exportError, acknowledgeExport,
+    matching, cancelPreview: () => { setPreview(null); setFailure(null); operation.clear() }}
 }

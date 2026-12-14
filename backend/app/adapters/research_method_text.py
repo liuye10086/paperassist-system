@@ -21,6 +21,14 @@ READER_INTERNAL_FIELDS = {'id', 'schema_version', 'workflow_version', 'engine_ve
 # Presentation labels only. The frozen parameters and raw result tables are not
 # rewritten, so scientific values and the full reproduction record stay intact.
 READER_LABELS = {
+    'row_count':('结果行数','Result rows'), 'feature_count':('特征总数','Features'),
+    'contrast_count':('比较数','Contrasts'), 'observation_level':('观察层级','Observation level'),
+    'sample_exclusions':('分析排除样本数','Samples excluded from analysis'),
+    'feature_exclusions':('分析排除特征数','Features excluded from analysis'),
+    'not_computable_rows':('未得到有效统计量的行数','Rows without computable statistics'),
+    'data_driven_grouping':('是否由数据推导分组','Data-derived grouping'),
+    'tested_universe_complete':('检验集合是否完整','Complete test set'),
+    'samples':('样本','samples'),
     'raw_observations':('原始观测数','Original observations'),
     'retained_observations':('保留观测数','Retained observations'),
     'excluded_observations':('排除观测数','Excluded observations'),
@@ -753,6 +761,9 @@ def present_method(method, language, *, reference='', duplicate_of=None, reader=
 
 
 PROCESSED_STEP_TITLES = {
+    'qc': ('质量检查', 'Quality control'),
+    'transform': ('数据变换检查', 'Data transformation check'),
+    'sample_clustering': ('样本聚类', 'Sample clustering'),
     '原始质量核对 / Raw quality control': ('原始质量核对', 'Raw quality control'),
     '过滤 / Filtering': ('过滤', 'Filtering'),
     '标准化 / Normalization': ('标准化', 'Normalization'),
@@ -798,7 +809,55 @@ def _method_status_paragraphs(description, executed, processed, en):
     return [text for text in (description, status) if text]
 
 
-def reader_method(method, language, *, duplicate_of=None, observation_level=None):
+def _bulk_reader_method(method, en):
+    """Summarize only recorded settings. Exact parameters stay in the reproduction package."""
+    p = method['parameters']
+    config = p.get('frozen_config', {})
+    if (insight_method(method) and config.get('mode') == 'bulk_counts'
+            and config.get('bulk_model') == 'shared_wald_v1' and p.get('model_diagnostics')):
+        paragraphs = []
+        for basis in (config.get('design_basis'), config.get('independence_basis')):
+            if basis and basis not in paragraphs:
+                paragraphs.append(basis)
+        for fit in p['model_diagnostics']:
+            settings = [
+                ('Model' if en else '模型', fit.get('formula')),
+                ('Reference' if en else '参考组', fit.get('condition_reference')),
+                ('Samples in model' if en else '建模样本数', len(fit['sample_unit_ids']) if fit.get('sample_unit_ids') else None),
+                ('Rank' if en else '设计秩', fit.get('rank')),
+                ('Residual degrees of freedom' if en else '残差自由度', fit.get('residual_degrees_freedom')),
+                ('Features tested' if en else '进入检验的特征数', fit.get('tested_features')),
+            ]
+            line = (' · ').join(f'{name} {value}' for name, value in settings if value is not None)
+            if line:
+                paragraphs.append(line)
+            paragraphs.extend(fit.get('warnings') or [])
+        if p.get('correction') == 'BH_predeclared_tests_NA_internal_one':
+            paragraphs.append('Benjamini–Hochberg adjustment used the prespecified test set. Missing P values were treated as one only during adjustment and remain missing in the results.'
+                              if en else '预先确定的检验集合采用 Benjamini–Hochberg 校正。缺失 P 值仅在校正计算中按 1 处理，结果表仍保留缺失标记。')
+        paragraphs.extend(p.get('warnings') or [])
+        paragraphs.append('The reproduction package records sample assignments, exclusions, model settings and diagnostics.'
+                          if en else '分组、排除清单、模型参数与诊断原文见复现资料。')
+        return dict(title='Differential comparison' if en else '差异比较', paragraphs=list(dict.fromkeys(paragraphs)))
+    if (method.get('source', {}).get('source_kind') == 'bio_processed_dataset_version'
+            and p.get('name') == 'tabular_quantitative_v1' and p.get('assay') == 'bulk_rna_counts'):
+        params = p.get('params', {})
+        if params.get('normalization') == 'display_library_size' and params.get('transform') == 'none':
+            text = ('Display values were normalized by library size with no additional transformation.'
+                    if en else '用于展示的数值按样本文库总量标准化，未做额外数值变换。')
+            if p.get('statistical_inference') == 'not_performed':
+                text += (' The processing step did not perform statistical inference.' if en else '此处理阶段未进行统计推断。')
+            return dict(title='Sample processing' if en else '样本定量处理', paragraphs=[text,
+                'See the reproduction package for the original measurement scale and processing parameters.'
+                if en else '原始测量尺度与各项处理参数见复现资料。'])
+    return None
+
+
+def reader_method(method, language, *, duplicate_of=None, observation_level=None, detailed=False):
+    if not detailed and duplicate_of is None and method['executed'] and method.get('parameters'):
+        compact = _bulk_reader_method(method, language == 'en')
+        if compact is not None:
+            return compact
     shown=present_method(method,language,reader=True,duplicate_of=duplicate_of)
     if shown is not None:return shown
     en=language=='en'

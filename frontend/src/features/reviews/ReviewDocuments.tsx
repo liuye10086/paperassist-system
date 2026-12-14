@@ -40,8 +40,30 @@ function Documents({selectedItemId,onSelectItem,view,onSelectDocument,projectId,
  useReviewDraftGuard(draftChanged||savedDraftDirty)
  async function create(kind:'comparison'|'reply'){const before=selection.current,startingKind=routeKind.current;await run(async()=>{const d=await request(base+'/revisions/'+encodeURIComponent(revision.id)+'/documents',valid,{kind,...(language?{language}:{})});setDocuments(old=>[d,...old.filter(x=>x.id!==d.id)]);if(activity.current&&selection.current===before&&routeKind.current===startingKind)select(d,true,true)})}
  async function save(){if(!current)return;const startingKind=routeKind.current;await run(async()=>{const d=await request(base+'/documents/'+encodeURIComponent(current.id)+'/versions',valid,{expected_version:current.version,language:editLanguage,items:draft});setDocuments(old=>[d,...old.map(x=>x.kind===d.kind?{...x,latest_version:d.version}:x)]);documentDrafts.current.delete(current.id);if(activity.current&&selection.current===current.id&&routeKind.current===startingKind){loaded.current='';select(d,true,true)}})}
- async function confirm(){if(!current||draftChanged)return;const startingKind=routeKind.current;await run(async()=>{const d=await request(base+'/documents/'+encodeURIComponent(current.id)+'/confirm',valid,{expected_version:current.version});setDocuments(old=>old.map(x=>x.id===d.id?d:x));if(activity.current&&selection.current===current.id&&routeKind.current===startingKind)select(d,true,true)})}
- async function exportDoc(){if(!current)return;await run(async()=>{const e=await request(base+'/documents/'+encodeURIComponent(current.id)+'/exports',(v):v is DocumentExport=>validDocumentExport(v,projectId,current.id),{});setExports(old=>[e,...old.filter(x=>x.id!==e.id)]);setRefresh(x=>x+1)})}
+ const needsConfirmation=current?.kind==='reply'&&!current.confirmed_at
+ const exporting=exports.some(e=>e.document_id===current?.id&&['queued','running'].includes(e.status))
+ async function finish(exportWord:boolean){
+  if(!current||draftChanged||exportWord&&exporting)return
+  const confirm=exportWord?needsConfirmation:!current.confirmed_at
+  if(confirm&&current.version!==current.latest_version)return
+  const documentUrl=base+'/documents/'+encodeURIComponent(current.id)
+  const startingKind=routeKind.current
+  await run(async()=>{
+   if(confirm){
+    const verified=(v:unknown):v is ReviewDocument=>valid(v)&&v.id===current.id&&v.kind===current.kind&&
+     v.version===current.version&&v.round_id===current.round_id&&v.language===current.language&&
+     v.snapshot.result_sha256===current.snapshot.result_sha256&&!!v.confirmed_at
+    const d=await request(documentUrl+'/confirm',verified,{expected_version:current.version})
+    setDocuments(old=>old.map(x=>x.id===d.id?d:x))
+    if(!activity.current||selection.current!==current.id||routeKind.current!==startingKind)return
+    select(d,true,true)
+   }
+   if(!exportWord)return
+   const e=await request(documentUrl+'/exports',(v):v is DocumentExport=>validDocumentExport(v,projectId,current.id),{})
+   setExports(old=>[e,...old.filter(x=>x.id!==e.id)])
+   setRefresh(x=>x+1)
+  })
+ }
  if(!available)return <p>{t('会话或项目不可用，请重新打开项目。')}</p>
  const comparisonOnly=kind==='comparison'||(customer&&projectType==='thesis')
  const heading=kind==='reply'?'独立逐条回复':comparisonOnly?'独立逐条对照':'独立逐条对照与回复'
@@ -68,8 +90,8 @@ function Documents({selectedItemId,onSelectItem,view,onSelectDocument,projectId,
  {reply&&<label>{t(customer?'回复正文语言':'此版本回复语言')}<select value={editLanguage} onChange={e=>{dirty.current=true;setEditLanguage(e.target.value as 'zh-CN'|'en')}}><option value="zh-CN">中文</option><option value="en">English</option></select></label>}
  {current.snapshot.items.map((i,n)=><article hidden={!!view&&i.item_id!==chosenItemId} key={i.item_id}><h5>{i.source_role&&Object.hasOwn(roles,i.source_role)?t(roles[i.source_role as keyof typeof roles])+' · ':''}{i.source_label} · {i.original_number||i.number} · {t({completed:'有实际修改',executing:'执行中',waiting_material:'待补材料',not_adopted:'未采纳',pending:'待处理',waiting_confirmation:'待确认'}[i.status]??(customer?'待核对':i.status))}</h5><blockquote>{i.original_text}</blockquote>{i.translation&&<p>{t('人工译文')} · {i.translation.text}</p>}<p>{i.reason}</p>{i.actual_changes.map((c,j)=><dl key={j}><dt>{t('修改前')}</dt><dd>{customer?customerChangeText(c.before,t,c.kind,c.before):<FixedChangeValue value={c.before}/>}</dd><dt>{t('修改后')}</dt><dd>{customer?customerChangeText(c.after,t,c.kind,c.before):<FixedChangeValue value={c.after}/>}</dd></dl>)}{i.locations.map((l,j)=><p key={j}>{customer?customerReviewLocation(l,t):locationText(l,t)}</p>)}{i.evidence.map((e,j)=><FixedEvidenceDetails key={j} evidence={e} customer={customer} names={evidenceNames}/>)}<label>{t(customer?(reply?'回复 {number}':'修改说明 {number}'):'逐条回复或说明 {number}',{number:n+1})}<textarea value={draft.find(d=>d.item_id===i.item_id)?.text??i.text} onChange={e=>{dirty.current=true;setDraft(old=>old.map(d=>d.item_id===i.item_id?{...d,text:e.target.value}:d))}}/></label></article>)}
  <button type="button" disabled={!draftChanged} onClick={()=>void save()}>{t(customer?(reply?'另存回复':'另存说明'):'保存为新成果版本')}</button>
- <button type="button" disabled={draftChanged||!!current.confirmed_at||current.version!==current.latest_version} onClick={()=>void confirm()}>{t(customer?(reply?'确认回复':'确认对照稿'):(reply?'确认此回复版本':'确认此对照版本'))}</button></fieldset>
- <button type="button" disabled={busy||draftChanged||reply&&!current.confirmed_at} onClick={()=>void exportDoc()}>{t(customer?'生成 Word':'导出此版本 DOCX')}</button>
+ <button type="button" disabled={draftChanged||!!current.confirmed_at||current.version!==current.latest_version} onClick={()=>void finish(false)}>{t(customer?(reply?'确认回复':'确认对照稿'):(reply?'确认此回复版本':'确认此对照版本'))}</button></fieldset>
+ <button type="button" disabled={busy||draftChanged||exporting||needsConfirmation&&current.version!==current.latest_version} onClick={()=>void finish(true)}>{t(needsConfirmation?'确认回复并生成 Word':customer?'生成 Word':'导出此版本 DOCX')}</button>
  {exports.filter(e=>e.document_id===current.id).map(e=><section key={e.id} className="review-word-output">
   <h5>{t(current.kind==='reply'?'逐条回复':'逐条对照')} · {customer?t(current.language==='en'?'英语':'简体中文'):current.language}
    {!customer&&<> · {t('版本 {number}',{number:current.version})} · DOCX</>}

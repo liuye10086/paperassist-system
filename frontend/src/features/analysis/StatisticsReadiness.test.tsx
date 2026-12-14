@@ -6,8 +6,8 @@ import {correlationResult} from './correlationFixtures'
 import {comparisonResult} from './comparisonFixtures'
 import {setLocale} from '../../shared/i18n'
 
-vi.mock('../figures/BoxplotFigure',()=>({default:()=>null}))
-vi.mock('./ConfirmedRunArtifacts',()=>({default:()=>null}))
+vi.mock('../figures/BoxplotFigure',()=>({default:()=><span>Mounted figure</span>}))
+vi.mock('./ConfirmedRunArtifacts',()=>({default:()=><span>Mounted workbench</span>}))
 
 afterEach(()=>{cleanup();vi.unstubAllGlobals();sessionStorage.clear();setLocale('zh-CN')})
 const props={base:'/api/v1/projects/p1/files/f1',savedRevision:2,savedSource:correlationResult.source,fieldsMatch:true,disabled:false,onBusyChange:()=>{}}
@@ -96,4 +96,48 @@ test('a different selected dataset identifies the two versions before plan appro
   await screen.findByText('所选来源为整理数据 · Penguins v3，已保存配置使用整理数据 · Penguins v2。请核对来源版本。')
   expect(screen.queryByText('当前字段或方法已更改。请在分析方案中确认并发布新计划。')).toBeNull()
   expect(screen.getByRole<HTMLButtonElement>('button',{name:'执行描述统计'}).disabled).toBe(true)
+})
+
+test('opens figures and collections on demand and preserves them when returning to the results',async()=>{
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({current_revision:2,is_current:true,result:correlationResult})))
+  const content=<StatisticsResults {...props} savedSelection={correlationResult.selection} savedPlan={correlationResult.analysis_plan}/>
+  const view=render(<WorkflowProvider stage="statistics">{content}</WorkflowProvider>)
+  await screen.findByText('相关系数')
+  expect(screen.queryByText('Mounted figure')).toBeNull()
+  expect(screen.queryByText('Mounted workbench')).toBeNull()
+  view.rerender(<WorkflowProvider stage="figure">{content}</WorkflowProvider>)
+  const figure=screen.getByText('Mounted figure')
+  expect(screen.queryByText('Mounted workbench')).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:'图表工作台与集合'}))
+  const workbench=screen.getByText('Mounted workbench')
+  view.rerender(<WorkflowProvider stage="statistics">{content}</WorkflowProvider>)
+  expect(screen.getByText('Mounted figure')).toBe(figure)
+  expect(screen.getByText('Mounted workbench')).toBe(workbench)
+})
+
+test('offers one summary for the current verified run from statistics, without preparing it on read',async()=>{
+  const fetch=vi.fn(async (_url:string,_init?:RequestInit)=>Response.json({
+    current_revision:2,is_current:true,result:correlationResult,execution_verification:'verified',
+  }))
+  vi.stubGlobal('fetch',fetch)
+  const content=<StatisticsResults {...props} savedSelection={correlationResult.selection} savedPlan={correlationResult.analysis_plan}/>
+  const view=render(<WorkflowProvider stage="statistics">{content}</WorkflowProvider>)
+  await screen.findByText('相关系数')
+  const action=screen.getByRole('button',{name:'生成统计摘要 Word'})
+  expect(action.hasAttribute('disabled')).toBe(false)
+  expect(screen.queryByText('仅用统计结果生成报告')).toBeNull()
+  view.rerender(<WorkflowProvider stage="report">{content}</WorkflowProvider>)
+  expect(screen.getAllByRole('button',{name:'生成统计摘要 Word'})).toHaveLength(1)
+  expect(screen.getByText('仅用统计结果生成报告')).toBeTruthy()
+  expect(fetch.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
+})
+
+test.each(['legacy_unverified',null])('keeps unverified runs out of summary shortcuts (%s)',async verification=>{
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({
+    current_revision:2,is_current:true,result:correlationResult,execution_verification:verification,
+  })))
+  render(<WorkflowProvider stage="statistics"><StatisticsResults {...props} savedSelection={correlationResult.selection}
+    savedPlan={correlationResult.analysis_plan}/></WorkflowProvider>)
+  await screen.findByText('相关系数')
+  expect(screen.queryByRole('button',{name:'生成统计摘要 Word'})).toBeNull()
 })

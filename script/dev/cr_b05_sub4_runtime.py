@@ -1,11 +1,9 @@
 """Run the final image inventory and only the two new isolated worker probes."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 from uuid import uuid4
 
@@ -16,25 +14,17 @@ def inventory():
         os.environ[key] = '1'
     os.environ.update(MPLBACKEND='Agg', MPLCONFIGDIR='/tmp/sub4-mpl', XDG_CACHE_HOME='/tmp/sub4-cache')
     import importlib
-    import importlib.metadata
     from app.adapters.bio_insights_engine.worker import actual_identity, warm_render_environment
     # Trusted imports match the new workers; no accepted model exercise is run.
     for name in ('feature_extract', 'feature_figures', 'integration', 'integration_figures'):
         importlib.import_module('app.adapters.bio_insights_engine.' + name)
     with tempfile.TemporaryDirectory(prefix='sub4-inventory-') as warm:
         warm_render_environment(Path(warm))
-    runtime = actual_identity()
-    from threadpoolctl import threadpool_info
-    from app.domain.bio_insights.settings import BioInsightsLimits, engine_lock_digest
-    libraries = sorted(threadpool_info(), key=lambda item: item['filepath'])
-    for library in libraries:
-        library['sha256'] = hashlib.sha256(Path(library['filepath']).read_bytes()).hexdigest()
-        if library['num_threads'] != 1:
-            raise ValueError('Unexpected native thread count')
-    return dict(runtime_identity=runtime, python=sys.version,
-        packages={dist.metadata['Name'].lower().replace('_', '-'): dist.version for dist in importlib.metadata.distributions()},
-        native_libraries=libraries, lock_sha256=engine_lock_digest(), limits=BioInsightsLimits().model_dump(),
-        numeric_threads=1, validation_scope='final image imports/inventory; accepted scientific fits not executed')
+    from app.adapters.bio_insights_engine.runtime_probe import measured_environment
+    from app.domain.bio_insights.settings import engine_code_digest
+    return dict(runtime_identity=actual_identity(), **measured_environment(),
+                code_digest=engine_code_digest(), numeric_threads=1,
+                validation_scope='final image imports/inventory; accepted scientific fits not executed')
 
 
 def run(kind):

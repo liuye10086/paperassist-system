@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import get_data_dir
@@ -152,6 +153,10 @@ def test_assigned_analyst_releases_frozen_snapshot_and_reads_customer_feedback()
             releases = list(executor.map(lambda _: analyst.post(path + '/publish', json=publication), range(2)))
         assert sorted(response.status_code for response in releases) == [200, 201]
         assert releases[0].json() == releases[1].json()
+        with database_connection() as db:
+            audit = db.execute('''SELECT assignment_revision, preview_sha256 FROM customer_delivery_publications
+                                  WHERE snapshot_id=%s''', (snapshot['id'],)).fetchone()
+            assert audit['assignment_revision'] == revision and audit['preview_sha256'] is None
         assert analyst.post(path + '/publish', json={**publication, 'title': 'Changed title'}).status_code == 409
         assert customer.get(workspace + '/progress').json()['status'] == 'delivered'
         assert analyst.patch(path + '/progress', json=progress).status_code == 409
@@ -224,3 +229,182 @@ def test_reassignment_and_new_submission_reject_stale_progress_and_publication()
         assert denied.status_code == 404, denied.text
         with database_connection() as db:
             assert db.execute('SELECT count(*) AS count FROM customer_delivery_publications').fetchone()['count'] == 0
+
+def test_publish_from_reviewed_draft_is_atomic_and_replayable(monkeypatch):
+    with TestClient(app) as customer, TestClient(app) as analyst, TestClient(app) as admin:
+        sign_in(customer, 'release-draft@workspace.test', 'customer')
+        analyst_id = sign_in(analyst, 'responsible@workspace.test', 'analyst')
+        sign_in(admin, 'assign-draft@workspace.test', 'admin')
+        project = create_customer_project(customer)
+        file_id, content = upload_material(customer, project)
+        requirement = write_requirements(customer, project, 1, 'confirm')
+        revision = assign(admin, project, analyst_id)
+        delivery = analyst.get(project + '/research-intake').json()['deliveries'][0]['id']
+        snapshots = f'{project}/deliveries/{delivery}/snapshots'
+        workspace = project + '/customer-workspace'
+        publish = project + '/analyst-workspace/publish'
+        draft = freeze_body(requirement, file_id)
+        preview = analyst.post(snapshots + '/preview', json=draft)
+        assert preview.status_code == 200, preview.text
+        fingerprint = preview.json()['preview_sha256']
+        assert len(fingerprint) == 64
+        body = dict(title='Verified results', assignment_revision=revision, delivery_id=delivery,
+                    snapshot=draft, preview_sha256=fingerprint)
+        assert customer.post(publish, json=body).status_code == 403
+        assert analyst.post(publish, json={**body, 'snapshot_id': 'other'}).status_code == 422
+        assert analyst.post(publish, json={**body, 'assignment_revision': revision + 1}).status_code == 409
+        assert analyst.post(publish, json={**body, 'preview_sha256': '0' * 64}).status_code == 409
+        changed = {**draft, 'change_note': 'Changed after checking'}
+        assert analyst.post(publish, json={**body, 'snapshot': changed}).status_code == 409
+        unresolved = {**draft, 'quality_items': ['Verify independence']}
+        review = analyst.post(snapshots + '/preview', json=unresolved).json()
+        assert review['completeness'] == 'quality_unresolved'
+        assert analyst.post(publish, json={**body, 'snapshot': unresolved,
+                                          'preview_sha256': review['preview_sha256']}).status_code == 409
+        incomplete = {**draft,'required_formats':['docx']}
+        check = analyst.post(snapshots + '/preview', json=incomplete).json()
+        assert check['completeness'] == 'missing_required'
+        assert analyst.post(publish, json={**body,'snapshot':incomplete,'preview_sha256':check['preview_sha256']}).status_code == 409
+        with database_connection() as db:
+            key = db.execute('SELECT object_key FROM files WHERE id=%s',(file_id,)).fetchone()['object_key']
+        source = get_data_dir() / key
+        try:
+            source.write_bytes(b'source changed after checking')
+            assert analyst.post(publish, json=body).status_code == 409
+        finally:
+            source.write_bytes(content)
+        assert analyst.get(snapshots).json()['items'] == []
+        assert customer.get(workspace + '/deliveries').json()['items'] == []
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            replies = list(executor.map(lambda _: analyst.post(publish, json=body), range(2)))
+        assert sorted(r.status_code for r in replies) == [200, 201], [r.text for r in replies]
+        receipt = replies[0].json()
+        assert receipt == replies[1].json()
+        with monkeypatch.context() as changed_view:
+            changed_view.setattr(DeliveryService,'reader_view',staticmethod(lambda db,s: dict(s,display_change=True)))
+            replay = analyst.post(publish,json=body)
+            assert replay.status_code == 200 and replay.json() == receipt
+        with database_connection() as db:
+            audit = db.execute('''SELECT e.analyst_id,p.assignment_revision,p.preview_sha256
+                FROM customer_delivery_publications p JOIN project_assignment_events e
+                  ON e.project_id=p.project_id AND e.revision=p.assignment_revision
+                WHERE p.snapshot_id=%s''',(receipt['id'],)).fetchall()
+        assert [dict(row) for row in audit] == [dict(analyst_id=analyst_id, assignment_revision=revision, preview_sha256=fingerprint)]
+        assert analyst.post(publish, json={**body, 'title': 'Changed'}).status_code == 409
+        assert analyst.post(publish, json={**body, 'snapshot': changed}).status_code == 409
+        history = analyst.get(snapshots).json()['items']
+        assert len(history) == 1 and history[0]['id'] == receipt['id']
+        assert customer.get(workspace + '/progress').json()['status'] == 'delivered'
+        visible = customer.get(workspace + '/deliveries/' + receipt['id']).json()
+        assert visible['title'] == body['title'] and visible['member_count'] == 1
+        assert customer.get(visible['members'][0]['download_url']).content == content
+
+
+@pytest.mark.parametrize('reviewed', [False, True], ids=['frozen', 'reviewed'])
+def test_publication_replay_after_requirement_change_only_returns_existing_receipt(reviewed):
+    with TestClient(app) as customer, TestClient(app) as analyst, TestClient(app) as admin:
+        sign_in(customer, 'replay-customer@workspace.test', 'customer')
+        analyst_id = sign_in(analyst, 'replay-analyst@workspace.test', 'analyst')
+        sign_in(admin, 'replay-admin@workspace.test', 'admin')
+        project = create_customer_project(customer)
+        file_id, _ = upload_material(customer, project)
+        requirement = write_requirements(customer, project, 1, 'confirm')
+        revision = assign(admin, project, analyst_id)
+        delivery = analyst.get(project + '/research-intake').json()['deliveries'][0]['id']
+        snapshots = f'{project}/deliveries/{delivery}/snapshots'
+        publish = project + '/analyst-workspace/publish'
+        workspace = project + '/customer-workspace'
+
+        def publication(draft):
+            body = dict(title='Original results', assignment_revision=revision)
+            if reviewed:
+                preview = analyst.post(snapshots + '/preview', json=draft)
+                assert preview.status_code == 200, preview.text
+                return dict(body, delivery_id=delivery, snapshot=draft, preview_sha256=preview.json()['preview_sha256'])
+            frozen = analyst.post(snapshots, headers={'Idempotency-Key': draft['stage']}, json=draft)
+            assert frozen.status_code == 201, frozen.text
+            return dict(body, snapshot_id=frozen.json()['id'])
+
+        draft = freeze_body(requirement, file_id)
+        original = publication(draft)
+        released = analyst.post(publish, json=original)
+        assert released.status_code == 201, released.text
+        receipt = released.json()
+        pending = publication(dict(draft, stage='revision', expected_revision=1, parent_snapshot_id=receipt['id']))
+        changed = customer.post(project + '/requirements', headers={'Idempotency-Key': 'new-requirement'}, json={
+            'expected_revision': 2, 'operation': 'confirm',
+            'content': {'schema_version': 1, 'services': ['analysis'], 'notes': 'New analysis scope'},
+        })
+        assert changed.status_code == 201, changed.text
+
+        replay = analyst.post(publish, json=original)
+        assert replay.status_code == 200 and replay.json() == receipt
+        assert analyst.post(publish, json=pending).status_code == 409
+        assert analyst.post(publish, json=dict(original, title='Changed')).status_code == 409
+        assert analyst.post(publish, json=dict(original, assignment_revision=revision + 1)).status_code == 409
+        if reviewed:
+            assert analyst.post(publish, json=dict(original, preview_sha256='0' * 64)).status_code == 409
+            altered = dict(original, snapshot=dict(draft, change_note='Changed'))
+            assert analyst.post(publish, json=altered).status_code == 409
+        assert len(analyst.get(snapshots).json()['items']) == (1 if reviewed else 2)
+        assert [item['id'] for item in customer.get(workspace + '/deliveries').json()['items']] == [receipt['id']]
+        progress = customer.get(workspace + '/progress').json()
+        assert progress['requirement_version'] == 2 and progress['status'] == 'assigned'
+        assign(admin, project, None, revision)
+        assert analyst.post(publish, json=original).status_code == 404
+
+
+def test_an_internal_snapshot_key_is_not_a_publication_receipt():
+    with TestClient(app) as customer, TestClient(app) as analyst, TestClient(app) as admin:
+        sign_in(customer, 'draft-collision@workspace.test', 'customer')
+        analyst_id = sign_in(analyst, 'analyst-collision@workspace.test', 'analyst')
+        sign_in(admin, 'admin-collision@workspace.test', 'admin')
+        project = create_customer_project(customer)
+        file_id, _ = upload_material(customer, project)
+        requirement = write_requirements(customer, project, 1, 'confirm')
+        revision = assign(admin, project, analyst_id)
+        delivery = analyst.get(project + '/research-intake').json()['deliveries'][0]['id']
+        snapshots = f'{project}/deliveries/{delivery}/snapshots'
+        draft = freeze_body(requirement, file_id)
+        fingerprint = analyst.post(snapshots + '/preview',json=draft).json()['preview_sha256']
+        frozen = analyst.post(snapshots,headers={'Idempotency-Key':'publish:' + fingerprint},json=draft)
+        assert frozen.status_code == 201
+        revised = {**draft, 'stage':'revision','expected_revision':1, 'parent_snapshot_id':frozen.json()['id']}
+        assert analyst.post(snapshots,headers={'Idempotency-Key':'revision'},json=revised).status_code == 201
+        blocked = analyst.post(project + '/analyst-workspace/publish',
+                               json=dict(title='First version', assignment_revision=revision, delivery_id=delivery,
+                                         snapshot=draft, preview_sha256=fingerprint))
+        assert blocked.status_code == 409
+        assert customer.get(project + '/customer-workspace/deliveries').json()['items'] == []
+
+def test_unresolved_quality_needs_review_of_the_exact_preview_before_release():
+    with TestClient(app) as customer, TestClient(app) as analyst, TestClient(app) as admin:
+        sign_in(customer, 'quality-review@workspace.test', 'customer')
+        analyst_id = sign_in(analyst, 'quality-analyst@workspace.test', 'analyst')
+        sign_in(admin, 'quality-admin@workspace.test', 'admin')
+        project = create_customer_project(customer)
+        file_id, _ = upload_material(customer, project)
+        requirement = write_requirements(customer, project, 1, 'confirm')
+        revision = assign(admin, project, analyst_id)
+        delivery = analyst.get(project + '/research-intake').json()['deliveries'][0]['id']
+        snapshots = f'{project}/deliveries/{delivery}/snapshots'
+        publish = project + '/analyst-workspace/publish'
+        draft = dict(freeze_body(requirement,file_id), quality_items=['Observation unit declared by analyst'])
+        check = analyst.post(snapshots + '/preview',json=draft).json()
+        assert check['completeness'] == 'quality_unresolved'
+        body = dict(title='Descriptive data', assignment_revision=revision, delivery_id=delivery,
+                    snapshot=draft, preview_sha256=check['preview_sha256'])
+        assert analyst.post(publish,json=body).status_code == 409
+        reviewed = dict(body, reviewed_quality_items=True)
+        missing = dict(draft, required_formats=['docx'])
+        missing_check = analyst.post(snapshots + '/preview', json=missing).json()
+        assert analyst.post(publish,json=dict(reviewed, snapshot=missing,
+                                             preview_sha256=missing_check['preview_sha256'])).status_code == 409
+        assert analyst.post(publish,json=dict(reviewed, snapshot=dict(draft,quality_items=['Different']))).status_code == 409
+        assert analyst.get(snapshots).json()['items'] == []
+        released = analyst.post(publish,json=reviewed)
+        assert released.status_code == 201, released.text
+        frozen = analyst.get(snapshots + '/' + released.json()['id']).json()
+        assert frozen['quality_items'] == draft['quality_items']
+        assert frozen['completeness'] == 'quality_unresolved'
+        assert customer.get(project+'/customer-workspace/progress').json()['status']=='delivered'

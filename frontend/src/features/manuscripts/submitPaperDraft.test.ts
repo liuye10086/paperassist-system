@@ -94,28 +94,23 @@ it.each([
   ['research, no Skills', false, undefined], ['thesis, no Skills', true, undefined],
   ['research, Skills', false, 'sci_research_article'], ['thesis, Skills', true, 'thesis_initial_draft'],
   ['thesis, chapter plan', true, 'school_chapter_plan'],
-] as const)('waits for explicit confirmation of %s before authorizing the exact bundle', async (_name, thesis, workflow) => {
+] as const)('binds the exact %s bundle in the original action', async (_name, thesis, workflow) => {
   const {posts} = server({changeBundle: bundle => workflow ? {...bundle, ...(workflow === 'school_chapter_plan' && {school_chapter_posts:6}),
     execution_contract: workflow === 'school_chapter_plan' ? {school_chapter_plan_version:1} : {skills_snapshot: {trace: {workflow}}}} : bundle})
   const school = {confirmation_id: 'confirmed', chapters: [{id: 'custom-methods', purpose: 'materials_and_methods'}]} as NonNullable<ManuscriptVersion['snapshot']['thesis_context']>
   const draft = thesis ?
     {...version, snapshot: {...version.snapshot, thesis_context: school}} : version
-  let approve: () => void = () => { throw new Error('Preview has not been shown') }
-  const confirmWriting = vi.fn(async () => new Promise<void>(resolve => { approve = resolve }))
-  const submission = submitPaperDraft({...options(), version: draft, confirmWriting})
-  await vi.waitFor(() => {
-    expect(posts.map(post => post.endpoint)).toEqual(['writing-previews'])
-    expect(confirmWriting).toHaveBeenCalledWith(expect.objectContaining({bundle: expect.objectContaining({
-      bundle_sha256: bundleFixture().bundle_sha256,
-    })}))
-  })
-  approve()
-  await submission
+  const receipt = await submitPaperDraft({...options(), version: draft})
   expect(posts.map(post => post.endpoint)).toEqual(['writing-previews', 'writing-authorizations', 'writing-requests'])
+  const ref = {bundle_id: 'b1', bundle_sha256: bundleFixture().bundle_sha256}
+  expect(posts[1].body).toEqual({schema_version:2, confirmed:true, tasks:[{
+    logical_task_id:receipt.execution!.logical_task_id, bundles:[ref],
+  }]})
+  expect(posts[2].body).toMatchObject({...ref, authorization_id:'auth1',logical_task_id:receipt.execution!.logical_task_id})
 })
 
-it('requires the confirmation step when a new writing skill is present', async () => {
-  const {posts} = server({changeBundle: bundle => ({...bundle,
+it('rejects an altered skill bundle before authorizing it', async () => {
+  const {posts} = server({changeBundle: bundle => ({...bundle, wire_json:bundle.wire_json+' ',
     execution_contract: {skills_snapshot: {trace: {workflow: 'sci_research_article'}}}})})
   await expect(submitPaperDraft(options())).rejects.toThrow()
   expect(posts.map(post => post.endpoint)).toEqual(['writing-previews'])
@@ -148,14 +143,12 @@ it.each([true,false])('continues the same frozen thesis only with the quoted com
 
 it('includes review literature and its planned illustrations while excluding original study results', async () => {
   const {posts} = server()
-  const confirmWriting = vi.fn(async () => {})
-  await submitPaperDraft({...options(), confirmWriting, version: {...version, snapshot: {...version.snapshot,
+  await submitPaperDraft({...options(), version: {...version, snapshot: {...version.snapshot,
     paper_plan: {kind: 'narrative_review', title: 'Review', keywords: [], sections: [{id: 'theme', label: 'Theme', text: 'Theme'}],
       materials: [{section_id: 'theme', kind: 'figure', filename: 'map.png', result: 'Summary', selection: figure}]},
     sources: [document, run, figure, source('other', 'original', 'user_results')]}}})
   expect(posts[0].body).toMatchObject({schema_version: 4, article_type: 'narrative_review',
     selected_source_ids: ['methods', 'illustration'], selected_evidence_ids: ['e2', 'e1']})
-  expect(confirmWriting).not.toHaveBeenCalled()
   expect(posts.map(p => p.endpoint)).toEqual(['writing-previews', 'writing-authorizations', 'writing-requests'])
 })
 
@@ -214,11 +207,10 @@ it('confirms a frozen school preview with a source table before authorizing and 
     }},
   }})})
   const beforeRequest = vi.fn(() => expect(posts.map(p => p.endpoint)).toEqual(['writing-previews','writing-authorizations']))
-  const confirmWriting = vi.fn(async () => expect(posts.map(p => p.endpoint)).toEqual(['writing-previews']))
   const receipt = await submitPaperDraft({...options(), documentKind:'thesis',
     version:{...version,snapshot:{...version.snapshot,thesis_context:school,sources:[table]}},
-    confirmWriting, onWritingRequest:beforeRequest})
-  expect(confirmWriting).toHaveBeenCalledOnce()
+    onWritingRequest:beforeRequest})
+  expect(posts[0].body.selected_source_ids).toEqual([table.id])
   expect(beforeRequest).toHaveBeenCalledOnce()
   expect(receipt).toEqual(records[0])
   expect(receipt.task.status).toBe('queued')

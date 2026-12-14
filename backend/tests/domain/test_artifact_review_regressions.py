@@ -68,3 +68,10 @@ def test_rereview_scoped_cautious_negations_remain_usable(text):
         for key,refs in payload['required_references'].items()}
     draft['interpretation']+=text
     assert render_explanation(draft,payload)[4]['text'].endswith(text)
+
+@pytest.mark.parametrize('phrase', ('同一个体', '同一受试者', '同一观察单位', '同一参与者'))
+def test_paired_identity_is_not_a_numeric_claim(phrase):
+    from app.domain.explanation_content import unsafe_prose
+    assert not unsafe_prose(f'考察在{phrase}不同测量时点的差异。')
+    for quantity in ('一人', '一对', '两次', '一百', '一名受试者', '１个', '同一百人', '同一人', '同一个体增加一分'):
+        assert unsafe_prose(f'{phrase}共{quantity}。')

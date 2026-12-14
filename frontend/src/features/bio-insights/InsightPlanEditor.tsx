@@ -7,18 +7,18 @@ import useDraftLeaveGuard,{type RegisterLeaveGuard} from '../projects/useDraftLe
 import {insightRequest,jsonRequest,projectBase} from './api'
 import {useInsightDraft,useInsightIntent,useInsightRead} from './hooks'
 import {kindLabels,type Config,type Design,type InsightKind,type Plan,type Source,type SourceItem,type Run,type Result} from './contracts'
-import {buildPlan,defaultConfig,planIssues,strings} from './state'
+import {buildPlan,defaultConfig,planIssues,strings,defaultQpcrConfig,defaultSingleCellTopic,defaultEvidenceMatrix,defaultMicrobiomeConfig} from './state'
 import InsightSources from './InsightSources'
 import ComparisonSetup from './ComparisonSetup'
 import {defaultSingleCellComposition,defaultSingleCellDE,selectSavedCellFigure} from './singleCellComparison'
 import {defaultBulkConfig,defaultQuantitativeConfig} from './quantitative'
 import BulkModelReview from './BulkModelReview'
-import QpcrSetup,{defaultQpcrConfig} from './QpcrSetup'
+import QpcrSetup from './QpcrSetup'
 import FeatureExtractionSetup from './FeatureExtractionSetup'
 import IntegrationSetup from './IntegrationSetup'
-import SingleCellTopicSetup,{defaultSingleCellTopic} from './SingleCellTopicSetup'
-import EvidenceLinks,{defaultEvidenceMatrix} from './EvidenceLinks'
-import MicrobiomeSetup,{defaultMicrobiomeConfig} from './MicrobiomeSetup'
+import SingleCellTopicSetup from './SingleCellTopicSetup'
+import EvidenceLinks from './EvidenceLinks'
+import MicrobiomeSetup from './MicrobiomeSetup'
 import ResultImportSetup from './ResultImportSetup'
 import EnrichmentSetup from './EnrichmentSetup'
 import BulkEnrichmentSetup,{BulkEnrichmentBinding,BulkEnrichmentCompatibility,BulkEnrichmentFigureSetup} from './BulkEnrichmentSetup'
@@ -62,7 +62,7 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
   if(usingSpecial&&specialIntent==='qpcr')config=defaultQpcrConfig()
   return {name:'',config,sources:[]}
  }
- const[draft,setDraft]=useInsightDraft<Draft>(projectId,`plan:${scope}`,newDraft),[preview,setPreview]=useState<Preview|null>(null),[busy,setBusy]=useState(false),[completedRun,setCompletedRun]=useState<{value:Run;generation:number}|null>(null),[error,setError]=useState(''),operation=useInsightIntent<Plan>(projectId,'plan',scope),run=useInsightIntent<Run>(projectId,'run',scope),request=useRef<AbortController|null>(null),alive=useRef(true),seenPlan=useRef(''),seenRun=useRef(''),base=projectBase(projectId)
+ const[draft,setDraft]=useInsightDraft<Draft>(projectId,`plan:${scope}`,newDraft),[preview,setPreview]=useState<Preview|null>(null),[busy,setBusy]=useState(false),completedRun=useRef<{value:Run;generation:number}|null>(null),[error,setError]=useState(''),operation=useInsightIntent<Plan>(projectId,'plan',scope),run=useInsightIntent<Run>(projectId,'run',scope),request=useRef<AbortController|null>(null),alive=useRef(true),seenPlan=useRef(''),seenRun=useRef(''),base=projectBase(projectId)
  const[bulkPreview,setBulkPreview]=useInsightDraft<Preview|null>(projectId,'bulk-preflight',()=>null)
  const bulkFigure=kind==='figure'&&isBulkFigureType(draft.config.figure_type)?draft.config.figure_type:null
  const bulkCandidate=kind==='candidate'&&draft.config.bulk_selection!=null
@@ -88,8 +88,21 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
  // Draft edits are already persisted by project and version; navigation does not discard them.
  useDraftLeaveGuard(registerLeaveGuard,false,locked||operation.unknown||run.unknown)
  // Complete the render that releases this editor's pending guard before host navigation.
- useEffect(()=>{if(!completedRun)return;if(!alive.current||!context.current.active||completedRun.generation!==context.current.generation){setCompletedRun(null);return}if(locked)return;setCompletedRun(null);seenRun.current=completedRun.value.id;onRun(completedRun.value)},[completedRun,locked,onRun])
- const sources=useInsightRead<{items:SourceItem[]}>(initialProcessedId&&!draft.sources.length?`${base}/bio-insights/sources?source_kind=bio_processed_dataset_version&page=1&page_size=100`:'',active&&!!initialProcessedId&&!fixedEntry)
+ useEffect(()=>{
+  if(locked||!completedRun.current)return
+  const {value,generation}=completedRun.current
+  completedRun.current=null
+  if(!alive.current||!context.current.active||generation!==context.current.generation)return
+  seenRun.current=value.id
+  onRun(value)
+ },[locked,onRun])
+ const needsEntry=initialProcessedId&&!draft.sources.some(s=>s.source_id===initialProcessedId)&&!fixedEntry
+ const sources=useInsightRead<{items:SourceItem[]}>(needsEntry
+  ?`${base}/bio-insights/sources?source_kind=bio_processed_dataset_version&source_id=${encodeURIComponent(initialProcessedId)}&page_size=1`:'',active)
+ const entrySource=sources.data?.items.find(s=>s.source_id===initialProcessedId&&s.source_kind==='bio_processed_dataset_version'&&s.sha256)
+ function addEntrySource(){
+  if(entrySource?.sha256)selectSources([...draft.sources,{...entrySource,sha256:entrySource.sha256,role:'processed',locator:{kind:'object'}}])
+ }
  const resultInput=useInsightRead<Result>(initialResultId?`${base}/bio-insight-results/${initialResultId}`:'',active&&!!initialResultId&&!fixedEntry,true)
  const bulkEnrichmentSource=bulkEnrichment?draft.sources.find(source=>source.role==='result'):undefined
  const enrichmentInput=useInsightRead<Result>(bulkEnrichmentSource?`${base}/bio-insight-results/${encodeURIComponent(bulkEnrichmentSource.source_id)}`:'',active&&!!bulkEnrichmentSource,true)
@@ -141,6 +154,18 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
  const reviewedBulk=bulk&&draft.config.bulk_model==='shared_wald_v1'
  const initialStep=initial?.decision==='confirmed'?'review':fixedEntry?'config':'sources'
  const [step,setStep]=useState<'sources'|'config'|'review'>(initialStep),[configPanel,setConfigPanel]=useState('parameters'),[reviewPanel,setReviewPanel]=useState('summary')
+ const openFixedComparison=useEffectEvent(()=>{
+  if(!active||!analysisOnly||kind!=='comparison'||initial||specialIntent||locked||pending(scope)
+    ||draft.sources.length||stored('draft',scope)||entrySource?.assay!=='bulk_rna_counts')return
+  addEntrySource()
+  setStep('config')
+ })
+ useEffect(()=>{
+  if(!active||!entrySource)return
+  let current=true
+  queueMicrotask(()=>{if(current)openFixedComparison()})
+  return ()=>{current=false}
+ },[active,entrySource])
  const advancedBulk=simpleBulk&&configPanel==='advanced'
  const analysisParameters=configPanel!=='settings'
  const runnable=!!savedPlan&&sameSaved&&savedPlan.decision==='confirmed'&&savedPlan.design.executable&&!historical&&!issues.length
@@ -185,7 +210,7 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
    }
    if(!canContinue())return
    const result=await run.submit(`${base}/bio-insight-runs`,{plan_version_id:fixed.id,expected_plan_revision:fixed.revision,source_digest:fixed.source_digest},{silent:true})
-   if(result&&canContinue())setCompletedRun({value:result,generation})
+   if(result&&canContinue())completedRun.current={value:result,generation}
   }catch(cause){if(canContinue())setError(safeError(cause,'设计预检失败，请核对固定来源。'))}
   finally{launching.current=false;if(alive.current)setBusy(false)}
  }
@@ -199,7 +224,7 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
    <div hidden={step!=='sources'}>
     <h3>{t('选择本次分析的数据')}</h3><p className="muted">{t('选用已上传或已处理的固定版本，后续配置沿用这些来源。')}</p>
     {fixedEntry?<DataDetails title="本次固定来源" value={draft.sources.map(source=>({source_kind:source.source_kind,source_id:source.source_id,sha256:source.sha256}))}/>:<>
-    {initialProcessedId&&!draft.sources.some(s=>s.source_id===initialProcessedId)&&<button type="button" disabled={!sources.data?.items.some(s=>s.source_id===initialProcessedId)} onClick={()=>{const s=sources.data?.items.find(s=>s.source_id===initialProcessedId);if(s?.sha256)selectSources([...draft.sources,{...s,sha256:s.sha256,role:'processed',locator:{kind:'object'}}])}}>{t('采用入口的固定处理版本')}</button>}
+    {needsEntry&&<><ReadState {...sources}/><button type="button" disabled={!entrySource} onClick={addEntrySource}>{t('采用入口的固定处理版本')}</button></>}
  {resultInput.data&&!draft.sources.some(s=>s.source_id===initialResultId)&&<button type="button" onClick={()=>{
    const result=resultInput.data!
    const saved=result.methods?.config as Config|undefined
@@ -209,8 +234,8 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
      config:{...(type?selectSavedCellFigure(d.config,type):d.config),result_source_id:result.id}}))
  }}>{t('采用当前固定结果作为绘图来源')}</button>}
  {singleCellEnrichment?<><DataDetails title="本次固定来源" value={draft.sources.filter(source=>source.role==='result')}/>
-  <InsightSources projectId={projectId} active={active} bulkResources value={draft.sources.filter(source=>source.role!=='result')} onChange={selectEnrichmentResources}/></>:
-  <InsightSources projectId={projectId} active={active} value={draft.sources} onChange={selectSources}
+  <InsightSources projectId={projectId} active={active&&step==='sources'} bulkResources value={draft.sources.filter(source=>source.role!=='result')} onChange={selectEnrichmentResources}/></>:
+  <InsightSources projectId={projectId} active={active&&step==='sources'} value={draft.sources} onChange={selectSources}
    processedAssay={singleCellDifferential||requestedTrajectory?'single_cell':undefined}/>}
     </>}
    </div>
@@ -227,7 +252,7 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
  {enrichmentFigure?<BulkEnrichmentFigureSetup {...p}/>:bulkEnrichment?<><ReadState {...enrichmentInput}/>
   <BulkEnrichmentSetup projectId={projectId} active={active&&step==='config'&&configPanel==='parameters'}
    result={enrichmentInput.data} onResources={selectEnrichmentResources} eligibleBackground={eligibleBackground} {...p}/></>
-  :bulkFixed?<BulkPlanSettings projectId={projectId} active={active&&step==='config'&&configPanel==='parameters'} {...p}/>:kind==='integration'&&draft.config.schema_version===2?<SingleCellTopicSetup projectId={projectId} {...p}/>:kind==='integration'?<IntegrationSetup {...p}/>:kind==='feature_extract'?<FeatureExtractionSetup {...p}/>:kind==='comparison'&&draft.config.schema_version===4?<MicrobiomeSetup {...p}/>:kind==='comparison'&&draft.config.schema_version===3?<QpcrSetup {...p}/>:kind==='comparison'?<ComparisonSetup projectId={projectId} bulkForm={simpleBulk?(advancedBulk?'advanced':'basic'):undefined} {...p}/>:kind==='result_import'?<ResultImportSetup {...p}/>:kind==='ora'||kind==='gsea_prerank'?<EnrichmentSetup {...p}/>:kind==='candidate'&&draft.config.schema_version===2?<EvidenceLinks projectId={projectId} allowRegistration={allowExternalEvidenceRegistration} {...p}/>:kind==='candidate'?<CandidateRecipe projectId={projectId} {...p}/>:<FigureSetup projectId={projectId} {...p}/>}</div>
+  :bulkFixed?<BulkPlanSettings projectId={projectId} active={active&&step==='config'&&configPanel==='parameters'} {...p}/>:kind==='integration'&&draft.config.schema_version===2?<SingleCellTopicSetup projectId={projectId} {...p}/>:kind==='integration'?<IntegrationSetup {...p}/>:kind==='feature_extract'?<FeatureExtractionSetup {...p}/>:kind==='comparison'&&draft.config.schema_version===4?<MicrobiomeSetup {...p}/>:kind==='comparison'&&draft.config.schema_version===3?<QpcrSetup {...p}/>:kind==='comparison'?<ComparisonSetup projectId={projectId} active={active&&step==='config'} bulkForm={simpleBulk?(advancedBulk?'advanced':'basic'):undefined} {...p}/>:kind==='result_import'?<ResultImportSetup {...p}/>:kind==='ora'||kind==='gsea_prerank'?<EnrichmentSetup {...p}/>:kind==='candidate'&&draft.config.schema_version===2?<EvidenceLinks projectId={projectId} allowRegistration={allowExternalEvidenceRegistration} {...p}/>:kind==='candidate'?<CandidateRecipe projectId={projectId} {...p}/>:<FigureSetup projectId={projectId} {...p}/>}</div>
     {issues.map(issue=><p role="alert" key={issue}>{t(issue)}</p>)}
    </div>
    <div hidden={step!=='review'}>
@@ -250,7 +275,8 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
      <DesignUnits value={reviewDesign.actual_units} cell={draft.config.schema_version===5||!!draft.config.single_cell_selection} singleCondition={draft.config.schema_version===5&&draft.config.mode==='descriptive'&&!!draft.config.numerator&&draft.config.numerator===draft.config.denominator}/>
      {bulkEnrichment&&<BulkEnrichmentCompatibility value={reviewDesign.enrichment_compatibility}/>}
      <BulkModelReview design={reviewDesign} sources={draft.sources}/>
-     {reviewDesign.warnings?.map((warning,i)=><p className="warning-panel" key={i}>{warning}</p>)}
+     {reviewDesign.warnings?.map((warning,i)=><p className="warning-panel" key={i}>{t(warning==='sample_exploratory：P/q 为探索性证据，不构成确认性或因果结论。'
+      ?'样本探索结果。P/q 为探索性证据，不能据此作出确认性或因果结论。':warning)}</p>)}
     </section>}
     </div><div hidden={reviewPanel!=='technical'}>{currentPreview&&<DataDetails title="当前设计预检详情" value={currentPreview}/>} {initial&&<DataDetails title="该版本保存时的设计检查" value={initial.design}/>}<DataDetails title="当前计划固定来源与原配置" value={{sources:draft.sources,config:draft.config}}/></div>
    </div>
@@ -270,4 +296,38 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
   </footer>
  </section>
 }
-export function InsightRun({projectId,runId,active,onResult,onPlan}:{projectId:string;runId:string;active:boolean;onResult:(id:string)=>void;onPlan?:(plan:string,version:string)=>void}){const{t}=useI18n(),read=useInsightRead<Run>(`${projectBase(projectId)}/bio-insight-runs/${encodeURIComponent(runId)}`,active,false,v=>['queued','running'].includes(v.task.status));return <section><h3>{t('固定计划后台运行')}</h3><ReadState {...read}/>{read.data&&<><p>{read.data.kind}</p><TaskStatus projectId={projectId} task={read.data.task}/>{read.data.plan_id&&onPlan&&<button type="button" onClick={()=>onPlan(read.data!.plan_id!,read.data!.plan_version_id)}>{t('打开此运行的固定计划')}</button>}{read.data.result_version_id&&<button type="button" onClick={()=>onResult(read.data!.result_version_id!)}>{t('打开已发布固定结果')}</button>}<p>{t('刷新或重新打开此运行只读取状态，不重新提交计算。')}</p></>}</section>}
+type RunProps={
+ projectId:string
+ runId:string
+ active:boolean
+ follow?:boolean
+ onResult:(id:string)=>void
+ onPlan?:(plan:string,version:string)=>void
+}
+
+export function InsightRun({projectId,runId,active,follow,onResult,onPlan}:RunProps) {
+ const {t}=useI18n()
+ const read=useInsightRead<Run>(
+  `${projectBase(projectId)}/bio-insight-runs/${encodeURIComponent(runId)}`,
+  active,false,v=>['queued','running'].includes(v.task.status),
+ )
+ const value=read.data
+ const run=value?.id===runId&&value.run_id===runId&&value.task_id===value.task.id?value:null
+ const result=run?.task.status==='succeeded'?run.result_version_id:null
+ const open=useEffectEvent(onResult)
+ useEffect(()=>{
+  if(active&&follow&&result&&!read.error)open(result)
+ },[active,follow,result,read.error])
+ return <section>
+  <h3>{t('固定计划后台运行')}</h3>
+  <ReadState {...read}/>
+  {value&&!run&&<p role="alert">{t('固定来源身份不匹配，请重新打开。')}</p>}
+  {run&&<>
+   <p>{t(kindLabels[run.kind])}</p>
+   <TaskStatus projectId={projectId} task={run.task}/>
+   {run.plan_id&&onPlan&&<button type="button" onClick={()=>onPlan(run.plan_id!,run.plan_version_id)}>{t('打开此运行的固定计划')}</button>}
+   {result&&<button type="button" onClick={()=>onResult(result)}>{t('打开已发布固定结果')}</button>}
+   <p>{t('刷新或重新打开此运行只读取状态，不重新提交计算。')}</p>
+  </>}
+ </section>
+}

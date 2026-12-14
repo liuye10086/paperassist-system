@@ -7,6 +7,17 @@ export const number=(v:unknown,fallback=0)=>typeof v==='number'?v:fallback
 export const split=(v:string)=>v.split(/[\n,，]+/).map(s=>s.trim()).filter(Boolean)
 export function displayRaw(v:unknown):string{return v===null||v===undefined?'NA（空值）':typeof v==='object'?JSON.stringify(v):String(v)}
 export function selectObservations(rows:Observation[],field:string,value:string){return rows.filter(r=>r.retained!==false&&String(r[field]??'')===value).map(r=>({processed_version_id:r.processed_version_id,barcode:r.barcode}))}
+export const defaultMicrobiomeConfig=():Config=>({kind:'comparison',schema_version:4,mode:'microbiome',recipe:'microbiome_diversity_v1',output_language:'zh-CN',processed_source_id:'',abundance_scale:'fraction',rounding_tolerance:0.0002,closure_confirmed:false,closure_basis:'',measurement_pipeline:'',classification_database:'',classification_version:'',host_identity:'',feature_identity:'',taxonomy_columns:['Kingdom','Phylum','Class','Order','Family','Genus'],aggregate_rank:'Genus',taxonomy_na_values:['','NA','N/A','\\N'],group_column:null,unit_column:null,pair_column:null,design:'descriptive',independence_confirmed:false,independence_basis:'',alpha_metrics:['shannon','simpson','observed_features'],alpha_method:'welch_t',contrasts:[],family_contrast_ids:[],beta_inference:false,permutations:999,seed:0,top_n:10})
+
+export function defaultQpcrConfig():Config{return{kind:'comparison',schema_version:3,mode:'qpcr',recipe:'qpcr_relative_quantification_v1',output_language:'zh-CN',file_source_id:'',parse_version_id:'',columns:Object.fromEntries(['plate_id','well','sample_id','biological_unit_id','target_id','cq','detection_status','technical_replicate','condition'].map(k=>[k,k])),targets:['target'],references:['reference'],reference_basis:'',calibrator_conditions:['control'],calibrator_sample_ids:[],quantification:'delta_delta_cq',equal_efficiency_confirmed:false,equal_efficiency_basis:'',efficiencies:{},cross_plate:'separate',cross_plate_basis:'',design:'independent',method:'welch_t',independence_confirmed:false,independence_basis:'',contrasts:[{contrast_id:'treated_control',name:'treated / control',numerator:'treated',denominator:'control'}],family_contrast_ids:['treated_control'],excluded_wells:[],original_checks:[],detected_values:['detected'],nondetected_values:['undetermined','not_detected'],na_values:['','NA','N/A','Undetermined','undetermined'],technical_sd_warning:0.5,time_unit:'',dose_unit:'',paired_plate_policy:'separate',paired_plate_basis:'',namespace:'assay_label',reference_version:''}}
+
+export const defaultSingleCellTopic=(processedId=''):Config=>({kind:'integration',schema_version:2,method:'slingshot',processed_source_id:processedId,
+ annotation_source_id:null,label_ids:[],labels_confirmed:false,label_basis:'',cluster_ids:[],condition_values:[],output_language:'zh-CN',seed:0,purpose:'',
+ representation:'pca',n_components:10,root_cluster:null,root_basis:'',gene_ids:[],tf_ids:[],tf_basis:'',n_trees:100,stability_seed:1,
+ communication_mode:'per_donor',lr_resource_id:'human-demo-literature-v1',lr_ids:[],n_boot:100,min_cells:10})
+
+export const defaultEvidenceMatrix=():Config=>({kind:'candidate',schema_version:2,output_language:'zh-CN',candidates:[],evidence_source_ids:[],integration_result_source_ids:[],independent_support_requests:[],ranking_mode:'lexicographic'})
+
 export function defaultConfig(kind:InsightKind):Config{
  const common={kind,output_language:'zh-CN' as const}
  switch(kind){

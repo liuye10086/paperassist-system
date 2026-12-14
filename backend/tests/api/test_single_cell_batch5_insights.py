@@ -19,7 +19,19 @@ def test_composition_http_plan_freezes_sources_and_label_edit_invalidates_only_d
     label=annotation.json();selections=[]
     def fixed_annotation(version_id):
         return client.get(base+f'/bio-insights/sources/bio_annotation_version/{version_id}/observations',params={'page_size':1})
+    from app.domain.bio_insights.sources import InsightSourceReader
+
+    # An observation read must never enumerate the project's unrelated versions.
+    requests = []
+    read_catalog = InsightSourceReader.catalog
+
+    def track(self, *args, **kwargs):
+        requests.append((kwargs.get('source_id'), kwargs.get('page_size')))
+        return read_catalog(self, *args, **kwargs)
+
+    monkeypatch.setattr(InsightSourceReader, 'catalog', track)
     saved=fixed_annotation(label['id'])
+    assert requests == [(label['id'], 1)]
     assert saved.status_code==200,saved.text
     assert saved.json()['annotation_version']==dict(id=label['id'],name='Reviewed T',version=1,labels=[dict(id='T',name='T cell')])
     assert saved.json()['processed_dataset_version_id']==processed
@@ -27,6 +39,11 @@ def test_composition_http_plan_freezes_sources_and_label_edit_invalidates_only_d
     for kind,source_id,role in [('bio_processed_dataset_version',processed,'processed'),('bio_annotation_version',label['id'],'annotation'),('bio_observation_map_version',mapping.json()['id'],'observation_map')]:
         catalog=client.get(base+'/bio-insights/sources',params=dict(source_kind=kind)).json()
         selected=next(i for i in catalog['items'] if i['source_id']==source_id)
+        exact = client.get(base+'/bio-insights/sources', params=dict(source_kind=kind, source_id=source_id)).json()
+        assert exact['items'] == [selected] and exact['total'] == 1
+        if kind == 'bio_processed_dataset_version':
+            assert selected['observation_level'] == 'cell'
+            assert selected['dataset_name'] and selected['raw_version'] == 1
         selections.append(dict(source_kind=kind,source_id=source_id,role=role,sha256=selected['sha256']))
     cfg=config();cfg.update(processed_source_id=processed,annotation_source_id=label['id'])
     body=dict(name='Composition',kind='comparison',decision='confirmed',expected_revision=0,sources=selections,config=cfg)

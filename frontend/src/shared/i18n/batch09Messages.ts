@@ -70,6 +70,8 @@ export const batch09Messages:Record<string,string> = {
   "分析方法与字段": "Analysis method and fields",
   "尚未明确方法": "Method not yet specified",
   "补交、修订和采纳建议只触发重新检查，不能批准计划。": "Supplementing, revising and adopting suggestions triggers rechecks and does not approve the plan.",
+  "从外部材料补充统计需求": "Add a statistical request from external materials",
+  "补充统计分析方案": "Additional statistical analysis request",
   "明确选择计算来源": "Explicitly select a computation source",
   "整理版本": "Prepared version",
   "补交或更换计算来源": "Supply or replace computation source",

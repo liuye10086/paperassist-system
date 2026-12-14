@@ -3,7 +3,7 @@ import { useI18n } from '../../shared/i18n'
 import type { Project } from '../projects/projectTypes'
 import type { TaskDetailView } from '../projects/reviewViews'
 import type { RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
-import TaskDetail from '../tasks/TaskDetail'
+import TaskDetail from '../tasks/DeferredTaskDetail'
 import ReturnBar from './ReturnBar'
 import type { ReturnTarget } from './returnToken'
 

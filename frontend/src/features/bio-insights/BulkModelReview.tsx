@@ -1,4 +1,5 @@
 import {useI18n} from '../../shared/i18n'
+import {sampleExclusionLabel} from './bulk'
 import type {Design,Source} from './contracts'
 import {DataDetails} from './InsightShared'
 
@@ -6,12 +7,16 @@ export default function BulkModelReview({design,sources}:{design:Design;sources:
  const {t}=useI18n(),model=design.bulk_model
  if(!model)return null
  const sourceName=(id:string)=>sources.find(source=>source.source_id===id)?.title??id
+ const exclusions=design.exclusions?.map(item=>({
+  ...item,
+  reason:t(sampleExclusionLabel(item.reason)),
+ }))
  const rules=model.filter
  const covariates=model.terms.filter(term=>term.term.startsWith('covariate_'))
  return <section className="analysis-detail" aria-label={t('Bulk 模型确认摘要')}>
   <p><strong>{t('模型公式')}</strong> <code>{model.formula}</code></p>
   <p>{t('模型参考组')} · {model.condition_reference} · {t('模型条件水平')} · {model.condition_levels.join(', ')}</p>
-  <ul>{model.terms.map(term=><li key={term.term}>{term.term} · {term.name??term.field} ({term.field}) · {t(term.kind==='continuous'?'连续':'分类')}{term.reference_level&&<> · {t('参考水平')} {term.reference_level}</>}</li>)}</ul>
+  <ul>{model.terms.map(term=><li key={term.term}>{[...new Set([term.term,term.name,term.field].filter(Boolean))].join(' · ')} · {t(term.kind==='continuous'?'连续':'分类')}{term.reference_level&&<> · {t('参考水平')} {term.reference_level}</>}</li>)}</ul>
   <p>{t('所有指定比较共享一次拟合。')}</p>
   <ul>{model.contrasts.map(contrast=><li key={contrast.contrast_id}>{contrast.contrast_id} · <strong>{contrast.numerator} vs {contrast.denominator}</strong> · {t('参考（分母）')} {contrast.denominator}</li>)}</ul>
   <p>{t('DESeq2 size factor 方法')} · {model.size_factor_method}</p>
@@ -27,6 +32,6 @@ export default function BulkModelReview({design,sources}:{design:Design;sources:
      {covariates.map(term=><td key={term.field}>{String(sample.covariates[term.field]??'')}</td>)}
     </tr>)}</tbody>
    </table></div>
-  <DataDetails title="排除样本及原因" value={design.exclusions??[]}/>
+  <DataDetails title="排除样本及原因" value={exclusions??[]}/>
  </section>
 }

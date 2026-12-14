@@ -9,6 +9,7 @@ from app.db.database import database_connection
 from app.domain.manuscript_writing.execution import run_manuscript_writing_task
 from app.domain.tasks.file_parse_execution import run_parse_file_task
 from app.main import app
+from app.maintenance.manuscript_writing_audit import audit_manuscript_writing
 from tests.api.test_customer_sci_workflow import article_request, sci_project, upload_docx
 from tests.api.test_customer_workspace import sign_in
 from tests.api.test_manuscript_writing_live import LiveFixture
@@ -172,3 +173,16 @@ def test_customer_revises_generated_text_with_feedback_without_publishing_or_add
         assert request(client, 'GET', advice_url)['candidate'] is None
         assert request(client, 'GET', project + '/sci-current-draft')['draft']['request_id'] == follow_up['id']
         assert advice_task['id'] not in {item['request_id'] for item in request(client, 'GET', project + '/draft-history')['items']}
+
+        # Advice completes without creating or publishing a draft. A missing
+        # or partial reply is still an integrity error after completion.
+        with database_connection() as db:
+            checks = audit_manuscript_writing(db)
+            assert all(check['invalid'] == 0 for check in checks), checks
+        with database_connection(write=True) as db:
+            db.execute("UPDATE manuscript_writing_requests SET draft_chat_json=NULL WHERE task_id=%s",
+                       (advice_task['id'],))
+        with database_connection() as db:
+            checks = audit_manuscript_writing(db)
+            assert next(check for check in checks if check['column'] == 'owner_frozen_candidate_publication')['invalid'] == 1
+        assert client.get(advice_url + '/draft-reader?revision=1').status_code == 409

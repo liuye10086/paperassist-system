@@ -7,6 +7,8 @@ import time
 
 import pytest
 
+from tests.queue.delivery_crash_support import replay_published
+
 from app.db.database import database_connection
 from app.domain.dataset_preparation.service import candidate_id
 from tests.api.test_analysis import add_file,client  # noqa: F401
@@ -146,10 +148,9 @@ def test_preview_and_publication_process_death_recover_with_unique_publish(clien
         assert done['status'] == 'succeeded' and done['current_attempt'] == 3,done
         result = client.get('/api/v1/tasks/'+task['id']+'/dataset-preparation').json()['result']
         assert client.get(result['download_url']).content == candidate_bytes
-        with database_connection(write=True) as db:
+        with database_connection() as db:
             assert db.execute('SELECT count(*) AS n FROM prepared_dataset_versions WHERE task_id=%s',(task['id'],)).fetchone()['n'] == 1
-            db.execute('UPDATE task_outbox SET published_at=NULL,available_at=clock_timestamp() WHERE task_id=%s',(task['id'],))
-        time.sleep(3)
+        replay_published(stack, worker_stack, task['id'])
         assert client.get('/api/v1/tasks/'+task['id']).json()['current_attempt'] == 3
     assert [item['version'] for item in client.get(base+'/prepared-dataset-versions').json()['items']] == [2,1]
     assert_local_only(tmp_path)

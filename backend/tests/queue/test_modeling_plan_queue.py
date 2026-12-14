@@ -6,11 +6,11 @@ import os
 import pytest
 from app.db.database import database_connection
 from tests.api.test_analysis import client
-from tests.helpers.modeling import sample,selection,approve,prepared_modeling
+from tests.helpers.modeling import sample,selection,prepared_modeling
 from tests.integration.test_correlation_plan import prepared_correlations
 from tests.integration.test_comparison_plan import make_plan
 from tests.helpers.analysis_plan import review_plan,plan_decision,decide_plan
-from tests.queue.test_analysis_plan_queue import bootstrap
+from tests.queue.test_analysis_plan_queue import bootstrap, run_saved_statistics, revalidate_in_worker
 from tests.queue.test_correlation_plan_queue import wait_status as wait_review_status
 from tests.queue.test_dataset_queue import wait_task
 from tests.queue.test_real_worker import isolated_worker_stack,worker_stack
@@ -55,7 +55,7 @@ def test_modeling_missing_role_releases_worker_and_recovers_once(client,isolated
     assert accepted.status_code==202,accepted.text
     assert wait_task(client,task['id'])['status']=='succeeded'
     assert decide_plan(client,task,approval,'modeling-confirm').json()==accepted.json()
-    response=statistics_post(client, base+'/analysis-runs',json={'expected_revision':1})
+    response=statistics_post(client, base+'/analysis-runs', wait_for_task=wait_task, json={'expected_revision':1})
     assert response.status_code==200,response.text
     assert response.json()['statistics']['method']=='roc_auc'
     with database_connection() as db:
@@ -66,31 +66,27 @@ def test_modeling_missing_role_releases_worker_and_recovers_once(client,isolated
 
 
 def test_windows_modeling_results_rebuild_in_linux(client,isolated_worker_stack,tmp_path):
+    prepared_cases = []
     for method in ('ols','logistic','roc_auc','kaplan_meier'):
         base,_,prepared=prepared_modeling(client,method)
-        task,_=make_plan(client,base,prepared,selection(method,prepared['source']['sheet_name']),key='platform-'+method)
-        approve(client,task)
-        response=statistics_post(client, base+'/analysis-runs',json={'expected_revision':1})
-        assert response.status_code==200,response.text
-    stack=isolated_worker_stack;bootstrap(stack,tmp_path)
-    code='''import json
-from app.workers.config import load_secrets
-load_secrets()
-from app.db.database import database_connection
-from app.core.config import get_data_dir
-from app.adapters.storage import ProjectStore
-with database_connection() as db:
+        prepared_cases.append((base, prepared, method))
+    plans = [(base, make_plan(client, base, prepared, selection(method, prepared['source']['sheet_name']),
+                              key='platform-'+method)[0]) for base, prepared, method in prepared_cases]
+    stack = isolated_worker_stack
+    assert len(run_saved_statistics(client, stack, tmp_path, plans)) == len(plans)
+    code='''with database_connection() as db:
     rows=db.execute('SELECT a.*,f.project_id,p.owner_id FROM analysis_runs a JOIN files f ON f.id=a.file_id JOIN projects p ON p.id=f.project_id').fetchall()
 assert len(rows)==4
 for row in rows:
-    expected=json.loads(row['result_json'])
-    store=ProjectStore(get_data_dir(),owner_id=row['owner_id'])
-    actual=store.analysis_result_by_id(row['project_id'],row['file_id'],row['id'])
-    assert actual==expected
-    print('MODELING_PLATFORM_OK:'+actual['statistics']['method'])
+    with numeric_execution_scope(timeout_seconds=60), verification_scope():
+        expected=json.loads(row['result_json'])
+        store=ProjectStore(get_data_dir(),owner_id=row['owner_id'])
+        actual=store.analysis_result_by_id(row['project_id'],row['file_id'],row['id'])
+        assert actual==expected
+        print('MODELING_PLATFORM_OK:'+actual['statistics']['method'])
 print('WINDOWS_TO_LINUX_MODELING_OK:4')
 '''
-    output=worker_stack.compose(stack,['exec','-T','worker','python','-c',code],timeout=180)
+    output = revalidate_in_worker(stack, code, timeout=180)
     assert 'WINDOWS_TO_LINUX_MODELING_OK:4' in output,output
     with database_connection() as db:
         assert db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n']==0

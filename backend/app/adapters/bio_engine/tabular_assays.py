@@ -417,14 +417,19 @@ def _figure(writer,key,title,plot,data,params,data_member=None,matrix_rows=None)
     from matplotlib import pyplot as plt
     from matplotlib.font_manager import FontProperties
     font=Path('/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc')
-    if font.is_file():plt.rcParams.update({'font.family':FontProperties(fname=str(font)).get_name(),'axes.unicode_minus':False})
-    fig,ax=plt.subplots(figsize=(6,4));plot(ax)
-    ax.set_title(title,fontproperties=FontProperties(fname=str(font)) if font.is_file() else None)
-    fig.tight_layout()
-    for fmt in ('png','tiff','svg'):
-        path=writer.root/(key+'_'+fmt+'.'+fmt);fig.savefig(path,format=fmt,dpi=150,metadata={'Date':None} if fmt=='svg' else None)
-        writer.existing(key+'_'+fmt,path,fmt,'figure')
-    plt.close(fig)
+    style={'font.family':FontProperties(fname=str(font)).get_name(),'axes.unicode_minus':False} if font.is_file() else {}
+    with plt.rc_context(style):
+        fig,ax=plt.subplots(figsize=(6,4))
+        try:
+            plot(ax)
+            ax.set_title(title,fontproperties=FontProperties(fname=str(font)) if font.is_file() else None)
+            fig.tight_layout()
+            for fmt in ('png','tiff','svg'):
+                path=writer.root/(key+'_'+fmt+'.'+fmt)
+                fig.savefig(path,format=fmt,dpi=150,metadata={'Date':None} if fmt=='svg' else None)
+                writer.existing(key+'_'+fmt,path,fmt,'figure')
+        finally:
+            plt.close(fig)
     if data_member is None:
         data_member = key + '_data'
         if matrix_rows is None:

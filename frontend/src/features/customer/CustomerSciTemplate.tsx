@@ -8,6 +8,8 @@ import {IntakeError, intakeRequest, projectBase} from '../research-intake/api'
 import {useResearchRead} from '../research-results/api'
 import {useSciListDrag} from './useSciListDrag'
 import JournalCatalog from '../journals/JournalCatalog'
+import type { SciSettings } from './sciProjectSettings'
+import type {SciResources} from './CustomerSciResources'
 
 type FormatField = Pick<SciSection, 'en' | 'zh'>
 type FormatGuide = {
@@ -19,6 +21,7 @@ type FormatRow = {id: string; field: FormatField; number: number; wordField?: tr
 type ChapterGroup = {id: string; sections: SciSection[]; endIndex: number}
 
 type TemplateSettings = {
+  target_journal?: SciSettings['target_journal']
   revision: number
   article_type: SciTemplate['article_type'] | null
   selected_template_id: string | null
@@ -85,13 +88,35 @@ function FormatItem({en, zh, fields, number, children}: FormatField & {
   </div>
 }
 
+// Called only from the explicit template action, never from opening a resource URL.
+async function saveEmptySciResources(projectId:string, templateId:string, revision:number, signal:AbortSignal) {
+  const path = projectBase(projectId) + '/sci-resources'
+  const empty = (state:SciResources) => state?.template_id === templateId &&
+    Array.isArray(state.chapters) && state.chapters.length > 0 &&
+    Array.isArray(state.figures) && !state.figures.length &&
+    Array.isArray(state.placements) && !state.placements.length
+  try {
+    const current = await intakeRequest<SciResources>(path, {signal})
+    if (!empty(current) || current.revision !== revision || signal.aborted) return false
+    const saved = await intakeRequest<SciResources>(path, {
+      method:'PUT', headers:{'Content-Type':'application/json'}, signal,
+      body:JSON.stringify({expected_revision:revision, placements:[]}),
+    })
+    return empty(saved) && (saved.revision === revision || saved.revision === revision + 1)
+  } catch (cause) {
+    // A stale catalogue, unavailable source or uncertain save opens the existing resource editor.
+    if (signal.aborted || cause instanceof IntakeError && [401,403].includes(cause.status)) throw cause
+    return false
+  }
+}
+
 export default function CustomerSciTemplate({projectId, language, headingRef, registerLeaveGuard, onDetails, onContinue}: {
   projectId: string
   language: Locale
   headingRef: Ref<HTMLHeadingElement>
   registerLeaveGuard: RegisterLeaveGuard
   onDetails: () => void
-  onContinue: () => void
+  onContinue: (skipResources: boolean) => void
 }) {
   const {t, locale} = useI18n()
   const url = projectBase(projectId) + '/sci-template'
@@ -110,6 +135,7 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
   }, [])
 
   const settings = read.data
+  const journal = settings?.target_journal
   const options = Array.isArray(settings?.templates)
     ? settings.templates.filter(template => validSciTemplate(template) && template.article_type === settings.article_type)
     : []
@@ -139,7 +165,6 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
     return {rows, attachedRows, optionalRows}
   })
   const review = template?.article_type === 'narrative_review'
-  const applied = selected && settings?.figure_workflow === true && (!review || settings.combine_review_topics === true)
   const dirty = !sameSections(sections, savedSections)
   const locked = saving || read.loading || !read.valid
   useDraftLeaveGuard(registerLeaveGuard, dirty, saving)
@@ -156,7 +181,7 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
     if (template) setEditedSections({templateId: template.id, sections: value})
     setError('')
   }
-  const sectionDrag = useSciListDrag({items:chapterGroups, id:group => group.id, locked, snapToSlot:true,
+  const {listRef, sorting, row:dragRow, handle:dragHandle} = useSciListDrag({items:chapterGroups, id:group => group.id, locked, snapToSlot:true,
     onReorder: groups => updateSections(groups.flatMap(group => group.sections)),
     range:() => ({first:1, last:chapterGroups.length - 2})})
 
@@ -188,7 +213,8 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
           review && response.combine_review_topics !== true) {
         throw new Error('模板保存结果待确认，请重试。')
       }
-      onContinue()
+      const empty = await saveEmptySciResources(projectId, template.id, response.revision, controller.signal)
+      if (!controller.signal.aborted) onContinue(empty)
     } catch (cause) {
       if (controller.signal.aborted) return
       setError(safeError(cause, 'SCI 模板保存失败，请重试。'))
@@ -205,7 +231,7 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
   const outlineLabel = t(formatGuide ? '稿件结构' : '初稿章节')
   return <section className="customer-section sci-template-step">
     <h1 ref={headingRef} tabIndex={-1} className="visually-hidden">{t('模板设定和资源配置')}</h1>
-    <JournalCatalog projectId={projectId} />
+    <JournalCatalog projectId={projectId} initialQuery={journal?.name ?? (journal?.choice === 'science' ? 'Science' : '')} />
     <div className="sci-template-panel">
       {read.error ? <p role="alert" className="error-panel">{t(read.error)}{' '}
         <button type="button" onClick={read.refresh}>{t('重试')}</button></p>
@@ -232,8 +258,8 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
               </button>
             </div>
             <ol className="sci-sortable-list" role="list" aria-label={outlineLabel}
-              ref={sectionDrag.listRef} data-sorting={sectionDrag.sorting || undefined}>
-              {chapterGroups.map((group, index) => <li key={group.id} {...sectionDrag.row(index)}>
+              ref={listRef} data-sorting={sorting || undefined}>
+              {chapterGroups.map((group, index) => <li key={group.id} {...dragRow(index)}>
                 {chapterRows[index].rows.map(({section, number}, position) => {
                   const level = sectionLevel(section)
                   const fixed = section.id === 'title' || section.id === 'references'
@@ -243,11 +269,11 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
                   const hasSubheadings = next && sectionLevel(next) > level
                   return <div key={section.id} className={`sci-template-outline-row${level > 1 ? ' sci-template-subheading' : ''}`}>
                     <div className="sci-template-section-row">
-                      {position === 0 && <DragHandle {...sectionDrag.handle(index)} fixed={fixed} heading={heading} />}
+                      {position === 0 && <DragHandle {...dragHandle(index)} fixed={fixed} heading={heading} />}
                       <span className="sci-template-number" aria-hidden="true">{position === 0 ? `${number}.` : number}</span>
                       {fields.map(field => <textarea key={field} className="sci-template-title" rows={1} maxLength={200} disabled={locked}
-                        ref={field === fields[0] && focusNewSection.current === section.id ? input => {
-                          if (input) {
+                        ref={field === fields[0] ? input => {
+                          if (input && focusNewSection.current === section.id) {
                             input.focus()
                             focusNewSection.current = null
                           }
@@ -292,7 +318,7 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
     </div>
     {template && <footer className="customer-step-actions">
       <button type="button" className="button-primary" disabled={!canSave} onClick={() => void applyTemplate()}>
-        {t(saving ? '正在保存……' : applied && !dirty ? '继续资源配置' : '使用模板并继续')}
+        {t(saving ? '正在保存……' : '使用模板并继续')}
       </button>
     </footer>}
   </section>

@@ -42,6 +42,7 @@ type MaterialsProps = {
   registerLeaveGuard: RegisterLeaveGuard
   forWriting?: 'sci' | 'thesis'
   onRequirements?: () => void
+  onSkipFigures?: () => void
   active?: boolean
   supplement?: SupplementMode
   /** Called once a file appears that was not on the first page when it was first read (B03 task 7). */
@@ -67,7 +68,7 @@ export default function CustomerMaterials({onContinue, onUnavailable, ...props}:
   return <MaterialsContent {...props} view={{kind:'upload', onContinue, onUnavailable}} />
 }
 
-function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, forWriting, onRequirements, active = true, supplement, onUploaded, analysisPicks = [], onAnalysisResults, analysisResultsRef }: MaterialsProps & {view: MaterialsView}) {
+function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, forWriting, onRequirements, onSkipFigures, active = true, supplement, onUploaded, analysisPicks = [], onAnalysisResults, analysisResultsRef }: MaterialsProps & {view: MaterialsView}) {
   const { t } = useI18n()
   const simpleSci = forWriting === 'sci' && !onRequirements
   const thesis = forWriting === 'thesis'
@@ -80,6 +81,14 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
   const [kind, setKind] = useState<'documents' | 'bio'>('documents')
   const [page, setPage] = useState(1)
   const [editing, setEditing] = useState<{ file: PaperFile; note?: PaperMaterialNote; targets: PaperMaterialTarget[]; prefill?: string } | null>(null)
+  // The upload list filters out files that belong to batches. Only the assembly
+  // catalogue can tell us whether there are images, existing groups or work in progress.
+  const checkFigures = !!onSkipFigures && (simpleSci || thesis)
+  const figurePath = thesis ? '/thesis-figures' : '/sci-figures'
+  const assembly = useResearchRead<{available:{total:number};groups:{total:number};has_pending:boolean}>(
+    projectBase(projectId) + figurePath + '/assembly?page=1&group_page=1&page_size=1', active && checkFigures)
+  const skipFigures = checkFigures && assembly.valid && !assembly.error && !assembly.loading &&
+    assembly.data?.available?.total === 0 && assembly.data.groups?.total === 0 && assembly.data.has_pending === false
   const filesUrl = projectBase(projectId) + '/files'
   const historyFilter = kind === 'documents' ? 'outside_document_batches=true' : 'outside_batch_profile=bioinformatics_v1'
   const files = useResearchRead<FilePage>(`${filesUrl}?page=${page}&page_size=${pageSize}${groupUploads ? `&${historyFilter}` : ''}`, active)
@@ -100,6 +109,7 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
     ? progress.data.requirement_version : null
   const refreshFiles = () => {
     files.refresh()
+    if (checkFigures) assembly.refresh('invalidate')
     if (groupUploads && onUploaded) recentUploads.refresh()
     if (supplementing) recent.refresh()
   }
@@ -256,8 +266,9 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
     </div>
     {!groupUploads && filePagination}
     {view.kind === 'upload' && !supplementing && <footer className="customer-step-actions">
-      <button type="button" className="button-primary" disabled={noteFile !== null} onClick={view.onContinue}>
-        {t(thesis || simpleSci ? '下一步 图件拼版' : forWriting ? '下一步 稿件与复核' : '下一步 选择需求')}
+      <button type="button" className="button-primary" disabled={noteFile !== null} onClick={skipFigures ? onSkipFigures : view.onContinue}>
+        {t(skipFigures ? thesis ? '下一步 模板与资料整理' : '下一步 模板设定和资源配置'
+          : thesis || simpleSci ? '下一步 图件拼版' : forWriting ? '下一步 稿件与复核' : '下一步 选择需求')}
       </button>
     </footer>}
   </div>

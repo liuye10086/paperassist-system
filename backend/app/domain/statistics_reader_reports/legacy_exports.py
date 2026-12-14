@@ -10,7 +10,7 @@ from app.domain.bioinformatics.service import append_checkpoint
 from app.domain.research_results.reports import ResearchReportService, OUTPUT_POLICY, narrative_required
 from app.domain.research_results.contracts import ResearchReportRequest
 from app.domain.source_byte_verification import VerificationPhase
-from .narrative import ADAPTER_VERSION, ORIGIN
+from .narrative import ADAPTER_VERSION, CURRENT_CONTEXT_SCHEMA, ORIGIN, STANDARD_CONTEXT_SCHEMA, paired_presentation
 
 POLICY = 'statistics_reader_export_v1'
 RENDERER = 'statistics_reader_report_v1'
@@ -30,14 +30,17 @@ def bind_request(db, task, key, request_sha):
         project_id=task['project_id'],user_id=task['user_id'],task_id=task['id'],request_key=key,request_digest=request_sha))
 
 
-def word_request_key(explanation_id, revision, question):
-    return 'word-report-v3:' + digest([explanation_id, revision, question])
+def word_request_key(explanation_id, revision, question, result=None):
+    # Existing receipts and report IDs remain immutable. A new presentation of
+    # the same explanation must not resolve to a prior generation's Word file.
+    schema = CURRENT_CONTEXT_SCHEMA if result and paired_presentation(result) else STANDARD_CONTEXT_SCHEMA
+    return 'word-report-v3:' + digest([explanation_id, revision, question, schema])
 
 
-def current_word_key(db, project, explanation_id, revision):
+def current_word_key(db, project, explanation_id, result):
     from app.domain.reader_reports.question import current_report_question
     question = current_report_question(db, project['id'], project['research_topic'])
-    return word_request_key(explanation_id, revision, question)
+    return word_request_key(explanation_id, result['setup_revision'], question, result)
 
 
 def reusable_task(db, store, project, key, request_sha, word_key):
@@ -115,7 +118,7 @@ class StatisticsLegacyReportService(ResearchReportService):
             source_snapshot_sha256=digest(snapshot), source_file_ids=sorted({f for b in bindings for f in b.source_file_ids}))
         if task['task_type'] == 'word_report':
             snapshot['reader_export']['report_request_key'] = word_request_key(
-                snapshot['explanation']['id'], snapshot['result']['setup_revision'], prepared['report_question'])
+                snapshot['explanation']['id'], snapshot['result']['setup_revision'], prepared['report_question'], snapshot['result'])
         else:
             task['input_digest'] = digest(snapshot)
         return content, bindings
@@ -161,13 +164,16 @@ class StatisticsLegacyReportService(ResearchReportService):
         snapshot = task['input_snapshot']; marker = snapshot['reader_export']
         from app.domain.research_results.report_renderer import frozen_report_renderer
         frozen_report_renderer(marker['renderer_identity'])
+        collection_snapshot = None
         if task['task_type'] == 'collection_word_report':
             from app.adapters.collection_store import CollectionStore
             from app.domain.report_collections.service import scoped_store
-            CollectionStore(scoped_store(task['user_id'], self.store.config, self.assets.directory)).verify_task_snapshot(db, task)
+            repository = CollectionStore(scoped_store(task['user_id'], self.store.config, self.assets.directory))
+            collection_snapshot = repository.require_build_request(db, task)
         with VerificationPhase(db, self.assets, task['project_id']) as phase:
             content, _, payload = self._freeze_in_phase(db, task['project_id'],
-                ResearchReportRequest.model_validate(marker['request']), phase=phase, progress=progress)
+                ResearchReportRequest.model_validate(marker['request']), phase=phase, progress=progress,
+                collection_snapshot=collection_snapshot)
         row = self.require(db, 'research_report_versions', task['project_id'], marker['report_version_id'])
         if row['task_id'] != task['id'] or row['content_json'] != content or digest(content) != marker['content_sha256']:
             raise invalid()

@@ -1,3 +1,4 @@
+import '../../features/projects/ProjectResources'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -99,10 +100,12 @@ async function navigateSection(user: ReturnType<typeof userEvent.setup>, label: 
   } else {
     await user.click(nav.getByRole('button', { name: label }))
   }
+  await act(() => vi.dynamicImportSettled())
   if (label === '数据分析' && !screen.queryByRole('region', { name: '已保存分析' })) {
     await user.click(await screen.findByRole('button', { name: /表格数据与统计/ }))
+    await act(() => vi.dynamicImportSettled())
   }
-  if (label === '项目文件') await user.click(screen.getByRole('button', { name: '已上传文件' }))
+  if (label === '项目文件') await user.click(await screen.findByRole('button', { name: '已上传文件' }))
 }
 async function savedWorkspace() {
   const user = await open()
@@ -271,6 +274,8 @@ test('A to B to A ignores a first-instance project 404 whose clone body arrives 
   mock.override(() => undefined)
   window.history.pushState(null, '', listRoute)
   fireEvent.popState(window)
+  await act(() => vi.dynamicImportSettled())
+  await screen.findByRole('button', { name: '已上传文件' })
   fireEvent.click(await screen.findByRole('button', { name: `预览 ${file.filename}` }))
   await screen.findByRole('cell', { name: '10' })
   await act(async () => { cloneBody.resolve({ detail: { code: 'project_not_found' } }) })

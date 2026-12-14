@@ -33,9 +33,9 @@ def projection(result,labels):
         ('n','event_n','censored_n','max_time','points','risk_table')}} for i,group in enumerate(stats['groups'])]}
 
 
-def build_material(result,rows,*,external=None):
+def build_material(result,rows,*,external=None,caption_version=1):
     from app.domain.external_material import contract_labels
-    if not modeling_artifact(result) or external is None:
+    if not modeling_artifact(result) or external is None or type(caption_version) is not int or caption_version not in (1, 2):
         raise StorageError('task_source_conflict','建模图必须确认本次必要外发范围。',409)
     labels=contract_labels(result,None,external,'boxplot')
     stats=result['statistics']; kind=result['result_type']; language=artifact_language(result)
@@ -52,9 +52,24 @@ def build_material(result,rows,*,external=None):
         {'regression':'Local effect forest plot','roc':'ROC curve','survival':'Kaplan–Meier survival curve'})[kind]
     caption=(f'纳入 {stats["n"]} 条完整记录；排除 {result["check"]["excluded_count"]} 行。' if zh else
         f'{stats["n"]} complete observations; {result["check"]["excluded_count"]} excluded rows. ')
-    caption+=('森林图仅核对本地效应投影与绘图，不独立重新拟合回归。' if zh else 'Forest verification covers local effect projection and rendering; regression is not independently refitted.') if kind=='regression' else (
-        '云端根据匿名必要数值独立计算曲线；期望曲线仅保留本地。' if zh else 'Cloud curves are independently computed from necessary anonymous observations; expected curves remain local.')
-    if kind=='roc': caption+=(' 评估角色：' if zh else ' Evaluation role: ')+stats['evaluation_role']
+    if caption_version == 1:
+        caption+=('森林图仅核对本地效应投影与绘图，不独立重新拟合回归。' if zh else 'Forest verification covers local effect projection and rendering; regression is not independently refitted.') if kind=='regression' else (
+            '云端根据匿名必要数值独立计算曲线；期望曲线仅保留本地。' if zh else 'Cloud curves are independently computed from necessary anonymous observations; expected curves remain local.')
+        if kind=='roc': caption+=(' 评估角色：' if zh else ' Evaluation role: ')+stats['evaluation_role']
+    else:
+        config['caption_version'] = caption_version
+        if kind == 'roc':
+            from app.domain.figure_workbench.explanation_facts import _MODEL_VALUES
+            direction = _MODEL_VALUES[stats['direction']][not zh]
+            role = _MODEL_VALUES.get(stats['evaluation_role'], ('未记录', 'Not recorded'))[not zh]
+            caption += (f'{direction}。评估方式由研究者声明为{role}。' if zh else
+                        f'{direction}. Evaluation as declared by the researcher: {role}.')
+        elif kind == 'survival':
+            caption += ('曲线表示随访期间的生存概率，未进行组间生存检验。' if zh else
+                        'Curves show survival probabilities during follow-up. No between-group survival test was performed.')
+        else:
+            caption += ('点表示各回归项的估计值，横线表示可用的置信区间。' if zh else
+                        'Points show fitted estimates. Horizontal lines show available confidence intervals.')
     text={'title':title,'x_label':('效应' if zh else 'Effect') if kind=='regression' else ('假阳性率' if zh else 'False positive rate') if kind=='roc' else config['time_unit'],
         'y_label':('变量' if zh else 'Variable') if kind=='regression' else ('真阳性率' if zh else 'True positive rate') if kind=='roc' else ('生存概率' if zh else 'Survival probability'),'caption':caption}
     base={'schema_version':4,'figure_kind':figure_kind(result),'language':language,'variables':variables,'plot_config':config}
@@ -79,7 +94,8 @@ def validate_figure_source(assets,project_id,file_id,result,figure):
     from app.domain.artifact_contracts import figure_renderer
     try:
         data=load_input(assets,project_id,file_id,result)
-        _,expected=build_material(result,data['rows'],external=figure.get('external_processing'))
+        _,expected=build_material(result,data['rows'],external=figure.get('external_processing'),
+                                  caption_version=figure['plot_config'].get('caption_version',1))
         expected.update(method={'id':result['statistics']['method'],'verification_scope':expected['plot_config']['verification_scope']},
             engine={'id':figure_renderer(result),'provider':'openai_code_interpreter'},figure_number=1,
             plan_sha256=result['analysis_plan']['sha256'],verification={'status':'matched'})

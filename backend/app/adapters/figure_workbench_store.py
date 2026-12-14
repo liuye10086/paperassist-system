@@ -10,14 +10,11 @@ from psycopg.types.json import Jsonb
 from app.adapters.task_store import TaskStore,source_conflict
 from app.core.exceptions import StorageError
 from app.domain.external_processing import digest
-from app.domain.figure_workbench.contracts import FigureConfig,RENDERER
+from app.domain.figure_workbench.contracts import FigureConfig, RENDERER, semantic
 from app.domain.figure_workbench.sources import load_source,calculate,fields_for
 from app.domain.figure_workbench.kernel import TOOL_VERSION
 from app.domain.figure_workbench.presentation import contract_version,renderer_for,enrich_material
 
-
-def semantic(config):return {k:v for k,v in config.items() if k!='style'}
-def text_identity(config):return {k:config['style'][k] for k in ('title','caption','aliases','display_order')}
 
 def projection_binding(row,result,projection):
     return {'analysis_run_id':result['id'],'setup_revision':result['setup_revision'],
@@ -47,6 +44,10 @@ class FigureWorkbenchStore:
             JOIN figure_configurations c ON c.id=v.configuration_id JOIN analysis_runs a ON a.id=c.analysis_run_id
             WHERE v.id=%s AND c.project_id=%s AND c.analysis_run_id=%s AND a.file_id=%s'''+(' FOR UPDATE OF v' if lock else ''),(version_id,project_id,run_id,file_id)).fetchone()
         if not row:raise StorageError('figure_missing','图表配置不存在。',404)
+        return self._validated_version(row)
+
+    @staticmethod
+    def _validated_version(row):
         row=dict(row);config=FigureConfig.model_validate(row['config_json']).model_dump()
         if row['sha256']!=digest({'config':config,'source':row['source_json']}):raise source_conflict()
         contract_version(row['source_json'])
@@ -85,40 +86,73 @@ class FigureWorkbenchStore:
             if parent['sha256']!=digest({'config':parent['config_json'],'source':parent['source_json']}):raise source_conflict()
             own=parent
         raise source_conflict()
-    def _entry(self,db,row):
-        fig=db.execute('SELECT figure_json FROM figures WHERE figure_config_version_id=%s',(row['id'],)).fetchone()
-        figure=json.loads(fig['figure_json']) if fig else None
-        task=db.execute("SELECT * FROM tasks WHERE project_id=%s AND task_type='figure_workbench' AND input_snapshot->'figure_workbench'->>'version_id'=%s ORDER BY created_at DESC,id DESC LIMIT 1",(row['project_id'],row['id'])).fetchone()
-        explanation=explanation_task=None
-        reuse_state = {}
-        if figure:
+    def _entry(self, db, row):
+        # New revisions can inherit a projection. They cannot yet have tasks or
+        # artifacts, so saving does not need to query any of those tables.
+        return {'id': row['configuration_id'], 'revision': row['revision'], 'version': self.public_version(row),
+                'projection': self._projection(db, row), 'projection_task': None, 'projection_check': None,
+                'figure': None, 'task': None, 'explanation': None, 'explanation_task': None}
+
+    def _saved_entry(self, db, row, result, sheet, fields):
+        entry = self._entry(db, row)
+        fig = db.execute('SELECT id,figure_json,renderer_version FROM figures WHERE figure_config_version_id=%s',
+                         (row['id'],)).fetchone()
+        task = db.execute("""SELECT * FROM tasks WHERE project_id=%s AND task_type='figure_workbench'
+            AND input_snapshot->'figure_workbench'->>'version_id'=%s ORDER BY created_at DESC,id DESC LIMIT 1""",
+            (row['project_id'], row['id'])).fetchone()
+        if task:
+            entry['task'] = self.tasks.public_task(dict(task))
+        if fig:
             from app.domain.figure_workbench.explanations import version_for
-            exp=db.execute('SELECT explanation_json FROM explanations WHERE figure_id=%s ORDER BY (engine_version=%s) DESC,id DESC LIMIT 1',(figure['id'],version_for(figure))).fetchone()
-            explanation=json.loads(exp['explanation_json']) if exp else None
-            # State is a display surface too: validate the same frozen facts as downloads.
-            verified=read_bundle(self.assets,row['project_id'],figure['id'],explanation['id'] if explanation else None)
-            figure,explanation=verified['figure'],verified['explanation']
-            et=db.execute("SELECT * FROM tasks WHERE project_id=%s AND task_type='figure_explanation' AND input_snapshot->'figure'->>'id'=%s ORDER BY created_at DESC,id DESC LIMIT 1",(row['project_id'],figure['id'])).fetchone()
-            explanation_task=self.tasks.public_task(dict(et)) if et else None
-            if et and not explanation:
+            figure = json.loads(fig['figure_json'])
+            exp = db.execute('''SELECT id,explanation_json,engine_version FROM explanations
+                WHERE figure_id=%s ORDER BY (engine_version=%s) DESC,id DESC LIMIT 1''',
+                (fig['id'], version_for(figure))).fetchone()
+            # Share only the immutable source. Every image, decision, projection and
+            # explanation still goes through the same checks as an individual download.
+            bundle = self._verified_bundle(row, result, sheet, entry['projection'], fig, exp, fields)
+            entry['figure'], entry['explanation'] = bundle['figure'], bundle['explanation']
+            et = db.execute("""SELECT * FROM tasks WHERE project_id=%s AND task_type='figure_explanation'
+                AND input_snapshot->'figure'->>'id'=%s ORDER BY created_at DESC,id DESC LIMIT 1""",
+                (row['project_id'], figure['id'])).fetchone()
+            if et:
+                entry['explanation_task'] = self.tasks.public_task(dict(et))
+            if et and not entry['explanation']:
                 from app.domain.figure_workbench.tasks import local_reuse_blocked
                 if local_reuse_blocked(db, row['project_id'], row['id'], figure['id']):
-                    reuse_state['explanation_reuse_blocked'] = True
-        pending=self._pending(db,row)
-        return {**reuse_state,'projection_task':self.tasks.public_task(pending[0]) if pending else None,'projection_check':self._check_view(row,*pending) if pending else None,'id':row['configuration_id'],'revision':row['revision'],'version':self.public_version(row),'projection':self._projection(db,row),'figure':figure,'task':self.tasks.public_task(dict(task)) if task else None,'explanation':explanation,'explanation_task':explanation_task}
-    def state(self,project_id,file_id,run_id):
-        result,sheet=load_source(self.assets,project_id,file_id,run_id)
-        from app.domain.artifact_contracts import figure_kind,artifact_language
-        primary=figure_kind(result); primary='boxplot' if primary in ('group_boxplot','paired_connected') else primary
+                    entry['explanation_reuse_blocked'] = True
+        pending = self._pending(db, row)
+        if pending:
+            entry['projection_task'] = self.tasks.public_task(pending[0])
+            entry['projection_check'] = self._check_view(row, *pending)
+        return entry
+
+    def state(self, project_id, file_id, run_id):
+        from app.domain.artifact_contracts import figure_kind, artifact_language
+        from app.domain.figure_workbench.explanations import suggest_reuse
+        result, sheet = load_source(self.assets, project_id, file_id, run_id)
+        fields = {f['column']: f for f in fields_for(sheet)}
+        primary = figure_kind(result)
+        if primary in ('group_boxplot', 'paired_connected'):
+            primary = 'boxplot'
+        grouped = {}
         with self.tasks.connection() as db:
-            self.tasks.require_project(db,project_id)
-            rows=db.execute('''SELECT v.*,c.project_id,c.analysis_run_id FROM figure_config_versions v JOIN figure_configurations c ON c.id=v.configuration_id
-                WHERE c.project_id=%s AND c.analysis_run_id=%s ORDER BY c.created_at,v.revision DESC''',(project_id,run_id)).fetchall()
-            entries=[self._entry(db,self._version(db,project_id,file_id,run_id,row['id'])) for row in rows]
-        current=[]
-        for e in entries:
-            if not any(c['id']==e['id'] for c in current): current.append({**e,'versions':[v for v in entries if v['id']==e['id']]})
-        return {'configurations':current,'available_kinds':[primary,'line','bar','violin'],'fields':fields_for(sheet),'language':artifact_language(result)}
+            self.tasks.require_project(db, project_id)
+            rows = db.execute('''SELECT v.*,c.project_id,c.analysis_run_id,c.current_revision
+                FROM figure_config_versions v JOIN figure_configurations c ON c.id=v.configuration_id
+                JOIN analysis_runs a ON a.id=c.analysis_run_id
+                WHERE c.project_id=%s AND c.analysis_run_id=%s AND a.file_id=%s
+                ORDER BY c.created_at,c.id,v.revision DESC''', (project_id, run_id, file_id)).fetchall()
+            for row in rows:
+                entry = self._saved_entry(db, self._validated_version(row), result, sheet, fields)
+                grouped.setdefault(entry['id'], []).append(entry)
+        current = []
+        for versions in grouped.values():
+            suggest_reuse(versions, result)
+            current.append({**versions[0], 'versions': versions})
+        return {'configurations': current, 'available_kinds': [primary, 'line', 'bar', 'violin'],
+                'fields': list(fields.values()), 'language': artifact_language(result)}
+
     def save(self,project_id,file_id,run_id,request):
         result,_=load_source(self.assets,project_id,file_id,run_id);config=request.config.model_dump()
         from app.domain.artifact_contracts import artifact_language,figure_kind
@@ -164,13 +198,19 @@ class FigureWorkbenchStore:
             'diagnostics':projection_diagnostics(computed,row['config_json']['language']) if computed else [],'task':self.tasks.public_task(task)}
 
     def material(self,project_id,file_id,run_id,version_id):
-        from app.domain.statistics_execution.verification import should_recompute
         result,sheet=load_source(self.assets,project_id,file_id,run_id)
         with self.tasks.connection() as db:
             row=self._version(db,project_id,file_id,run_id,version_id);projection=self._projection(db,row)
             old_figure=db.execute('SELECT figure_json FROM figures WHERE figure_config_version_id=%s',(version_id,)).fetchone()
             if old_figure is None and projection and projection['config_version_id']!=version_id:
                 old_figure=db.execute('SELECT figure_json FROM figures WHERE figure_config_version_id=%s',(projection['config_version_id'],)).fetchone()
+        return self._material(row, result, sheet, projection, old_figure)
+
+    def _material(self, row, result, sheet, projection, old_figure, fields=None):
+        from app.domain.statistics_execution.verification import should_recompute
+        project_id, file_id = row['project_id'], result['file_id']
+        if fields is None:
+            fields = {f['column']: f for f in fields_for(sheet)}
         if row['source_json']['result_sha256']!=digest(result) or row['source_json']['source']!=result['source']:raise source_conflict()
         if not should_recompute() and projection is None:raise StorageError('task_input_invalid','请先提交本地计算并独立确认。',409)
         frozen=projection['result'] if projection else None
@@ -178,7 +218,7 @@ class FigureWorkbenchStore:
         if saved_expected is None and old_figure:saved_expected=json.loads(old_figure['figure_json'])
         bare={k:v for k,v in frozen.items() if k not in ('input_sha256','original_statistical_n','_material')} if frozen else None
         computed,payload,expected=calculate(self.assets,project_id,file_id,result,sheet,row['config_json'],
-            frozen=bare if frozen and not should_recompute() else None,saved_expected=saved_expected,figure_contract=contract_version(row['source_json']))
+            frozen=bare if frozen and not should_recompute() else None,saved_expected=saved_expected,figure_contract=contract_version(row['source_json']),fields=fields)
         input_sha=digest({'source':row['source_json'],'semantic':semantic(row['config_json']),'computed':computed})
         computed={**computed,'input_sha256':input_sha,'original_statistical_n':result['check']['valid_count']}
         if projection:
@@ -186,8 +226,39 @@ class FigureWorkbenchStore:
             computed=deepcopy(frozen)
             if row['config_json']['figure_kind'] in ('line','bar','violin'):expected['statistics']['series']=deepcopy(frozen['series'])
         if contract_version(row['source_json'])>=2:
-            payload,expected=enrich_material(payload,expected,config=row['config_json'],result=result,projection=computed,fields={f['column']:f for f in fields_for(sheet)},contract=contract_version(row['source_json']))
+            payload,expected=enrich_material(payload,expected,config=row['config_json'],result=result,projection=computed,fields=fields,contract=contract_version(row['source_json']))
         return row,result,computed,payload,expected
+
+    def _verified_bundle(self, version, result, sheet, projection, fig, exp, fields=None):
+        from app.domain.figure_workbench.explanations import validate_saved
+        _, _, computed, _, expected = self._material(version, result, sheet, projection, fig, fields)
+        figure = json.loads(fig['figure_json'])
+        if (not projection or projection['result'] != computed
+                or figure.get('id') != fig['id'] or figure.get('figure_config_version_id') != version['id']
+                or figure.get('configuration_sha256') != version['sha256']
+                or figure.get('projection_id') != projection['id'] or figure.get('projection_sha256') != projection['sha256']
+                or figure.get('source') != result['source'] or figure.get('analysis_run_id') != result['id']
+                or figure.get('facts_sha256') != digest(expected) or figure.get('numbering_mode') != 'external'
+                or figure.get('file_id') != result['file_id'] or figure.get('source_sha256') != result['source_sha256']
+                or figure.get('setup_revision') != result['setup_revision']
+                or figure.get('engine', {}).get('id') != renderer_for(version['source_json'])
+                or fig['renderer_version'] != figure['engine']['id']
+                or figure.get('verification', {}).get('status') != 'matched' or figure.get('figure_number') is not None
+                or figure.get('method') != projection['result']['method']
+                or any(figure.get(key) != value for key, value in expected.items())):
+            raise source_conflict()
+        self.assets.figure_png(figure)
+        bundle = {'result': result, 'figure': figure, 'explanation': None,
+                  'configuration': self.public_version(version), 'projection': projection}
+        if exp:
+            explanation = json.loads(exp['explanation_json'])
+            if (exp['id'] != explanation.get('id') or exp['engine_version'] != explanation.get('engine', {}).get('id')
+                    or explanation.get('figure_sha256') != figure['sha256'] or explanation.get('figure_id') != fig['id']
+                    or explanation.get('facts_sha256') != figure['facts_sha256'] or explanation.get('source') != result['source']
+                    or explanation.get('language') != figure['language']):
+                raise source_conflict()
+            bundle['explanation'] = validate_saved(bundle, explanation)
+        return bundle
 
     def check(self,project_id,file_id,run_id,version_id,*,db=None):
         """Join a caller's transaction when its intent must commit with the queue."""
@@ -256,32 +327,25 @@ class FigureWorkbenchStore:
             'payload':payload,'labels':payload['labels'],'requires_confirmation':True,'disclosure':{'provider':'openai','kind':row['config_json']['figure_kind'],'record_count':computed['audit']['valid_n'],'contains_sensitive_labels':True,'local_expected_values_sent':False}}
 
 
-def read_bundle(store,project_id,figure_id,explanation_id=None):
-    workbench=FigureWorkbenchStore(store)
+def read_bundle(store, project_id, figure_id, explanation_id=None):
+    workbench = FigureWorkbenchStore(store)
     with workbench.tasks.connection() as db:
-        workbench.tasks.require_project(db,project_id)
-        row=db.execute('''SELECT f.*,a.file_id FROM figures f JOIN analysis_runs a ON a.id=f.analysis_run_id JOIN files x ON x.id=a.file_id WHERE f.id=%s AND x.project_id=%s''',(figure_id,project_id)).fetchone()
-        if not row or not row['figure_config_version_id']:raise StorageError('figure_missing','请选择无内嵌固定旧图号的新版本。',409)
-        figure=json.loads(row['figure_json']);version_id=row['figure_config_version_id']
-    version,result,computed,payload,expected=workbench.material(project_id,row['file_id'],row['analysis_run_id'],version_id)
-    with workbench.tasks.connection() as db:
-        projection=workbench._projection(db,version)
-        if (not projection or projection['result']!=computed or figure.get('id')!=figure_id or figure.get('figure_config_version_id')!=version_id or figure.get('configuration_sha256')!=version['sha256'] or figure.get('projection_id')!=projection['id'] or figure.get('projection_sha256')!=projection['sha256'] or figure.get('source')!=result['source'] or figure.get('analysis_run_id')!=result['id'] or figure.get('facts_sha256')!=digest(expected) or figure.get('numbering_mode')!='external'):raise source_conflict()
-        if (figure.get('file_id')!=result['file_id'] or figure.get('source_sha256')!=result['source_sha256'] or figure.get('setup_revision')!=result['setup_revision'] or figure.get('engine',{}).get('id')!=renderer_for(version['source_json']) or row['renderer_version']!=figure['engine']['id'] or figure.get('verification',{}).get('status')!='matched' or figure.get('figure_number') is not None or figure.get('method')!=projection['result']['method']):raise source_conflict()
-        for key,value in expected.items():
-            if figure.get(key)!=value:raise source_conflict()
-        explanation=None
+        workbench.tasks.require_project(db, project_id)
+        row = db.execute('''SELECT f.*,a.file_id FROM figures f JOIN analysis_runs a ON a.id=f.analysis_run_id
+            JOIN files x ON x.id=a.file_id WHERE f.id=%s AND x.project_id=%s''', (figure_id, project_id)).fetchone()
+        if not row or not row['figure_config_version_id']:
+            raise StorageError('figure_missing', '请选择无内嵌固定旧图号的新版本。', 409)
+        version = workbench._version(db, project_id, row['file_id'], row['analysis_run_id'], row['figure_config_version_id'])
+        projection = workbench._projection(db, version)
+        exp = None
         if explanation_id:
-            e=db.execute('SELECT * FROM explanations WHERE id=%s AND figure_id=%s',(explanation_id,figure_id)).fetchone()
-            if not e:raise source_conflict()
-            explanation=json.loads(e['explanation_json'])
-            if e['engine_version']!=explanation.get('engine',{}).get('id'):raise source_conflict()
-            if explanation.get('figure_sha256')!=figure['sha256'] or explanation.get('figure_id')!=figure_id or explanation.get('facts_sha256')!=figure['facts_sha256'] or explanation.get('source')!=result['source'] or explanation.get('language')!=figure['language']:raise source_conflict()
-    store.figure_png(figure)
-    if explanation is not None:
-        from app.domain.figure_workbench.explanations import validate_saved
-        validate_saved({'result':result,'figure':figure,'configuration':workbench.public_version(version),'projection':projection},explanation)
-    return {'result':result,'figure':figure,'explanation':explanation,'configuration':workbench.public_version(version),'projection':projection}
+            exp = db.execute('SELECT id,explanation_json,engine_version FROM explanations WHERE id=%s AND figure_id=%s',
+                             (explanation_id, figure_id)).fetchone()
+            if not exp:
+                raise source_conflict()
+    result, sheet = load_source(store, project_id, row['file_id'], row['analysis_run_id'])
+    return workbench._verified_bundle(version, result, sheet, projection, row, exp)
+
 
 
 def projection_request_digest(row):

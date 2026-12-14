@@ -71,9 +71,10 @@ def defaults():
     return parse_bundle(bundle),sources
 
 
-def capabilities():
+def capabilities(baseline=None):
     # Changes to installed rules invalidate evidence; deployment capabilities have safe identity only.
-    baseline,_=defaults()
+    if baseline is None:
+        baseline,_=defaults()
     from app.workers.config import concurrency_ceiling
     basic_ceiling={**baseline['basic'],'worker_concurrency':concurrency_ceiling()}
     installed_files=('domain/admin_configuration/contracts.py','domain/admin_configuration/validation.py',
@@ -121,27 +122,29 @@ def capabilities():
         ncbi_identity=baseline['ncbi']['identity'],ncbi_transport_enabled=ncbi_transport_enabled(),basic_ceiling=basic_ceiling)
 
 
-def capability_version(): return digest(capabilities())
+def capability_version(installed=None):
+    return digest(capabilities() if installed is None else installed)
 
 
 def metadata():
     bundle,sources=defaults()
+    installed=capabilities(bundle)
+    worker_ceiling=installed['basic_ceiling']['worker_concurrency']
     from app.domain.journals.configuration import source_directory
-    from app.workers.config import concurrency_ceiling
     return dict(default_bundle=bundle,sources=sources,schema=Bundle.model_json_schema(),
-        capability_version=capability_version(),validator_version=VALIDATOR_VERSION,
+        capability_version=capability_version(installed),validator_version=VALIDATOR_VERSION,
         effects=dict(models='new_task',prompts='new_task',ncbi='new_task',basic='new_task',journals='new_task',schools='new_task',review='new_round'),
         field_effects={'basic.max_upload_bytes':'new_request','basic.worker_concurrency':'worker_restart',
                       'models.real_calls_enabled':'new_task','ncbi.enabled':'readonly','prompts.writing_instruction':'new_preview_bundle'},
         restart_required={'basic.worker_concurrency':True,'models.real_calls_enabled':False,**{'basic.'+field:False for field in ExcelSettings.model_fields},
                           **{'ncbi.'+field:False for field in ('identity','interval_seconds','cache_ttl_seconds','timeout_seconds')}},
-        field_readonly={'basic.worker_concurrency':False,'models.real_calls_enabled':False,'ncbi.enabled':not ncbi_transport_enabled(),'models.literature.execution.policy':True},
-        effective_ranges={'basic.worker_concurrency':{'minimum':1,'maximum':concurrency_ceiling(),'unit':'processes'},**{'basic.'+field:{'minimum':1,'maximum':bundle['basic'][field],
+        field_readonly={'basic.worker_concurrency':False,'models.real_calls_enabled':False,'ncbi.enabled':not installed['ncbi_transport_enabled'],'models.literature.execution.policy':True},
+        effective_ranges={'basic.worker_concurrency':{'minimum':1,'maximum':worker_ceiling,'unit':'processes'},**{'basic.'+field:{'minimum':1,'maximum':bundle['basic'][field],
             'unit':{'max_upload_bytes':'bytes','max_uncompressed_bytes':'bytes','max_sheets':'sheets',
                     'max_rows':'rows','max_columns':'columns','max_cells':'cells'}[field]}
             for field in ExcelSettings.model_fields}},
         limit_policy={'basic':'min(active, deployment, tested_ceiling) for new requests/tasks; frozen tasks keep snapshots',
-                      'worker_concurrency':{'default':1,'ceiling':concurrency_ceiling(),'editable':True,'effect':'worker_restart'},
+                      'worker_concurrency':{'default':1,'ceiling':worker_ceiling,'editable':True,'effect':'worker_restart'},
                       'ncbi_enabled':'deployment gate first; bound enabled=false blocks real transport'},
         installed=dict(models=list(INSTALLED_MODELS),tools=['code_interpreter'],school_formats=['docx'],
             journal_sources=source_directory(),journal_rules=['journal_recommendation_v1','journal-format-v1'],

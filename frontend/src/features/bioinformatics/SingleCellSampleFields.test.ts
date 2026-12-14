@@ -1,5 +1,5 @@
+import {cellSamplesBody,type CellSampleDraft} from './singleCellSamples'
 import {describe,it,expect} from 'vitest'
-import {cellSamplesBody,type CellSampleDraft} from './SingleCellSampleFields'
 const row:CellSampleDraft={sample_id:' S1 ',library_id:'L1',donor:'',batch:'B1',group:'',file_ids:['a']}
 describe('single-cell sample input',()=>{
  it('keeps legacy imports and unknown donor usable',()=>{

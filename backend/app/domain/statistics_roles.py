@@ -1,8 +1,10 @@
 """Explicit metadata and repeat checks over frozen records; never average repeats."""
+from decimal import Decimal
 from typing import Annotated, Literal
 from math import isfinite
 from pydantic import BaseModel,ConfigDict,Field,model_validator,model_serializer
 from app.core.exceptions import StorageError
+from app.domain.dataset_profile.numeric import checked_binary64
 
 Column=Annotated[str,Field(pattern=r'^[A-Z]{1,3}$')]
 class RoleField(BaseModel):
@@ -68,8 +70,13 @@ def long_pairs(rows,roles):
     roles=StatisticsDataRoles.model_validate(roles);validate_role_records(rows,roles)
     if roles.structure!='paired_long':raise StorageError('numeric_roles_missing','仅支持两个预设时点的完整配对。',422)
     grouped={};excluded=[]
+    time_types = {}
     for row in rows:
-        label=str(row[roles.time]);key=identity(row[roles.individual_id])
+        time = row[roles.time]
+        label = str(time)
+        if time_types.setdefault(label, type(time)) is not type(time):
+            raise StorageError('numeric_roles_missing', '时点标签相同但类型不同，请先统一时间字段。', 422)
+        key=identity(row[roles.individual_id])
         if label not in roles.time_order:raise StorageError('numeric_roles_missing','存在未声明时点；多时点仅支持描述。',422)
         grouped.setdefault(key,{})[label]=row
     groups=[[],[]];group_rows=[[],[]]
@@ -82,13 +89,29 @@ def long_pairs(rows,roles):
             groups[index].append(float(value));group_rows[index].append(row['row'])
     return dict(groups=groups,group_rows=group_rows,excluded_rows=excluded,individual_n=len(groups[0]))
 
+def role_value(cell):
+    """Convert one non-missing cell identically for pairing and time selection."""
+    if cell.kind == 'number':
+        try:
+            return checked_binary64(Decimal(cell.value), cell.value)
+        except ValueError as exc:
+            raise StorageError('numeric_precision', '数据角色中的数值超出安全精度或表示范围。', 422) from exc
+    if cell.kind in ('text','boolean','date','datetime'):
+        return cell.value
+    raise StorageError('numeric_type','数据角色包含不支持的字段类型。',422)
+
+
+def check_time_identity(seen, cell, value):
+    key = (cell.kind, Decimal(cell.value) if cell.kind == 'number' else cell.value)
+    if seen.setdefault(str(value), key) != key:
+        raise StorageError('numeric_roles_missing', '原始时点不能映射为同一个标签，请先核对类型与精度。', 422)
+
+
 def sheet_records(sheet,roles):
     """Read all active rows with typed identities and original coordinates."""
-    from decimal import Decimal
     from openpyxl.utils.cell import get_column_letter
-    from app.domain.dataset_analysis import binary64
+    from app.domain.dataset_rows import selected_cells, source_rows
     from app.domain.dataset_profile.scan import missing
-    from app.domain.dataset_rows import source_rows
     fields={get_column_letter(f.column):f for f in sheet.fields}
     chosen={x for x in (roles.individual_id,roles.endpoint,roles.group,roles.pair,roles.time,roles.dose) if x}|{f.column for f in roles.dictionary}
     if not chosen<=fields.keys():raise StorageError('invalid_column','数据角色或字典字段不存在。',422)
@@ -97,16 +120,17 @@ def sheet_records(sheet,roles):
         if (field.unit_status=='confirmed' and (actual.status!='confirmed' or actual.value!=field.unit)
             or actual.status=='confirmed' and field.unit and field.unit!=actual.value):
             raise StorageError('unit_conflict','数据字典单位与冻结字段不一致。',422)
-    cells={(c.row,get_column_letter(c.column)):c for c in sheet.cells};rows=[]
+    cells = selected_cells(sheet, chosen)
+    rows = []
+    time_keys = {}
     for index in source_rows(sheet):
         row={'row':index}
         for letter in chosen:
-            cell=cells.get((index,letter))
-            if missing(cell):value=None
-            elif cell.kind=='number':value=binary64(Decimal(cell.value),letter,index,cell.value)
-            elif cell.kind in ('text','boolean','date','datetime'):value=cell.value
-            else:raise StorageError('numeric_type','数据角色包含不支持的字段类型。',422)
-            row[letter]=value
+            cell = cells[letter].get(index)
+            value = None if missing(cell) else role_value(cell)
+            if roles.structure == 'paired_long' and letter == roles.time and value is not None:
+                check_time_identity(time_keys, cell, value)
+            row[letter] = value
         rows.append(row)
     return rows
 
@@ -118,4 +142,6 @@ def validate_sheet_roles(sheet,selection):
     infer=selection.task_type!='descriptive_boxplot'
     if roles.structure=='paired_long' and infer and not (selection.task_type=='group_comparison' and selection.design=='paired'):
         raise StorageError('numeric_roles_missing','长表配对只能采用已支持的两时点配对方法。',422)
-    validate_role_records(sheet_records(sheet,roles),roles,inference=infer)
+    records = sheet_records(sheet,roles)
+    validate_role_records(records,roles,inference=infer)
+    return records

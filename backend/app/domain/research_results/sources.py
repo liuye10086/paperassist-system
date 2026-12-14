@@ -34,7 +34,7 @@ class ResearchSourceReader(ResearchResultsStore):
             return self._read_source_in_phase(project,selection,db=db,phase=phase,chain=chain,progress=progress)
 
     @phase_guard
-    def _read_source_in_phase(self,project,selection,*,db,phase,chain=(),progress=None):
+    def _read_source_in_phase(self, project, selection, *, db, phase, chain=(), progress=None, export=None):
         require_phase(phase,db,self.assets,project)
         if progress is not None:progress()
         selection=ResearchSourceSelection.model_validate(selection)
@@ -53,10 +53,12 @@ class ResearchSourceReader(ResearchResultsStore):
             raise invalid('research_locator_invalid',422)
         if kind=='bio_report_context':
             from app.domain.bio_reader_reports import BioReaderReportService
-            value=BioReaderReportService(self.assets).source_value(db,project,selection.source_id,phase=phase,progress=progress)
+            value = BioReaderReportService(self.assets).source_value(
+                db, project, selection.source_id, phase=phase, progress=progress, export=export)
         elif kind=='statistics_report_context':
             from app.domain.statistics_reader_reports.service import StatisticsReaderReportService
-            value=StatisticsReaderReportService(self.assets).source_value(db,project,selection.source_id,phase=phase,progress=progress)
+            value = StatisticsReaderReportService(self.assets).source_value(
+                db, project, selection.source_id, phase=phase, progress=progress, export=export)
         elif kind=='analysis_run':
             from .statistics_sources import read_statistics_source
             value=read_statistics_source(self,db,project,selection,progress=progress)
@@ -95,8 +97,14 @@ class ResearchSourceReader(ResearchResultsStore):
             if kind!='research_finding_version':self._completed(db,row['task_id'])
             bindings=db.execute('SELECT * FROM research_source_bindings WHERE project_id=%s AND '+{'research_finding_version':'finding','research_report_version':'report','research_figure_version':'figure'}[kind]+'_version_id=%s ORDER BY id',(project,row['id'])).fetchall()
             source_files=set();resolved={}
+            # Only the direct, single context of a report can supply its output.
+            # A nested finding never populates its parent's export.
+            direct = export if not chain and kind == 'research_finding_version' and len(bindings) == 1 else None
             for ref in bindings:
-                src=self._read_source_in_phase(project,dict(source_kind=ref['source_kind'],source_id=ref['source_id'],sha256=ref['source_sha256'],locator=ref['locator_json']),db=db,phase=phase,chain=(*chain,token),progress=progress)
+                dependency = dict(source_kind=ref['source_kind'], source_id=ref['source_id'],
+                                  sha256=ref['source_sha256'], locator=ref['locator_json'])
+                src = self._read_source_in_phase(project, dependency, db=db, phase=phase, chain=(*chain, token),
+                                                 progress=progress, export=direct)
                 source_files.update(src.source_file_ids)
                 resolved[(ref['source_kind'],ref['source_id'],digest(ref['locator_json']),ref['source_sha256'])]=src
             if kind=='research_finding_version':

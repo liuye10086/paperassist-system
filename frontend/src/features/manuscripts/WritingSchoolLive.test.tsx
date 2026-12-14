@@ -176,10 +176,10 @@ function serveThesis(server:ThesisServer){
  })
  vi.stubGlobal('fetch',fetcher);return fetcher
 }
-const thesisGenerate=()=>screen.getByRole('button',{name:'确认并生成'})
+const thesisGenerate=()=>screen.getByRole('button',{name:'生成正文'})
 async function thesisReady(){await waitFor(()=>expect(screen.getByText('本次将使用以下材料生成正文')).toBeTruthy());await waitFor(()=>expect(thesisGenerate().matches(':disabled')).toBe(false))}
 
-it('prepares the thesis preview on entry and generates with one confirmation in two more clicks',async()=>{
+it('prepares the thesis preview on entry and generates in one click without additional confirmation',async()=>{
  vi.stubGlobal('crypto',webcrypto)
  const server:ThesisServer={previews:[],auths:[],requests:[]}
  const fetcher=serveThesis(server)

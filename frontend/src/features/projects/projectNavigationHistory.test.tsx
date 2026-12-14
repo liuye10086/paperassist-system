@@ -12,6 +12,29 @@ function setup(hash = '#project=p1') {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(project)));
     return renderHook(() => useProjectSelection(vi.fn(), vi.fn()));
 }
+it('uses the latest navigation gate for hash links without reloading the project on rerender', async () => {
+    window.history.replaceState(null, '', '/#project=p1')
+    const read = vi.fn(async () => Response.json(project))
+    vi.stubGlobal('fetch', read)
+    const { result, rerender } = renderHook(({ allow }) => useProjectSelection(vi.fn(), vi.fn(), undefined, () => allow), { initialProps: { allow: true } })
+    await waitFor(() => expect(result.current.project).toBeTruthy())
+    const link = document.createElement('a')
+    link.href = '#project=p1&section=tasks&task=t1'
+    document.body.append(link)
+    try {
+        rerender({ allow: false })
+        act(() => link.click())
+        expect(result.current.section).toBe('overview')
+        expect(window.location.hash).toBe('#project=p1')
+        rerender({ allow: true })
+        act(() => link.click())
+        expect(result.current.taskId).toBe('t1')
+        expect(read).toHaveBeenCalledOnce()
+    } finally {
+        link.remove()
+    }
+})
+
 it('retains the project instance through top level navigation and history', async () => {
     const { result } = setup();
     await waitFor(() => expect(result.current.project).toBeTruthy());

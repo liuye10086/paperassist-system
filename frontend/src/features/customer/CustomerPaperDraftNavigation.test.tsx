@@ -25,7 +25,7 @@ const thesisFigure = {id:'saved-figure', title:'登记流程正图', revision:1,
   preview_url:'/api/v1/projects/p1/thesis-figures/saved-figure/members/png/download'}
 
 function open(projectType: 'sci' | 'thesis', params: Record<string, string>, review = false, thesisFigures?: boolean,
-  { noCurrentDraft = false } = {}) {
+  { noCurrentDraft = false, assemblies = false, pendingAssembly = false, resources = 'stale' } = {}) {
   const project = { id: 'p1', name: 'Test', project_type: projectType, research_topic: 'Topic', file_count: 0,
     default_output_language: 'zh-CN', created_at: '2026-11-22T10:00:00Z', updated_at: '2026-11-22T10:00:00Z' }
   const template = {id:'frontiers-genetics-research-v1', name:'Frontiers in Genetics · Original Research', article_type:review?'narrative_review':'research',
@@ -73,13 +73,22 @@ function open(projectType: 'sci' | 'thesis', params: Record<string, string>, rev
     if (url.includes('/paper-materials')) return Response.json({items:[],targets:[]})
     if (url.includes('-figures/assembly?')) {
       const empty = {items:[], total:0, page:1, page_size:20}
-      return Response.json({available:empty, groups:empty, has_pending:false})
+      return Response.json({available:assemblies ? {...empty,total:1,items:[{id:'image',filename:'image.png',file_type:'png'}]} : empty,
+        groups:thesisFigures ? {...empty,total:1,items:[{root_id:thesisFigure.id,latest_revision:1,pending_originals:[],pending_title:null,
+          current:{...thesisFigure,originals:[{id:'image',filename:'image.png',file_type:'png'}]}}]} : empty,
+        has_pending:pendingAssembly})
     }
     if (url.includes('/sci-figures?')) return Response.json({items:[], total:0, page:1, page_size:20})
     if (url.includes('/thesis-figures?')) return Response.json({total:thesisFigures ? 1 : 0, page:1, page_size:20,
       items:thesisFigures ? [{...thesisFigure, root_id:thesisFigure.id, latest_revision:thesisFigure.revision,
         config:{title:thesisFigure.title}, task:{status:'succeeded'}}] : []})
-    if (url.endsWith('/sci-resources')) return Response.json({revision:0, template_id:selected, chapters:[], figures:[], placements:[]})
+    if (url.endsWith('/sci-resources')) {
+      if (resources === 'conflict' && init?.method === 'PUT') return Response.json({detail:{code:'sci_revision_conflict'}}, {status:409})
+      const figures = resources === 'available' ? [{id:'fig1',title:'已有正图',preview_url:'/p1/fig1.png'}] : []
+      const placements = resources === 'missing' ? [{figure_id:'old',chapter_id:'results',title:'旧图',caption:'原说明'}] : []
+      return Response.json({revision:resources === 'stale' ? 0 : init?.method === 'PUT' ? 3 : 2,
+        template_id:selected, chapters:[{id:'results',label:'结果'}], figures, placements})
+    }
     if (url.endsWith('/thesis-figure-resources')) {
       if (init?.method === 'PUT') {
         const body = JSON.parse(String(init.body))
@@ -146,6 +155,18 @@ it('keeps a saved thesis search in the fifth step and opens its exact generated 
   expect(params.get('step')).toBe('manuscripts')
   expect(params.has('paragraph')).toBe(false)
   expect(params.has('search')).toBe(false)
+})
+
+it('goes straight to the school organizer for a thesis with no figures or pending work', async () => {
+  const fetch = open('thesis', {step:'materials'}, false, false)
+  fireEvent.click(await screen.findByRole('button', {name:'下一步 模板与资料整理'}))
+  await screen.findByRole('button', {name:'第 4 步：模板与资料整理', current:'step'})
+  expect(new URLSearchParams(location.hash.slice(1)).get('step')).toBe('school')
+  expect(fetch.mock.calls.some(([url]) => url.includes('/thesis-figures/assembly?'))).toBe(true)
+  expect(fetch.mock.calls.some(([url]) => url.includes('/sci-figures'))).toBe(false)
+  expect(fetch.mock.calls.some(([,init]) => ['PUT','POST'].includes(init?.method ?? ''))).toBe(false)
+  fireEvent.click(screen.getByRole('button', {name:'第 3 步：图件拼版'}))
+  await screen.findByRole('button', {name:'第 3 步：图件拼版', current:'step'})
 })
 
 it('opens thesis figure assembly and saves a formal figure in the school organizer', async () => {
@@ -386,7 +407,7 @@ it('returns focus to the parent add button without scrolling when deleting a sub
 })
 
 it('drags SCI chapters and their subheadings together and saves the outline around fixed endpoints', async () => {
-  const fetch = open('sci', {step:'materials'})
+  const fetch = open('sci', {step:'materials'},false,undefined,{assemblies:true})
   fireEvent.click(await screen.findByRole('button', {name:'下一步 图件拼版'}))
   await screen.findByRole('button', {name:'第 3 步：图件拼版', current:'step'})
   fireEvent.click(await screen.findByRole('button', {name:'下一步 模板设定和资源配置'}))
@@ -502,4 +523,35 @@ it('opens an exact earlier SCI draft from the comparison link', async () => {
   open('sci', { step: 'manuscripts', manuscript: 'paper', revision: '2', writingRequest: 'previous', view: 'body' })
   expect(await screen.findByText('Read previous')).toBeTruthy()
   expect(screen.queryByRole('region', {name:'修改对话'})).toBeNull()
+})
+
+it('goes from an empty SCI assembly library through the chosen template directly to drafting',async()=>{
+ const fetch = open('sci',{step:'materials'},false,undefined,{resources:'empty'})
+ fireEvent.click(await screen.findByRole('button',{name:'下一步 模板设定和资源配置'}))
+ const template = await screen.findByRole('combobox',{name:'SCI 模板'})
+ fireEvent.change(template,{target:{value:'cell-press-research-v1'}})
+ fireEvent.click(screen.getByRole('button',{name:'使用模板并继续'}))
+ await screen.findByRole('button',{name:'第 5 步：文献与初稿',current:'step'})
+ const puts=fetch.mock.calls.filter(([,init])=>init?.method==='PUT')
+ expect(puts.map(([url])=>url)).toEqual(['/api/v1/projects/p1/sci-template','/api/v1/projects/p1/sci-resources'])
+ expect(JSON.parse(String(puts[0][1]?.body))).toMatchObject({template_id:'cell-press-research-v1',expected_revision:1})
+ expect(JSON.parse(String(puts[1][1]?.body))).toEqual({expected_revision:2,placements:[]})
+ fireEvent.click(screen.getByRole('button',{name:'第 4 步：模板设定和资源配置'}))
+ const saved=await screen.findByRole('combobox',{name:'SCI 模板'})
+ expect(saved).toHaveProperty('value','cell-press-research-v1')
+ expect(screen.getByRole('button',{name:'使用模板并继续'})).toBeTruthy()
+ expect(fetch.mock.calls.filter(([,init])=>init?.method==='PUT')).toHaveLength(2)
+ expect(fetch.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
+})
+it.each(['available','missing','stale','conflict'])('keeps resources visible and never clears earlier figures when %s', async resources=>{
+ const fetch=open('sci',{step:'sci-template'},false,undefined,{resources})
+ fireEvent.click(await screen.findByRole('button',{name:'使用模板并继续'}))
+ await screen.findByRole('heading',{name:'资源配置'})
+ expect(fetch.mock.calls.filter(([url,init])=>url.endsWith('/sci-resources')&&init?.method==='PUT')).toHaveLength(resources==='conflict'?1:0)
+ expect(new URLSearchParams(location.hash.slice(1)).get('view')).toBe('resources')
+})
+it('keeps the assembly step when a figure is still pending', async()=>{
+ open('sci',{step:'materials'},false,undefined,{pendingAssembly:true})
+ fireEvent.click(await screen.findByRole('button',{name:'下一步 图件拼版'}))
+ await screen.findByRole('button',{name:'第 3 步：图件拼版',current:'step'})
 })

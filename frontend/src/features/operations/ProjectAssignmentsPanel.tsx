@@ -75,25 +75,32 @@ export default function ProjectAssignmentsPanel({ active, onForbidden, registerL
   const [page, setPage] = useState(1)
   const [target, setTarget] = useState<AssignmentTarget | null>(null)
   const [overrides, setOverrides] = useState<Overrides>({ source: null, rows: {} })
-  const [finished, setFinished] = useState(false)
   const panel = useRef<HTMLElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const assignButtons = useRef(new Map<string, HTMLButtonElement>())
+  const focusAfterRead = useRef<string | null>(null)
   const statusQuery = new URLSearchParams(statusFilters.find(item => item.key === statusFilter)!.statuses.map(status => ['status', status])).toString()
   const read = useOperationsRead<Page<Assignment>>(queryUrl(assignmentsPath, filters, page) + (statusQuery ? `&${statusQuery}` : ''), onForbidden, active)
-  // A new assignment stays on its row (the list is not re-read) until the next read replaces the page.
+  // Single-page assignments stay on their row until the next read replaces the page.
   const items = read.data?.items.map(project => (overrides.source === read.data ? overrides.rows[project.id] : undefined) ?? project)
+  const finished = statusFilter === 'pending' && overrides.source === read.data && !!read.data &&
+    read.data.total === items?.length && items.every(project => project.progress_status !== 'pending_assignment')
+
+  useLayoutEffect(() => {
+    if (!read.data || focusAfterRead.current === null) return
+    const next = assignButtons.current.get(focusAfterRead.current) ?? assignButtons.current.values().next().value ?? panel.current
+    focusAfterRead.current = null
+    next?.focus({ preventScroll: true })
+  }, [read.data])
 
   function open(project: Assignment, mode: AssignmentTarget['mode'], button: HTMLButtonElement) {
     opener.current = button
-    setFinished(false)
     setTarget({ project, mode })
   }
 
   function chooseFilter(key: StatusFilter) {
     setStatusFilter(key)
     setPage(1)
-    setFinished(false)
   }
 
   function close(saved: Assignment | null) {
@@ -105,17 +112,23 @@ export default function ProjectAssignmentsPanel({ active, onForbidden, registerL
       button?.focus({ preventScroll: true })
       return
     }
-    if (previous?.mode === 'assign' && !previous.project.analyst_id && items && read.data) {
+    if (previous?.mode === 'assign' && items && read.data && (!previous.project.analyst_id || statusFilter === 'pending')) {
       const source = read.data
-      setOverrides(current => ({ source, rows: { ...current.source === source ? current.rows : {}, [saved.id]: saved } }))
       const index = items.findIndex(project => project.id === saved.id)
       const next = items.slice(index + 1).find(assignable) ?? items.slice(0, Math.max(index, 0)).find(assignable)
-      const nextButton = next && assignButtons.current.get(next.id)
-      if (nextButton) nextButton.focus({ preventScroll: true })
-      else {
-        setFinished(source.page * source.page_size >= source.total)
-        panel.current?.focus({ preventScroll: true })
+      if (statusFilter === 'pending' && source.total > source.page_size) {
+        // Removing an item shifts every later offset. Refill this page before
+        // offering Next, or return to the previous page when the last row left.
+        const remaining = source.total - Number(saved.progress_status !== 'pending_assignment')
+        const last = Math.max(1, Math.ceil(remaining / source.page_size))
+        focusAfterRead.current = next?.id ?? ''
+        if (page > last) setPage(last)
+        else read.reload()
+        return
       }
+      setOverrides(current => ({ source, rows: { ...current.source === source ? current.rows : {}, [saved.id]: saved } }))
+      const nextButton = (next && assignButtons.current.get(next.id)) ?? panel.current
+      nextButton?.focus({ preventScroll: true })
       return
     }
     read.reload()
@@ -126,7 +139,7 @@ export default function ProjectAssignmentsPanel({ active, onForbidden, registerL
     <h2>{t('项目分配')}</h2>
     <div className="admin-account-filters">
       <Filters fields={[{ key: 'q', label: '搜索项目或客户', maxLength: 254 }]} applyLabel="搜索项目"
-        initial={filters} onApply={value => { setFilters(value); setPage(1); setFinished(false) }} />
+        initial={filters} onApply={value => { setFilters(value); setPage(1) }} />
       <button type="button" onClick={read.reload} disabled={read.loading}>{t('刷新')}</button>
     </div>
     <div className="assignment-status-filter" role="group" aria-label={t('筛选项目')}>

@@ -8,6 +8,34 @@ import type {Content,MaterialRef} from './contracts'
 import {STANDARD_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner',onApiSessionChanged:()=>()=>{}}))
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.useRealTimers();sessionStorage.clear()})
+it('does not let a late historical read replace the materials panel or current draft',async()=>{
+ const root={project_id:'p1',revision:1,current_requirement:null,current_design:null,deliveries:[],capabilities:{},gaps:[]}
+ const version={id:'v1',version:1,operation:'save',content:{...emptyRequirement(),notes:'Old text'},sha256:'a'.repeat(64),created_at:'2026-10-29T00:00:00Z'}
+ let finish!:(response:Response)=>void
+ vi.mocked(apiFetch).mockImplementation(async url=>{
+  const path=String(url)
+  if(path.endsWith('/requirements/v1'))return new Promise<Response>(done=>{finish=done})
+  return Response.json(path.endsWith('/research-intake')?root:path.endsWith('/files')?[]:{items:[version],total:1})
+ })
+ render(<ResearchIntake projectId="p1" active view="requirements"/>)
+ fireEvent.change(await screen.findByLabelText('补充说明'),{target:{value:'Unsubmitted text'}})
+ fireEvent.click(screen.getByRole('button',{name:'历史记录'}))
+ fireEvent.click(await screen.findByRole('button',{name:/历史记录 ·/}))
+ fireEvent.click(screen.getByRole('button',{name:'材料关联'}))
+ await act(async()=>finish(Response.json(version)))
+ expect(screen.getByLabelText('补充说明')).toHaveProperty('value','Unsubmitted text')
+ expect(screen.getByRole('heading',{name:'材料关联'})).toBeTruthy()
+ expect(screen.queryByText('历史记录只读')).toBeNull()
+})
+it('does not reload the intake or discard edits when changing fields or opening the material panel',async()=>{
+ vi.mocked(apiFetch).mockImplementation(async url=>Response.json(String(url).endsWith('/research-intake')?{revision:0,current_requirement:null,current_design:null,deliveries:[],capabilities:{},gaps:[]}:String(url).endsWith('/files')?[]:{items:[],total:0}))
+ const page=render(<ResearchIntake projectId="p1" active view="requirements"/>)
+ fireEvent.change(await screen.findByLabelText('核心研究问题'),{target:{value:'project one question'}})
+ page.rerender(<ResearchIntake projectId="p1" active view="requirements" panelRequest={{panel:'materials',sequence:1}}/>)
+ await screen.findByRole('heading',{name:'材料关联'})
+ expect(screen.getByLabelText('核心研究问题')).toHaveProperty('value','project one question')
+ expect(vi.mocked(apiFetch).mock.calls.filter(([url])=>String(url).endsWith('/research-intake'))).toHaveLength(1)
+})
 it('saves a comparison selected by group name and preserves the rest of the assigned design',async()=>{
  const groups=[
   {id:'control',name:'对照',experiment_id:'e1'},{id:'treated',name:'处理',experiment_id:'e1'},

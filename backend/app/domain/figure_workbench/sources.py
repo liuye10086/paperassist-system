@@ -7,7 +7,7 @@ from openpyxl.utils.cell import get_column_letter,column_index_from_string
 from app.core.exceptions import StorageError
 from app.domain.datasets.contracts import rectangle
 from app.domain.dataset_rows import source_rows
-from app.domain.dataset_analysis import binary64,load_dataset
+from app.domain.dataset_analysis import binary64
 from app.domain.figure_workbench.kernel import compute_projection,ProjectionError
 from app.domain.figure_workbench.material import legacy_material,projection_material
 from app.domain.figure_workbench.contracts import FigureConfig
@@ -15,18 +15,20 @@ from app.domain.external_processing import digest
 
 
 def load_source(store,project_id,file_id,run_id):
-    result=store.analysis_result_by_id(project_id,file_id,run_id)
-    from app.domain.analysis_plan.service import validate_plan_reference
-    plan=validate_plan_reference(store,project_id,file_id,result)
-    if not plan or result.get('source',{}).get('kind')!='prepared_dataset_version':
+    result, sheet = store.analysis_result_with_sheet(project_id, file_id, run_id)
+    if sheet is None or result.get('source', {}).get('kind') != 'prepared_dataset_version':
         raise StorageError('task_source_conflict','新图表需要来源完整的已确认分析计划和整理版本。',409)
-    _,source,sheet=load_dataset(store,project_id,file_id,result['source']['dataset_id'],expected_source=result['source'])
-    return result,sheet
+    return result, sheet
 
 
 def fields_for(sheet):
-    return [{'column':get_column_letter(field.column),'name':field.name,'unit':field.unit.value or '', 'unit_status':field.unit.status,
-        'type':','.join(sorted({c.kind for c in sheet.cells if c.column==field.column and c.kind!='blank'})) or 'blank'} for field in sheet.fields]
+    kinds = {field.column: set() for field in sheet.fields}
+    for cell in sheet.cells:
+        if cell.kind != 'blank' and cell.column in kinds:
+            kinds[cell.column].add(cell.kind)
+    return [{'column': get_column_letter(field.column), 'name': field.name,
+             'unit': field.unit.value or '', 'unit_status': field.unit.status,
+             'type': ','.join(sorted(kinds[field.column])) or 'blank'} for field in sheet.fields]
 
 
 def projection_rows(sheet,config,*,included_rows=None):
@@ -59,7 +61,7 @@ def projection_rows(sheet,config,*,included_rows=None):
     return rows
 
 
-def calculate(store,project_id,file_id,result,sheet,config,*,frozen=None,saved_expected=None,figure_contract=1):
+def calculate(store,project_id,file_id,result,sheet,config,*,frozen=None,saved_expected=None,figure_contract=1,fields=None):
     config=FigureConfig.model_validate(config).model_dump()
     from app.domain.artifact_contracts import artifact_language
     if config['language']!=artifact_language(result):raise StorageError('task_source_conflict','图表语言必须与已确认结果一致。',409)
@@ -69,7 +71,8 @@ def calculate(store,project_id,file_id,result,sheet,config,*,frozen=None,saved_e
         try: computed=deepcopy(frozen) if frozen is not None else compute_bounded('figure_projection',rows,{'figure_kind':config['figure_kind'],'projection':config['projection']})
         except NumericError as exc:raise StorageError(exc.code,str(exc),422,params={'reason':getattr(exc,'reason','invalid_selection')}) from exc
         computed['audit'].update(source_n=sheet.row_count,population_excluded_n=len(population_excluded),population_excluded=population_excluded)
-        payload,expected=projection_material(config,rows,computed,{f['column']:f for f in fields_for(sheet)},figure_contract=figure_contract)
+        payload,expected=projection_material(config, rows, computed,
+            fields if fields is not None else {f['column']: f for f in fields_for(sheet)}, figure_contract=figure_contract)
     else:
         payload,expected=legacy_material(store,project_id,file_id,result,sheet,config,saved_expected=saved_expected,figure_contract=figure_contract)
         audit=result.get('row_audit',{'included_rows':[],'excluded_rows':[]})

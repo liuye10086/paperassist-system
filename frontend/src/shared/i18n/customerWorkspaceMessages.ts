@@ -1,4 +1,5 @@
 export const customerWorkspaceMessages: Record<string, string> = {
+  '此交付版本不可用，请返回交付列表查看已发布的版本。': 'This delivery version is unavailable. Return to the list to view published versions.',
   '上传学校模板': 'Upload a school template',
   '正在读取稿件……': 'Loading manuscripts…',
   '指定固定稿件版本不可用。': 'The manuscript version in this link is unavailable.',

@@ -23,6 +23,7 @@ type Props={analysisOnly?:boolean;allowExternalEvidenceRegistration?:boolean;all
 export default function BioInsightsWorkspace(props:Props){return props.active&&isInsightView(props.navigation.view)?<Content key={`${props.projectId}:${props.navigation.entry?.requirementVersionId??''}:${props.navigation.entry?.scopeItemId??''}:${props.navigation.intent??''}`} {...props}/>:null}
 function Content({projectId,navigation:n,active,onNavigate,registerLeaveGuard,analysisOnly=false,allowNewAnalysis=true,allowExternalEvidenceRegistration,deliveryTarget}:Props){
  const{t,locale}=useI18n(),[valid,setValid]=useState(true),[page,setPage]=useState(1),[runPage,setRunPage]=useState(1),[newKind,setNewKind]=useState<InsightKind>(navigationKind(n)??'comparison')
+ const [followRun,follow]=useResearchDraft(projectId,'bio-insight-follow',()=>'')
  const [workflowSeeds,setWorkflowSeeds]=useResearchDraft<Record<string,BulkPlanSeed>>(projectId,'bulk-workflow-plan-seeds',()=>({}))
  const workflowSeed=n.bulkView&&n.resultVersionId?workflowSeeds[`${n.bulkView}:${n.resultVersionId}`]:undefined
  const singleCellEnrichment=n.intent==='single_cell_enrichment'
@@ -58,8 +59,8 @@ function Content({projectId,navigation:n,active,onNavigate,registerLeaveGuard,an
  const intentKind=navigationKind(n),area=n.view==='bio-resources'?'resources':n.view==='bio-candidates'?'candidates':n.view==='bio-insight-result'?'figures':plan.data?.kind==='figure'?'figures':plan.data?.kind==='candidate'?'candidates':plan.data&&['ora','gsea_prerank'].includes(plan.data.kind)?'resources':!plan.data&&intentKind==='candidate'?'candidates':!plan.data&&intentKind==='figure'?'figures':!plan.data&&['ora','gsea_prerank'].includes(intentKind??'')?'resources':'comparison',kind=plan.data?.kind??(area==='candidates'?'candidate':area==='figures'?'figure':area==='resources'?(newKind==='gsea_prerank'?'gsea_prerank':'ora'):(['result_import','feature_extract','integration'] as InsightKind[]).includes(newKind)?newKind:'comparison')
  const entry={...(n.entry?{entry:n.entry,intent:n.intent}:{})}
  function openPlan(v:Plan){onNavigate({...entry,view:'bio-insight-plan',fileId:'',planId:v.plan_id,planVersionId:v.id})}
- function openRun(v:Run){onNavigate({...entry,view:'bio-insight-plan',fileId:'',runId:v.id})}
- function result(id:string){onNavigate({...entry,view:'bio-insight-result',fileId:'',resultVersionId:id})}
+ function openRun(v:Run,watch=false){follow(watch?v.id:'');onNavigate({...entry,view:'bio-insight-plan',fileId:'',runId:v.id})}
+ function result(id:string){if(followRun)follow('');onNavigate({...entry,view:'bio-insight-result',fileId:'',resultVersionId:id})}
  function research(s:ResearchSource){queueResearchSource(projectId,s);onNavigate({...entry,view:'research-findings',fileId:''})}
  const routeKey=[n.view,n.planVersionId,n.runId,n.resultVersionId,n.resourceVersionId,n.processedId,n.bulkPanel,n.bulkView].join(':')
  const [resourcesVisited,setResourcesVisited]=useState(area==='resources');if((area==='resources'||!!n.resourceVersionId)&&!resourcesVisited)setResourcesVisited(true)
@@ -83,7 +84,7 @@ function Content({projectId,navigation:n,active,onNavigate,registerLeaveGuard,an
  </div>}
  <div className="insight-current" hidden={panel!=='current'&&panel!=='plot'}>
  {!compactBulk&&<header className="analysis-section-heading"><h2>{t('差异与功能分析')}</h2>{intentKind&&<span className="analysis-kind-summary">{t(kind==='integration'&&(plan.data?.config.schema_version===2||n.intent==='single_cell_topic')?'单细胞专题':kindLabels[kind])}</span>}{!n.entry&&!n.planVersionId&&!n.runId&&!n.resultVersionId&&!n.bulkPanel&&<nav className="insight-kind-nav" aria-label={t('差异与功能工作区')}>{([['comparison','比较设计与差异','bio-insights'],['resources','资源与富集','bio-resources'],['candidates','候选配方','bio-candidates'],['figures','图件与承接','bio-insight-result']] as const).map(([key,label,view])=><button key={key} type="button" aria-current={area===key?'page':undefined} onClick={()=>onNavigate({...entry,...(n.entry?{intent:key==='comparison'?'comparison':key==='resources'?(n.intent==='gsea_prerank'?'gsea_prerank':'ora'):key==='candidates'?(n.intent==='evidence'?'evidence':'candidate'):'figure'}:{}),view,fileId:'',...(view==='bio-insights'&&n.processedId?{processedId:n.processedId}:{})})}>{t(label)}</button>)}</nav>}</header>}
- {n.runId&&<div className="insight-read-panel"><InsightRun key={n.runId} projectId={projectId} runId={n.runId} active={active} onResult={result} onPlan={(planId,planVersionId)=>onNavigate({...entry,view:'bio-insight-plan',fileId:'',planId,planVersionId})}/></div>}
+ {n.runId&&<div className="insight-read-panel"><InsightRun key={n.runId} projectId={projectId} runId={n.runId} active={active&&panel==='current'} follow={followRun===n.runId} onResult={result} onPlan={(planId,planVersionId)=>onNavigate({...entry,view:'bio-insight-plan',fileId:'',planId,planVersionId})}/></div>}
  <ReadState {...plan}/>
  {singleCellEnrichment&&n.resultVersionId&&(enrichmentConfig||comparison?.kind==='comparison')&&<section className="insight-read-panel">
   <h3>{t('单细胞富集条件')}</h3>
@@ -121,7 +122,7 @@ function Content({projectId,navigation:n,active,onNavigate,registerLeaveGuard,an
     projectId={projectId} kind={seed?.config.kind??kind} active={active} initial={plan.data}
     initialProcessedId={seed?undefined:n.processedId} initialResultId={seed||enrichmentConfig?undefined:n.resultVersionId} bulkSeed={seed} entryIntent={n.intent}
     entry={n.entry} enrichmentSource={enrichmentConfig?enrichmentSource:undefined}
-    onSaved={v=>{plans.refresh();openPlan(v)}} onRun={v=>{runs.refresh();openRun(v)}} registerLeaveGuard={registerLeaveGuard}/>}
+    onSaved={v=>{plans.refresh();openPlan(v)}} onRun={v=>{runs.refresh();openRun(v,true)}} registerLeaveGuard={registerLeaveGuard}/>}
  </div>
  </div>
  <div className="insight-history" hidden={panel!=='history'}><header className="analysis-section-heading"><h2>{t('已有计划与运行记录')}</h2><button type="button" onClick={()=>{plans.refresh();runs.refresh()}}>{t('刷新计划与运行')}</button></header>

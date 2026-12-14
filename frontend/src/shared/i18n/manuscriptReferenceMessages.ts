@@ -50,6 +50,8 @@ export const manuscriptReferenceMessages: Record<string, string> = {
   '正式审核与 Word': 'Formal review and Word',
   '查看正式稿与 Word': 'View the adopted draft and Word',
   '返回稿件': 'Back to the manuscript',
+  '下载第 {number} 版正式稿 Word': 'Download adopted Word file (version {number})',
+  '下载初稿 Word': 'Download original draft (Word)',
   '已采用第 {number} 版，Word 使用这一版。': 'Version {number} was adopted. This version is used for Word export.',
   '正在读取已采用稿件……': 'Loading the adopted manuscript…',
   '这版暂不能采用为正式稿。请返回稿件查看当前状态。': 'This version cannot be adopted yet. Return to the manuscript to see its status.',

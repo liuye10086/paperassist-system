@@ -8,11 +8,11 @@ import httpx2
 import pytest
 
 from app.db.database import database_connection
-from app.domain.tasks.execution import run_word_task
 from tests.api.test_analysis import client  # noqa: F401
 from tests.api.test_boxplot import cloud  # noqa: F401
 from tests.integration.test_explanations import writer  # noqa: F401
 from tests.integration.test_reports import report_ready
+from tests.queue.report_artifacts import stored_documents, verify_reader_report
 from tests.queue.delivery_crash_support import (
     crashing_api, dispatcher_exit_code, evidence, queue_stats, wait_until,
 )
@@ -22,8 +22,8 @@ pytestmark = pytest.mark.skipif(os.environ.get('PAPERASSIST_RUN_QUEUE_TESTS') !=
                                reason='Explicit isolated HTTP/broker crash test is disabled.')
 
 
-def report_request(client):
-    *_, figure, explanation, url = report_ready(client)
+def report_request(client, offline_statistics):
+    *_, figure, explanation, url = report_ready(client, wait_for_task=offline_statistics)
     return url, {'expected_revision': figure['setup_revision'], 'figure_id': figure['id'],
                  'explanation_id': explanation['id']}
 
@@ -64,7 +64,7 @@ def assert_single_report(client, url, task_id, assets):
         assert [row['id'] for row in reports] == [report['id']]
     assert len(saved['attempts']) == 1 and saved['attempts'][0]['status'] == 'succeeded'
     assert [row['event_type'] for row in saved['events']] == ['created', 'started', 'succeeded']
-    assert len(list((assets / 'reports').glob('*.docx'))) == 1
+    assert stored_documents(assets) == {verify_reader_report(client, report)}
     snapshot = saved['task']['input_snapshot']
     assert report['source_sha256'] == snapshot['file']['sha256']
     assert report['figure_sha256'] == snapshot['figure']['sha256']
@@ -72,8 +72,8 @@ def assert_single_report(client, url, task_id, assets):
     return report, digest
 
 
-def test_http_process_death_after_commit_replays_one_task(client, cloud, writer, tmp_path, postgres_schema):
-    url, body = report_request(client)
+def test_http_process_death_after_commit_replays_one_task(client, cloud, writer, offline_statistics, offline_word, tmp_path, postgres_schema):
+    url, body = report_request(client, offline_statistics)
     sources = source_snapshot(tmp_path / 'data')
     request_key = 'http-after-commit-' + postgres_schema.schema[8:]
     with crashing_api(request_key) as (process, transport):
@@ -98,7 +98,7 @@ def test_http_process_death_after_commit_replays_one_task(client, cloud, writer,
         evidence('api_committed_response_lost', schema=postgres_schema.schema, task_id=task_id,
                  exit_code=process.returncode, disconnect=type(disconnected.value).__name__,
                  task_count=1, created_count=1, outbox_count=1, replay_same_task=True)
-    run_word_task(task_id, marker['revision'])
+    offline_word(task_id, marker['revision'])
     report, digest = assert_single_report(client, url, task_id, tmp_path / 'data')
     repeated = client.post(url, json=body, headers={'Idempotency-Key': request_key})
     assert repeated.status_code == 200 and repeated.json()['report']['id'] == report['id']
@@ -108,11 +108,11 @@ def test_http_process_death_after_commit_replays_one_task(client, cloud, writer,
              report_count=1, docx_count=1, sha256=digest, sources_unchanged=True)
 
 
-def test_dispatcher_process_death_after_confirm_replays_real_messages(client, cloud, writer,
+def test_dispatcher_process_death_after_confirm_replays_real_messages(client, cloud, writer, offline_statistics,
         isolated_worker_stack, tmp_path):
     stack = isolated_worker_stack
     assert not worker_stack.owned_containers(stack)
-    url, body = report_request(client)
+    url, body = report_request(client, offline_statistics)
     sources = source_snapshot(tmp_path / 'data')
     accepted = client.post(url, json=body, headers={'Idempotency-Key': 'broker-after-confirm'})
     assert accepted.status_code == 202, accepted.text
@@ -167,7 +167,6 @@ def test_dispatcher_process_death_after_confirm_replays_real_messages(client, cl
     evidence('broker_single_artifact', project=stack.project, task_id=task_id, stats=empty,
              attempt_count=1, report_count=1, docx_count=1, sha256=digest, sources_unchanged=True)
     # The imported fixture also checks ownership and tears down on every failure.
-    worker_stack.owned_containers(stack)
-    worker_stack.compose(stack, ['down', '--volumes', '--remove-orphans', '--timeout', '45'], timeout=120)
+    worker_stack.dispose_test_stack(stack)
     assert not worker_stack.owned_containers(stack)
     evidence('broker_stack_cleanup', project=stack.project, owned_container_count=0)

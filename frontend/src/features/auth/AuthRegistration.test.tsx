@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { clearApiSession } from '../../shared/api/client'
 import AuthBoundary from './AuthBoundary'
+import { setLocale } from '../../shared/i18n'
 
 afterEach(() => {
   cleanup()
@@ -48,6 +49,14 @@ it('validates confirmation and returns to login after submitting an application'
   fireEvent.change(confirmation, { target: { value: 'different-password' } })
   fireEvent.submit(confirmation.closest('form')!)
   expect(screen.getByRole('alert').textContent).toBe('两次输入的密码不一致。')
+  try {
+    act(() => setLocale('en'))
+    expect(screen.getByRole('alert').textContent).toBe('The passwords do not match.')
+    expect(screen.getByRole('button', {name:'Submit application'})).toBeTruthy()
+    expect(screen.getByLabelText('Confirm password')).toHaveProperty('value','different-password')
+  } finally {
+    act(() => setLocale('zh-CN'))
+  }
   expect(fetch.mock.calls.some(([url]) => url.endsWith('/register'))).toBe(false)
 
   fireEvent.change(confirmation, { target: { value: 'synthetic-password' } })

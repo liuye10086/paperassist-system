@@ -46,15 +46,8 @@ print(json.dumps(dict(source_digest=h.hexdigest(),bio_code_digest=engine_code_di
 
 
 def visium_gate(report, image, identity):
-    if (report.get('status') != 'passed' or report.get('h5_roundtrip') is not True
-            or report.get('isolation') != {'network': 'denied', 'file': 'denied', 'fork': 'denied'}
-            or report.get('numeric_threads') != 1 or report.get('warm_threads') != 1
-            or not 0 < report.get('peak_rss_kib', 0) < 2 * 1024**2
-            or report.get('png_bytes', 0) <= 0 or report.get('pdf_bytes', 0) <= 0
-            or report.get('lock_sha256') != identity['bio_lock_digest']):
-        raise ValueError('Incomplete actual Visium probe evidence')
-    environment = {key: report[key] for key in ('python', 'packages', 'hdf5_version', 'native_libraries',
-        'libgomp_sha256', 'blas_config', 'font_sha256', 'lock_sha256', 'numba_threading_layer')}
+    from single_cell_runtime import numeric_environment
+    environment = numeric_environment(report, identity['bio_lock_digest'])
     digest = hashlib.sha256(json.dumps(environment, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     gate = dict(schema_version=1, gate_status='passed', engine_version='visium_explore_v1.0.0',
         environment_digest=digest, code_digest=identity['bio_code_digest'], lock_sha256=identity['bio_lock_digest'],
@@ -119,7 +112,8 @@ def run(kind):
             raise RuntimeError('Actual tabular child gate failed; evidence retained at ' + str(directory))
         tabular = json.loads((directory / 'tabular-stdout.json').read_bytes())
         from app.domain.bioinformatics.tabular_settings import engine_code_digest
-        environment = {key: report[key] for key in ('python', 'packages', 'native_libraries', 'lock_sha256', 'limits')}
+        from app.domain.bio_insights.settings import recorded_environment
+        environment = recorded_environment(report)
         environment_digest = hashlib.sha256(json.dumps(environment, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         if (tabular.get('tabular_code_digest') != engine_code_digest()
                 or tabular.get('checks') != {'tabular_import': True, 'tabular_compute': True}

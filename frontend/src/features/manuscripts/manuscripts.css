@@ -7,8 +7,8 @@
 .manuscript-form > fieldset > label > select,
 .manuscript-form > fieldset > label > textarea { width: 100%; max-width: 100%; box-sizing: border-box; }
 .manuscript-form > fieldset > label > textarea { min-height: 6rem; resize: vertical; }
-.manuscript-panel { margin: 1.25rem 0; padding: 1.35rem; border: 1px solid var(--border, #dedfd9); border-radius: 12px; background: var(--surface); }
-.manuscript-panel h3, .manuscript-panel h4 { margin-top: 0; }
+:where(.manuscript-workspace) .manuscript-panel { min-width: 0; overflow-wrap: anywhere; margin: 1.25rem 0; padding: 1.35rem; border: 1px solid var(--border, #dedfd9); border-radius: 12px; background: var(--surface); }
+:where(.manuscript-workspace) .manuscript-panel :is(h3,h4) { margin-top: 0; }
 .paper-plan-section { border-top: 1px solid var(--border, #dedfd9); margin-top: 0.9rem; padding-top: 0.9rem; }
 .paper-plan-section > :last-child, .paper-plan-files li > :last-child { margin-bottom: 0; }
 .paper-plan-files { display: grid; gap: 0.6rem; margin: 0.6rem 0; padding-inline-start: 1.35rem; }
@@ -25,13 +25,13 @@
 .manuscript-group-options { display:grid; grid-template-columns:1fr 1fr; gap:1rem; margin:1rem 0; }
 .manuscript-history + .manuscript-history { border-top:1px solid var(--border,#dedfd9); padding-top:1rem; }
 .manuscript-version { display:grid; gap:.35rem; padding:.8rem 0; }
-.manuscript-export { display:flex; flex-wrap:wrap; align-items:center; gap:.7rem; padding:.8rem 0; }
+.manuscript-export { min-inline-size:0; display:flex; flex-wrap:wrap; align-items:center; gap:.7rem; padding:.8rem 0; }
 .manuscript-preview p { white-space:pre-wrap; overflow-wrap:anywhere; }
 .manuscript-paragraph { margin:1rem 0; }.manuscript-paragraph small { color:var(--text); }
 .manuscript-results h5 { font-size:1.05rem; }.manuscript-preview figure { margin:1.25rem 0; border-left:3px solid var(--border,#dedfd9); padding:.6rem 1rem; }
 .manuscript-issues > li { margin:.75rem 0; }.manuscript-issues p { margin:.35rem 0; }
 .manuscript-workspace summary { cursor:pointer; padding:.5rem 0; font-weight:600; }
-@media(max-width:650px) { .manuscript-panel { padding:1rem; }.manuscript-group-options { grid-template-columns:1fr; } }
+@media(max-width:650px) { :where(.manuscript-workspace) .manuscript-panel { padding:1rem; }.manuscript-group-options { grid-template-columns:1fr; } }
 
 .manuscript-preview figure img { display:block; width:auto; max-width:100%; height:auto; max-height:70vh; object-fit:contain; margin:0 auto 1rem; }
 .manuscript-reference-links a { margin-right:.5rem; }

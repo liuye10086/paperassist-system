@@ -33,9 +33,7 @@ def require_visible_snapshot(assets, db, project, snapshot):
         SchoolTemplateService(assets).require_visible_sources(db, project, context['template_version_id'])
 
 
-def read_source(service,project,selection,*,allow_customer_pdf=False):
-    selected=selection.model_dump() if hasattr(selection,'model_dump') else selection
-    kind,identity,file_id=selected['kind'],selected['id'],selected['file_id']
+def _source_file(service, project, kind, file_id, *, allow_customer_pdf=False):
     with service.store.connection() as db:
         service.store.require_project(db,project)
         if kind in ('analysis_run', 'figure', 'analysis_report', 'collection_report') and not customer_can_use_analysis(db, service.assets, project):
@@ -56,6 +54,41 @@ def read_source(service,project,selection,*,allow_customer_pdf=False):
     # still need the original-file check here, with no cache across calls.
     if kind not in ('original','document_version','ocr_review_version','external_evidence_version'):
         service.assets.original(file)
+    return file
+
+
+def _analysis_source(project, selected, file, result):
+    language = result.get('analysis_context', {}).get('plan', {}).get('research_request', {}).get('output_language')
+    name = result.get('numeric_name') or ('Statistical result' if language == 'en' else '统计结果')
+    download = f"/api/v1/projects/{project}/files/{selected['file_id']}/analysis-runs/{selected['id']}"
+    return dict(**selected, label=file['filename'] + ' — ' + name, sha256=digest(result),
+                download_url=download, content=result)
+
+
+def _figure_source(project, selected, figure):
+    download = (f"/api/v1/projects/{project}/files/{selected['file_id']}/analysis-runs/"
+                f"{figure['analysis_run_id']}/figures/{selected['id']}/download")
+    return dict(**selected, label=figure['title'], sha256=figure['sha256'], download_url=download, content=figure)
+
+
+def adopted_figure_sources(service, project, file_id, figure_id):
+    """Both references share one access rule and one verified workbench bundle."""
+    from app.adapters.figure_workbench_store import read_bundle
+
+    file = _source_file(service, project, 'figure', file_id)
+    bundle = read_bundle(service.assets, project, figure_id)
+    result = bundle['result']
+    if result['file_id'] != file_id:
+        raise source_conflict()
+    image = dict(kind='figure', id=figure_id, file_id=file_id, role='image_observation')
+    analysis = dict(kind='analysis_run', id=result['id'], file_id=file_id, role='computed_results')
+    return _figure_source(project, image, bundle['figure']), _analysis_source(project, analysis, file, result)
+
+
+def read_source(service,project,selection,*,allow_customer_pdf=False):
+    selected=selection.model_dump() if hasattr(selection,'model_dump') else selection
+    kind,identity,file_id=selected['kind'],selected['id'],selected['file_id']
+    file = _source_file(service, project, kind, file_id, allow_customer_pdf=allow_customer_pdf)
     download=f'/api/v1/projects/{project}/files/{file_id}/download'
     label=file['filename'];content={};sha=file['sha256']
     if kind=='document_version' and file['file_type']=='xlsx':
@@ -94,8 +127,7 @@ def read_source(service,project,selection,*,allow_customer_pdf=False):
         download=f'/api/v1/projects/{project}/files/{file_id}/analysis-runs/{report["analysis_run_id"]}/report/{identity}/download'
     elif kind=='analysis_run':
         content=service.assets.analysis_result_by_id(project,file_id,identity)
-        sha=digest(content);label=file['filename']+' — '+(content.get('numeric_name') or ('Statistical result' if content.get('analysis_context',{}).get('plan',{}).get('research_request',{}).get('output_language')=='en' else '统计结果'))
-        download=f'/api/v1/projects/{project}/files/{file_id}/analysis-runs/{identity}'
+        return _analysis_source(project, selected, file, content)
     elif kind=='figure_language_version':
         from .figure_language import FigureLanguageService
         versions=FigureLanguageService(service.assets)
@@ -115,9 +147,8 @@ def read_source(service,project,selection,*,allow_customer_pdf=False):
             content=json.loads(row['figure_json'])
             result=service.assets.analysis_result_by_id(project,file_id,row['analysis_run_id'])
             if content['analysis_run_id']!=result['id']: raise source_conflict()
-        service.assets.figure_png(content)
-        sha=content['sha256'];label=content['title']
-        download=f"/api/v1/projects/{project}/files/{file_id}/analysis-runs/{row['analysis_run_id']}/figures/{identity}/download"
+            service.assets.figure_png(content)
+        return _figure_source(project, selected, content)
     else: raise StorageError('task_input_invalid','不支持的资料类型。',422)
     return dict(**selected,label=label,sha256=sha,download_url=download,content=content)
 

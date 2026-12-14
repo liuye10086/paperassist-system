@@ -50,22 +50,20 @@ function mockServer({unknown=false,saved=false}: {unknown?:boolean;saved?:boolea
 
 function click(name:string){fireEvent.click(screen.getByRole('button',{name}))}
 
-it('keeps ordered native figures in the context and requires consent before exporting the report',async()=>{
+it('keeps ordered native figures in the context and discloses the cost before the only paid action',async()=>{
  const fetch=mockServer()
  render(<BioReaderReport {...props}/>)
  fireEvent.change(screen.getByLabelText('报告语言'),{target:{value:'en'}})
  fireEvent.click(screen.getByLabelText('First plot'))
  fireEvent.click(screen.getByLabelText('Second plot'))
  fireEvent.click(screen.getAllByRole('button',{name:'上移'})[1])
- click('准备详细报告')
- const inspect=await screen.findByRole('button',{name:'生成详细解读'})
- await waitFor(()=>expect(inspect).toHaveProperty('disabled',false))
- fireEvent.click(inspect)
- const confirm=await screen.findByRole('button',{name:'确认材料并生成解读'})
- expect(confirm).toHaveProperty('disabled',true)
+ click('查看报告材料与费用')
+ const confirm=await screen.findByRole('button',{name:'生成详细解读'})
+ expect(confirm).toHaveProperty('disabled',false)
+ expect(screen.getByText(/fixture-model.*0\.002/)).toBeTruthy()
  expect(fetch.mock.calls.filter(([url])=>url===narratives)).toHaveLength(0)
  expect(screen.getByRole('button',{name:'生成固定报告与成果包'})).toHaveProperty('disabled',true)
- fireEvent.click(screen.getByRole('checkbox',{name:'我同意发送上述材料以生成详细解读'}))
+ expect(screen.queryByRole('checkbox',{name:/同意发送/})).toBeNull()
  fireEvent.click(confirm)
  await screen.findByText('Saved exact interpretation')
  click('生成固定报告与成果包')
@@ -80,7 +78,7 @@ it('keeps ordered native figures in the context and requires consent before expo
 it('recovers the original prepare key after reload and reads the saved files without submitting another narrative',async()=>{
  const fetch=mockServer({unknown:true,saved:true})
  const first=render(<BioReaderReport {...props}/>)
- click('准备详细报告')
+ click('查看报告材料与费用')
  await screen.findByRole('button',{name:'查询原请求结果'})
  first.unmount()
  render(<BioReaderReport {...props}/>)
@@ -108,7 +106,7 @@ it('cancels the wait for preparation while keeping the original server request r
  })
  vi.stubGlobal('fetch',fetch)
  render(<BioReaderReport {...props}/>)
- click('准备详细报告')
+ click('查看报告材料与费用')
  click('取消等待')
  click('查询原请求结果')
  await screen.findByRole('link',{name:'打开正式报告'})
@@ -118,12 +116,12 @@ it('cancels the wait for preparation while keeping the original server request r
 it('isolates saved results when the report language changes or another project opens the same source',async()=>{
  const fetch=mockServer({saved:true})
  const view=render(<BioReaderReport {...props}/>)
- click('准备详细报告')
+ click('查看报告材料与费用')
  await screen.findByRole('link',{name:/下载.*docx/})
  fireEvent.change(screen.getByLabelText('报告语言'),{target:{value:'en'}})
  expect(screen.queryByRole('link',{name:/下载.*docx/})).toBeNull()
  view.rerender(<BioReaderReport {...props} projectId="p2"/>)
- await waitFor(()=>expect(screen.getByRole('button',{name:'准备详细报告'})).toHaveProperty('disabled',false))
+ await waitFor(()=>expect(screen.getByRole('button',{name:'查看报告材料与费用'})).toHaveProperty('disabled',false))
  expect(screen.getByLabelText('报告语言')).toHaveProperty('value','zh-CN')
  expect(fetch.mock.calls.filter(([url])=>url.includes('p2'))).toHaveLength(0)
 })
@@ -245,13 +243,15 @@ it.each(['active','completed'])('blocks duplicate export when the %s report is o
  expect(screen.queryByRole('button',{name:'生成固定报告与成果包'})).toBeNull()
 })
 
-it('keeps interpretation preparation available after failed history without making an automatic request',async()=>{
- const fetch=vi.fn(async(_url:string)=>Response.json({items:[failedExport],total:1,page:1,page_size:20,export_state:'available'}))
+it('only previews local material after failed history and never automatically submits another paid request',async()=>{
+ const fetch=vi.fn(async(url:string)=>url===narratives+'/preview'?Response.json({bundle_sha256:sha,binding_sha256:binding,
+  model:'fixture-model',reserved_micro_usd:2000,fact_count:0,figures:[],real_calls_enabled:true})
+  :Response.json({items:[failedExport],total:1,page:1,page_size:20,export_state:'available'}))
  vi.stubGlobal('fetch',fetch)
  render(<FixedBioReaderReport projectId="p1" context={context}/>)
  expect(await screen.findByRole('button',{name:'生成详细解读'})).toHaveProperty('disabled',false)
  expect(screen.getByRole('button',{name:'生成固定报告与成果包'})).toHaveProperty('disabled',true)
- expect(fetch.mock.calls.map(([url])=>url)).toEqual([contexts+'/context1/reports?page=1'])
+ expect(fetch.mock.calls.map(([url])=>url)).toEqual([contexts+'/context1/reports?page=1',narratives+'/preview'])
 })
 
 it('offers a separate Word download for a Bulk report with large source tables',async()=>{
@@ -378,7 +378,7 @@ it('shows a source or project mismatch without starting a replacement selection'
  expect((await screen.findByRole('alert')).textContent).toContain('固定来源身份不匹配')
  view.rerender(<BioReaderReportWorkspace projectId="other" navigation={returnNavigation}/>)
  await screen.findByRole('alert')
- expect(screen.queryByRole('button',{name:'准备详细报告'})).toBeNull()
+ expect(screen.queryByRole('button',{name:'查看报告材料与费用'})).toBeNull()
  expect(fetch.mock.calls.map(([url])=>url)).toEqual([contexts+'/context1','/api/v1/projects/other/bio-reader-reports/context1'])
 })
 
@@ -402,4 +402,19 @@ it.each(['context1','unrelated'])('restores a task only when the server binds it
   expect((await screen.findByRole('alert')).textContent).toContain('固定来源身份不匹配')
   expect(fetch.mock.calls.some(([url])=>url.startsWith(narratives))).toBe(false)
  }
+})
+
+it('binds only the ordered selection to a single complete report action',async()=>{
+ const fetch=mockServer()
+ render(<BioReaderReport {...props}/>)
+ fireEvent.click(screen.getByLabelText('Second plot'))
+ fireEvent.click(screen.getByLabelText('First plot'))
+ const start=screen.getByRole('button',{name:'生成完整报告'})
+ fireEvent.click(start);fireEvent.click(start)
+ await waitFor(()=>expect(document.querySelector('a[href="'+memberUrl+'"]')).toBeTruthy())
+ const posts=fetch.mock.calls.filter(([,init])=>init?.method==='POST')
+ expect(posts.map(([url])=>url)).toEqual([contexts+'/prepare',narratives+'/preview',narratives,base+'/research-reports'])
+ expect(JSON.parse(String(posts[0][1]?.body)).selection.figure_version_ids).toEqual(['fig2','fig1'])
+ expect(JSON.parse(String(posts[2][1]?.body))).toMatchObject({confirmed_external_processing:true,export_when_ready:true,bundle_sha256:sha})
+ expect(JSON.parse(String(posts[3][1]?.body))).toMatchObject({reader_narrative_id:'narr1'})
 })

@@ -1,5 +1,5 @@
-import type { readingScopeLabels } from '../manuscripts/ParagraphReferenceExcerpts'
-import type { Snapshot } from '../manuscripts/manuscriptTypes'
+import type { readingScopeLabels } from '../manuscripts/readingScopeLabels'
+import { manuscriptVersionPath, validManuscriptVersion, type ManuscriptVersion, type Snapshot } from '../manuscripts/manuscriptTypes'
 import type { ThesisWorkDraft } from '../manuscripts/thesisTypes'
 import { projectBase, useResearchRead } from '../research-results/api'
 import type { TaskStatus } from '../tasks/taskTypes'
@@ -11,7 +11,7 @@ export type Citation = {
   excerpts: {id: string; quote: string; reading_scope: keyof typeof readingScopeLabels}[]
 }
 export type Group = Pick<Snapshot['results_groups'][number], 'id' | 'title' | 'tables' | 'figures'>
-export type Paragraph = { id: string; parts: {text: string; citations: Citation[]}[]; figures?: Group['figures'] }
+export type Paragraph = { id: string; parts: {text: string; citations: Citation[]; citation_layout?: {before: string; after: string}}[]; figures?: Group['figures'] }
 export type Section = { id: string; heading: string; level: number; purpose?: string; output_language?: 'zh-CN' | 'en'
   paragraphs: Paragraph[]; groups: Group[]; keywords?: string[] }
 export type Draft = {
@@ -29,7 +29,7 @@ export type DraftChange = {section_id: string; heading: string; before: string[]
 export type DraftReplyPart = {section_id: string | null; text: string}
 type Detail = { project_id: string; manuscript_id: string; request_id: string; revision: number; status: TaskStatus; editable_section_ids?: string[]
   error_code: string | null; draft: Draft | null; previous_request_id: string | null; changes: DraftChange[]; can_revise: boolean;
-  can_review?: boolean; published_revision?: number | null
+  writing_call_estimate_micro_usd?: number; can_review?: boolean; published_revision?: number | null
   draft_advice?: true; advice?: string; target_sections?: string[]; partial_reply?: DraftReplyPart[]
   chapter_progress?: {completed:number;total:number;next:string[];reused?:number;bundle_id?:string} }
 
@@ -51,6 +51,14 @@ export function useSciDraftRead({ projectId, manuscriptId, revision, requestId }
   const unreadable = detail?.status === 'succeeded' && (detail.draft_advice ? typeof detail.advice !== 'string' : !detail.draft)
   const error = result.error || (wrongRequest || unreadable ? '指定初稿暂时无法读取。' : '')
   return { ...result, base, data: error ? null : detail, error }
+}
+
+// The adopted document is the direct successor of this exact draft, even when newer versions exist.
+export function useAdoptedThesisVersion(projectId: string, manuscriptId: string, revision: number, active = true) {
+  const saved = useResearchRead<ManuscriptVersion>(manuscriptVersionPath(projectId, manuscriptId, revision),
+    active, value => value.status === 'pending')
+  const version = validManuscriptVersion(saved.data, projectId, manuscriptId) && saved.data.revision === revision ? saved.data : null
+  return {version, refresh: saved.refresh, error: saved.error || (saved.data && !version ? '指定固定稿件版本不可用。' : '')}
 }
 
 export type DraftRead = ReturnType<typeof useSciDraftRead>

@@ -10,6 +10,35 @@ const item=(id='i1',status:BatchItem['status']='pending'):BatchItem=>({id,ordina
 const batch=(items=[item()],revision=1)=>({id:'b1',project_id:'p1',created_at:'2026-10-10T00:00:00Z',revision,items})
 const page=(items:unknown[]=[])=>Response.json({items,total:items.length,page:1,page_size:5})
 function select(files:File[]){fireEvent.change(screen.getByLabelText('批量选择 Excel / Word / PDF / 图片 文件'),{target:{files}})}
+it('reconnects a timed-out page with a fresh signal and never repeats a write', async () => {
+ vi.useFakeTimers()
+ const fetch = vi.fn(async (_url: string, _options?: RequestInit) => page([batch([item('i1', 'parsed')], 3)]))
+   .mockImplementationOnce(() => new Promise<Response>(() => {}))
+ vi.stubGlobal('fetch', fetch)
+ render(<BatchUpload {...props} />)
+ await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+ expect(screen.getByText(/正在自动重连/)).toBeTruthy()
+ await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+ expect(fetch.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'GET'])
+ expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true)
+ expect(fetch.mock.calls[1][1]?.signal?.aborted).toBe(false)
+ expect(screen.getByText(/解析完成/)).toBeTruthy()
+ expect(screen.queryByText(/正在自动重连/)).toBeNull()
+})
+it('does not refresh project data for each historical batch but reports a restored tracked file', async () => {
+ const onChanged = vi.fn()
+ const history = [1, 2, 3].map(i => ({
+   ...batch([{ ...item('i' + i, 'parsed'), file_id: 'f' + i }], 4), id: 'b' + i,
+ }))
+ vi.stubGlobal('fetch', vi.fn(async () => page(history)))
+ const view = render(<BatchUpload {...props} onChanged={onChanged} />)
+ await waitFor(() => expect(screen.getAllByText(/解析完成/)).toHaveLength(3))
+ expect(onChanged).not.toHaveBeenCalled()
+ view.unmount()
+ render(<BatchUpload {...props} onChanged={onChanged} trackedItems={{ ids: ['i2'], register: vi.fn() }} />)
+ await waitFor(() => expect(onChanged).toHaveBeenCalledWith(['f2'], [expect.objectContaining({ id: 'i2', file_id: 'f2' })]))
+ expect(onChanged).toHaveBeenCalledTimes(1)
+})
 it.each([undefined, 'thesis'] as const)('localizes customer file selection for %s materials', writingMaterials => {
  setLocale('en')
  render(<BatchUpload {...props} active={false} embedded customerView writingMaterials={writingMaterials} />)

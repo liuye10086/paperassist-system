@@ -475,12 +475,3 @@ def retry_preparation_in_transaction(store,db,task,expected_revision):
     store.append_event(db,task,'requeued')
     store.enqueue(db,task)
     return store.public_task(task)
-
-
-def retry_preparation_task(store,task_id,expected_revision):
-    with store.connection(write=True) as db:
-        task = store.require_task(db,task_id)
-        repeated = db.execute("SELECT seq FROM task_events WHERE task_id=%s AND seq=%s AND event_type='requeued' AND reason_code='retry_requested'",(task_id,expected_revision+1)).fetchone()
-        if repeated:
-            return store.public_task(task)
-        return retry_preparation_in_transaction(store,db,task,expected_revision)

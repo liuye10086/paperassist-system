@@ -127,3 +127,31 @@ def test_confirmed_plan_snapshot_accepts_v2_source_without_rewriting_v1():
     value=dict(schema_version=1,kind='analysis_plan',workflow_version='analysis_plan_v1',rules_version='analysis_plan_rules_v1',project_id='p',filename='synthetic.xlsx',source=source,expected_setup_revision=0,
         selection=dict(task_type='descriptive_boxplot',sheet_name='研究数据',numeric_column='A',group_column=None,unit='',missing_policy='exclude_selected_missing'))
     assert AnalysisPlanSnapshot.model_validate(value).model_dump()['source']==source
+
+
+def test_group_options_excludes_filtered_rows_but_distinguishes_number_from_text():
+    from app.domain.comparison.checks import group_options
+    sheet = sheet_for({2:[2,1], 3:[3,2], 4:[4,'1'], 5:[5,None], 6:[6,1.0]}, [2,4,5,6])
+    result = group_options(sheet, 'version', 'Synthetic', 'B')
+    assert (result['row_count'], result['missing_count']) == (4, 1)
+    assert result['options'] == [
+        dict(kind='number', value='1', label='1', count=2),
+        dict(kind='text', value='1', label='1', count=1),
+    ]
+
+
+def test_group_options_memory_scales_with_requested_field_not_sheet_width():
+    import tracemalloc
+    from app.domain.comparison.checks import group_options
+    sheet = sheet_for({row: [row % 2] * 120 for row in range(2, 252)})
+    # Only the index is measured, excluding the existing immutable workbook.
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before = tracemalloc.get_traced_memory()[0]
+        result = group_options(sheet, 'version', 'Synthetic', 'B')
+        peak = tracemalloc.get_traced_memory()[1] - before
+    finally:
+        tracemalloc.stop()
+    assert [entry['count'] for entry in result['options']] == [125, 125]
+    assert peak < 512_000

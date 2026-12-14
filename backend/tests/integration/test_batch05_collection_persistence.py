@@ -45,6 +45,36 @@ def verified_collection_figure(client, monkeypatch):
     return CollectionStore(item['workbench'].assets), item
 
 
+def test_collection_history_fetches_versions_and_requests_in_batches(collection_case, monkeypatch):
+    from app.db.database import DatabaseConnection
+    repository, project, sample, _ = collection_case
+    first = repository.create(project, body(sample), 'first-collection')
+    revision = body(sample)
+    revision.title = 'Second version'
+    revision.expected_revision = 1
+    first = repository.new_version(project, first['id'], revision, 'second-version')
+    second = repository.create(project, body(sample), 'second-collection')
+    extra = repository.export(project, first['id'], first['current_version_id'], 'extra-export')
+    expected = repository.get(project, first['id'])
+    assert [row['revision'] for row in expected['versions']] == [2, 1]
+    requests = expected['versions'][0]['requests']
+    assert requests[0] == extra and [row['export_revision'] for row in requests] == [2, 1]
+    assert all(r['missing'] and r['status'] == 'waiting' for r in requests)
+
+    queries = []
+    original = DatabaseConnection.execute
+
+    def count_reads(db, sql, *args, **kwargs):
+        if any(name in sql for name in ('report_collection', 'report_build_requests', 'collection_reports')):
+            queries.append(sql)
+        return original(db, sql, *args, **kwargs)
+
+    monkeypatch.setattr(DatabaseConnection, 'execute', count_reads)
+    assert repository.list(project) == {'items': [second, expected]}
+    assert len(queries) <= 3, len(queries)
+    assert not any('input_json' in sql for sql in queries)
+
+
 def test_waiting_intent_has_no_task_and_repeated_save_is_idempotent(collection_case):
     repository,project,sample,_=collection_case
     saved=repository.create(project,body(sample),'create-1')

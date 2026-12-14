@@ -14,7 +14,7 @@ const numericContext={
  c2:{kind:'provided_context',location:'illustrations[0].caption',origin:'frozen_illustration',text:'The whisker limit is 1.5 IQR.',values:[{fact_path:'/numbers/0',value:'1.5'}]},
 } as const
 beforeEach(()=>vi.stubGlobal('crypto',webcrypto))
-afterEach(()=>{cleanup();setLocale('zh-CN');vi.unstubAllGlobals()})
+afterEach(()=>{cleanup();sessionStorage.clear();setLocale('zh-CN');vi.unstubAllGlobals()})
 
 it('validates optional frozen numeric context without accepting malformed catalogs',()=>{
  const manifest={sources:{s1:'source1'},evidence:{},numeric_context:numericContext}
@@ -77,21 +77,22 @@ it.each([false,true])('creates a minimal authorization only when every selected 
  await screen.findAllByRole('button',{name:'核对完整材料 en-full'});await waitFor(()=>expect(screen.getByLabelText('读取其他稿件的冻结预览').matches(':disabled')).toBe(false))
  const groups=screen.getAllByRole('group',{name:/^逻辑任务 \d$/})
  fireEvent.click(within(groups[0]).getByRole('checkbox',{name:/en-full$/}));fireEvent.click(within(groups[1]).getByRole('checkbox',{name:/zh-full$/}))
- expect(screen.getByRole('button',{name:'明确创建批次授权'}).matches(':disabled')).toBe(true)
- const confirmation=screen.getByLabelText(/我已核对.*逻辑任务的全部 wire/)
- if(mixedLegacy){expect(confirmation.matches(':disabled')).toBe(true);expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);return}
- expect(confirmation.matches(':disabled')).toBe(false)
- fireEvent.click(confirmation);fireEvent.click(screen.getByRole('button',{name:'明确创建批次授权'}))
+ const create=screen.getByRole('button',{name:'明确创建批次授权'})
+ expect(screen.queryByLabelText(/我已核对.*逻辑任务的全部 wire/)).toBeNull()
+ expect(create.matches(':disabled')).toBe(mixedLegacy)
+ expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
+ fireEvent.click(create)
+ if(mixedLegacy){expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);return}
  await screen.findByRole('button',{name:'关闭此授权'})
  const body=JSON.parse(String(fetcher.mock.calls.find(([,init])=>init?.method==='POST')![1]?.body))
  expect(body.tasks).toEqual(bundles.map((b,i)=>({logical_task_id:`task-${i+1}`,bundles:[{bundle_id:b.id,bundle_sha256:b.bundle_sha256}]})))
 })
 
-function renderNumericReview(customer=false){
+function renderNumericReview(customer=false,extraContext={},studyFacts=true){
  const candidate={...rawSnapshot,sections:rawSnapshot.sections!.map(s=>s.id==='materials_and_methods'?{...s,paragraphs:s.paragraphs.map(p=>({...p,text:'The study has n=12. Use n−1 as the divisor.'}))}:s),writing_provenance:{...rawSnapshot.writing_provenance!,numeric_contract_version:2}}
- const context={...reviewContext,candidate,required_paragraph_ids:['materials_and_methods:1'],local_manifest:{sources:{s1:'source1'},evidence:{},numeric_context:numericContext},reviews:[]}
+ const context={...reviewContext,candidate,required_paragraph_ids:['materials_and_methods:1'],local_manifest:{sources:{s1:'source1'},evidence:{},numeric_context:{...numericContext,...extraContext}},reviews:[]}
  const bundle={...bundleFixture(),local_manifest:context.local_manifest}
- bundle.wire_json=JSON.stringify({input:JSON.stringify({sources:[{alias:'s1',facts:[{fact_path:'/statistics/n',value:'12'}]}]})})
+ bundle.wire_json=JSON.stringify({input:JSON.stringify({sources:[{alias:'s1',facts:studyFacts?[{fact_path:'/statistics/n',value:'12'}]:[]}]})})
  const fetcher=vi.fn(async(url:string,init?:RequestInit)=>Response.json(url.endsWith('/review-context')?context:init?.method==='POST'?scienceReview:bundle))
  vi.stubGlobal('fetch',fetcher);render(<WritingScienceReview projectId="p1" manuscriptId="m1" request={{...liveRequest,candidate}} onPublished={vi.fn()} customerSci={customer}/>)
  return fetcher
@@ -120,6 +121,33 @@ it.each([
  expect(number.textContent).not.toMatch(/fact path|context path|numeric(?:al)? binding|\/numbers\/0/i)
  fireEvent.click(within(number).getByRole('button',{name:labels.remove}))
  expect(paragraph.queryByRole('spinbutton')).toBeNull()
+})
+
+it('identifies the supplied source table and cell in Chinese without displaying the internal English description',async()=>{
+ const description='Observed values in the supplied source table; units follow its column headers.'
+ renderNumericReview(true,{c3:{kind:'provided_context',origin:'source_table',location:'s1.result_tables[0]',source_ids:['source1'],
+  text:description,values:[{fact_path:'/rows/0/1',value:'7'}]}})
+ fireEvent.click(screen.getByRole('button',{name:translate('开始逐段核对')}))
+ await screen.findByText('Use n−1 as the divisor.')
+ const paragraph=within(document.getElementById('writing-paragraph-materials_and_methods:1')!)
+ fireEvent.click(paragraph.getByRole('button',{name:'添加数字来源'}))
+ fireEvent.change(paragraph.getByLabelText('数值来源类型'),{target:{value:'context'}})
+ expect(paragraph.getByRole('option',{name:/来源表 1 · 第 1 行，第 2 列 = 7/})).toHaveProperty('value','c3|/rows/0/1')
+ expect(document.body.textContent).not.toContain(description)
+ expect(document.body.textContent).toContain('使用表头标明的单位')
+})
+
+it('opens available context numbers for an explicit context claim without choosing a value or approving it',async()=>{
+ const fetcher=renderNumericReview(true,{},false)
+ fireEvent.click(screen.getByRole('button',{name:translate('开始逐段核对')}))
+ await screen.findByText('Use n−1 as the divisor.')
+ const paragraph=within(document.getElementById('writing-paragraph-materials_and_methods:1')!)
+ fireEvent.change(paragraph.getByRole('combobox',{name:/段落主张分类/}),{target:{value:'context_claim'}})
+ fireEvent.click(paragraph.getByRole('button',{name:'添加数字来源'}))
+ expect(paragraph.getByLabelText('数值来源类型')).toHaveProperty('value','context')
+ expect(paragraph.getByLabelText('来源中的数值')).toHaveProperty('value','|')
+ expect(paragraph.getByRole('option',{name:/用户提供方法.*-1/})).toHaveProperty('value','c1|/numbers/0')
+ expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false)
 })
 
 it('shows exact context provenance and requires manual independent study and context decisions',async()=>{

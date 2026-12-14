@@ -74,6 +74,13 @@ def service_for(db,task,repository):
     raise invalid()
 
 
+def task_sources(service, db, task, *, render=False, progress=None):
+    # Only the ZIP writer consumes all member bytes. Each other phase still checks every hash.
+    if task['task_type'] == 'delivery_package':
+        return service.require_sources(db, task, progress=progress, keep_bytes=render)
+    return service.require_sources(db, task, progress=progress)
+
+
 def checkpoint_for(db,task):
     row=db.execute('SELECT * FROM task_checkpoints WHERE task_id=%s ORDER BY seq DESC LIMIT 1',(task['id'],)).fetchone()
     if not row or row['state_json'].get('input_version')!=(input_identity(task) if is_reader_export(task) else input_version(task)):raise invalid()
@@ -128,7 +135,8 @@ class ResearchExecution:
         cp=checkpoint_for(db,task)
         if checkpoint is not None and checkpoint['id']!=cp['id']:raise invalid()
         service=service_for(db,task,self.repository)
-        try:payload=service.require_sources(db,task,progress=progress)
+        try:
+            payload = task_sources(service, db, task, progress=progress)
         except StorageError as exc:
             if exc.code not in SOURCE_REJECTIONS or not 400<=exc.status<500:raise
             raise _SourceRejected(exc.code) from exc
@@ -264,7 +272,7 @@ def _run_research_task(task_id,task_revision,*,task_type,config=None,directory=N
         # Prepare/publish still revalidate under their fenced writer phases.
         with repository.connection() as db:
             task=repository.require_lease(db,lease);repository.require_owner(db,task);cp=checkpoint_for(db,task)
-            payload=service_for(db,task,repository).require_sources(db,task)
+            payload = task_sources(service_for(db, task, repository), db, task, render=cp['next_node'] == 'check')
         if task_type in ('delivery_package','research_report',*LEGACY_TASKS) and cp['next_node']=='check':
             with repository.connection(write=True) as db:
                 task=repository.require_lease(db,lease);repository.require_owner(db,task)
@@ -277,8 +285,11 @@ def _run_research_task(task_id,task_revision,*,task_type,config=None,directory=N
         if task_type=='research_figure':
             from app.adapters.research_figure_render import execute_research_figure
             raws=payload.pop('raws')
-            for index,(panel,raw) in enumerate(zip(payload['panels'],raws)):
-                path=attempt/f'input_{index}.bin';path.write_bytes(raw);panel['path']=str(path.resolve())
+            for index, panel in enumerate(payload['panels']):
+                path = attempt / f'input_{index}.bin'
+                path.write_bytes(raws[index])
+                panel['path'] = str(path.resolve())
+            del raws
             render=engine or execute_research_figure
         elif task_type in ('research_report',*LEGACY_TASKS):
             from app.adapters.research_report_render import stage_report_payload
@@ -292,7 +303,9 @@ def _run_research_task(task_id,task_revision,*,task_type,config=None,directory=N
         else:
             from .fact_draft import render_fact_draft
             render=engine or render_fact_draft
-        _receipt(attempt,lease,'running_research');result=render(payload,output)
+        _receipt(attempt, lease, 'running_research')
+        result = render(payload, output)
+        del payload
         if task_type in ('research_report',*LEGACY_TASKS):
             with repository.connection(write=True) as db:
                 task=repository.require_lease(db,lease);repository.require_owner(db,task)
@@ -340,7 +353,8 @@ def source_current(db,task):
     try:
         from app.core.config import get_data_dir
         class Repository:config=db.config;assets=type('Assets',(),{'directory':get_data_dir()})()
-        service_for(db,task,Repository()).require_sources(db,task);return True
+        task_sources(service_for(db, task, Repository()), db, task)
+        return True
     except Exception:return False
 
 

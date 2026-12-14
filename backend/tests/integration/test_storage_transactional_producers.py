@@ -305,3 +305,65 @@ def test_legacy_background_poll_retains_storage_reason_and_original_job(client, 
         assert db.execute('SELECT count(*) AS n FROM figure_jobs').fetchone()['n'] == 1
     assert client.get(url).json()['job']['message_code'] == 'storage_quota_exceeded'
     assert not cloud.calls
+
+@pytest.mark.parametrize('change', ['none', 'missing', 'tampered', 'lower_quota', 'different_operation'])
+def test_only_exact_dataset_files_survive_expired_lease(client, monkeypatch, change):
+    from app.domain.tasks.dataset_execution import run_dataset_task
+    from tests.api.test_datasets import structure_parser
+    project, repo, produce, structure, lease = dataset_candidate(client)
+
+    def crash_before_commit(*_args):
+        raise RuntimeError('interrupted before database commit')
+
+    with monkeypatch.context() as crash:
+        crash.setattr(repo, '_finish', crash_before_commit)
+        with pytest.raises(RuntimeError, match='interrupted before database commit'):
+            produce()
+    root = repo.assets.directory
+    paths = sorted((root / 'datasets').rglob('*.json'))
+    assert len(paths) == len(structure.sheets) > 1
+    with repo.connection(write=True) as db:
+        assert db.execute('SELECT count(*) n FROM dataset_versions').fetchone()['n'] == 0
+        db.execute("UPDATE task_attempts SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE task_id=%s",
+                   (lease.task_id,))
+    assert repo.recover_expired() == 1
+    with repo.connection(write=True) as db:
+        pending = db.execute('SELECT status, revision FROM tasks WHERE id=%s', (lease.task_id,)).fetchone()
+        assert pending['status'] == 'queued'
+        held = usage(db, project_id=project)
+        assert held['unknown_reservation_count'] == len(paths)
+        if change == 'lower_quota':
+            set_policy(db, 'project', project, held['usage_bytes'], 'enforced')
+    if change == 'missing':
+        paths[0].unlink()
+    elif change == 'tampered':
+        data = paths[0].read_bytes()
+        paths[0].write_bytes(data[:-1] + b'!')
+    elif change == 'different_operation':
+        # A previous journal with the same bytes but a different operation must not authorize publication.
+        journal = next(p for p in (root / '.storage-intents').glob('*.json')
+                       if json.loads(p.read_text())['task_id'] == lease.task_id)
+        metadata = json.loads(journal.read_text())
+        metadata['operation_key'] = 'dataset:unrelated'
+        journal.write_text(json.dumps(metadata))
+    def files():
+        return {p:(p.stat().st_mtime_ns, hashlib.sha256(p.read_bytes()).hexdigest())
+                for p in (root / 'datasets').rglob('*.json')}
+    before = files()
+    run_dataset_task(lease.task_id, pending['revision'], parser=structure_parser)
+    assert files() == before
+    with repo.connection() as db:
+        task = db.execute('SELECT * FROM tasks WHERE id=%s', (lease.task_id,)).fetchone()
+        assert task['current_attempt'] == 2
+        count = db.execute('SELECT count(*) n FROM dataset_versions').fetchone()['n']
+        ledger = usage(db, project_id=project)
+        if change == 'none':
+            assert task['status'] == 'succeeded', task['error_code']
+            assert count == len(paths)
+            assert ledger['usage_bytes'] == held['usage_bytes'] + held['reserved_bytes']
+            assert ledger['reserved_bytes'] == ledger['unknown_reservation_count'] == 0
+        else:
+            assert task['status'] == 'failed'
+            assert task['error_code'] == ('storage_quota_exceeded' if change == 'lower_quota' else 'storage_accounting_unknown')
+            assert count == 0
+            assert ledger['unknown_reservation_count'] == len(paths)

@@ -1,16 +1,19 @@
 import { Fragment, useId, useState } from 'react'
 import { useI18n } from '../../shared/i18n'
 import { taskStatusLabel } from '../../shared/i18n/protocolLabels'
-import { readingScopeLabels } from '../manuscripts/ParagraphReferenceExcerpts'
+import { readingScopeLabels } from '../manuscripts/readingScopeLabels'
 import ManuscriptImage from '../manuscripts/ManuscriptImage'
 import { RESEARCH_TIMEOUT_MS, useResearchRead } from '../research-results/api'
 import TaskPendingAction from '../tasks/TaskPendingAction'
 import { taskErrorMessage } from '../tasks/taskApi'
 import { isWorkspace, type TaskWorkspace } from '../tasks/taskTypes'
+import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
+import { isWordExport, reviewedWordDigest } from '../manuscripts/manuscriptTypes'
+import { historicalBlind } from '../manuscripts/presentationTypes'
 import CustomerDownloadLink from './CustomerDownloadLink'
 import SciDraftReplyStream from './SciDraftReplyStream'
 import DraftEvidenceCheck from './DraftEvidenceCheck'
-import { inProgress, useSciDraftRead, type Citation, type Draft, type DraftChange, type DraftRead, type DraftRequest, type Group, type Paragraph, type Section } from './useSciDraftRead'
+import { inProgress, useAdoptedThesisVersion, useSciDraftRead, type Citation, type Draft, type DraftChange, type DraftRead, type DraftRequest, type Group, type Paragraph, type Section } from './useSciDraftRead'
 import './sciDraftReader.css'
 import SciLengthTarget from './SciLengthTarget'
 import ThesisLengthTarget from './ThesisLengthTarget'
@@ -54,12 +57,12 @@ function DraftParagraph({paragraph, titleLevel, changed, base, revision, section
   const excerptId = useId()
   const Body = titleLevel !== undefined ? 'h2' : 'p'
   return <div className={changed ? 'sci-draft-paragraph sci-draft-modified' : 'sci-draft-paragraph'}>
-    <Body aria-level={titleLevel === undefined ? undefined : titleLevel + 2}>{paragraph.parts.map((part, index) => <Fragment key={index}>{part.text}{part.citations.map(citation => {
+    <Body aria-level={titleLevel === undefined ? undefined : titleLevel + 2}>{paragraph.parts.map((part, index) => <Fragment key={index}>{part.citation_layout?.before ?? part.text}{part.citations.map(citation => {
       const open = selected?.part === index && selected.citation.number === citation.number
       return <button key={citation.number} type="button" className="sci-draft-citation"
         aria-expanded={open} aria-controls={open ? excerptId : undefined}
         onClick={() => setSelected(open ? null : {part: index, citation})}>[{citation.number}]</button>
-    })}</Fragment>)}</Body>
+    })}{part.citation_layout?.after}</Fragment>)}</Body>
     {selected && <aside id={excerptId} className="sci-draft-excerpt">
       <strong>[{selected.citation.number}] <span>{selected.citation.title}</span></strong>
       {selected.citation.excerpts.map(e => <blockquote key={e.id}>
@@ -130,6 +133,19 @@ export function SciDraftProgress({projectId, requestId, read, thesis, reply = fa
   </section>
 }
 
+function AdoptedWord({projectId, manuscriptId, revision}: Omit<DraftRequest, 'requestId'>) {
+  const {t} = useI18n()
+  const {version} = useAdoptedThesisVersion(projectId, manuscriptId, revision)
+  if (version?.status !== 'published') return null
+  const digest = reviewedWordDigest(version)
+  const word = version.exports.find(item => item.status === 'succeeded' && isWordExport(item)
+    && !historicalBlind(item.presentation?.binding) && (!digest || item.sha256 === digest))
+  if (!word?.download_url) return null
+  return <CustomerDownloadLink href={word.download_url} filename={word.filename ?? undefined} timeoutMs={RESEARCH_TIMEOUT_MS}>
+    {t('下载第 {number} 版正式稿 Word', {number:revision})}
+  </CustomerDownloadLink>
+}
+
 export function SciDraftWordDownload({read, thesis, workingDraft}: {read: DraftRead; thesis?: boolean; workingDraft?: boolean}) {
   const { t } = useI18n()
   const detail = read.data
@@ -138,10 +154,15 @@ export function SciDraftWordDownload({read, thesis, workingDraft}: {read: DraftR
   const work = workingDraft || !!detail.draft.thesis_work_draft
   const revision = !thesis && detail.previous_request_id
     ? ` - ${t('修订稿')} ${detail.request_id.slice(0, 8)}` : ''
-  return <CustomerDownloadLink href={`${read.base}/word?revision=${detail.revision}`}
-    filename={title + (work ? ' - ' + t('工作稿') : revision) + '.docx'} timeoutMs={RESEARCH_TIMEOUT_MS}>
-    {t(thesis && work ? '下载工作稿 Word' : thesis ? '按学校模板下载 Word' : '下载 Word')}
-  </CustomerDownloadLink>
+  const adopted = thesis && detail.published_revision === detail.revision + 1
+  const Download = adopted ? ProjectDownloadLink : CustomerDownloadLink
+  const suffix = work ? ' - ' + t('工作稿') : adopted ? ' - ' + t('初稿') : revision
+  return <>
+    {adopted && !workingDraft && <AdoptedWord projectId={detail.project_id} manuscriptId={detail.manuscript_id} revision={detail.revision + 1}/>}
+    <Download href={`${read.base}/word?revision=${detail.revision}`} filename={title + suffix + '.docx'} timeoutMs={RESEARCH_TIMEOUT_MS}>
+      {t(thesis && work ? '下载工作稿 Word' : adopted ? '下载初稿 Word' : thesis ? '按学校模板下载 Word' : '下载 Word')}
+    </Download>
+  </>
 }
 
 export function SciDraftFormalButton({read, onClick}: {read:DraftRead;onClick:()=>void}) {

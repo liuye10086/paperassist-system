@@ -308,6 +308,7 @@ def test_customer_narrative_review_exports_suggested_excerpts_and_review_structu
         body_json = article_request('narrative_review', selected_evidence_ids=[evidence['id']])
         original = request(client, 'POST', previews, status=201, key='preview', json=body_json)
         assert 'skills_snapshot' not in original['execution_contract']
+        assert original['execution_contract']['sci_citation_placement_version'] == 2
         bundle = original
         if use_skills:
             monkeypatch.setenv('PAPERASSIST_SKILL_WORKFLOWS', 'sci_narrative_review')
@@ -367,6 +368,7 @@ def test_customer_narrative_review_exports_suggested_excerpts_and_review_structu
         theme = next(section for section in candidate['sections'] if section['id'] == 'themes')['paragraphs'][0]
         assert theme['suggested_evidence_aliases'] == ['e1'] and theme['citations'] == []
         assert candidate['article_type'] == 'narrative_review' and not candidate['results_groups']
+        assert candidate['writing_provenance']['sci_citation_placement_version'] == 2
         draft = request(client, 'GET', reader + '?revision=1')['draft']
         theme = next(section for section in draft['sections'] if section['id'] == 'themes')['paragraphs'][0]
         [part] = theme['parts']
@@ -390,4 +392,5 @@ def test_customer_narrative_review_exports_suggested_excerpts_and_review_structu
                                         instructions='Clarify the review limitations.', target_sections=['discussion'])
             revision_bundle = request(client, 'POST', previews, status=201, key='revision-preview', json=revision)
             assert 'skills_snapshot' not in revision_bundle['execution_contract']
+            assert revision_bundle['execution_contract']['sci_citation_placement_version'] == 2
             assert revision_bundle['execution_contract']['response_stream'] is True

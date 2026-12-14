@@ -45,7 +45,7 @@ def _workbook_metadata_cells(content):
     # finding can add up to 100 conflicts. Allow either report language so
     # both localized preparations retain the same analysis tables.
     facts = sum(1 for _ in reader_facts(content))
-    methods = max(sum(len(reader_method(method, language)['paragraphs']) for method in content['methods'])
+    methods = max(sum(len(reader_method(method, language, detailed=True)['paragraphs']) for method in content['methods'])
                   for language in ('en', 'zh-CN'))
     cautions = sum(len(content[kind]) for kind in ('gaps', 'warnings', 'limitations'))
     return (4                              # Report narrative header and scope

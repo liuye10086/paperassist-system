@@ -1,14 +1,13 @@
 """Full prepared-sheet typed categories, ID uniqueness and original-row audit."""
 from decimal import Decimal
 from fastapi import HTTPException
-from openpyxl.utils.cell import column_index_from_string, get_column_letter
+from openpyxl.utils.cell import get_column_letter
 from app.core.exceptions import StorageError
 from app.domain.comparison.contracts import canonical_number, selected_columns
 from app.domain.dataset_analysis import binary64
 from app.domain.dataset_profile.scan import missing
 from app.domain.analysis_plan.profile import PlanProfileScan as ProfileScan
-from app.domain.datasets.contracts import rectangle
-from app.domain.dataset_rows import source_rows
+from app.domain.dataset_rows import selected_cells, source_rows
 from app.domain.dataset_preparation.contracts import PreparedSheet
 
 
@@ -31,26 +30,41 @@ def friendly_label(identity):
     return ('TRUE' if value=='true' else 'FALSE') if kind=='boolean' else value
 
 
-def group_options(sheet, dataset_id, sheet_name, group_column):
+def group_options(sheet, dataset_id, sheet_name, group_column, *, paired_time=False):
     if not isinstance(sheet,PreparedSheet) or sheet.name!=sheet_name:
         raise StorageError('sheet_not_found','请选择已确认整理数据及其工作表。',422)
     if group_column not in {get_column_letter(f.column) for f in sheet.fields}:
         raise StorageError('invalid_column','分组字段不存在。',422)
-    cells={(c.row,c.column):c for c in sheet.cells};start,end=rectangle(sheet.data_range)
-    categories={};missing_count=0
+    cells = selected_cells(sheet, [group_column])[group_column]
+    from app.domain.statistics_roles import role_value, check_time_identity
+    categories = {}
+    times = {}
+    missing_count = 0
     for row in source_rows(sheet):
-        identity=typed_identity(cells.get((row,column_index_from_string(group_column))))
-        if identity is None:missing_count+=1
-        else:categories[identity]=categories.get(identity,0)+1
-    return dict(dataset_id=dataset_id,sheet_name=sheet_name,group_column=group_column,row_count=sheet.row_count,
-        missing_count=missing_count,options=[dict(kind=k,value=v,label=friendly_label((k,v)),count=n) for (k,v),n in categories.items()])
+        cell = cells.get(row)
+        if missing(cell):
+            missing_count += 1
+            continue
+        key = ('text', cell.value) if paired_time and cell.kind in ('date', 'datetime') else typed_identity(cell)
+        if paired_time:
+            value = role_value(cell)
+            check_time_identity(times, cell, value)
+            label = str(value)
+        else:
+            label = friendly_label(key)
+        if key not in categories:
+            categories[key] = dict(kind=key[0], value=key[1], label=label, count=0)
+        categories[key]['count'] += 1
+    return dict(dataset_id=dataset_id, sheet_name=sheet_name, group_column=group_column,
+                row_count=sheet.row_count, missing_count=missing_count, options=list(categories.values()))
 
 
 def selected_records(sheet, selection):
     if not isinstance(sheet,PreparedSheet) or sheet.name!=selection.sheet_name:
         raise StorageError('sheet_not_found','比较分析须使用冻结的已确认整理工作表。',422)
     fields={get_column_letter(f.column):f for f in sheet.fields}
-    if any(c not in fields for c in selected_columns(selection)):
+    columns = selected_columns(selection)
+    if any(c not in fields for c in columns):
         raise StorageError('invalid_column','所选比较字段不存在。',422)
     long=selection.data_roles is not None and selection.data_roles.structure=='paired_long'
     numeric=[selection.numeric_column] if long else [selection.before_column,selection.after_column] if selection.design=='paired' else [selection.numeric_column]
@@ -60,37 +74,36 @@ def selected_records(sheet, selection):
             raise StorageError('unit_conflict','测量字段单位与声明不一致；不会自动换算数值。',422)
     if selection.design=='paired' and not long and fields[numeric[0]].unit!=fields[numeric[1]].unit:
         raise StorageError('unit_conflict','配对前后字段单位须可比且一致，请重新核对整理单位。',422)
-    from app.domain.statistics_roles import validate_sheet_roles,sheet_records,long_pairs
-    validate_sheet_roles(sheet,selection)
+    from app.domain.statistics_roles import validate_sheet_roles, long_pairs
+    records = validate_sheet_roles(sheet,selection)
     if long:
-        paired=long_pairs(sheet_records(sheet,selection.data_roles),selection.data_roles)
+        paired=long_pairs(records,selection.data_roles)
         rows=paired['group_rows']
         variables=[dict(column=selection.numeric_column,name=str(time),unit=selection.unit) for time in selection.data_roles.time_order]
         audit=dict(included_rows=sorted(rows[0]+rows[1]),excluded_rows=paired['excluded_rows'],missing_policy='complete_pairs',group_rows=rows,pair_id_column=selection.pair_id_column)
         return paired['groups'],variables,audit,list(selection.data_roles.time_order)
-    cells={(c.row,c.column):c for c in sheet.cells};start,end=rectangle(sheet.data_range)
-    def cell(row,letter):return cells.get((row,column_index_from_string(letter)))
+    cells = selected_cells(sheet, columns)
     if selection.design=='paired':
         identifiers=set()
         for row in source_rows(sheet):
-            identity=typed_identity(cell(row,selection.pair_id_column),id_role=True)
+            identity=typed_identity(cells[selection.pair_id_column].get(row),id_role=True)
             if identity is None:raise StorageError('pair_id_missing',f'配对ID缺失：{selection.pair_id_column}{row}；所有来源行都需要ID。',422)
             if identity in identifiers:raise StorageError('pair_id_duplicate',f'配对ID重复：{selection.pair_id_column}{row}；不会自动去重。',422)
             identifiers.add(identity)
-    identities=[(g.kind,g.value) for g in selection.groups]
+    identities={(g.kind,g.value): index for index,g in enumerate(selection.groups)}
     groups=[[],[]] if selection.design=='paired' else [[] for _ in identities]
     group_rows=[[] for _ in groups];included=[];excluded=[];observed=set()
     for row in source_rows(sheet):
         absent=[];group_index=0
         if selection.design!='paired':
-            identity=typed_identity(cell(row,selection.group_column))
+            identity=typed_identity(cells[selection.group_column].get(row))
             if identity is None:absent.append(f'{selection.group_column}{row}')
             elif identity not in identities:
                 excluded.append(dict(row=row,coordinates=[f'{selection.group_column}{row}'],reason='group_not_selected'));continue
-            else:group_index=identities.index(identity);observed.add(identity)
+            else:group_index=identities[identity];observed.add(identity)
         values=[]
         for letter in numeric:
-            measured=cell(row,letter)
+            measured=cells[letter].get(row)
             if missing(measured):absent.append(f'{letter}{row}')
             elif measured.kind!='number':raise StorageError('numeric_type',f'比较测量字段须是实际数值或缺失值：{letter}{row}。',422)
             else:

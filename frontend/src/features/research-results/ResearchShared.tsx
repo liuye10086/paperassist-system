@@ -1,3 +1,4 @@
+import ReportDeliveryLink from '../analyst/ReportDeliveryLink'
 import ReadableDetails from '../../shared/components/ReadableDetails'
 import {RESEARCH_LOADING_MESSAGE,RESEARCH_TIMEOUT_MS} from './api'
 import {apiError,useI18n} from '../../shared/i18n'
@@ -14,9 +15,9 @@ export function TaskStatus({projectId,task,href}:{projectId:string;task:Research
  const message = task.error_code === 'research_figure_renderer_retired' ? apiError({code:task.error_code}, fallback) : fallback
  return <p role="status">{t(status)} {task.error_code&&<span>{t(message)}</span>} · <a href={href??`#project=${encodeURIComponent(projectId)}&section=tasks&task=${encodeURIComponent(task.id)}`}>{t('查看任务')}</a></p>
 }
-export function Members({items,containsPdf=false,showDetails=true,title,zipLabel='复现资料'}:{items:Member[];containsPdf?:boolean;showDetails?:boolean;title?:string;zipLabel?:string}){
+export function Members({items,report,containsPdf=false,showDetails=true,title,zipLabel='复现资料'}:{items:Member[];report?:{project:string;id:string};containsPdf?:boolean;showDetails?:boolean;title?:string;zipLabel?:string}){
  const{t}=useI18n()
- return <ul className="research-member-list">{visibleMembers(items,containsPdf).filter(m=>!title||!['json','py'].includes(m.format)).map(m=>{
+ return <><ul className="research-member-list">{visibleMembers(items,containsPdf).filter(m=>!title||!['json','py'].includes(m.format)).map(m=>{
   let label=m.format==='zip'?t(zipLabel):m.format==='xlsx'?t('分析结果表'):m.format==='json'?t('结果记录'):''
   if (m.role==='figure' && m.key==='figure_'+m.format) label=t('研究成图')
   const panel=m.role==='original_panel' && /^original_(\d+)$/.exec(m.key)
@@ -24,4 +25,5 @@ export function Members({items,containsPdf=false,showDetails=true,title,zipLabel
   const name=title?[title,label].filter(Boolean).join(' - ').replace(/[\\/]/g,'-')+'.'+m.format:m.key+'.'+m.format
   return <li key={m.id}><ProjectDownloadLink href={m.download_url} timeoutMs={RESEARCH_TIMEOUT_MS} filename={name}>{t('下载')} {name}</ProjectDownloadLink> · {m.size_bytes} bytes{showDetails&&(m.properties||m.properties_json)&&<ReadableDetails value={m.properties??m.properties_json} readerView={!!title}/>}</li>
  })}</ul>
+ {report && <ReportDeliveryLink project={report.project} report={report.id} items={items}/>}</>
 }

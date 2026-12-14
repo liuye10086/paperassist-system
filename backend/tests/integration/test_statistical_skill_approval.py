@@ -64,7 +64,8 @@ def figure_approval(client, workbench_url, figure_id):
     return base, request, result.json()['task']
 
 
-def test_statistical_local_reuse_fences_active_v8_and_unsettled_call(client, monkeypatch):
+@pytest.mark.parametrize('approval_version', [7, 8])
+def test_statistical_local_reuse_fences_active_v8_and_unsettled_call(client, monkeypatch, approval_version):
     store, project, result, _, plot = queued_figure(client, monkeypatch, LINE, contract_version=4)
     monkeypatch.setattr('app.domain.figure_workbench.tasks.policy_for', checked_policy)
     old_plot = finish(plot, IndependentV2LineProvider(result, pending=False), run_figure_workbench_task)
@@ -86,14 +87,39 @@ def test_statistical_local_reuse_fences_active_v8_and_unsettled_call(client, mon
             return receipt
     target = finish(plot, GrayPlot(result,pending=False), run_figure_workbench_task)
     assert target['status'] == 'succeeded', target
-    monkeypatch.setenv('PAPERASSIST_SKILL_WORKFLOWS', 'statistical_explanation')
+    # A palette-only edit has the same statistical facts. Listing two verified
+    # versions must read the source once and never submit a task or bind on GET.
+    reads = []
+    storage = type(store.assets)
+    original = storage.analysis_result_with_sheet
+    def counted(self, project_id, file_id, run_id):
+        reads.append((project_id, file_id, run_id))
+        return original(self, project_id, file_id, run_id)
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, 'analysis_result_with_sheet', counted)
+        response = client.get(workbench)
+    assert response.status_code == 200, response.text
+    versions = response.json()['configurations'][0]['versions']
+    assert [entry['revision'] for entry in versions] == [2, 1]
+    assert versions[0]['explanation'] is None and versions[0]['explanation_task'] is None
+    assert versions[1]['explanation']['id'] == old['result_explanation_id']
+    assert reads == [(project, result['file_id'], result['id'])]
+    assert versions[0]['reusable_explanation_id'] == old['result_explanation_id']
+    assert 'reusable_explanation_id' not in versions[1]
+    monkeypatch.setenv('PAPERASSIST_SKILL_WORKFLOWS', 'statistical_explanation' if approval_version == 8 else '')
     _, _, task = figure_approval(client, workbench, target['result_figure_id'])
+    with store.tasks.connection() as db:
+        frozen = db.execute('SELECT input_snapshot FROM tasks WHERE id=%s', (task['id'],)).fetchone()['input_snapshot']
+        assert frozen['external_processing']['version'] == approval_version
     route = version_url+'/reuse-explanation'
     request = {'source_explanation_id':old['result_explanation_id']}
     def blocked_in_workbench():
         state = client.get(workbench).json()
         entries = [e for config in state['configurations'] for e in config['versions']]
-        return next(e for e in entries if e['version']['id'] == changed.json()['version']['id']).get('explanation_reuse_blocked',False)
+        entry = next(e for e in entries if e['version']['id'] == changed.json()['version']['id'])
+        if entry.get('explanation_reuse_blocked'):
+            assert 'reusable_explanation_id' not in entry
+        return entry.get('explanation_reuse_blocked', False)
     assert blocked_in_workbench()
     denied = client.post(route,json=request)
     assert denied.status_code == 409 and denied.json()['detail']['code'] == 'task_transition_invalid', denied.text

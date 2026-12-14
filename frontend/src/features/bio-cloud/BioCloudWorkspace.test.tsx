@@ -10,6 +10,67 @@ const outputs=[{role:'matrix',file_id:'m',filename:'matrix.mtx.gz'},{role:'featu
 function network(cap:Capabilities=capabilities,runs:unknown[]=[]){const mock=vi.fn().mockImplementation(async(url:string,init?:RequestInit)=>Response.json(url.endsWith('/capabilities')?cap:url.endsWith('/uploads')?{items:[{id:'u1',filename:'r1.fastq.gz',status:'completed'},{id:'u2',filename:'r2.fastq.gz',status:'completed'}]}:url.endsWith('/runs')&&init?.method==='POST'?{id:'run1',status:'queued',outputs:[]}:url.endsWith('/runs')?{items:runs}:{}));vi.stubGlobal('fetch',mock);return mock}
 beforeEach(()=>{sessionStorage.clear();setApiSession('csrf','alice')})
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
+it('isolates client, form, and request identity when another project is opened',async()=>{
+ const mock=network()
+ const view=render(<BioCloudWorkspace projectId="first" active onSelectMatrix={()=>{}}/>)
+ await screen.findByText('STARsolo · human · ref')
+ fireEvent.change(screen.getByLabelText('样本 ID'),{target:{value:'prior-sample'}})
+ sessionStorage.setItem(cloudStorageKey('alice','second'),JSON.stringify({key:'12345678-1234-1234-1234-123456789abc',kind:'run'}))
+ view.rerender(<BioCloudWorkspace projectId="second" active onSelectMatrix={()=>{}}/>)
+ expect((screen.getByLabelText('样本 ID') as HTMLInputElement).value).toBe('')
+ await screen.findByRole('button',{name:'查回原请求'})
+ expect(mock.mock.calls.filter(([url])=>url.includes('/projects/second/bio-cloud/'))).toHaveLength(3)
+ expect(mock.mock.calls.every(([,init])=>!init?.method)).toBe(true)
+})
+
+it('keeps the unknown request recoverable after hiding an in-flight submission',async()=>{
+ const mock=network()
+ const fetchData=mock.getMockImplementation()!
+ let signal:AbortSignal|undefined
+ mock.mockImplementation((url:string,init?:RequestInit)=>{
+   if(init?.method==='POST'){signal=init.signal??undefined;return new Promise(()=>{})}
+   return fetchData(url,init)
+ })
+ const view=render(<BioCloudWorkspace projectId="p" active onSelectMatrix={()=>{}}/>)
+ await screen.findByText('STARsolo · human · ref')
+ for(const [label,value] of [['云流程','profile'],['建库 chemistry','v3'],['样本 ID','S'],['文库 ID','L'],['R1 FASTQ','u1'],['R2 FASTQ','u2']])fireEvent.change(screen.getByLabelText(label),{target:{value}})
+ fireEvent.click(screen.getByRole('button',{name:'提交云分析'}))
+ await waitFor(()=>expect(signal).toBeDefined())
+ view.rerender(<BioCloudWorkspace projectId="p" active={false} onSelectMatrix={()=>{}}/>)
+ expect(signal?.aborted).toBe(true)
+ view.rerender(<BioCloudWorkspace projectId="p" active onSelectMatrix={()=>{}}/>)
+ expect(screen.getByRole('button',{name:'查回原请求'})).toBeTruthy()
+ expect((screen.getByRole('button',{name:'提交云分析'}) as HTMLButtonElement).disabled).toBe(true)
+ expect(mock.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(1)
+})
+
+it('requires a fresh profile choice after its reference changes without discarding sample labels',async()=>{
+ const mock=network()
+ render(<BioCloudWorkspace projectId="p" active onSelectMatrix={()=>{}}/>)
+ await screen.findByText('STARsolo · human · ref')
+ for(const [label,value] of [['云流程','profile'],['建库 chemistry','v3'],['样本 ID','S'],['文库 ID','L'],['R1 FASTQ','u1'],['R2 FASTQ','u2']])fireEvent.change(screen.getByLabelText(label),{target:{value}})
+ expect((screen.getByRole('button',{name:'提交云分析'}) as HTMLButtonElement).disabled).toBe(false)
+ mock.mockResolvedValueOnce(Response.json({...capabilities,profiles:[{...profile,reference_id:'new-ref'}]}))
+ fireEvent.click(screen.getByRole('button',{name:'刷新云状态'}))
+ await screen.findByText('STARsolo · human · new-ref')
+ expect((screen.getByLabelText('样本 ID') as HTMLInputElement).value).toBe('S')
+ expect((screen.getByLabelText('云流程') as HTMLSelectElement).value).toBe('')
+ expect((screen.getByLabelText('建库 chemistry') as HTMLSelectElement).value).toBe('')
+ expect((screen.getByRole('button',{name:'提交云分析'}) as HTMLButtonElement).disabled).toBe(true)
+ expect(mock.mock.calls.every(([,init])=>!init?.method)).toBe(true)
+})
+
+it('clears the read failure after refreshing and keeps all writes manual',async()=>{
+ const mock=network()
+ mock.mockRejectedValueOnce(new TypeError('offline'))
+ render(<BioCloudWorkspace projectId="p" active onSelectMatrix={()=>{}}/>)
+ await screen.findByText('云工作区读取失败，请刷新重试。')
+ fireEvent.click(screen.getByRole('button',{name:'刷新云状态'}))
+ await screen.findByText('STARsolo · human · ref')
+ expect(screen.queryByRole('alert')).toBeNull()
+ expect(mock.mock.calls.every(([,init])=>!init?.method)).toBe(true)
+})
+
 it('blocks unconfigured uploads and submissions while stating evidence limits',async()=>{
  const mock=network({...capabilities,enabled:false,profiles:[],blockers:['account_not_configured']})
  render(<BioCloudWorkspace projectId="p" active onSelectMatrix={()=>{}}/>)

@@ -1,6 +1,7 @@
 """Pure frozen-contract coverage for SCI chat suggestions and streamed revisions."""
-from contextlib import nullcontext
 from base64 import b64encode
+from contextlib import nullcontext
+from copy import deepcopy
 from io import BytesIO
 import json
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from app.domain.manuscript_writing import authorization
 from app.domain.manuscript_writing.bundle import build_bundle, validate_bundle
 from app.domain.manuscript_writing.frozen import contract, validate_wire
 from app.domain.manuscript_writing.live_contracts import DraftAdviceOutput
+from app.domain.model_usage.sol_policy import DEFAULT_MODEL
 from tests.domain.test_sci_draft_revision import original
 from tests.domain.test_writing_w1 import request
 
@@ -57,7 +59,7 @@ def test_advice_sends_only_the_selected_prose_and_a_question():
     assert set(schema['properties']) == {'advice'}
     assert schema['additionalProperties'] is False
     assert DraftAdviceOutput.model_validate({'advice': 'Explain the comparison group.'}).advice
-    for invalid in ({'advice': ' '}, {'advice': 'Explain the comparison group.', 'sections': []}):
+    for invalid in ({'advice': ' '}, {'advice': 'bad\x00value'}, {'advice': 'Explain the comparison group.', 'sections': []}):
         with pytest.raises(ValueError):
             DraftAdviceOutput.model_validate(invalid)
     assert bundle['local_manifest']['sources'] == bundle['local_manifest']['evidence'] == {}
@@ -68,20 +70,36 @@ def test_advice_sends_only_the_selected_prose_and_a_question():
 
 
 def test_streamed_revision_retains_historical_wire_when_the_flag_is_absent():
-    snapshot, legacy, _, candidate = original()
+    snapshot, installed, _, candidate = original()
     req = scoped_request()
     args = (snapshot['base_snapshot'], req)
-    frozen = legacy['execution_contract']
+    current = installed['execution_contract']
+    # The 2026-11-25 wire predates the installed model change. Keep its price and
+    # model together, without altering today's policy or the original request.
+    frozen = deepcopy(current)
+    frozen['policy']['model'] = 'gpt-6.1-sol'
+    frozen['policy']['price'].update(
+        model='gpt-6.1-sol', version='openai-standard-short-2026-11-06-gpt-6.1-sol',
+        input_micro_usd_per_million=2_000_000, cached_input_micro_usd_per_million=100_000,
+        output_micro_usd_per_million=10_000_000, cache_write_micro_usd_per_million=2_500_000,
+    )
     historical = build_bundle(*args, execution_contract=frozen, revision_sections=candidate['sections'])
     streamed = build_bundle(*args, execution_contract=dict(frozen, response_stream=True), revision_sections=candidate['sections'])
     old_wire, new_wire = (json.loads(row['wire_json']) for row in (historical, streamed))
     assert 'response_stream' not in frozen
     assert 'stream' not in old_wire
     assert historical['wire_sha256'] == '0bb4fb81ab6f85e99c8a54ce3eecf9fc77112f0202bead279a1eb3707f8aee35'
+    assert old_wire['model'] == 'gpt-6.1-sol'
+    assert json.loads(old_wire['input'])['output_language'] == req['output_language'] == 'en'
     assert new_wire == dict(old_wire, stream=True)
-    for row in (historical, streamed):
+    latest = build_bundle(*args, execution_contract=dict(current, response_stream=True),
+                          revision_sections=candidate['sections'])
+    assert json.loads(latest['wire_json']) == dict(new_wire, model=DEFAULT_MODEL)
+    for row in (historical, streamed, latest):
         validate_wire(row['wire_json'], row['execution_contract'])
         validate_bundle(dict(row, request_json=req, base_snapshot=snapshot['base_snapshot']))
+    with pytest.raises(ValueError):
+        validate_wire(latest['wire_json'], streamed['execution_contract'])
     with pytest.raises(ValueError):
         validate_wire(canonical_payload(old_wire), streamed['execution_contract'])
     with pytest.raises(ValueError):
@@ -161,3 +179,26 @@ def test_new_scoped_preview_restores_its_stream_flag_under_a_configuration_bindi
     restored, replay_status = service.preview('p', 'm', request_json, 'scoped-request')
     assert replay_status == 200
     assert restored == preview
+
+
+@pytest.mark.parametrize('status,advice,chat,candidate,published', [
+    ('succeeded', False, None, None, None),
+    ('running', False, None, {}, None),
+    ('succeeded', True, None, None, None),
+    ('succeeded', True, {'preview': []}, None, None),
+    ('succeeded', True, {'advice': ' '}, None, None),
+    ('succeeded', True, {'advice': 'text', 'sections': []}, None, None),
+    ('succeeded', True, {'advice': 'text'}, {}, None),
+    ('succeeded', True, {'advice': 'text'}, None, 2),
+    ('succeeded', False, {'advice': 'text'}, {}, None),
+    ('running', True, {'advice': 'text'}, None, None),
+])
+def test_advice_and_draft_completion_cannot_be_interchanged(status, advice, chat, candidate, published):
+    from app.core.exceptions import StorageError
+    from app.domain.manuscript_writing.service import require_writing_output
+
+    row = dict(request_json={'draft_advice': advice}, candidate_json=candidate,
+               draft_chat_json=chat, published_revision=published)
+    with pytest.raises(StorageError) as failure:
+        require_writing_output(row, status)
+    assert failure.value.code == 'task_source_conflict'

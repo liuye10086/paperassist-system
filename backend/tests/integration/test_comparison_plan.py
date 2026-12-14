@@ -189,3 +189,52 @@ def test_comparison_plan_idempotency_and_next_plan_preserve_prior_result(client)
     from app.adapters.storage import get_project_store
     store=get_project_store()
     assert store.analysis_result_by_id(task['project_id'],first['file_id'],first['id'])==first
+
+
+def test_prepared_time_options_use_the_same_labels_as_complete_pairs(client):
+    rows = [['ID', 'Visit', 'Score'], ['A', 0, 4], ['A', 1, 3], ['B', 0, 7], ['B', 1, 8],
+            ['C', 0, 6], ['C', 1, 9], ['D', 0, 2]]
+    base, _, prepared = prepared_correlations(client, rows=rows)
+    url = base + '/comparison-group-options'
+    params = dict(dataset_id=prepared['id'], sheet=prepared['source']['sheet_name'], group_column='B')
+    original = client.get(url, params=params).json()
+    assert [item['label'] for item in original['options']] == ['0', '1']
+    response = client.get(url, params={**params, 'paired_time': True})
+    assert response.status_code == 200, response.text
+    options = response.json()
+    assert options == {**original, 'options': [
+        dict(kind='number', value=str(i), count=n, label=f'{i}.0')
+        for i,n in [(0, 4), (1, 3)]]}
+    assert client.get(url, params={**params, 'sheet':'other', 'paired_time':True}).status_code == 422
+    assert client.get(url, params={**params, 'group_column':'Q', 'paired_time':True}).status_code == 422
+
+    # The declared direction is visit 1 minus visit 0. The incomplete fourth
+    # participant contributes neither a value nor an imputed difference.
+    order = [item['label'] for item in reversed(options['options'])]
+    chosen = selection(params['sheet'], 'paired_t')
+    chosen.update(before_column=None, after_column=None, numeric_column='C',
+                  data_roles=dict(individual_id='A', time='B', endpoint='C',
+                                  structure='paired_long', time_order=order))
+    declared = research()
+    declared.update(observation_structure='paired', relationship_description='Two visits of the same participant')
+    task, _ = make_plan(client, base, prepared, chosen, declared)
+    approved = approve(client, task)
+    assert approved['selection']['data_roles']['time_order'] == order
+    executed = statistics_post(client, base+'/analysis-runs', json={'expected_revision':1})
+    assert executed.status_code == 200, executed.text
+    result = executed.json()
+    assert result['statistics']['sample_sizes'] == [3, 3]
+    assert result['statistics']['estimate']['value'] == pytest.approx((-1 + 1 + 3) / 3)
+    assert result['row_audit']['group_rows'] == [[3,5,7], [2,4,6]]
+    assert result['row_audit']['included_rows'] == list(range(2,8))
+    assert [ex['row'] for ex in result['row_audit']['excluded_rows']] == [8]
+    assert result['check']['valid_count'] == 6 and result['check']['excluded_count'] == 1
+    assert client.get(base+'/analysis-result').json()['result'] == result
+
+
+def test_time_options_do_not_collapse_ambiguous_source_codes(client):
+    rows = [['ID', 'Visit', 'Score'], ['A', 0, 4], ['A', 1, 3], ['B', '0.0', 7], ['B', 1, 8]]
+    base, _, prepared = prepared_correlations(client, rows=rows)
+    params = dict(dataset_id=prepared['id'], sheet=prepared['source']['sheet_name'], group_column='B', paired_time=True)
+    response = client.get(base+'/comparison-group-options', params=params)
+    assert response.status_code == 422 and response.json()['detail']['code'] == 'numeric_roles_missing'

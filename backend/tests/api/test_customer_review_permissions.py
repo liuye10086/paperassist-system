@@ -11,16 +11,28 @@ from app.domain.tasks.execution import run_task
 from app.domain.tasks.file_parse_execution import run_parse_file_task
 from app.main import app
 from tests.api.test_customer_sci_workflow import sci_project, upload_docx
-from tests.api.test_customer_thesis_permissions import drain_document_parse
+from tests.api.test_customer_summary import bound_thesis, thesis_input
+from tests.api.test_customer_thesis_permissions import drain_document_parse, thesis_project
 from tests.api.test_customer_workspace import create_customer_project, sign_in
 from tests.api.test_file_batches import register
 from tests.api.test_literature_evidence import post
-from tests.api.test_manuscripts import body
 from tests.api.test_projects import upload as upload_workbook
 from tests.api.test_research_writing_handoff import publish_candidate
 from tests.api.test_review_rounds import edits
 from tests.auth.test_account_roles import PASSWORD, login, write_headers
 from tests.helpers.pdf_samples import pdf_bytes
+
+
+def relogin_paper_owner(client, owner_id, email, role):
+    """Seed legacy operations under the same owner and reauthenticate before exercising today's customer routes."""
+    with database_connection(write=True) as db:
+        db.execute('UPDATE users SET role=%s WHERE id=%s', (role, owner_id))
+    client.cookies.clear()
+    session = login(client, email)
+    assert session.status_code == 200, session.text
+    user = session.json()['user']
+    assert (user['id'], user['role']) == (owner_id, role)
+    client.headers.update(write_headers(session))
 
 
 def test_customer_review_routes_and_tasks_require_visible_fixed_inputs():
@@ -29,17 +41,20 @@ def test_customer_review_routes_and_tasks_require_visible_fixed_inputs():
         sign_in(other, 'b04-review-other@example.test', 'customer')
         analyst_id = sign_in(analyst, 'b04-review-analyst@example.test', 'analyst')
         admin_id = sign_in(admin, 'b04-review-admin@example.test', 'admin')
+        project, confirmation, profile, _ = bound_thesis(owner, 'review-owner')
+        project_id = project.rsplit('/', 1)[-1]
+        sibling = thesis_project(owner, 'sibling')
         legacy = ProjectStore(get_data_dir(), owner_id=owner_id).create_project('Legacy SCI', 'Synthetic study', 'sci')
-        project = '/api/v1/projects/' + legacy['id']
-        sibling = sci_project(owner)
+        sci = '/api/v1/projects/' + legacy['id']
         research = create_customer_project(owner)
         reviews = project + '/reviews'
         with database_connection(write=True) as db:
             db.execute('''INSERT INTO project_assignments(project_id,owner_id,analyst_id,revision,updated_by)
-                VALUES (%s,%s,%s,1,%s)''', (legacy['id'], owner_id, analyst_id, admin_id))
+                VALUES (%s,%s,%s,1,%s)''', (project_id, owner_id, analyst_id, admin_id))
 
         assert owner.get(reviews + '/inputs').status_code == 200
         assert owner.get(research + '/reviews/inputs').status_code == 403
+        assert owner.get(sci + '/reviews/inputs').status_code == 403
         for outsider in (other, analyst, admin):
             assert outsider.get(reviews + '/inputs').status_code == 404
         assert analyst.get(project).status_code == 200
@@ -51,8 +66,9 @@ def test_customer_review_routes_and_tasks_require_visible_fixed_inputs():
         for file in (base_file, opinions, sibling_file):
             drain_document_parse(file)
 
-        response = post(owner, project + '/manuscripts', body(sources=[dict(
-            id=base_file['id'], file_id=base_file['id'], kind='original', role='methods')]), 'fixed-base')
+        fixed = thesis_input(confirmation, profile)
+        fixed['sources'] = [dict(id=base_file['id'], file_id=base_file['id'], kind='original', role='methods')]
+        response = post(owner, project + '/manuscripts', fixed, 'fixed-base')
         assert response.status_code == 201, response.text
         draft = response.json()
         version = draft['versions'][0]
@@ -65,22 +81,23 @@ def test_customer_review_routes_and_tasks_require_visible_fixed_inputs():
             assert response.status_code == 200, response.text
             return response.json()['items'][0]['id']
 
-        selection = dict(role='reviewer', label='Reviewer 1', format='document', file_id=opinions['id'],
+        selection = dict(role='advisor', label='Advisor', format='document', file_id=opinions['id'],
                          document_version_id=parsed(project, opinions))
-        request = dict(title='Synthetic review', project_type='sci', synthetic=False, materials=[], sources=[selection],
+        request = dict(title='Synthetic review', project_type='thesis', school_confirmation_id=confirmation['id'],
+                       synthetic=False, materials=[], sources=[selection],
                        manuscript=dict(id=draft['id'], revision=1, version_id=version['id']))
         invalid_source = selection | {'document_version_id': parsed(sibling, sibling_file)}
         assert owner.post(reviews + '/sources/preview', json=invalid_source).status_code == 404
-        assert owner.post(reviews + '/sources/preview', json=selection | {'role': 'defense'}).status_code == 422
-        prefix, batch, item, content = register(owner, legacy, pdf_bytes([
-            b'BT /F1 12 Tf 20 350 Td (1. Clarify existing methods.) Tj ET']), 'editor.pdf', key='editor-pdf')
-        upload = owner.post(f'{prefix}/{batch["id"]}/items/{item["client_id"]}', files={'file': ('editor.pdf', content)})
+        assert owner.post(reviews + '/sources/preview', json=selection | {'role': 'reviewer'}).status_code == 422
+        prefix, batch, item, content = register(owner, {'id': project_id}, pdf_bytes([
+            b'BT /F1 12 Tf 20 350 Td (1. Clarify existing methods.) Tj ET']), 'evaluator.pdf', key='evaluator-pdf')
+        upload = owner.post(f'{prefix}/{batch["id"]}/items/{item["client_id"]}', files={'file': ('evaluator.pdf', content)})
         assert upload.status_code == 202, upload.text
         pdf = upload.json()
         assert run_parse_file_task(pdf['task']['id'], 1, parser=parse_pdf)['status'] == 'succeeded'
         options = owner.get(reviews + '/inputs').json()['documents']
         parsed_pdf = next(item for item in options if item['file_id'] == pdf['file_id'])
-        source_pdf = selection | {'role': 'editor', 'file_id': pdf['file_id'], 'document_version_id': parsed_pdf['document_version_id']}
+        source_pdf = selection | {'role': 'evaluator', 'file_id': pdf['file_id'], 'document_version_id': parsed_pdf['document_version_id']}
         preview = owner.post(reviews + '/sources/preview', json=source_pdf)
         assert preview.status_code == 200, preview.text
         assert preview.json()['supported'] is True and 'Clarify existing methods' in preview.json()['original_text']
@@ -202,17 +219,15 @@ def test_customer_review_keeps_fixed_research_bridge_sources(tmp_path, monkeypat
         layout = layout.json()
         assert run_task(layout['task_id'], 1)['status'] == 'succeeded'
 
-        with database_connection(write=True) as db:
-            db.execute("UPDATE users SET role='customer' WHERE id=%s", (owner,))
-        client.cookies.clear()
-        session = login(client, email)
-        assert session.status_code == 200, session.text
-        client.headers.update(write_headers(session))
-
+        # The legacy SCI review and the exported revision predate the customer-only workspace.
         reviews = project + '/reviews'
         payload = dict(title='Research fact wording', project_type='sci', synthetic=True,
                        manuscript=dict(id=base['manuscript_id'], revision=1, version_id=base['version_id']),
                        sources=[dict(role='reviewer', label='Reviewer', format='text', text='Clarify result wording.')])
+        wrong_role = payload['sources'][0] | {'role': 'defense'}
+        # For internal owners the source role is checked when creating the round.
+        bad_round = post(client, reviews + '/rounds', payload | {'sources': [wrong_role]}, 'bridge-wrong-role')
+        assert bad_round.status_code == 422, bad_round.text
         started = post(client, reviews + '/rounds', payload, 'bridge-round')
         assert started.status_code == 202, started.text
         task = started.json()['task']
@@ -250,6 +265,17 @@ def test_customer_review_keeps_fixed_research_bridge_sources(tmp_path, monkeypat
         new_word = client.get(output['download_url'])
         assert new_word.status_code == 200 and new_word.content != old_word.content
 
+        relogin_paper_owner(client, owner, email, 'customer')
+        assert client.post(reviews + '/sources/preview', json=payload['sources'][0]).status_code == 403
+        assert post(client, reviews + '/rounds', payload, 'bridge-round').status_code == 403
+        assert client.get(path).status_code == 403
+        assert client.get(path + '/revision-context').status_code == 403
+        assert post(client, manuscript + '/versions/2/exports', {}, 'bridge-word').status_code == 403
+        visible = client.get(manuscript + '/versions/2').json()['snapshot']
+        assert visible['sources'][0]['id'] == source['id']
+        assert visible['research_bridge']['delivery_id'] == delivery['id']
+        assert client.get(old_download).content == old_word.content
+        assert client.get(output['download_url']).content == new_word.content
         view = client.get('/api/v1/tasks/' + layout['task_id'] + '/workspace')
         assert view.status_code == 200, view.text
         assert view.json()['allowed_actions'] == []
@@ -260,5 +286,7 @@ def test_customer_review_keeps_fixed_research_bridge_sources(tmp_path, monkeypat
         analyst_id = create_user('b04-legacy-private@example.test', PASSWORD, role='analyst')['id']
         with database_connection(write=True) as db:
             db.execute('UPDATE files SET upload_actor_id=%s WHERE id=%s', (analyst_id, file['id']))
+        assert client.get(old_download).status_code == 404
+        assert client.get(output['download_url']).status_code == 404
         assert client.get(layout_download).status_code == 404
         assert client.get('/api/v1/tasks/' + layout['task_id'] + '/workspace').status_code == 404

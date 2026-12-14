@@ -29,7 +29,11 @@ def test_figures_have_separate_legacy_and_configuration_identity(postgres_schema
         assert any('UNIQUE' in definition and 'figure_config_version_id IS NOT NULL' in definition for definition in indexes)
 
 
-def test_collection_storage_does_not_replace_legacy_report_table(postgres_schema):
+@pytest.mark.parametrize('extra_columns', [
+    pytest.param([], marks=pytest.mark.initial_revision('0026_figure_report_versions'), id='original'),
+    pytest.param(['report_context_id'], id='with_report_context'),
+])
+def test_collection_storage_does_not_replace_legacy_report_table(postgres_schema, extra_columns):
     with database_connection() as db:
         names = {r['table_name'] for r in db.execute(
             'SELECT table_name FROM information_schema.tables WHERE table_schema=%s', (postgres_schema.schema,))}
@@ -37,7 +41,7 @@ def test_collection_storage_does_not_replace_legacy_report_table(postgres_schema
                 'report_build_requests','collection_reports'}.issubset(names)
         legacy = db.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=%s "
                             "AND table_name='reports' ORDER BY ordinal_position", (postgres_schema.schema,)).fetchall()
-        assert [r['column_name'] for r in legacy] == ['id','analysis_run_id','explanation_id','renderer_version','report_json','input_json']
+        assert [r['column_name'] for r in legacy] == ['id','analysis_run_id','explanation_id','renderer_version','report_json','input_json'] + extra_columns
 
 
 @pytest.mark.initial_revision('0025_correlation_planning')

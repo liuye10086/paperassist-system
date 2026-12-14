@@ -10,10 +10,9 @@ from psycopg.types.json import Jsonb
 from app.adapters.task_execution_store import TaskExecutionStore,LeaseLost
 from app.adapters.models.openai_responses import ModelProviderError
 from app.adapters.task_store import TaskStore,source_conflict
-from app.adapters.figure_workbench_store import FigureWorkbenchStore,read_bundle
-from app.domain.figure_workbench.tasks import assets_for,require_task_sources,validate_policy,PLOT_KEY,EXPLANATION_KEY
+from app.adapters.figure_workbench_store import read_bundle
+from app.domain.figure_workbench.tasks import require_task_sources,validate_policy,PLOT_KEY,EXPLANATION_KEY
 from app.domain.figure_workbench.contracts import RENDERER
-from app.domain.figure_workbench import skill_approval
 from app.domain.figure_workbench.presentation import renderer_for
 from app.domain.external_processing import digest
 from app.domain.model_usage.gateway import ModelGateway,ModelGatewayError,input_digest
@@ -37,11 +36,8 @@ def _call(repository,lease):
 @local_numeric_node
 def _context(repository,lease):
     with repository.connection() as db:
-        task=repository.require_lease(db,lease);snapshot=require_task_sources(repository,db,task)
-    assets=assets_for(repository,task['user_id']);store=FigureWorkbenchStore(assets);r=snapshot['result']
-    row,result,computed,payload,expected=store.material(task['project_id'],r['file_id'],r['id'],snapshot['figure_workbench']['version_id'])
-    with repository.connection() as db:projection=store._projection(db,row)
-    return task,store,row,result,projection,payload,expected
+        task = repository.require_lease(db, lease)
+        return task, require_task_sources(repository, db, task)
 
 
 @local_numeric_node
@@ -96,27 +92,25 @@ def _execute(repository,lease,provider_factory,providers,explanation):
     with repository.connection() as db:
         task=repository.require_lease(db,lease);repository.require_owner(db,task)
     from app.domain.figure_workbench.prompts import instructions_for
-    from app.domain.figure_workbench.explanations import build_payload,instructions_for as explanation_instructions,render,task_version
-    bundle=None
+    from app.domain.figure_workbench.explanations import instructions_for as explanation_instructions,render,task_version
     call=_call(repository,lease)
     has_skills = 'skills_snapshot' in task['input_snapshot']
     if unknown_submission(call):return repository.wait_explanation(lease,'submission_unknown','model_submission_unknown')
     if call and call['status']=='released' and not has_skills:return repository.fail(lease,'task_source_conflict')
     if not explanation and task.get('figure_candidate'):
-        task,store,row,result,projection,payload,expected=_context(repository,lease)
+        task, checked = _context(repository, lease)
+        row, result, projection, expected = checked.configuration, checked.result, checked.projection, checked.expected
         candidate=task['figure_candidate']
         if (candidate.get('facts_sha256')!=digest(expected) or any(candidate.get(k)!=v for k,v in expected.items()) or candidate.get('figure_config_version_id')!=row['id'] or candidate.get('configuration_sha256')!=row['sha256'] or candidate.get('projection_id')!=projection['id'] or candidate.get('projection_sha256')!=projection['sha256'] or candidate.get('source')!=result['source'] or candidate.get('analysis_run_id')!=result['id']):raise source_conflict()
-        return _publish_figure(repository,lease,store,candidate)
+        return _publish_figure(repository,lease,checked.store,candidate)
     refreshing = bool(call and call.get('provider_response_id'))
     if not refreshing:
-        task,store,row,result,projection,payload,expected=_context(repository,lease)
-        if explanation:
-            bundle = read_bundle(store.assets, task['project_id'], task['input_snapshot']['figure']['id'])
-            payload = build_payload(bundle, version=task_version(task['input_snapshot']))
+        task, checked = _context(repository, lease)
+        payload, bundle = checked.payload, checked.bundle
         from app.domain.admin_configuration.model_consumption import task_instructions
         with repository.connection() as db:
             if has_skills:
-                material = skill_approval.replay(db, task, payload, bundle)
+                material = checked.material
                 instructions, payload = material['effective_instructions'], material['payload']
                 unsubmitted = call is None or (call['status'] in ('released','reserved') and not call.get('provider_state'))
                 existing = db.execute('SELECT id FROM explanations WHERE figure_id=%s AND engine_version=%s',
@@ -126,7 +120,7 @@ def _execute(repository,lease,provider_factory,providers,explanation):
                 instructions = task_instructions(db, task, base, 'explanation' if explanation else 'plot')
                 existing = None
         if existing:
-            cached = read_bundle(store.assets, task['project_id'], bundle['figure']['id'], existing['id'])
+            cached = read_bundle(checked.store.assets, task['project_id'], bundle['figure']['id'], existing['id'])
             if call and call['status'] == 'reserved':
                 ModelUsageService(task['user_id'],repository.config).release_unsubmitted(
                     call['id'],event_key='figure:reuse_saved_v5:v1',reason_code='cached_explanation')
@@ -154,13 +148,9 @@ def _execute(repository,lease,provider_factory,providers,explanation):
     if isinstance(response,dict) and response.get('status') in ('queued','in_progress'):return repository.defer(lease)
     # A saved response can still incur cost after local source/configuration damage.
     # Record its terminal receipt before rejecting publication against those sources.
-    task,store,row,result,projection,payload,expected=_context(repository,lease)
-    if explanation:
-        bundle=read_bundle(store.assets,task['project_id'],task['input_snapshot']['figure']['id']);payload=build_payload(bundle,version=task_version(task['input_snapshot']))
-    material = None
+    task, checked = _context(repository, lease)
+    payload, bundle, material = checked.payload, checked.bundle, checked.material
     if has_skills:
-        with repository.connection() as db:
-            material = skill_approval.replay(db, task, payload, bundle)
         payload = material['payload']
         if input_digest(instructions=material['effective_instructions'], payload=payload) != call['input_digest']:
             raise source_conflict()
@@ -172,8 +162,11 @@ def _execute(repository,lease,provider_factory,providers,explanation):
         provenance = {**parsed['provenance'], 'model_call_id':call['id'], 'model_input_digest':call['input_digest']}
         if material:
             provenance['skills_trace'] = material['skills_snapshot']['trace']
-        value=render(bundle,parsed['draft'],provenance,version=task_version(task['input_snapshot']))
+        value=render(bundle,parsed['draft'],provenance,version=task_version(task['input_snapshot']),
+                     approval_base=task['input_snapshot'].get('explanation_base_instructions'))
         return _publish_explanation(repository,lease,bundle,value)
+    store, row, result = checked.store, checked.configuration, checked.result
+    projection, expected = checked.projection, checked.expected
     from app.domain.plot_response import parse_plot_response,PlotVerificationError,bounded_manifest
     from app.domain.figure_workbench.material import verify_manifest
     from app.adapters.openai_plot import validate_output

@@ -1,13 +1,12 @@
 import {hasPendingResult,useResultSelection} from './resultPending'
 import type {WritingSource} from '../projects/projectNavigation'
 import ReadableDetails from '../../shared/components/ReadableDetails'
-import {RESEARCH_LOADING_MESSAGE} from './api'
 import ResearchSourceChanges from './ResearchSourceChanges'
 import ManuscriptImage from '../manuscripts/ManuscriptImage'
 import useResearchCompletion from './useResearchCompletion'
-import {useEffect,useState} from 'react'
+import {useEffect,useEffectEvent,useState} from 'react'
 import {useI18n} from '../../shared/i18n'
-import {projectBase,useResearchRead,RESEARCH_TIMEOUT_MS} from './api'
+import {projectBase,useResearchRead,RESEARCH_LOADING_MESSAGE,RESEARCH_TIMEOUT_MS} from './api'
 import type {Figure,FigureConfig,Page,Source,Catalog,Member} from './contracts'
 import ResearchSources from './ResearchSources'
 import useResearchDraft from './useResearchDraft'
@@ -41,28 +40,75 @@ function FigureEditor({projectId,active,readerView,existing,onSaved,registerLeav
  useEffect(()=>{onBlockedChange(operation.busy||operation.unknown||hasPendingResult(projectId,'figure',existing?.id??'new'));return()=>onBlockedChange(false)},[operation.busy,operation.unknown,onBlockedChange,projectId,existing?.id])
  useResearchCompletion(operation.value?.id??operation.found?.id,onSaved);useDraftLeaveGuard(registerLeaveGuard,JSON.stringify(draft)!==JSON.stringify(existing?{...existing.config,root_id:existing.root_id,expected_revision:existing.revision,panels:existing.config.panels.map(p=>({...p,source:selectionOnly(p.source)})),caption_sources:existing.config.caption_sources.map(selectionOnly)}:initial()),operation.busy||operation.unknown)
  function panels(sources:Source[]){change({panels:sources.map((s,i)=>draft.panels.find(p=>sourceKey(p.source)===sourceKey(s))??{source:s,member_key:null,label:draft.mode==='composite'?String.fromCharCode(65+i):'',note:''})})}
- const [step,setStep]=useState(0),[settings,setSettings]=useState('caption'),[reached,setReached]=useState(0)
- function goStep(next:number){setStep(next);setReached(value=>Math.max(value,next))}
+ const [step,setStep]=useState(0)
+ const [settings,setSettings]=useState('caption')
+ const [members,setMembers]=useState<Record<string,string[]>>({})
  const retiredPdf=(draft.formats as string[]).includes('pdf')
  const wrong=draft.mode==='reuse'?draft.panels.length!==1:draft.panels.length<2||draft.panels.length>6
+ const missingImage=draft.panels.some(({source,member_key})=>{
+  if(!memberRoute(source))return false
+  const keys=members[sourceKey(source)]
+  return !keys||(member_key?!keys.includes(member_key):keys.length!==1)
+ })
+ const locked=operation.busy||operation.unknown||!operation.valid||!active
+ const title=draft.title.trim()||t(draft.mode==='reuse'?'研究图':'研究组图')
+ const labels=draft.panels.map(panel=>panel.label).filter(Boolean)
+ const invalidLabels=labels.some(label=>!/^[A-Za-z0-9]+$/.test(label))||new Set(labels).size!==labels.length
+ const incomplete=wrong||missingImage||invalidLabels
+ const invalidLayout=draft.width_mm<85||draft.width_mm>240||draft.margin_mm<0||draft.margin_mm>20||
+  !Number.isInteger(draft.font_size_pt)||draft.font_size_pt<6||draft.font_size_pt>24||!draft.formats.length
+ function generate(){
+  const url=existing?`${base}/research-figures/${existing.root_id}/versions`:`${base}/research-figures`
+  void operation.submit(url,{...draft,title})
+ }
  function move(index:number,delta:number){const panels=[...draft.panels];[panels[index],panels[index+delta]]=[panels[index+delta],panels[index]];change({panels})}
- return <div className="project-form research-result-editor result-editor-workspace"><nav className="result-view-tabs" aria-label={t('研究图制作顺序')}>{['选择图像','图注与排版','确认与生成'].map((label,index)=><button type="button" key={label} aria-current={step===index?'step':undefined} disabled={operation.busy||operation.unknown||index>reached+1||index>0&&wrong} onClick={()=>goStep(index)}>{index+1}. {t(label)}</button>)}</nav><div className="result-editor-body"><fieldset disabled={operation.busy||operation.unknown||!operation.valid}><div hidden={step!==0}><div className="result-basic-fields"><label>{t('排版模式')}<select value={draft.mode} onChange={e=>change({mode:e.target.value as FigureConfig['mode']})}><option value="reuse">{t('复用一个固定图')}</option><option value="composite">{t('组合 2–6 个面板')}</option></select></label></div><ResearchSources readerView={readerView} title="图像来源" previewable={false} projectId={projectId} active={active} allowedKinds={['analysis_run','bio_figure_version','original_file','research_figure_version','bio_insight_result_version','bio_insight_result_member']} value={draft.panels.map(p=>p.source)} onChange={panels}/><ol>{draft.panels.map((p,index)=><li key={sourceKey(p.source)}><h4>{t('图像 {number}',{number:index+1})}</h4>{draft.mode==='composite'&&<label>{t('面板标记')}<input maxLength={8} value={p.label} onChange={e=>change({panels:draft.panels.map((v,i)=>i===index?{...v,label:e.target.value}:v)})}/></label>}{readerView?<FigureMemberPicker projectId={projectId} active={active&&step===0} source={p.source} value={p.member_key??''} onChange={key=>change({panels:draft.panels.map((v,i)=>i===index?{...v,member_key:key||null}:v)})}/>:<label>{t('固定图成员 key（有多个图成员时）')}<input value={p.member_key??''} onChange={e=>change({panels:draft.panels.map((v,i)=>i===index?{...v,member_key:e.target.value||null}:v)})}/></label>}<button type="button" disabled={!index} onClick={()=>move(index,-1)}>{t('上移')}</button><button type="button" disabled={index===draft.panels.length-1} onClick={()=>move(index,1)}>{t('下移')}</button></li>)}</ol>
+ return <div className="project-form research-result-editor result-editor-workspace"><nav className="result-view-tabs" aria-label={t('研究图制作顺序')}>{['选择图像','图注与排版'].map((label,index)=><button type="button" key={label} aria-current={step===index?'step':undefined} disabled={locked||index>0&&incomplete} onClick={()=>setStep(index)}>{index+1}. {t(label)}</button>)}</nav><div className="result-editor-body"><fieldset disabled={locked}><div hidden={step!==0}><div className="result-basic-fields"><label>{t('排版模式')}<select value={draft.mode} onChange={e=>change({mode:e.target.value as FigureConfig['mode']})}><option value="reuse">{t('复用一个固定图')}</option><option value="composite">{t('组合 2–6 个面板')}</option></select></label></div><ResearchSources readerView={readerView} title="图像来源" previewable={false} projectId={projectId} active={active} allowedKinds={['analysis_run','bio_figure_version','original_file','research_figure_version','bio_insight_result_version','bio_insight_result_member']} value={draft.panels.map(p=>p.source)} onChange={panels}/><ol>{draft.panels.map((p,index)=><li key={sourceKey(p.source)}><h4>{t('图像 {number}',{number:index+1})}</h4>{draft.mode==='composite'&&<label>{t('面板标记')}<input maxLength={8} value={p.label} onChange={e=>change({panels:draft.panels.map((v,i)=>i===index?{...v,label:e.target.value}:v)})}/></label>}
+ <FigureMemberPicker projectId={projectId} active={active} source={p.source} value={p.member_key??''}
+  onMembers={keys=>setMembers(current=>({...current,[sourceKey(p.source)]:keys}))}
+  onChange={key=>change({panels:draft.panels.map((v,i)=>i===index?{...v,member_key:key||null}:v)})}/>
+ <button type="button" disabled={!index} onClick={()=>move(index,-1)}>{t('上移')}</button><button type="button" disabled={index===draft.panels.length-1} onClick={()=>move(index,1)}>{t('下移')}</button></li>)}</ol>
+ {invalidLabels&&<p role="alert">{t('面板标记可留空，填写时请使用不重复的字母或数字。')}</p>}
  </div><div hidden={step!==1}><nav className="result-view-tabs" aria-label={t('研究图设置视图')}>{[['caption','图注与依据'],['layout','排版参数']].map(([key,label])=><button type="button" key={key} aria-pressed={settings===key} onClick={()=>setSettings(key)}>{t(label)}</button>)}</nav><div hidden={settings!=='layout'}><section className="result-editor-section"><h3>{t('尺寸与输出')}</h3><div className="project-fields"><label>{t('宽度 mm')}<input type="number" min={85} max={240} value={draft.width_mm} onChange={e=>change({width_mm:Number(e.target.value)})}/></label><label>DPI<select value={draft.dpi} onChange={e=>change({dpi:Number(e.target.value) as FigureConfig['dpi']})}>{[150,300,600].map(v=><option key={v}>{v}</option>)}</select></label><label>{t('列数')}<select value={draft.columns} onChange={e=>change({columns:Number(e.target.value)})}>{[1,2,3].map(v=><option key={v}>{v}</option>)}</select></label><label>{t('边距 mm')}<input type="number" min={0} max={20} value={draft.margin_mm} onChange={e=>change({margin_mm:Number(e.target.value)})}/></label><label>{t('标记字号 pt')}<input type="number" min={6} max={24} value={draft.font_size_pt} onChange={e=>change({font_size_pt:Number(e.target.value)})}/></label><label>{t('背景颜色')}<input type="color" value={draft.background} onChange={e=>change({background:e.target.value})}/></label></div>
  {retiredPdf&&<p role="alert">{t('PDF 图件不再支持，请移除 PDF 后继续；其他草稿内容保留。')}<button type="button" onClick={()=>change({formats:draft.formats.filter(f=>String(f)!=='pdf')})}>{t('移除 PDF 格式')}</button></p>}<fieldset className="result-formats"><legend>{t('输出格式')}</legend>{(['png','tiff','svg'] as const).map(v=><label key={v}><input type="checkbox" checked={draft.formats.includes(v)} onChange={e=>change({formats:e.target.checked?[...draft.formats,v]:draft.formats.filter(f=>f!==v)})}/>{v.toUpperCase()}</label>)}<p>{t('SVG 可封装位图；实际有效 DPI 与 bitmap-only 信息以生成成员为准。')}</p></fieldset></section></div><div hidden={settings!=='caption'}><label>{t('图标题')}<input value={draft.title} maxLength={200} onChange={e=>change({title:e.target.value})}/></label><p className="muted">{t('标题留空时自动命名，可按需修改。')}</p><section className="result-editor-section result-caption-fields"><h3>{t('语言与图注')}</h3><label>{t('图注语言')}<select value={draft.language} onChange={e=>change({language:e.target.value as FigureConfig['language']})}><option value="zh-CN">{t('简体中文')}</option><option value="en">English</option></select></label><label>{t('图内语言')}<select value={draft.figure_language} onChange={e=>change({figure_language:e.target.value as FigureConfig['figure_language']})}>{(['original','unknown','zh-CN','en'] as const).map(v=><option key={v}>{v}</option>)}</select></label><label>{t('图注')}<textarea maxLength={10000} value={draft.caption} onChange={e=>change({caption:e.target.value})}/></label></section>
- <ResearchSources readerView={readerView} title="图注事实依据" projectId={projectId} active={active} value={draft.caption_sources} onChange={sources=>{change({caption_sources:sources,caption_fact_ids:[]});setCatalogs([])}} onCatalogs={setCatalogs}/>{facts.map(f=><label key={f.id}><input type="checkbox" checked={draft.caption_fact_ids.includes(f.id)} onChange={e=>change({caption_fact_ids:e.target.checked?[...draft.caption_fact_ids,f.id]:draft.caption_fact_ids.filter(id=>id!==f.id)})}/>{f.display_value} {f.unit}{!readerView&&' · '+f.id}</label>)}</div></div><div hidden={step!==2}><h3>{draft.title.trim()||t(draft.mode==='reuse'?'研究图':'研究组图')}</h3><p>{t('已选 {count} 个图像来源',{count:draft.panels.length})} · {draft.width_mm} mm · {draft.dpi} DPI · {draft.formats.join(' / ').toUpperCase()}</p><p>{t('复用固定图像或按顺序组合 2–6 个面板。此处排版不会重新分析或改变原图数据。')}</p>{wrong&&<p className="muted">{t(draft.mode==='reuse'?'请选择一个固定图。':'请选择 2–6 个面板。')}</p>}<button type="button" disabled={retiredPdf||wrong||!draft.formats.length||draft.width_mm/25.4*draft.dpi>8000} onClick={()=>void operation.submit(existing?`${base}/research-figures/${existing.root_id}/versions`:`${base}/research-figures`,{...draft,title:draft.title.trim()||t(draft.mode==='reuse'?'研究图':'研究组图')})}>{t('生成固定研究图版本')}</button></div></fieldset><OperationStatus operation={operation}/></div><footer className="result-editor-footer">{step>0&&<button type="button" disabled={operation.busy||operation.unknown} onClick={()=>setStep(step-1)}>{t('上一步')}</button>}{step<2&&<button type="button" className="button-primary" disabled={wrong||operation.busy||operation.unknown} onClick={()=>goStep(step+1)}>{t(step===0?'下一步：图注与排版':'下一步：确认生成')}</button>}</footer></div>
+ <ResearchSources readerView={readerView} title="图注事实依据" projectId={projectId} active={active} value={draft.caption_sources} onChange={sources=>{change({caption_sources:sources,caption_fact_ids:[]});setCatalogs([])}} onCatalogs={setCatalogs}/>{facts.map(f=><label key={f.id}><input type="checkbox" checked={draft.caption_fact_ids.includes(f.id)} onChange={e=>change({caption_fact_ids:e.target.checked?[...draft.caption_fact_ids,f.id]:draft.caption_fact_ids.filter(id=>id!==f.id)})}/>{f.display_value} {f.unit}{!readerView&&' · '+f.id}</label>)}</div></div>
+ {(step===1||!wrong)&&<section className="result-editor-section">
+  <h3>{title}</h3>
+  <p>{t('已选 {count} 个图像来源',{count:draft.panels.length})} · {draft.width_mm} mm · {draft.dpi} DPI · {draft.formats.join(' / ').toUpperCase()}</p>
+  <p>{t('复用固定图像或按顺序组合 2–6 个面板。此处排版不会重新分析或改变原图数据。')}</p>
+  {(invalidLayout||retiredPdf)&&<p role="alert">{t('请在排版参数中检查尺寸、字号与输出格式。')}</p>}
+  <button className="button-primary" type="button" disabled={incomplete||retiredPdf||invalidLayout} onClick={generate}>
+   {t('生成固定研究图版本')}
+  </button>
+ </section>}
+ </fieldset>
+ <OperationStatus operation={operation}/>
+ </div>
+ <footer className="result-editor-footer">
+  {step===1?<button type="button" disabled={locked} onClick={()=>setStep(0)}>{t('上一步')}</button>:
+   <button type="button" disabled={locked||incomplete} onClick={()=>setStep(1)}>{t('下一步：图注与排版')}</button>}
+ </footer></div>
 }
-
 
 const memberRoutes={bio_figure_version:'bio-figures',research_figure_version:'research-figures',bio_insight_result_version:'bio-insight-results'} as const
 
-function FigureMemberPicker({projectId,active,source,value,onChange}:{projectId:string;active:boolean;source:Source;value:string;onChange:(v:string)=>void}){
+function memberRoute(source:Source){
+ return memberRoutes[source.source_kind as keyof typeof memberRoutes]
+}
+
+function FigureMemberPicker({projectId,active,source,value,onChange,onMembers}:{
+ projectId:string;active:boolean;source:Source;value:string;onChange:(v:string)=>void;onMembers:(keys:string[])=>void
+}){
  const {t}=useI18n()
- const route=memberRoutes[source.source_kind as keyof typeof memberRoutes]
+ const route=memberRoute(source)
  const read=useResearchRead<{members:Member[]}>(route?projectBase(projectId)+'/'+route+'/'+encodeURIComponent(source.source_id):'',active&&!!route)
  const options=read.data?.members.filter(m=>['png','jpeg'].includes(m.format)&&(source.source_kind!=='research_figure_version'||m.role==='figure'))??[]
+ const publish=useEffectEvent(()=>onMembers(read.error?[]:options.map(m=>m.key)))
+ useEffect(()=>{if(read.data||read.error)publish()},[read.data,read.error])
  if(!route)return null
- if(read.error)return <p role="alert">{t(read.error)}</p>
- if(!value&&options.length<=1)return null
+ if(read.error)return <p role="alert">{t(read.error)} <button type="button" onClick={read.refresh}>{t('重新读取')}</button></p>
+ if(!read.data)return <p role="status">{t(RESEARCH_LOADING_MESSAGE)}</p>
+ if(!options.length)return <p role="alert">{t('所选来源没有可用的 PNG 或 JPEG 图件。')}</p>
+ if(!value&&options.length===1)return null
  return <label>{t('选用图件')}<select value={value} onChange={e=>onChange(e.target.value)}><option value="">{t('请选择图件')}</option>
   {value&&!options.some(m=>m.key===value)&&<option value={value}>{t('已选图件')}</option>}
   {options.map((m,index)=><option key={m.id} value={m.key}>{resultFileName(m,t)}{options.length>1?' · '+t('第 {number} 张',{number:index+1}):''}</option>)}

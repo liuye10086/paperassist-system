@@ -4,6 +4,7 @@ from uuid import UUID,uuid5,uuid4
 from psycopg.types.json import Jsonb
 
 from app.adapters.task_store import TaskStore
+from app.db.jsonb import jsonb_limit_exceeded
 from app.core.exceptions import StorageError
 from app.db.research_results_schema import TABLE_NAMES,SOURCE_TARGETS
 from app.domain.bioinformatics.contracts import digest
@@ -28,12 +29,8 @@ def insert(db,table,row):
     if table not in TABLE_NAMES:raise ValueError('Unregistered research table')
     from app.db.schema import metadata
     if not set(row)<=set(metadata.tables[table].c.keys()):raise ValueError('Unknown research column')
-    # PostgreSQL jsonb includes whitespace in its size constraint; validate the
-    # exact database representation before a constraint error aborts the write.
-    for value in row.values():
-        if isinstance(value,(dict,list)):
-            size=db.execute('SELECT octet_length(%s::jsonb::text) AS bytes',(Jsonb(value),)).fetchone()['bytes']
-            if size>4*1024*1024:raise invalid('research_source_limit_exceeded',422)
+    if jsonb_limit_exceeded(db, *row.values()):
+        raise invalid('research_source_limit_exceeded', 422)
     db.execute('INSERT INTO '+table+'('+','.join(row)+') VALUES ('+','.join(['%s']*len(row))+')',
         tuple(Jsonb(v) if isinstance(v,(dict,list)) else v for v in row.values()))
 

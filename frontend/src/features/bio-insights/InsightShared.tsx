@@ -42,4 +42,45 @@ export function Members({members,figureKind,publishedKind}:{projectId:string;mem
  })}</ul></section>
 }
 
-export function DesignUnits({value,cell=false,singleCondition=false}:{value:unknown;cell?:boolean;singleCondition?:boolean}){const{t}=useI18n(),units=Array.isArray(value)?value as Record<string,unknown>[]:[],sample=units.some(row=>row.observation_level==='sample'),columns=singleCondition?[['denominator','条件'],['n_denominator','实际供者 n'],['spots_denominator','实际细胞 n']]:sample?[['contrast_id','比较 ID'],['observation_level','观察单位'],['n_numerator','分子组样本数'],['n_denominator','分母组样本数'],['biological_units_numerator','分子组生物学单位数'],['biological_units_denominator','分母组生物学单位数'],['group_sizes','各组有效样本'],['complete_pairs','完整样本对'],['design_rank','设计秩'],['residual_degrees_freedom','残差自由度']]:[['contrast_id','比较 ID'],['observation_level','观察单位'],['n_numerator',cell?'分子组供者 n':'分子组重复数'],['n_denominator',cell?'分母组供者 n':'分母组重复数'],['spots_numerator',cell?'分子组细胞 n':'分子组 spot 数'],['spots_denominator',cell?'分母组细胞 n':'分母组 spot 数'],['complete_pairs','完整供体对'],['design_rank','设计秩'],['residual_degrees_freedom','残差自由度']];return units.length>0?<div className="field-table-scroll"><table className="field-table" aria-label={t('实际统计单位与重复数')}><thead><tr>{columns.map(([key,label])=><th key={key}>{t(label)}</th>)}</tr></thead><tbody>{units.map((row,i)=><tr key={i}>{columns.map(([key])=><td key={key}>{displayRaw(row[key])}</td>)}</tr>)}</tbody></table></div>:null}
+export function DesignUnits({value,cell=false,singleCondition=false}:{value:unknown;cell?:boolean;singleCondition?:boolean}) {
+ const {t}=useI18n()
+ const units=Array.isArray(value)?value as Record<string,unknown>[]:[]
+ if(!units.length)return null
+ const sample=units.some(row=>row.observation_level==='sample')
+ const columns=singleCondition?[['denominator','条件'],
+    ['n_denominator','实际供者 n'],
+    ['spots_denominator','实际细胞 n']]
+  :sample?[['contrast_id','比较 ID'],
+    ['observation_level','观察单位'],
+    ['n_numerator','分子组样本数'],
+    ['n_denominator','分母组样本数'],
+    ['biological_units_numerator','分子组生物学单位数'],
+    ['biological_units_denominator','分母组生物学单位数'],
+    ['group_sizes','各组有效样本'],
+    ['complete_pairs','完整样本对'],
+    ['design_rank','设计秩'],
+    ['residual_degrees_freedom','残差自由度']]
+  :[['contrast_id','比较 ID'],
+    ['observation_level','观察单位'],
+    ['n_numerator',cell?'分子组供者 n':'分子组重复数'],
+    ['n_denominator',cell?'分母组供者 n':'分母组重复数'],
+    ['spots_numerator',cell?'分子组细胞 n':'分子组 spot 数'],
+    ['spots_denominator',cell?'分母组细胞 n':'分母组 spot 数'],
+    ['complete_pairs','完整供体对'],
+    ['design_rank','设计秩'],
+    ['residual_degrees_freedom','残差自由度']]
+ const levels:Record<string,string>={sample:'样本',cell:'细胞',donor:'供者',spot:'空间点位'}
+ function cellText(key:string,value:unknown){
+  if(key==='group_sizes'&&value&&typeof value==='object'&&!Array.isArray(value)){
+   return Object.entries(value).map(([group,n])=>`${group} (${n})`).join(', ')
+  }
+  if(key==='observation_level'&&typeof value==='string'&&Object.hasOwn(levels,value))return t(levels[value])
+  return displayRaw(value)
+ }
+ return <div className="field-table-scroll">
+  <table className="field-table" aria-label={t('实际统计单位与重复数')}>
+   <thead><tr>{columns.map(([key,label])=><th key={key}>{t(label)}</th>)}</tr></thead>
+   <tbody>{units.map((row,i)=><tr key={i}>{columns.map(([key])=><td key={key}>{cellText(key,row[key])}</td>)}</tr>)}</tbody>
+  </table>
+ </div>
+}

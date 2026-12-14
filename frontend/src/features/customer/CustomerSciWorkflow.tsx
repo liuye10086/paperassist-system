@@ -3,6 +3,7 @@ import { safeError, useI18n } from '../../shared/i18n'
 import type { Project } from '../projects/projectTypes'
 import { projectBase } from '../research-intake/api'
 import { useResearchRead } from '../research-results/api'
+import useResearchDraft from '../research-results/useResearchDraft'
 import { basePath, literatureRequest, validSearch, type Search } from '../literature/literatureApi'
 import { TaskRequestError } from '../tasks/taskApi'
 import { SciDraftGenerator, ThesisDraftGenerator } from './SciDraftGenerator'
@@ -61,6 +62,11 @@ export default function CustomerSciWorkflow({ project, params, headingRef, onDet
   const query = validVersion ? '?' + new URLSearchParams({ manuscript_id: manuscript, revision: String(revision) }) : ''
   const current = useResearchRead<{ draft: Draft | null }>(base + '/sci-current-draft' + query, !legacyTaskId && !invalid && !request && !history && !pastOpinions && !saved)
   const currentDraft = current.data?.draft
+  const [review, setReview] = useResearchDraft<Draft | null>(project.id, 'thesis-review-location', () => null)
+  // Restore only this tab's still-current thesis. Explicit links and newer drafts always win.
+  const resumeReview = thesis && !pinned && !view && !!currentDraft && !!review &&
+    review.manuscript_id === currentDraft.manuscript_id && review.revision === currentDraft.revision &&
+    review.request_id === currentDraft.request_id
   const draft = validVersion && request ? { manuscript_id: manuscript, revision, request_id: request } : currentDraft
   const generator = search || (!pinned && currentDraft === null)
   const settings = useResearchRead<SciSettingsState>(base + '/sci-settings', generator && !thesis)
@@ -72,8 +78,8 @@ export default function CustomerSciWorkflow({ project, params, headingRef, onDet
     if (legacyTaskId || search || invalid || request || history || pastOpinions || saved || !currentDraft) return
     // Keep the base request in the address so a refresh can resume the same conversation.
     onUpdateRoute({ manuscript: currentDraft.manuscript_id, revision: currentDraft.revision, writingRequest: currentDraft.request_id,
-      view: 'writing' }, true, true)
-  }, [currentDraft, history, invalid, legacyTaskId, onUpdateRoute, pastOpinions, request, saved, search])
+      view: resumeReview ? 'formal' : 'writing' }, true, true)
+  }, [currentDraft, history, invalid, legacyTaskId, onUpdateRoute, pastOpinions, request, resumeReview, saved, search])
   const currentButton = <button type="button" className={thesis ? 'button-accent' : 'button-quiet'}
     onClick={() => onUpdateRoute({ ...clear, view: undefined }, true)}>{t('查看当前初稿')}</button>
 
@@ -105,12 +111,14 @@ export default function CustomerSciWorkflow({ project, params, headingRef, onDet
     const props = { thesis, projectId: project.id, manuscriptId: draft.manuscript_id, revision: draft.revision, requestId: draft.request_id }
     const adjustSources = () => onUpdateRoute({ manuscript: props.manuscriptId,
       revision: props.revision, writingRequest: props.requestId, view: 'select' })
-    const openFormal = (fixed: DraftRequest) => onUpdateRoute({...clear, view:'formal',
-      manuscript:fixed.manuscriptId, revision:fixed.revision, writingRequest:fixed.requestId}, true)
-    if (thesis && view === 'formal') {
+    const openFormal = (fixed: DraftRequest) => {
+      setReview({manuscript_id:fixed.manuscriptId, revision:fixed.revision, request_id:fixed.requestId})
+      onUpdateRoute({...clear, view:'formal', manuscript:fixed.manuscriptId, revision:fixed.revision, writingRequest:fixed.requestId}, true)
+    }
+    if (thesis && (view === 'formal' || resumeReview)) {
       content = <CustomerFormalManuscript key={props.requestId} projectId={props.projectId} manuscriptId={props.manuscriptId}
         revision={props.revision} requestId={props.requestId}
-        onBack={()=>show(props.manuscriptId, props.revision, props.requestId)}/>
+        onBack={()=>{setReview(null); show(props.manuscriptId, props.revision, props.requestId)}}/>
     } else if (!thesis && view === 'body') {
       content = <>{currentButton}<SciDraftReader key={props.requestId} {...props}/></>
     } else {

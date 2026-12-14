@@ -20,6 +20,18 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); clearApiSession(); setLocale
 function mount() { render(<AccountsPanel userId="self" onForbidden={vi.fn()} onAudit={vi.fn()} />) }
 async function row() { return within((await screen.findByText(account.email)).closest('tr')!) }
 
+it.each([{ id: 'another' }, { role: 'admin' }, { active: false }, { admin_revision: 3 }])('keeps the edit if the account receipt does not match %o', async mismatch => {
+  mount()
+  const item = await row()
+  fetchMock.mockResolvedValueOnce(Response.json({ ...account, role: 'customer', admin_revision: 4, ...mismatch }))
+  fireEvent.change(item.getByLabelText('账号角色'), { target: { value: 'customer' } })
+  fireEvent.click(item.getByRole('button', { name: '保存账号变更' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('账号保存结果暂无法确认')
+  expect(screen.queryByText('账号已保存，该账号需重新登录。')).toBeNull()
+  expect((await row()).getByLabelText('账号角色')).toHaveProperty('value', 'customer')
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1)
+})
+
 it.each(['zh-CN', 'en'] as const)('announces a saved account and the re-login it causes until the next edit in %s', async locale => {
   setLocale(locale)
   const saved = locale === 'en' ? 'Account saved. This account must sign in again.' : '账号已保存，该账号需重新登录。'

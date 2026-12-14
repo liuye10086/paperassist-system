@@ -32,14 +32,14 @@ def _legacy_candidates(table, kind):
         JOIN users u ON u.id=p.owner_id ''' + figure_join + ' WHERE u.active'
 
 
-CANDIDATES = '''WITH candidates AS (
+UNIFIED = '''WITH candidates AS (
     SELECT t.id,'unified' AS origin,t.project_id,t.user_id,t.task_type,t.status,t.created_at
     FROM tasks t JOIN projects p ON p.id=t.project_id AND p.owner_id=t.user_id
-    JOIN users u ON u.id=t.user_id WHERE u.active UNION ALL
-    ''' + _legacy_candidates('figure_jobs', 'plot') + ' UNION ALL ' + _legacy_candidates('explanation_jobs', 'explanation') + ') '
+    JOIN users u ON u.id=t.user_id WHERE u.active'''
+CANDIDATES = (UNIFIED + ' UNION ALL ' + _legacy_candidates('figure_jobs', 'plot') + ' UNION ALL ' + _legacy_candidates('explanation_jobs', 'explanation') + ') ')
 
 
-def mixed_task_page(db, user_id, project_id, *, page, page_size, status, task_type, allowed_types=None):
+def mixed_task_page(db, user_id, project_id, *, page, page_size, status, task_type, allowed_types=None, dataset_id=None):
     conditions, values = ['project_id=%s', 'user_id=%s'], [project_id, user_id]
     for field, value in [('status', status), ('task_type', task_type)]:
         if value is not None:
@@ -48,9 +48,13 @@ def mixed_task_page(db, user_id, project_id, *, page, page_size, status, task_ty
     if allowed_types is not None:
         conditions.extend(("origin='unified'", 'task_type=ANY(%s)'))
         values.append(list(allowed_types))
+    candidates = CANDIDATES
+    if dataset_id is not None:
+        candidates = UNIFIED + " AND t.input_snapshot->'source'->>'dataset_id'=%s) "
+        values.insert(0, dataset_id)
     where = ' WHERE ' + ' AND '.join(conditions)
-    total = db.execute(CANDIDATES + 'SELECT count(*) AS n FROM candidates' + where, tuple(values)).fetchone()['n']
-    rows = db.execute(CANDIDATES + 'SELECT id,origin FROM candidates' + where
+    total = db.execute(candidates + 'SELECT count(*) AS n FROM candidates' + where, tuple(values)).fetchone()['n']
+    rows = db.execute(candidates + 'SELECT id,origin FROM candidates' + where
                       + ' ORDER BY created_at DESC,id DESC LIMIT %s OFFSET %s',
                       (*values, page_size, (page - 1) * page_size)).fetchall()
     return total, rows

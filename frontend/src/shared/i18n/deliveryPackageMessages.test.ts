@@ -5,10 +5,10 @@ import {afterEach,expect,test} from 'vitest'
 import {setLocale,translate} from './index'
 
 afterEach(()=>setLocale('zh-CN'))
-const source=resolve(process.cwd(),'src/features/research-intake/DeliveryPackagePanel.tsx')
 
 // Every Chinese literal in the panel reaches the screen through t(); keep English complete.
-test('translates every Chinese literal in the delivery package panel',()=>{
+test.each(['DeliveryPackagePanel.tsx','DeliverySourceNotices.tsx','SnapshotPackage.tsx'])('translates every Chinese literal in %s',file=>{
+ const source=resolve(process.cwd(),'src/features/research-intake',file)
  setLocale('en')
  const missing:string[]=[]
  const ast=ts.createSourceFile(source,readFileSync(source,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX)

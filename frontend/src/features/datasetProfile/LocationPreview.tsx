@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../../shared/i18n'
 import { isLocationRows, profileRequest } from './profileApi'
-import { type IssueItem, type LocationRows, type Profile } from './profileTypes'
+import type { IssueItem, LocationRows, Profile } from './profileTypes'
 import { typeLabels } from './profileLabels'
 
 export default function LocationPreview({ base, profile, item }: { base: string; profile: Profile; item: IssueItem }) {

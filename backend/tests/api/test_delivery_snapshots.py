@@ -227,3 +227,35 @@ def test_existing_report_task_records_observable_source_and_combined_render_stag
     result=run_research_task(report['task_id'],1,task_type='research_report',engine=stop_at_engine,staging_directory=tmp_path/'stage')
     assert result['status']=='failed'
     assert observed[-3:]==['source_verification','organizing_report_inputs','rendering_report_and_package'],observed
+
+def test_admission_checks_known_file_size_before_reading_and_snapshot_jsonb_before_insert(client, monkeypatch):
+    from app.adapters.storage import ProjectStore
+    from app.domain.delivery_packages import service, sources
+
+    _, path, body = setup_delivery(client)
+    with monkeypatch.context() as patch:
+        patch.setattr(sources, 'MAX_DELIVERY_BYTES', 1)
+        patch.setattr(ProjectStore, 'original', lambda *_: pytest.fail('oversized upload was read'))
+        result = client.post(path + '/snapshots/preview', json=body)
+        assert result.status_code == 422 and result.json()['detail']['code'] == 'research_export_limit_exceeded'
+
+    # Large inherited metadata can exceed the jsonb check even for a tiny upload.
+    resolve = sources.resolve_members
+    observed = []
+    def oversized(*args, **kwargs):
+        members, raws, files = resolve(*args, **kwargs)
+        observed.append(len(raws))
+        members[0]['source_metadata']['detail'] = '例' * 1_400_000
+        return members, raws, files
+    with monkeypatch.context() as patch:
+        patch.setattr(service, 'resolve_members', oversized)
+        for suffix in ('/preview', ''):
+            result = client.post(path + '/snapshots' + suffix, json=body, headers={'Idempotency-Key': 'size-limit'})
+            assert result.status_code == 422 and result.json()['detail']['code'] == 'research_source_limit_exceeded'
+        assert observed == [0, 0]
+    assert client.get(path + '/snapshots').json()['items'] == []
+    # A failed freeze must not consume the key. Download still checks and returns the original bytes.
+    result = client.post(path + '/snapshots', json=body, headers={'Idempotency-Key': 'size-limit'})
+    assert result.status_code == 201
+    member = result.json()['members'][0]
+    assert len(client.get(member['download_url']).content) == member['size_bytes']

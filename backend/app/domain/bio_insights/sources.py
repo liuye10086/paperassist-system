@@ -1,4 +1,4 @@
-"""Resolve seven fixed source types into verified, owner-scoped worker leaves."""
+"""Resolve fixed source types into verified, owner-scoped worker leaves."""
 import csv
 from app.domain.source_byte_verification import VerificationPhase, require_phase, phase_guard, RAW_MATRIX_KEYS, RAW_REPRESENTATION_ROLES
 import hashlib
@@ -297,47 +297,86 @@ class InsightSourceReader(BioInsightsStore):
             for source in processed:source['metadata']['common_feature_count']=len(common)
         return sources
 
-    def catalog(self,project,kind,page=1,page_size=20):
+    def catalog(self, project, kind, page=1, page_size=20, *, source_id=None):
+        """Fetch summaries only. A fixed source is scoped exactly like the picker."""
         from app.db.bio_insights_schema import SOURCE_TARGETS
-        if kind not in SOURCE_TARGETS:raise invalid('bio_insight_source_unsupported',422)
-        table=SOURCE_TARGETS[kind][1]
-        where, args = ' WHERE project_id=%s', (project,)
+
+        if kind not in SOURCE_TARGETS:
+            raise invalid('bio_insight_source_unsupported', 422)
+        table = SOURCE_TARGETS[kind][1]
+        where, args = 's.project_id=%s', (project,)
         if kind != 'research_design_version':
-            owner='uploader_id' if kind=='original_file' else 'created_by' if kind in ('bio_processed_dataset_version','bio_observation_map_version','bio_annotation_version') else 'user_id'
-            where += ' AND '+owner+'=%s'
+            owner = 'user_id'
+            if kind == 'original_file':
+                owner = 'uploader_id'
+            elif kind in ('bio_processed_dataset_version', 'bio_observation_map_version', 'bio_annotation_version'):
+                owner = 'created_by'
+            where += f' AND s.{owner}=%s'
             args += (self.store.user_id,)
+        if source_id is not None:
+            where += ' AND s.id=%s'
+            args += (source_id,)
+
+        # Neither row contents nor full configuration, preview or summary JSON are needed here.
+        joins = ''
+        order = 's.uploaded_at' if kind == 'original_file' else 's.created_at'
+        if kind == 'bio_processed_dataset_version':
+            columns = """s.manifest_sha256 AS sha256, s.recipe_version_id, v.version AS raw_version,
+                         d.name AS dataset_name, d.assay"""
+            joins = """LEFT JOIN bio_dataset_versions v ON v.id=s.raw_dataset_version_id AND v.project_id=s.project_id
+                       LEFT JOIN bio_datasets d ON d.id=v.dataset_id AND d.project_id=v.project_id"""
+        elif kind == 'bio_insight_result_version':
+            columns = 's.manifest_sha256 AS sha256, s.kind, s.inference_scope, p.name AS plan_name'
+            joins = """LEFT JOIN bio_insight_plan_versions v ON v.id=s.plan_version_id AND v.project_id=s.project_id
+                       LEFT JOIN bio_insight_plans p ON p.id=v.plan_id AND p.project_id=v.project_id"""
+        elif kind == 'original_file':
+            columns = """s.sha256, s.filename, s.file_type,
+                         (SELECT r.id FROM file_parse_results r WHERE r.file_id=s.id
+                          AND r.completed_at IS NOT NULL AND r.result_json IS NOT NULL
+                          ORDER BY r.version DESC LIMIT 1) AS parse_version_id"""
+        elif kind == 'bio_observation_map_version':
+            columns = 's.mapping_sha256 AS sha256'
+        elif kind == 'bio_annotation_version':
+            columns = 's.version, s.geometry_sha256, s.assignments_sha256'
+        elif kind == 'bio_resource_version':
+            columns = """s.manifest_sha256 AS sha256, s.title, s.kind, s.release, s.version, s.namespace,
+                         s.species_taxon_id, s.config_json->>'reference_version' AS reference_version"""
+        elif kind == 'external_evidence_version':
+            columns = """s.sha256, s.snapshot_json->>'title' AS title,
+                         s.snapshot_json->'typed_evidence'->>'evidence_type' AS kind"""
+        else:
+            columns = 's.sha256'  # research_design_version
+
         with self.store.connection() as db:
-            self.store.require_project(db,project)
-            total=db.execute('SELECT count(*) AS n FROM '+table+where,args).fetchone()['n']
-            rows=db.execute('SELECT * FROM '+table+where+' ORDER BY '+('uploaded_at' if kind=='original_file' else 'created_at')+' DESC,id LIMIT %s OFFSET %s',
-                            (*args,page_size,(page-1)*page_size)).fetchall()
-            items=[]
-            for row in rows:
-                sha=row.get('manifest_sha256') or row.get('mapping_sha256') or row.get('content_sha256') or row.get('sha256')
-                if kind=='bio_annotation_version':sha=digest({'geometry_sha256':row['geometry_sha256'],'assignments_sha256':row['assignments_sha256']})
-                item=dict(source_kind=kind,source_id=row['id'],sha256=sha,title=row.get('title') or row.get('name') or row.get('filename') or row['id'])
-                if kind=='bio_annotation_version':item['version']=row['version']
-                if kind=='bio_processed_dataset_version':
-                    raw=db.execute('SELECT v.version,d.name,d.assay FROM bio_dataset_versions v JOIN bio_datasets d ON d.id=v.dataset_id AND d.project_id=v.project_id WHERE v.id=%s AND v.project_id=%s',
-                        (row['raw_dataset_version_id'],project)).fetchone()
-                    if raw:item.update(assay=raw['assay'],observation_level='cell' if raw['assay']=='single_cell' else 'spot' if raw['assay']=='visium' else 'sample',title=raw['name']+' / processed '+row['id'][:8],dataset_name=raw['name'],raw_version=raw['version'],recipe_version_id=row['recipe_version_id'])
-                if kind=='bio_insight_result_version':
-                    plan=db.execute('SELECT p.name FROM bio_insight_plan_versions v JOIN bio_insight_plans p ON p.id=v.plan_id WHERE v.id=%s AND v.project_id=%s',(row['plan_version_id'],project)).fetchone()
-                    item.update(title=row['kind']+' / '+(plan['name'] if plan else row['id']),kind=row['kind'],inference_scope=row['inference_scope'])
-                if kind == 'bio_resource_version':
-                    item.update({key: row[key] for key in ('kind', 'release', 'version', 'namespace', 'species_taxon_id')})
-                    item['reference_version'] = row['config_json'].get('reference_version')
-                if kind=='external_evidence_version':item.update(title=row['snapshot_json']['title'],kind=(row['snapshot_json'].get('typed_evidence') or {}).get('evidence_type'))
-                if kind=='original_file':
-                    parse=db.execute('SELECT id FROM file_parse_results WHERE file_id=%s AND completed_at IS NOT NULL AND result_json IS NOT NULL ORDER BY version DESC LIMIT 1',(row['id'],)).fetchone()
-                    item.update(parse_version_id=parse['id'] if parse else None,filename=row['filename'],file_type=row['file_type'])
-                items.append(item)
-        return dict(items=items,total=total,page=page,page_size=page_size)
+            self.store.require_project(db, project)
+            total = db.execute(f'SELECT count(*) AS n FROM {table} s WHERE {where}', args).fetchone()['n']
+            rows = db.execute(
+                f"""SELECT s.id, {columns} FROM {table} s {joins} WHERE {where}
+                    ORDER BY {order} DESC, s.id LIMIT %s OFFSET %s""",
+                (*args, page_size, (page-1)*page_size),
+            ).fetchall()
+
+        items = []
+        for row in rows:
+            item = dict(row)
+            identifier = item.pop('id')
+            item.update(source_kind=kind, source_id=identifier)
+            item['title'] = item.get('title') or item.get('filename') or identifier
+            if kind == 'bio_annotation_version':
+                item['sha256'] = digest({key: item.pop(key) for key in ('geometry_sha256', 'assignments_sha256')})
+            elif kind == 'bio_processed_dataset_version' and item['dataset_name']:
+                level = {'single_cell': 'cell', 'visium': 'spot'}.get(item['assay'], 'sample')
+                item.update(observation_level=level, title=item['dataset_name']+' / processed '+identifier[:8])
+            elif kind == 'bio_insight_result_version':
+                item['title'] = item['kind'] + ' / ' + (item.pop('plan_name') or identifier)
+            items.append(item)
+        return dict(items=items, total=total, page=page, page_size=page_size)
 
     def observations(self,project,kind,identifier,page=1,page_size=100):
-        catalog=self.catalog(project,kind,page=1,page_size=100000)
-        item=next((i for i in catalog['items'] if i['source_id']==identifier),None)
-        if not item:raise invalid('bio_insight_not_found',404)
+        catalog = self.catalog(project, kind, source_id=identifier, page_size=1)
+        if not catalog['items']:
+            raise invalid('bio_insight_not_found', 404)
+        item = catalog['items'][0]
         with self.store.connection() as db:
             source=self.resolve(db,project,dict(source_kind=kind,source_id=identifier,sha256=item['sha256']))
             metadata=source['metadata']

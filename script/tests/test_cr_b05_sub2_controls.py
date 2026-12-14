@@ -42,9 +42,10 @@ def test_sub1_default_contract_is_unchanged(monkeypatch):
     assert runner.WORKER_IMAGE == 'paperassist-client-b05-worker:local'
 
 
-def test_unknown_subpackage_is_rejected(monkeypatch):
+@pytest.mark.parametrize('subpackage', ['0', '5', '4-extra', 'unknown'])
+def test_unknown_subpackage_is_rejected(monkeypatch, subpackage):
     with pytest.raises(ValueError, match='subpackage'):
-        load_runner(monkeypatch, '4')
+        load_runner(monkeypatch, subpackage)
 
 
 def test_sub2_network_profile_is_distinct_from_retained_profiles(monkeypatch):

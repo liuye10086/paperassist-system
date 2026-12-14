@@ -41,6 +41,27 @@ def checkpoint(db,task):
     return dict(row)
 
 
+def require_writing_output(row, status):
+    # A scoped question returns editorial advice. Only a completed writing
+    # request produces a draft that can later be published.
+    advice = row['request_json'].get('draft_advice') is True
+    completed = status == 'succeeded'
+    has_candidate = row['candidate_json'] is not None
+    if has_candidate != (completed and not advice) or (row['published_revision'] is not None and not has_candidate):
+        raise source_conflict()
+    reply = row.get('draft_chat_json')
+    if advice and completed:
+        from .live_contracts import DraftAdviceOutput
+        if not isinstance(reply, dict):
+            raise source_conflict()
+        try:
+            DraftAdviceOutput.model_validate({k: v for k, v in reply.items() if k != 'first_preview_at'})
+        except ValueError as exc:
+            raise source_conflict() from exc
+    elif isinstance(reply, dict) and 'advice' in reply:
+        raise source_conflict()
+
+
 class WritingService:
     def __init__(self,assets):
         self.assets=assets;self.manuscripts=ManuscriptService(assets);self.store=self.manuscripts.store
@@ -52,6 +73,7 @@ class WritingService:
         task=self.store.require_task(db,request_id);snap=require_snapshot(task)
         if row['input_snapshot']!=snap or row['input_digest']!=digest(snap) or row['request_json']!=snap['input'] or row['base_version_id']!=snap['base_version_id']: raise source_conflict()
         self.manuscripts.require_visible_version(db, {'project_id': project, 'snapshot_json': snap['base_snapshot']})
+        require_writing_output(row, task['status'])
         if row['candidate_json'] is not None:
             self.manuscripts.require_visible_version(db, {'project_id': project, 'snapshot_json': row['candidate_json']})
             from .context import validate_candidate

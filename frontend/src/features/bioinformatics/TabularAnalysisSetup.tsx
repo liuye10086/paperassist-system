@@ -1,11 +1,12 @@
-import {useEffect,useRef,useState} from 'react'
-import {safeError,useI18n} from '../../shared/i18n'
+import {useRef,useState} from 'react'
+import {useStartPermission,useRecipeHead} from './useRecipeHead'
+import {useI18n} from '../../shared/i18n'
 import {bioConditionLabel} from './bioPresentation'
 import type {AnalysisNavigation} from '../projects/analysisViews'
 import useDraftLeaveGuard,{type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
-import {bioRequest,projectBase} from './api'
+import {projectBase} from './api'
 import {useBioRead} from './spatialHooks'
-import {isRawBioSource,type BioRun} from './spatialContracts'
+import {isRawBioSource,sameRawBioSource,type RawBioSource,type BioRun,type BioSetup} from './spatialContracts'
 import type {TabularCapabilities,TabularParams,TabularRecipe,TabularSetup,TabularSetupRequest} from './tabularContracts'
 import {assayLabels} from './tabularContracts'
 import {BioJson,BioSource,BioWriteStatus} from './BioSpatialShared'
@@ -15,49 +16,102 @@ import type {Version} from '../research-intake/contracts'
 import BioDesignLinks from './BioDesignLinks'
 import './bioLayout.css'
 
-export default function TabularAnalysisSetup({projectId,data,valid,error,reload,onNavigate,registerLeaveGuard,allowNewAnalysis=true}:{allowNewAnalysis?:boolean;projectId:string;data:TabularSetup;valid:boolean;error:string;reload:()=>void;onNavigate:(n:AnalysisNavigation)=>void;registerLeaveGuard?:RegisterLeaveGuard}) {
+type SetupProps={
+ projectId:string
+ setupId:string
+ source:RawBioSource
+ data:TabularSetup|null
+ remember?:(setupId:string)=>void
+ valid:boolean
+ error:string
+ reload:()=>Promise<TabularSetup|BioSetup|null>
+ onNavigate:(n:AnalysisNavigation)=>void
+ registerLeaveGuard?:RegisterLeaveGuard
+ allowNewAnalysis?:boolean
+}
+
+export default function TabularAnalysisSetup({
+ projectId,setupId,source,data,remember,valid,error,reload,onNavigate,registerLeaveGuard,allowNewAnalysis=true,
+}:SetupProps) {
  const {t}=useI18n(),base=projectBase(projectId)
- const live=useRef(true),reconcileRequest=useRef<AbortController|null>(null),starting=useRef(false),allowed=useRef(allowNewAnalysis);allowed.current=allowNewAnalysis
- useEffect(()=>{live.current=true;return()=>{live.current=false;reconcileRequest.current?.abort()}},[])
- const [preparing,setPreparing]=useState(false),[startError,setStartError]=useState('')
- const capability=useBioRead<TabularCapabilities>(`${base}/bio-analysis-capabilities?dataset_id=${encodeURIComponent(data.raw_source.dataset_id)}&version_id=${encodeURIComponent(data.raw_source.dataset_version_id)}`)
- const [draft,setDraft]=useState<TabularParams|null>(null),[design,setDesign]=useState<string|null>(null),[reconciliation,setReconciliation]=useState<{recipeId:string;from:TabularSetup}|null>(null)
- const params=draft??data.current_recipe.params,designVersion=design??data.current_recipe.design_version_id??''
- const reconcile=(recipeId:string,setupId:string)=>{setDraft(null);setDesign(null);if(setupId!==data.id){onNavigate({view:'bio-analysis-setup',fileId:'',setupId});return}setReconciliation({recipeId,from:data});reload()}
- const writer=useBioWrite<TabularRecipe>(projectId,'recipe',value=>reconcile(value.id,value.setup_id),value=>reconcile(value.id,value.root_id!))
- const run=useBioWrite<BioRun>(projectId,'run',value=>onNavigate({view:'bio-analysis',fileId:'',runId:value.id}),value=>onNavigate({view:'bio-analysis',fileId:'',runId:value.id}))
- const dirty=JSON.stringify(params)!==JSON.stringify(data.current_recipe.params)||designVersion!==(data.current_recipe.design_version_id??'')
+ const starting=useRef(false),allowed=useStartPermission(allowNewAnalysis)
+ const [preparing,setPreparing]=useState(false)
+ const [rejected,setRejected]=useState(false)
+ const {awaiting,advanced,reconcile,adopt}=useRecipeHead(data,reload,onNavigate)
+ const capability=useBioRead<TabularCapabilities>(`${base}/bio-analysis-capabilities?dataset_id=${encodeURIComponent(source.dataset_id)}&version_id=${encodeURIComponent(source.dataset_version_id)}`)
+ const info=capability.value
+ const [draft,setDraft]=useState<TabularParams|null>(null),[design,setDesign]=useState<string|null>(null)
+ const original=data?.current_recipe?.params??info?.default_params
+ const params=draft??original
+ const originalDesign=data?.current_recipe?.design_version_id??''
+ const designVersion=design??originalDesign
+ const matches=(raw:RawBioSource)=>isRawBioSource(raw,projectId)&&sameRawBioSource(raw,source)
+ function validRecipe(recipe:TabularRecipe){
+  return recipe.recipe_code==='tabular_quantitative_v1'&&!!recipe.setup_id&&matches(recipe.raw_source)
+   &&(!setupId||recipe.setup_id===setupId)
+ }
+ function saved(recipeId:string,id:string){
+  setDraft(null)
+  setDesign(null)
+  if(!setupId)remember?.(id)
+  return reconcile(recipeId,id)
+ }
+ const writer=useBioWrite<TabularRecipe>(projectId,'recipe',value=>{
+  if(validRecipe(value))void saved(value.id,value.setup_id)
+  else setRejected(true)
+ },value=>saved(value.id,value.root_id!))
+ const openRun=(id:string)=>onNavigate({view:'bio-analysis',fileId:'',runId:id})
+ const run=useBioWrite<BioRun>(projectId,'run',value=>openRun(value.id),value=>openRun(value.id))
+ const dirty=JSON.stringify(params)!==JSON.stringify(original)||designVersion!==originalDesign
  useDraftLeaveGuard(registerLeaveGuard,dirty&&!writer.completed,preparing||writer.busy||writer.unknown||run.busy||run.unknown)
- useEffect(()=>{if(reconciliation&&data!==reconciliation.from&&data.current_recipe.id===reconciliation.recipeId)setReconciliation(null)},[data,reconciliation])
- if(!isRawBioSource(data.raw_source,projectId))return <p role="alert">{t('固定来源身份不匹配，请重新打开。')}</p>
+ const mismatch=!isRawBioSource(source,projectId)||info&&!matches(info.raw_source)
+  ||data&&(data.id!==setupId||!matches(data.raw_source)||!data.current_recipe||!validRecipe(data.current_recipe)
+   ||data.current_recipe_version_id!==data.current_recipe.id)
+ if(mismatch||rejected)return <p role="alert">{t('固定来源身份不匹配，请重新打开。')}</p>
+ if(!params||setupId&&!data){
+  const problem=error||capability.error
+  if(!problem)return <p role="status">{t('正在读取固定版本……')}</p>
+  return <p role="alert">{t(problem)} <button type="button" onClick={error?reload:capability.reload}>{t('重试')}</button></p>
+ }
  const blocked=preparing||!valid||!writer.valid||!run.valid||writer.busy||writer.unknown||run.busy||run.unknown
- const awaiting=!!reconciliation&&data===reconciliation.from
- const advanced=!!reconciliation&&!awaiting&&data.current_recipe.id!==reconciliation.recipeId
  const current=!awaiting&&!advanced
- const info=capability.value,logged=!!info&&['log2','ln','log10'].includes(info.scale?.kind??'')
+ const logged=!!info&&['log2','ln','log10'].includes(info.scale?.kind??'')
  const update=<K extends keyof TabularParams>(key:K,value:TabularParams[K])=>setDraft({...params,[key]:value})
  const lines=(value:string)=>value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
- const save=(notifySaved=true)=>writer.submit(`${base}/bio-analysis-setups/${encodeURIComponent(data.id)}/recipes`,{recipe_code:'tabular_quantitative_v1',name:data.name,raw_source:data.raw_source,expected_revision:data.revision,observation_map_version_id:null,design_version_id:designVersion||null,params} satisfies TabularSetupRequest,{notifySaved})
+ const save=(notifySaved=true)=>writer.submit(base+'/bio-analysis-setups'+(data?'/'+encodeURIComponent(data.id)+'/recipes':''),{
+  recipe_code:'tabular_quantitative_v1',name:data?.name??'Quantitative sample analysis',raw_source:source,
+  expected_revision:data?.revision??0,observation_map_version_id:null,design_version_id:designVersion||null,params,
+ } satisfies TabularSetupRequest,{notifySaved})
+ const ready=allowNewAnalysis&&info?.available&&!capability.error&&!error
  async function start(){
-  if(!live.current||starting.current||blocked||!current||!allowed.current||!info?.available)return
-  starting.current=true;setPreparing(true);setStartError('')
+  if(starting.current||blocked||!current||!ready||!allowed.current)return
+  starting.current=true
+  setPreparing(true)
   try{
-   let recipe=data.current_recipe
-   if(dirty){
-    const value=await save(false);if(!value||!live.current)return
+   let recipe=data?.current_recipe
+   if(!recipe||dirty){
+    const value=await save(false)
+    if(!value)return
+    if(!validRecipe(value)||!data&&value.revision!==1){
+     setRejected(true)
+     return
+    }
     recipe=value
-    // Reconcile the saved identity with the head before starting: another window may have advanced it.
-    reconcile(value.id,value.setup_id)
-    const controller=new AbortController();reconcileRequest.current=controller
-    const latest=await bioRequest<TabularSetup>(`${base}/bio-analysis-setups/${encodeURIComponent(data.id)}`,{signal:controller.signal})
-    if(!live.current||controller.signal.aborted||latest.id!==data.id||latest.current_recipe.id!==value.id||latest.revision!==value.revision)return
+    if(data){
+     // Do not start a different window's newer recipe.
+     const latest=await saved(value.id,value.setup_id)
+     if(!latest||latest.id!==data.id||latest.current_recipe.id!==value.id||latest.revision!==value.revision)return
+    }else{
+     // The run endpoint checks expected_setup_revision in the same transaction that queues the task.
+     remember?.(value.setup_id)
+    }
    }
-   if(!live.current||!allowed.current)return
-   await run.submit(`${base}/bio-analysis-runs`,{raw_source:data.raw_source,recipe_version_id:recipe.id,expected_setup_revision:recipe.revision})
-  }catch(cause){if(live.current)setStartError(safeError(cause,'配方读取失败，请重新读取后核对。'))}finally{reconcileRequest.current=null;starting.current=false;if(live.current)setPreparing(false)}
+   if(!allowed.current)return
+   await run.submit(`${base}/bio-analysis-runs`,{raw_source:source,recipe_version_id:recipe.id,expected_setup_revision:recipe.revision})
+  }finally{starting.current=false;setPreparing(false)}
  }
  return <section className="bio-workspace intake-form bio-module-workspace">
-  <header className="bio-workspace-header"><h2>{t('定量分析配置')}</h2><span>{data.name}</span></header>
+  <header className="bio-workspace-header"><h2>{t('定量分析配置')}</h2>{data&&<span>{data.name}</span>}</header>
   {error&&<p role="alert">{t(error)}</p>}
   <ModuleViews label={t('分析配置模块')} lazy>
   <ModuleView id="parameters" title={t('分析参数')}>
@@ -75,16 +129,22 @@ export default function TabularAnalysisSetup({projectId,data,valid,error,reload,
   </ModuleView>
   <ModuleView id="design" title={t('实验设计')}><DesignVersionPicker key={projectId} projectId={projectId} value={designVersion} sampleIds={info?.sample_ids??[]} onChange={setDesign} disabled={blocked||!current}/><BioDesignLinks projectId={projectId}/></ModuleView>
   <ModuleView id="capability" title={t('能力与来源')}>
-   <BioSource source={data.raw_source}/>
+   <BioSource source={source}/>
    {capability.error&&<p role="alert">{t(capability.error)}</p>}
    {info&&<><p>{info.assay?t(assayLabels[info.assay]):''} · {info.scale?.unit}</p>{info.scale?.upstream_method&&<p>{info.scale.upstream_method}</p>}<ul>{[...info.blockers,...info.design_gaps].map(item=><li key={item}>{t(bioConditionLabel(item))}</li>)}</ul><h3>{t('资源上限')}</h3><BioJson value={info.limits}/></>}
    <p>{t('缺失值保留；每特征比较使用实际有效样本。PCA 仅使用完整特征，不自动插补；不足时记录不可计算原因。')}</p>
   </ModuleView>
   </ModuleViews>
-  {dirty&&<p className="warning-panel">{t('开始分析时会先保存必要的映射和参数修改。')}</p>}{awaiting&&<p role="status">{t('正在读取已保存的配方版本……')}</p>}
-  {advanced&&<div className="warning-panel"><p>{t('当前配方已前进到其他版本。请核对上方参数，再采用当前版本。')}</p><button type="button" disabled={blocked} onClick={()=>{setReconciliation(null);setDraft(null);setDesign(null)}}>{t('核对并采用当前配方版本')}</button></div>}
-  {startError&&<p role="alert">{t(startError)}</p>}{!allowNewAnalysis&&<p role="status">{t('新分析条件尚未就绪；已有结果仍可查看下载，请先核对材料并保存需求。')}</p>}<BioWriteStatus writer={writer}/><BioWriteStatus writer={run}/>
-  <div className="intake-actions"><button type="button" disabled={blocked||!current||!dirty} onClick={()=>void save()}>{t('保存新配方版本')}</button><button type="button" disabled={blocked||!current||!allowNewAnalysis||!info?.available} onClick={()=>void start()}>{t('开始分析')}</button><button type="button" disabled={blocked} onClick={reload}>{t('重新读取最新版本（保留草稿）')}</button></div>
+  {dirty&&<p className="warning-panel">{t('开始分析时会先保存必要的映射和参数修改。')}</p>}{awaiting&&!error&&<p role="status">{t('正在读取已保存的配方版本……')}</p>}
+  {advanced&&<div className="warning-panel"><p>{t('当前配方已前进到其他版本。请核对上方参数，再采用当前版本。')}</p><button type="button" disabled={blocked} onClick={()=>{adopt();setDraft(null);setDesign(null)}}>{t('核对并采用当前配方版本')}</button></div>}
+  {!allowNewAnalysis&&<p role="status">{t('新分析条件尚未就绪；已有结果仍可查看下载，请先核对材料并保存需求。')}</p>}<BioWriteStatus writer={writer}/><BioWriteStatus writer={run}/>
+  {!data&&info?.blockers.map(code=><p role="alert" key={code}>{t(bioConditionLabel(code))}</p>)}
+  <div className="intake-actions">
+   <button type="button" className="button-primary" disabled={blocked||!current||!ready} onClick={()=>void start()}>{t('开始分析')}</button>
+   <button type="button" disabled={blocked||!current||(data?!dirty:!ready)} onClick={()=>void save()}>{t(data?'保存新配方版本':'新建定量分析配置')}</button>
+   {data&&<button type="button" disabled={blocked} onClick={reload}>{t('重新读取最新版本（保留草稿）')}</button>}
+   {data&&remember&&allowNewAnalysis&&<button type="button" disabled={blocked||dirty||!current} onClick={()=>{setDraft(null);setDesign(null);remember('')}}>{t('另建定量分析配置')}</button>}
+  </div>
  </section>
 }
 

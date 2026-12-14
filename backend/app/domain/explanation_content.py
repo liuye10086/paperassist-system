@@ -24,7 +24,8 @@ UNSUPPORTED = re.compile(r'显著(?:高于|低于|增加|减少|改善|升高|�
     r'因果关系(?:成立|明确)|[pPＰ]\s*(?:[值=<>＜＞]|[- ]?value)', re.IGNORECASE)
 # These fixed words contain numeral characters but do not state a quantity.
 NON_QUANTITIES = re.compile('四分位|百分位|参数|參數|参与|參與|参考|參考|参照|參照|一致|统一|单一|一般|一定|一些|一样|进一步|'
-                           '一方面|另一方面|一同|一并|一概|一律|一一对应|之一|不一')
+                           '一方面|另一方面|一同|一并|一概|一律|一一对应|之一|不一|'
+                           '同一(?=个体|受试者|观察单位|参与者|对象|患者|供者|样本|时点|变量)')
 LIMITATION_PREFIX = re.compile(r'(?:不能|无法|不足以|不应|不宜|尚不能)(?:据此)?'
     r'(?:说明|证明|认定|判断|推断|确定|声称|表明).{0,30}$|'
     r'(?:未|没有|不)(?:进行|开展|计算|提供|报告).{0,16}$')
@@ -150,10 +151,18 @@ def render_explanation(draft, payload, *, merge_method_stop=False):
         # One substitution pass: user labels are literal data, never another template.
         if payload.get('schema_version') in (2,3,4):
             from app.domain.explanation_guards import fact_span
-            if merge_method_stop and 'method.summary' in refs:
-                method = payload['facts']['method.summary']['value']
-                if method.endswith(('。', '.')):
-                    text = text.replace('{{method.summary}}' + method[-1], '{{method.summary}}')
+            if merge_method_stop:
+                # Collapse adjacent sentence stops only at known generated
+                # boundaries. Never rewrite a user's label or a saved value.
+                for ref in refs:
+                    if ref not in ('method.summary', 'comparison.decision', 'comparison.interval_caveat',
+                                    'comparison.inference_summary'):
+                        continue
+                    value = payload['facts'][ref]['value'].rstrip()
+                    if value.endswith(('。', '.')):
+                        token = '{{' + ref + '}}'
+                        for stop in ('。', '.', '；', ';'):
+                            text = text.replace(token + stop, token)
             rendered=TOKEN.sub(lambda match:fact_span(match[1],payload['facts'][match[1]]),text).strip()
         else:
             rendered = TOKEN.sub(lambda match: payload['facts'][match[1]]['value'], text).strip()

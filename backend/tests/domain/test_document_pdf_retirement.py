@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 @pytest.fixture(autouse=True)
 def postgres_schema():
+    # These pure tests inject the store and connection. Do not resolve the host's database settings.
     yield None
 
 
@@ -50,7 +51,7 @@ def test_layout_and_historical_pdf_use_same_docx_reader(monkeypatch,tmp_path):
     from app.domain.docx_sources import DocxSourceReader
     from app.domain.pdf_exports.service import PdfExportService
     from app.domain.layout_exports.service import LayoutExportService
-    assets=SimpleNamespace(owner_id='user',db_config=None,directory=tmp_path)
+    assets=SimpleNamespace(owner_id='user',db_config=object(),directory=tmp_path)
     calls=[]
     def source(self,*args,**kw):calls.append((args,kw));return {'fixed':'docx'},b'PK'
     monkeypatch.setattr(DocxSourceReader,'source',source)
@@ -62,7 +63,7 @@ def test_layout_and_historical_pdf_use_same_docx_reader(monkeypatch,tmp_path):
 def test_historical_pdf_row_keeps_project_and_owner_scope(tmp_path):
     from app.domain.pdf_exports.service import PdfExportService
     from app.core.exceptions import StorageError
-    service=PdfExportService(SimpleNamespace(owner_id='owner',db_config=None,directory=tmp_path))
+    service=PdfExportService(SimpleNamespace(owner_id='owner',db_config=object(),directory=tmp_path))
     checked=[]
     service.store.require_project=lambda db,project:checked.append(project)
     class DB:
@@ -80,7 +81,7 @@ def test_historical_download_checks_fixed_source_and_pdf_bytes(monkeypatch,tmp_p
     raw=b'%PDF-frozen';identity=str(uuid4());name=identity+'-'+str(uuid4())+'.pdf'
     metadata=dict(object_name=name,sha256=sha256(raw).hexdigest(),size_bytes=len(raw))
     row=dict(id=identity,metadata_json=metadata)
-    service=PdfExportService(SimpleNamespace(owner_id='owner',db_config=None,directory=tmp_path))
+    service=PdfExportService(SimpleNamespace(owner_id='owner',db_config=object(),directory=tmp_path))
     service.directory.mkdir();(service.directory/name).write_bytes(raw)
     @contextmanager
     def connection():yield 'db'
@@ -109,7 +110,7 @@ def test_new_delivery_rejects_generated_pdf_member_before_reading_bytes(monkeypa
     monkeypatch.setattr(sources.ResearchSourceReader,'_read_source_in_phase',lambda *a,**kw:SimpleNamespace(source_file_ids=[],content={},sha256='a'*64))
     class DB:
         def execute(self,sql,params):return SimpleNamespace(fetchone=lambda:dict(id='member',format='pdf',**{family+'_version_id':'version'}))
-    service=SimpleNamespace(assets=SimpleNamespace(owner_id='owner',db_config=None,directory=tmp_path),store=SimpleNamespace(user_id='owner'))
+    service=SimpleNamespace(assets=SimpleNamespace(owner_id='owner',db_config=object(),directory=tmp_path),store=SimpleNamespace(user_id='owner'))
     selection=Selection(kind='research_'+family+'_member',version_id='version',member_id='member')
     with pytest.raises(StorageError) as error:sources.resolve_members(service,DB(),'project',{},[selection],'complete')
     assert error.value.code=='research_source_unsupported'
@@ -139,7 +140,7 @@ def test_historical_pdf_binding_is_still_checked(tmp_path,tamper):
     row=dict(id='export',task_id='task',project_id='project',user_id='owner',source_kind='report',source_id='fixed',source_sha256='a'*64,renderer_identity={'old':'manifest'},report_id='fixed',parent_export_id=None,input_json=source,input_sha256=digest(source),request_digest=digest(dict(source_kind='report',source_id='fixed',parent_export_id=None)))
     snapshot=dict(export_id='export',**source)
     task=dict(task_type='pdf_export',workflow_version='pdf_export_v1',project_id='project',user_id='owner',input_snapshot=snapshot,input_digest=digest(snapshot))
-    service=PdfExportService(SimpleNamespace(owner_id='owner',db_config=None,directory=tmp_path));service.store.require_task=lambda db,identifier:task
+    service=PdfExportService(SimpleNamespace(owner_id='owner',db_config=object(),directory=tmp_path));service.store.require_task=lambda db,identifier:task
     if tamper=='task_owner':task['user_id']='other'
     if tamper=='source_id':row['source_id']='newer'
     if tamper:
@@ -157,7 +158,7 @@ def test_report_replay_uses_explicit_snapshot_pdf_policy(monkeypatch,tmp_path,ol
     if not old:snapshot['output_policy']='no_generated_pdf_v1'
     task=dict(id='task',project_id='project',input_snapshot=snapshot)
     row=dict(task_id='task',content_json=content,content_sha256=digest(content))
-    service=reports.ResearchReportService(SimpleNamespace(owner_id='owner',db_config=None,directory=tmp_path))
+    service=reports.ResearchReportService(SimpleNamespace(owner_id='owner',db_config=object(),directory=tmp_path))
     service.require=lambda *a:row
     monkeypatch.setattr(reports,'require_phase',lambda *a:None)
     monkeypatch.setattr(reports,'input_version',lambda *a:None)
@@ -173,7 +174,7 @@ def test_frozen_models_cannot_bypass_new_creation_validation(tmp_path,kind):
     from app.domain.research_results.contracts import FrozenResearchFigureRequest,FrozenResearchReportRequest
     from app.domain.research_results.figures import ResearchFigureService
     from app.domain.research_results.reports import ResearchReportService
-    assets=SimpleNamespace(owner_id='owner',db_config=None,directory=tmp_path)
+    assets=SimpleNamespace(owner_id='owner',db_config=object(),directory=tmp_path)
     if kind=='figure':
         request=FrozenResearchFigureRequest(mode='reuse',panels=[dict(source=dict(source_kind='original_file',source_id='file'))],formats=['pdf'])
         service=ResearchFigureService(assets)
@@ -189,7 +190,7 @@ def test_frozen_models_cannot_bypass_new_creation_validation(tmp_path,kind):
 def test_report_package_omits_generated_pdf_only_under_new_policy(monkeypatch,tmp_path,historical):
     from app.domain.research_results import reports,statistics_package
     from app.domain.research_results.contracts import ResearchReportRequest
-    assets=SimpleNamespace(owner_id='owner',db_config=None,directory=tmp_path)
+    assets=SimpleNamespace(owner_id='owner',db_config=object(),directory=tmp_path)
     service=reports.ResearchReportService(assets)
     finding={'claims':[],'sources':[]}
     members=[dict(id=fmt,key='figure_'+fmt,format=fmt,role='figure',sha256=sha256(fmt.encode()).hexdigest(),size_bytes=len(fmt)) for fmt in ('png','pdf')]

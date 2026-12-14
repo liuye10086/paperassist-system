@@ -9,7 +9,7 @@ import OcrReviewWorkspace from '../documents/OcrReviewWorkspace'
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../../shared/i18n'
 import { isTask, sameInputVersion, type TaskOperation, type TaskView, type TaskWorkspace } from './taskTypes'
-import { taskErrorMessage, taskRequest } from './taskApi'
+import { taskErrorMessage, taskRequest, TaskRequestError } from './taskApi'
 
 // Customer pages explain waits without staff-only wording (NCBI, Worker, frozen inputs, administrators).
 const customerChecking = '系统正在核对，请稍后刷新或联系客服。'
@@ -21,7 +21,8 @@ export default function TaskPendingAction({ workspace, blocked, onChanged, activ
   const { t } = useI18n()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useDraftLeaveGuard(registerLeaveGuard, !!error, busy)
+  const [unchecked, setUnchecked] = useState<TaskWorkspace | null>(null)
+  useDraftLeaveGuard(registerLeaveGuard, unchecked === workspace, busy)
   const request = useRef<AbortController | null>(null)
   const active = useRef(true)
   const replay = useRef<{ signature: string; key: string } | null>(null)
@@ -37,7 +38,7 @@ export default function TaskPendingAction({ workspace, blocked, onChanged, activ
     const body = operation === 'cancel' ? { expected_revision: task.revision } : { operation, wait_id: wait?.id ?? null, expected_task_revision: task.revision, input_version: task.input_version }
     const signature = JSON.stringify(body)
     if (replay.current?.signature !== signature) replay.current = { signature, key: crypto.randomUUID() }
-    setBusy(true); setError('')
+    setBusy(true); setError(''); setUnchecked(null)
     try {
       await taskRequest(`/api/v1/tasks/${encodeURIComponent(task.id)}/${operation === 'cancel' ? 'cancel' : 'resume'}`, controller,
         (value): value is TaskView => isTask(value, task.project_id, task.id) && value.task_type === task.task_type && sameInputVersion(value.input_version, task.input_version), '恢复请求未确认，请先重新读取任务。', {
@@ -47,6 +48,7 @@ export default function TaskPendingAction({ workspace, blocked, onChanged, activ
       onChanged()
     } catch (cause) {
       if (!active.current) return
+      if (!(cause instanceof TaskRequestError) || cause.status === 408 || cause.status >= 500) setUnchecked(workspace)
       setError(taskErrorMessage(cause, '恢复请求未确认，请先重新读取任务。', customerView,
         '任务状态已更新，请核对重新读取的内容后再操作。'))
       // Reread after conflict or an ambiguous transport outcome. Repeating the same

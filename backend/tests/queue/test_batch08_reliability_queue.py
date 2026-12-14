@@ -1,4 +1,3 @@
-from tests.helpers.projection import check_projection,confirm_projection
 """Current and legacy real Linux recovery, with retained isolated evidence only."""
 import hashlib
 import json
@@ -6,6 +5,8 @@ import os
 from pathlib import Path
 import time
 import pytest
+
+from tests.queue.delivery_crash_support import replay_published
 
 from app.core.config import local_config
 from app.core.paths import PROJECT_ROOT
@@ -24,7 +25,7 @@ EVIDENCE=PROJECT_ROOT/'script/.runtime/stage04-batch08'
 
 
 @pytest.fixture
-def retained_stack(postgres_schema,tmp_path):
+def isolated_worker_stack(postgres_schema,tmp_path):
     assert postgres_schema.url.database=='paperassist_system_test'
     test_id=postgres_schema.schema.removeprefix('pa_test_')
     stack=worker_stack.prepare(PROJECT_ROOT,local_config(),test_id=test_id,assets=tmp_path/'data')
@@ -53,18 +54,19 @@ def retained_stack(postgres_schema,tmp_path):
         print('BATCH08_STOPPED_VOLUME_RETAINED '+stack.project,flush=True)
 
 
-def test_legacy_plot_boundaries_retain_isolated_volume(client,cloud,writer,retained_stack,tmp_path,monkeypatch):
-    legacy_plot.test_plot_effect_boundaries_and_png_crash_recovery(client,cloud,writer,retained_stack,tmp_path,monkeypatch)
+def test_legacy_plot_boundaries_retain_isolated_volume(client,cloud,writer,offline_statistics,isolated_worker_stack,tmp_path,monkeypatch):
+    legacy_plot.test_plot_effect_boundaries_and_png_crash_recovery(client,cloud,writer,offline_statistics,isolated_worker_stack,tmp_path,monkeypatch)
 
 
-def test_legacy_explanation_boundaries_retain_isolated_volume(client,cloud,writer,retained_stack,tmp_path,monkeypatch):
-    legacy_explanation.test_explanation_slices_and_real_crash_recovery(client,cloud,writer,retained_stack,tmp_path,monkeypatch)
+def test_legacy_explanation_boundaries_retain_isolated_volume(client,cloud,writer,offline_statistics,isolated_worker_stack,tmp_path,monkeypatch):
+    legacy_explanation.test_explanation_slices_and_real_crash_recovery(client,cloud,writer,offline_statistics,isolated_worker_stack,tmp_path,monkeypatch)
 
 
-def test_collection_wait_restart_and_word_crash_retain_isolated_volume(client,retained_stack,tmp_path,monkeypatch):
+def test_collection_wait_restart_and_word_crash_retain_isolated_volume(
+        client, isolated_worker_stack, tmp_path, monkeypatch, offline_statistics, offline_worker):
     monkeypatch.setattr(collection_queue,'evidence_directory',lambda:EVIDENCE)
     collection_queue.test_collection_wait_restart_compensation_and_word_crash_publish_once(
-        client,retained_stack,tmp_path,monkeypatch)
+        client, isolated_worker_stack, tmp_path, monkeypatch, offline_statistics, offline_worker)
 
 
 def wait_for(check,seconds=240):
@@ -76,26 +78,27 @@ def wait_for(check,seconds=240):
     pytest.fail('The isolated current artifact queue did not reach its expected state.')
 
 
-def test_current_figure_and_explanation_real_crash_recovery(client,retained_stack,tmp_path,monkeypatch):
+@pytest.mark.parametrize('contract_version', [2, 3, 4])
+def test_current_figure_and_explanation_real_crash_recovery(
+        client, isolated_worker_stack, tmp_path, monkeypatch, offline_statistics, contract_version):
     from app.adapters.figure_workbench_store import read_bundle
-    from app.domain.figure_workbench.contracts import SaveConfiguration,ConfirmProjection,GenerateFigure
+    from app.domain.figure_workbench.contracts import GenerateFigure
     from app.domain.figure_workbench.tasks import submit
     from app.domain.figure_workbench.explanations import build_payload
     from app.domain.external_processing import digest
-    from tests.integration.test_batch05_figure_store import source
+    from tests.integration.test_batch06_pipeline import checked_policy
     from tests.integration.test_batch05_figure_execution import frozen_policy
 
-    stack=retained_stack
+    stack=isolated_worker_stack
     cases={};snapshots={}
     monkeypatch.setattr('app.domain.figure_workbench.tasks.policy_for',frozen_policy)
-    for mode in ('normal','response-unknown','response-saved','candidate'):
-        store,project,result=source(client)
-        args=(project,result['file_id'],result['id'])
-        saved=store.save(*args,SaveConfiguration(config={'figure_kind':'line','language':'en',
-            'projection':{'x_column':'A','y_column':'C'}}))
-        version=saved['version']['id'];assert saved['version']['figure_contract']==3
-        check=check_projection(store,*args,version)
-        confirm_projection(store,*args,version,ConfirmProjection(input_sha256=check['input_sha256'],approved=True))
+    modes = ('normal', 'response-unknown', 'response-saved', 'candidate')
+    # Finish the free plan, statistics and projection tasks before queuing the first
+    # provider task. FIFO prevents a later prerequisite from overtaking that task.
+    inputs = [collection_queue.prepare_line(client, offline_statistics, contract_version=contract_version)
+              for _ in modes]
+    for mode, (store, project, result, version) in zip(modes, inputs, strict=True):
+        args = (project, result['file_id'], result['id'])
         preview=store.external_preview(*args,version)
         body=GenerateFigure(idempotency_key='batch08-figure-'+mode,
             external_processing={'confirmed':True,'payload_sha256':preview['payload_sha256']})
@@ -141,17 +144,14 @@ def test_current_figure_and_explanation_real_crash_recovery(client,retained_stac
         if mode!='response-unknown':
             bundle=read_bundle(store.assets,project,state['result_figure_id'])
             originals[tid]=(bundle['figure'],store.assets.figure_png(bundle['figure']))
-            assert bundle['figure']['engine']['id']=='openai_figure_workbench_v3'
+            assert bundle['figure']['engine']['id']==f'openai_figure_workbench_v{contract_version}'
             assert bundle['figure']['verification']['status']=='matched'
             assert [p['y'] for p in bundle['figure']['statistics']['series'][0]['points']]==[9.,8.,7.,6.]
 
     # The same durable source/configuration is used after a real stack restart.
     worker_stack.stop(stack);start()
-    def explanation_policy(payload,explanation=False):
-        value=frozen_policy(payload);value['policy'].update(prompt_version='figure_explanation_v2',output_format='analysis_explanation_v2',tools=[])
-        value.pop('tool_reserve_micro_usd');value.pop('tool_reserve_version');value['task_limit_micro_usd']=500000
-        return value
-    monkeypatch.setattr('app.domain.figure_workbench.tasks.policy_for',explanation_policy)
+    engine = 'figure_explanation_v2' if contract_version == 2 else 'figure_explanation_v5'
+    monkeypatch.setattr('app.domain.figure_workbench.tasks.policy_for', checked_policy)
     explanations={}
     for mode,figure_mode in [('normal','normal'),('response-unknown','response-saved'),('response-saved','candidate')]:
         store,project,result,version,figure_task=cases[figure_mode]
@@ -183,22 +183,11 @@ def test_current_figure_and_explanation_real_crash_recovery(client,retained_stac
                 assert actions.count('GET explanation')>=1
                 if mode=='response-saved':assert state['current_attempt']==2
                 value=json.loads(db.execute('SELECT explanation_json FROM explanations WHERE id=%s',(state['result_explanation_id'],)).fetchone()['explanation_json'])
-                assert value['engine']['id']=='figure_explanation_v2' and value['provenance']['model_call_id']==call['id']
+                assert value['engine']['id']==engine and value['provenance']['model_call_id']==call['id']
     # Duplicate broker deliveries cannot publish another artifact or paid call.
     all_ids=[values[-1]['id'] for values in [*cases.values(),*explanations.values()]]
     call_logs={tid:(tmp_path/'data'/('.batch08-calls-'+tid)).read_bytes() for tid in all_ids}
-    with database_connection(write=True) as db:
-        for values in [*cases.values(),*explanations.values()]:
-            db.execute('UPDATE task_outbox SET published_at=NULL,available_at=clock_timestamp() WHERE task_id=%s',(values[-1]['id'],))
-    def all_republished():
-        with database_connection() as db:
-            return db.execute('SELECT count(*) AS n FROM task_outbox WHERE task_id=ANY(%s) AND published_at IS NULL',(all_ids,)).fetchone()['n']==0
-    wait_for(all_republished,seconds=30)
-    from tests.queue.delivery_crash_support import queue_stats
-    def drained():
-        stats=queue_stats(stack,worker_stack)
-        return stats if stats and stats['ready']==stats['unacked']==0 else None
-    final_queue=wait_for(drained,seconds=30)
+    final_queue = replay_published(stack, worker_stack, *all_ids)
     assert all((tmp_path/'data'/('.batch08-calls-'+tid)).read_bytes()==call_logs[tid] for tid in all_ids)
     with database_connection() as db:
         assert db.execute("SELECT count(*) AS n FROM model_calls").fetchone()['n']==7
@@ -209,7 +198,7 @@ def test_current_figure_and_explanation_real_crash_recovery(client,retained_stac
         original,content=originals[task['id']]
         assert read_bundle(store.assets,project,original['id'])['figure']==original
         assert store.assets.figure_png(original)==content
-    (EVIDENCE/'queue-current-artifacts.json').write_text(json.dumps({
+    (EVIDENCE/f'queue-current-artifacts-v{contract_version}.json').write_text(json.dumps({
         'project':stack.project,'schema':stack.environment['PAPERASSIST_DB_SCHEMA'],
         'figures':figures,'explanations':explained,'unchanged_frozen_inputs':len(snapshots),
         'model_calls':7,'published_figures':3,'published_explanations':2,

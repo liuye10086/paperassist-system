@@ -92,3 +92,28 @@ it('lets a saved historical explanation win over an unreconciled running job', a
   await act(async () => { vi.advanceTimersByTime(9000) })
   expect(fetch.mock.calls.filter(([url]) => url.endsWith('/explanation'))).toHaveLength(1)
 })
+
+it('rechecks a rejected response from the current page without disclosing a new payload or posting twice', async () => {
+  let queued=false
+  const fetch=vi.fn((url:string,init?:RequestInit)=>{
+    if(url.includes('explanation-config'))return json({configured:true})
+    if(init?.method==='POST'){
+      queued=true
+      return json(task('queued',{revision:4}))
+    }
+    return json({...empty,task:queued?task('queued',{revision:4}):task('failed',{project_id:'p1',error_code:'explanation_invalid'})})
+  })
+  vi.stubGlobal('fetch',fetch)
+  render(<AnalysisExplanation {...props}/>)
+  const check=await screen.findByRole('button',{name:'重新核验原解释（不重新生成）'})
+  expect(screen.getByRole('button',{name:'重试生成解释（再次调用 API）'})).toBeTruthy()
+  fireEvent.click(check)
+  fireEvent.click(check)
+  expect(await screen.findByText('解释任务已排队，可继续浏览工作台。')).toBeTruthy()
+  const requests=fetch.mock.calls.filter(([,init])=>init?.method==='POST')
+  expect(requests).toHaveLength(1)
+  expect(requests[0][0]).toBe('/api/v1/tasks/task/retry')
+  expect(JSON.parse(String(requests[0][1]?.body))).toEqual({expected_revision:3})
+  expect(fetch.mock.calls.some(([url])=>url.endsWith('/disclosure'))).toBe(false)
+  expect(screen.queryByRole('button',{name:'重新核验原解释（不重新生成）'})).toBeNull()
+})

@@ -3,7 +3,7 @@ import { safeError, useI18n } from '../../shared/i18n'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import { DateValue, Filters, Pagination, ReadState, Table } from './OperationsCommon'
 import {
-  accountReviewNames, accountRoleName, accountRoles, OperationsError, operationsRequest, queryUrl, useOperationsRead,
+  accountReviewNames, accountRoleName, accountRoles, matchesAccountReceipt, OperationsError, operationsRequest, queryUrl, useOperationsRead,
   type Account, type AccountReviewStatus, type Page, type RegistrationSummary,
 } from './operationsApi'
 
@@ -15,8 +15,8 @@ type Decision = { decision: 'approve'; role: ReviewRole } | { decision: 'reject'
 
 // Mirrors the backend AccountReason: 5–500 characters after trimming, no control characters.
 function validReason(value: string) {
-  const reason = value.trim()
-  return reason.length >= 5 && reason.length <= 500 && ![...reason].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
+  const reason = [...value.trim()]
+  return reason.length >= 5 && reason.length <= 500 && !reason.some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
 }
 
 export default function RegistrationQueuePanel({ active, onForbidden, registerLeaveGuard }: {
@@ -98,9 +98,11 @@ export default function RegistrationQueuePanel({ active, onForbidden, registerLe
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
       )
       if (controller.signal.aborted) return
-      if (saved.review_status !== (rejecting ? 'rejected' : 'approved')) throw new Error('invalid_review_response')
+      if (!matchesAccountReceipt(saved, item.user_id, item.admin_revision, rejecting ? null : decision.role, !rejecting)) {
+        throw new Error('invalid_review_response')
+      }
       if (rejecting) closeReject()
-      else selectRole(item.user_id, defaultReviewRole)
+      selectRole(item.user_id, defaultReviewRole)
       if (document.activeElement === document.body || document.activeElement === trigger) {
         reviewFilters.current?.focus({ preventScroll: true })
       }
@@ -181,7 +183,7 @@ export default function RegistrationQueuePanel({ active, onForbidden, registerLe
         <p>{t('驳回后账号会被停用，且无法撤回。')}</p>
       </div>
       <label className="registration-reject-reason">{t('驳回原因')}
-        <textarea ref={reasonField} value={rejectReason} maxLength={500} rows={3} disabled={saving !== null}
+        <textarea ref={reasonField} value={rejectReason} rows={3} disabled={saving !== null}
           aria-describedby={`${id}-reject-hint`} onChange={event => { setRejectReason(event.target.value); setRejectError('') }} />
       </label>
       <p id={`${id}-reject-hint`} className="muted">{t('请填写 5 至 500 字的审核理由。')}</p>

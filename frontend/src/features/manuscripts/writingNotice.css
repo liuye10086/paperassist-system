@@ -1,0 +1,13 @@
+.writing-notice {
+  min-width: 0;
+  color: var(--secondary-foreground);
+  font-size: .875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.writing-notice p { margin: .2rem 0; }
+.writing-notice summary { width: fit-content; cursor: pointer; color: var(--primary); }
+.writing-notice details[open] { max-height: 15rem; overflow: auto; }
+.sci-generate-panel > .writing-notice { flex: 1 1 23rem; }
+.sci-revision-prompt .writing-notice { padding: 0 .75rem .25rem; }
+.sci-revision-prompt .writing-notice details[open] { max-height: 6rem; }

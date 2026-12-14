@@ -5,34 +5,61 @@ import {manuscriptBase,validManuscript,type Manuscript} from '../manuscripts/man
 import {taskRequest} from './taskApi'
 import type {TaskWorkspace} from './taskTypes'
 
-type Target={id:string;revision:number}
-export default function ManuscriptTaskLinks({workspace,active,customerView=false}:{workspace:TaskWorkspace;active:boolean;customerView?:boolean}){
- const {t}=useI18n(),{task,artifacts}=workspace
+type Target = {id:string; revision:number}
+type LinkProps = {projectId:string; type:string; customerView:boolean}
+type Props = {workspace:TaskWorkspace; active:boolean; customerView?:boolean}
+
+export default function ManuscriptTaskLinks({workspace,active,customerView=false}:Props) {
+ const {t}=useI18n()
+ const [sessionValid,setSessionValid]=useState(true)
+ useEffect(()=>onApiSessionChanged(()=>setSessionValid(false)),[])
+ const {task,artifacts}=workspace
+ const type=task.task_type
+ if(!active||!sessionValid||!['manuscript_writing','manuscript_draft','manuscript_docx'].includes(type))return null
+
  const input=task.input_version
- const supported=['manuscript_writing','manuscript_draft','manuscript_docx'].includes(task.task_type)
  const versionId=input.kind==='manuscript_writing'?input.base_version_id:input.kind==='manuscript'?input.manuscript_version_id:''
+ const revision=input.kind==='manuscript_writing'?input.base_revision:undefined
+ if(!versionId)return <p role="status">{t('任务缺少固定稿件版本，无法定位。')}</p>
+ const link={projectId:task.project_id,type,customerView}
  const artifact=artifacts.manuscript
- const direct=task.task_type!=='manuscript_writing'&&artifact&&artifact.version_id===versionId?{id:artifact.id,revision:artifact.revision}:null
- const [target,setTarget]=useState<Target|null>(null),[error,setError]=useState(''),[sessionValid,setSessionValid]=useState(true)
- useEffect(()=>onApiSessionChanged(()=>{setSessionValid(false);setTarget(null)}),[])
+ if(type!=='manuscript_writing'&&artifact?.version_id===versionId)return <VersionLink {...link} target={artifact}/>
+ return <HistoryLink {...link} key={JSON.stringify([task.project_id,versionId,revision])} versionId={versionId} revision={revision}/>
+}
+
+function HistoryLink({versionId,revision,...link}:LinkProps&{versionId:string;revision?:number}) {
+ const {t}=useI18n()
+ const {projectId}=link
+ const [result,setResult]=useState<Target|string|null>(null)
  useEffect(()=>{
-  setTarget(null);setError('')
-  if(!supported||!active||!sessionValid)return
-  if(!versionId){setError('任务缺少固定稿件版本，无法定位。');return}
-  if(direct){setTarget(direct);return}
-  const controller=new AbortController();let live=true
-  void taskRequest(manuscriptBase(task.project_id),controller,(v):v is {items:Manuscript[]}=>!!v&&typeof v==='object'&&'items'in v&&Array.isArray(v.items)&&v.items.every(m=>validManuscript(m,task.project_id)),'稿件历史读取失败，请重试。').then(result=>{
-   if(!live)return
-   const matches=result.items.flatMap(m=>m.versions.filter(v=>v.id===versionId&&(input.kind!=='manuscript_writing'||v.revision===input.base_revision)).map(v=>({id:m.id,revision:v.revision})))
-   if(matches.length===1)setTarget(matches[0]);else setError('无法唯一定位任务关联的固定稿件版本。')
-  }).catch(()=>{if(live)setError('稿件历史读取失败，请重试。')})
-  return()=>{live=false;controller.abort()}
- },[supported,active,sessionValid,task.project_id,task.task_type,versionId,input.kind,input.kind==='manuscript_writing'?input.base_revision:0,artifact?.id,artifact?.version_id,artifact?.revision])
- if(!supported||!sessionValid)return null
- const view=task.task_type==='manuscript_writing'?'writing':task.task_type==='manuscript_docx'?'exports':'body'
- const label=task.task_type==='manuscript_writing'?'返回稿件写作':task.task_type==='manuscript_docx'?'查看此版本的 Word':'查看此版本稿件'
- const href=target&&(customerView
-  ?'#'+new URLSearchParams({'customer-project':task.project_id,step:view==='exports'?'word':'manuscripts',manuscript:target.id,revision:String(target.revision),view}).toString()
-  :`#project=${encodeURIComponent(task.project_id)}&section=manuscripts&view=${view}&manuscript=${encodeURIComponent(target.id)}&revision=${target.revision}`)
- return <>{error&&<p role="status">{t(error)}</p>}{href&&<p><a href={href}>{t(label)}</a></p>}</>
+  const controller=new AbortController()
+  const failure='稿件历史读取失败，请重试。'
+  // A replacement in the same commit can cancel the read before it reaches the server.
+  queueMicrotask(()=>{
+   if(controller.signal.aborted)return
+   void taskRequest(manuscriptBase(projectId),controller,
+    (v):v is {items:Manuscript[]}=>!!v&&typeof v==='object'&&'items'in v&&Array.isArray(v.items)&&v.items.every(m=>validManuscript(m,projectId)),
+    failure
+   ).then(({items})=>{
+    if(controller.signal.aborted)return
+    const matches=items.flatMap(m=>m.versions
+     .filter(v=>v.id===versionId&&(revision===undefined||v.revision===revision))
+     .map(v=>({id:m.id,revision:v.revision})))
+    setResult(matches.length===1?matches[0]:'无法唯一定位任务关联的固定稿件版本。')
+   }).catch(()=>{if(!controller.signal.aborted)setResult(failure)})
+  })
+  return()=>controller.abort()
+ },[projectId,versionId,revision])
+ if(typeof result==='string')return <p role="status">{t(result)}</p>
+ return result&&<VersionLink {...link} target={result}/>
+}
+
+function VersionLink({projectId,type,customerView,target}:LinkProps&{target:Target}) {
+ const {t}=useI18n()
+ const view=type==='manuscript_writing'?'writing':type==='manuscript_docx'?'exports':'body'
+ const label=type==='manuscript_writing'?'返回稿件写作':type==='manuscript_docx'?'查看此版本的 Word':'查看此版本稿件'
+ const href=(customerView
+  ?'#'+new URLSearchParams({'customer-project':projectId,step:view==='exports'?'word':'manuscripts',manuscript:target.id,revision:String(target.revision),view}).toString()
+  :`#project=${encodeURIComponent(projectId)}&section=manuscripts&view=${view}&manuscript=${encodeURIComponent(target.id)}&revision=${target.revision}`)
+ return <p><a href={href}>{t(label)}</a></p>
 }

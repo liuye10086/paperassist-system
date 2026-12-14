@@ -66,6 +66,30 @@ _PREVIOUS_STATS_ENDINGS = {
     'b5f6adfba1b3119c0d67e7d0801aad22b7ddb25a5cfdb825e1cda291e42dfd63': b'\n',
     '5e56529c3c1d843ad08336374d18eeae0aac4b8a274f163b9630dac3df86dba9': b'\r\n',
 }
+# This base spans several statistics layouts. Its method and rendering
+# modules are byte-identical to two files already in the replay archive.
+_PRE_STATS_LAYOUT_ENDINGS = {
+    'cdcac4a2909ccb63ccf1c054c2d0ca300c57bcc231c5a9a21d0d54a22cec499d': b'\n',
+    'c99fb4f7341811536082a522c0e689e2ec7dc9b54b100a594faa85d23170609a': b'\r\n',
+}
+_FIRST_STATS_LAYOUT = _LEGACY_ROOT.with_name('research_report_legacy_statistics_layout1')
+_FIRST_STATS_LAYOUT_ENDINGS = {
+    '20e301fdd4f0c2160403dcd2539de4580bdb716ce6480159b9dd7a4ea2102551': b'\n',
+    'b74dc9b1c292295112a12098a5b866d2d682c09812e5192bf44164b318611111': b'\r\n',
+}
+_SECOND_STATS_LAYOUT = _LEGACY_ROOT.with_name('research_report_legacy_statistics_layout2')
+_SECOND_STATS_LAYOUT_ENDINGS = {
+    'cab1fe9f4437242527a481fdd37602afc8fb57d18ba3964ccdadd567c746db2d': b'\n',
+    'c9b215d572fd59def01ffdc4eb92423e706ebd2667bc20f8646ff8993c981509': b'\r\n',
+}
+_BEFORE_CONCISE_METHODS = {
+    '9d1eb19ff65d7ccf67a3c2d884f3853eee05016b109b1ba37068e7200f8da804': b'\n',
+    'ad08bed647e9c60768f6ef4c4c5d441e204558cff97abf26cc4764bafbe675f3': b'\r\n',
+}
+_STATS_LAYOUTS = {
+    **{sha: (_FIRST_STATS_LAYOUT, eol) for sha, eol in _FIRST_STATS_LAYOUT_ENDINGS.items()},
+    **{sha: (_SECOND_STATS_LAYOUT, eol) for sha, eol in _SECOND_STATS_LAYOUT_ENDINGS.items()},
+}
 
 
 def is_legacy_renderer(saved):
@@ -86,6 +110,10 @@ def _reader_base(saved):
         base = saved['base']
     if (isinstance(base, dict) and base.get('renderer_version') == 'research_report_v1'
             and isinstance(base.get('code_digest'), str)):
+        if (base['code_digest'] in _PRE_STATS_LAYOUT_ENDINGS
+                and (adapter is None or adapter in _PREVIOUS_STATS_ENDINGS
+                     or adapter in _STATS_LAYOUTS or adapter in _BEFORE_CONCISE_METHODS)):
+            return base
         for base_hashes, adapter_hashes in ((_READER_LINE_ENDINGS, _STATISTICS_LINE_ENDINGS),
                                              (_PREVIOUS_BASE_ENDINGS, _PREVIOUS_STATS_ENDINGS)):
             if base['code_digest'] in base_hashes and (adapter is None or adapter in adapter_hashes):
@@ -103,12 +131,15 @@ def _source_bytes(path, eol):
 
 def _archived_renderer(saved):
     base = _reader_base(saved)
-    previous = base is not None and base['code_digest'] in _PREVIOUS_BASE_ENDINGS
+    shared_base = base is not None and base['code_digest'] in _PRE_STATS_LAYOUT_ENDINGS
+    previous = shared_base or base is not None and base['code_digest'] in _PREVIOUS_BASE_ENDINGS
     if base is None:
         base = saved
         files, root, endings = _LEGACY_FILES, _LEGACY_ROOT, _LEGACY_LINE_ENDINGS
     elif previous:
         files, root, endings = _READER_FILES, _PREVIOUS_READER_ROOT, _PREVIOUS_BASE_ENDINGS
+        if shared_base:
+            endings = _PRE_STATS_LAYOUT_ENDINGS
     else:
         files, root, endings = _READER_FILES, _READER_ROOT, _READER_LINE_ENDINGS
     code_digest = base['code_digest']
@@ -121,8 +152,14 @@ def _archived_renderer(saved):
         sources = {}
         for name in files:
             directory = _LEGACY_ROOT if name in _SHARED_FILES else root
+            if shared_base:
+                directory = Path(__file__).parents[3]
             path = directory / name
-            if code_digest in _BATCH1_BASE_ENDINGS and name == 'app/adapters/research_report_docx.py':
+            if shared_base and path.name == 'research_method_text.py':
+                path = _PRE_WORD_LAYOUT_FILES / path.name
+            elif shared_base and path.name == 'research_report_render.py':
+                path = _PREVIOUS_READER_ROOT / name
+            elif code_digest in _BATCH1_BASE_ENDINGS and name == 'app/adapters/research_report_docx.py':
                 path = _BATCH1_DOCX
             elif code_digest in _PRE_BULK_ENDINGS and path.name in ('research_report_docx.py','research_results_xlsx.py'):
                 path = _PRE_BULK_FILES / path.name
@@ -136,17 +173,30 @@ def _archived_renderer(saved):
         child = 'app/adapters/research_report_child.py'
         if saved['renderer_version'] == 'statistics_reader_render_v1':
             adapter = saved['adapter_sha256']
-            adapter_eol = (_PREVIOUS_STATS_ENDINGS if previous else _STATISTICS_LINE_ENDINGS)[adapter]
-            # Both wrapper generations use the same entry point and subprocess.
+            if adapter in _BEFORE_CONCISE_METHODS:
+                adapter_eol = _BEFORE_CONCISE_METHODS[adapter]
+            elif adapter in _STATS_LAYOUTS:
+                archive, adapter_eol = _STATS_LAYOUTS[adapter]
+            else:
+                adapter_eol = (_PREVIOUS_STATS_ENDINGS if previous else _STATISTICS_LINE_ENDINGS)[adapter]
+            # These wrappers share the same entry point and subprocess.
             wrapper = {name: _source_bytes((root if name.endswith('/render_labels.py') else _READER_ROOT) / name, adapter_eol)
                        for name in _STATISTICS_FILES}
-            mapping = json.loads((root / 'statistics_labels.json').read_bytes())
+            if adapter in _STATS_LAYOUTS:
+                wrapper[f'{_STATISTICS_DIR}/render_labels.py'] = _source_bytes(archive / 'render_labels.py', adapter_eol)
+            if adapter in _BEFORE_CONCISE_METHODS:
+                from app.domain.statistics_reader_reports.render_labels import labels as current_labels
+                wrapper[f'{_STATISTICS_DIR}/render_labels.py'] = _source_bytes(
+                    Path(__file__).parents[1] / 'statistics_reader_reports/render_labels.py', adapter_eol)
+                mapping = current_labels()
+            else:
+                mapping = json.loads((root / 'statistics_labels.json').read_bytes())
             labels = json.dumps(mapping, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
             if hashlib.sha256(b''.join(wrapper.values()) + labels).hexdigest() != adapter:
                 raise invalid()
             sources.update(wrapper)
             # Only these two public dictionaries are imported by the archived label adapter.
-            sources[f'{_STATISTICS_DIR}/tables.py'] = b'LABELS = ' + repr(mapping).encode() + b'\nSECTIONS = {}\n'
+            sources[f'{_STATISTICS_DIR}/tables.py'] = b'LABELS = ' + repr(mapping).encode() + b'\nSECTIONS = {}\nMETHODS = {}\n'
             sources['app/core/exceptions.py'] = (Path(__file__).parents[2] / 'core/exceptions.py').read_bytes()
             child = f'{_STATISTICS_DIR}/render_child.py'
     except (OSError, ValueError) as exc:

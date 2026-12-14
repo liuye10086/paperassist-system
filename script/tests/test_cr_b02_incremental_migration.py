@@ -21,11 +21,14 @@ def sample():
             'assets': {'files/original.xlsx': {'size': 3, 'sha256': 'c'}}}
 
 
-def test_state_rejects_public_or_other_asset_directory():
+def test_state_rejects_public_or_other_asset_directory(tmp_path):
     module = verifier()
-    state = module.new_state(Path('C:/Users/86182/Desktop/PaperAssist-System'))
+    legacy = tmp_path / 'legacy'
+    (legacy / 'backend' / 'app').mkdir(parents=True)
+    state = module.new_state(legacy)
     assert module.validate_state(state) == state
-    for key, value in [('schema', 'public'), ('assets', 'C:/Users/86182/Desktop/PaperAssist-System/backend/data')]:
+    for key, value in [('schema', 'public'), ('assets', str(legacy / 'backend' / 'data')),
+                       ('legacy_root', str(module.ROOT))]:
         changed = {**state, key: value}
         with pytest.raises(ValueError):
             module.validate_state(changed)

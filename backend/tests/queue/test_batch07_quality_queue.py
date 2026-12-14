@@ -6,6 +6,8 @@ from pathlib import Path
 import time
 import pytest
 
+from tests.queue.delivery_crash_support import replay_published
+
 from app.core.config import local_config
 from app.core.paths import PROJECT_ROOT
 from app.db.database import database_connection
@@ -102,10 +104,9 @@ def test_linux_quality_wait_restart_revision_and_both_crash_windows(client,quali
             decide(client,recovered,'approve-crash-preview')
         done=wait_task(client,task['id'],timeout=110)
         assert done['status']=='succeeded' and done['current_attempt']==3
-        with database_connection(write=True) as db:
+        with database_connection() as db:
             assert db.execute('SELECT count(*) AS n FROM prepared_dataset_versions WHERE task_id=%s',(task['id'],)).fetchone()['n']==1
             assert db.execute('SELECT count(*) AS n FROM prepared_dataset_derivations d JOIN prepared_dataset_versions p ON p.id=d.prepared_dataset_id WHERE p.task_id=%s',(task['id'],)).fetchone()['n']==1
-            db.execute('UPDATE task_outbox SET published_at=NULL,available_at=clock_timestamp() WHERE task_id=%s',(task['id'],))
-        time.sleep(3)
+        replay_published(stack, worker_stack, task['id'])
         assert client.get('/api/v1/tasks/'+task['id']).json()['current_attempt']==3
     assert_local_only(tmp_path)

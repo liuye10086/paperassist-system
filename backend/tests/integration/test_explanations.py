@@ -66,15 +66,15 @@ def writer(monkeypatch):
         from app.core.exceptions import StorageError
         if not os.environ.get('OPENAI_API_KEY'):
             raise StorageError('explanation_not_configured', 'Test policy not configured.', 503)
-        return execution_policy()
+        return explanation_policy.derive_execution_policy(execution_policy(), payload)
     monkeypatch.setattr(explanations, 'CloudExplanation', FakeWriter)
     monkeypatch.setattr(explanation_policy, 'get_execution_policy', test_policy)
     monkeypatch.setattr(explanation_execution, 'create_provider', FakeProvider)
     return FakeWriter
 
 
-def ready(client):
-    base, file, result, plot_url = prepared(client)
+def ready(client, *, wait_for_task=None):
+    base, file, result, plot_url = prepared(client, wait_for_task=wait_for_task)
     figure = generate(client, plot_url)
     return base, file, result, figure, plot_url.replace('/boxplot', '/explanation')
 

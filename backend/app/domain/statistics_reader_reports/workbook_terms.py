@@ -1,0 +1,101 @@
+"""Field-scoped workbook terminology, introduced with context schema 11."""
+from app.domain import comparison_facts
+
+from .limitations import REGRESSION_WARNINGS
+
+# Values in user-supplied columns (including levels, names, units and class
+# codes) are never looked up as application vocabulary.
+FIELDS = {
+    'statistics': ('统计结果', 'Statistics'), 'column': ('列', 'Column'), 'columns': ('选用列', 'Columns'),
+    'name': ('名称', 'Name'), 'term': ('模型项', 'Term'), 'type': ('类型', 'Type'), 'value': ('取值', 'Value'),
+    'level': ('水平', 'Level'), 'levels': ('分类水平', 'Category levels'), 'reference': ('参照水平', 'Reference level'),
+    'units': ('单位', 'Units'), 'coordinates': ('单元格位置', 'Cells'), 'basis': ('依据', 'Basis'),
+    'identity': ('分组标识', 'Group identifier'), 'mode': ('分析模式', 'Analysis mode'),
+    'encoding_counts': ('各编码计数', 'Counts by code'), 'distribution': ('分布假设', 'Distribution assumption'),
+    'before_column': ('配对前列', 'Before column'), 'after_column': ('配对后列', 'After column'),
+    'pair_id_column': ('配对标识列', 'Pair ID column'), 'posthoc': ('事后比较', 'Post hoc comparisons'),
+    'family': ('检验族', 'Test family'), 'size': ('规模', 'Size'), 'policy': ('处理规则', 'Policy'),
+    'alpha': ('显著性水平', 'Significance level'), 'adjustment': ('校正方法', 'Adjustment'),
+    'adjusted_p_value': ('校正 P 值', 'Adjusted P value'), 'pairwise': ('两两比较', 'Pairwise comparisons'),
+    'left_index': ('左侧组索引（从 0 开始）', 'Left group index (zero-based)'),
+    'right_index': ('右侧组索引（从 0 开始）', 'Right group index (zero-based)'),
+    'df_numerator': ('分子自由度', 'Numerator degrees of freedom'),
+    'df_denominator': ('分母自由度', 'Denominator degrees of freedom'),
+    'continuity_correction': ('连续性校正', 'Continuity correction'), 'zero_count': ('零差值数', 'Zero differences'),
+    'zero_method': ('零差值处理', 'Handling of zero differences'), 'simultaneous': ('同时区间', 'Simultaneous interval'),
+    'alternative': ('备择假设', 'Alternative hypothesis'), 'inference': ('统计推断', 'Statistical inference'),
+    'relationship_form': ('关系形式', 'Relationship form'), 'rank_method': ('并列秩处理', 'Tied ranks'),
+    'n_resamples': ('重抽样次数', 'Resamples'), 'permutation_type': ('置换类型', 'Permutation type'),
+    'exact': ('精确计算', 'Exact calculation'), 'independent_units': ('独立观测单位', 'Independent units'),
+    'independence_confirmed': ('已确认独立性', 'Independence confirmed'),
+    'independent_observations': ('观测独立', 'Independent observations'),
+    'inference_assumptions_confirmed': ('已确认推断假设', 'Inference assumptions confirmed'),
+    'inference_confirmed': ('已确认推断条件', 'Inference conditions confirmed'),
+    'covariates': ('协变量', 'Covariates'), 'p': ('模型参数个数', 'Parameter count'),
+    'aic': ('赤池信息准则（AIC）', 'Akaike information criterion (AIC)'), 'deviance': ('偏差', 'Deviance'),
+    'log_likelihood': ('对数似然', 'Log likelihood'), 'rank': ('矩阵秩', 'Matrix rank'),
+    'centers': ('中心化取值', 'Centering values'), 'scales': ('缩放因子', 'Scale factors'),
+    'converged': ('是否收敛', 'Converged'), 'condition_number': ('条件数', 'Condition number'),
+    'gradient_max': ('最大梯度绝对值', 'Maximum absolute gradient'), 'negative': ('阴性编码', 'Negative code'),
+    'positive': ('阳性编码', 'Positive code'), 'direction': ('判别方向', 'Classification direction'),
+    'outcome_column': ('结局列', 'Outcome column'), 'outcome_time': ('结局时间', 'Outcome time'),
+    'outcome_unit': ('结局单位', 'Outcome unit'), 'score_column': ('评分列', 'Score column'),
+    'score_kind': ('评分类别', 'Score type'), 'score_source': ('评分来源', 'Score source'),
+    'score_version': ('评分版本', 'Score version'), 'formation': ('评分构成', 'Score construction'),
+    'evaluation_role': ('评估样本用途', 'Evaluation sample role'), 'id_column': ('标识列', 'ID column'),
+    'status_column': ('状态列', 'Status column'), 'time_column': ('时间列', 'Time column'),
+    'time_origin': ('计时起点', 'Time origin'), 'time_unit': ('时间单位', 'Time unit'),
+    'event': ('事件编码', 'Event code'), 'censored': ('删失编码', 'Censoring code'),
+    'noninformative_censoring': ('非信息性删失', 'Non-informative censoring'),
+    'events_before': ('此前事件数', 'Prior events'), 'censored_before': ('此前删失数', 'Prior censorings'),
+    'median_reason': ('中位生存时间说明', 'Median survival availability'),
+}
+
+INTERCEPT = ('截距', 'Intercept')
+_NO_RANK_INTERVAL = ('未计算秩效应置信区间', 'No confidence interval was calculated for the rank effect')
+_MATRIX = ('探索性相关矩阵', 'Exploratory correlation matrix')
+_REASONS = {
+    **comparison_facts.REASONS, **comparison_facts.EXCLUSIONS,
+    'rank_interval_not_implemented': _NO_RANK_INTERVAL, 'exploratory_matrix': _MATRIX,
+    'insufficient_for_fisher_interval': ('记录数不足以估计 Fisher 区间', 'Too few observations for a Fisher interval'),
+    'degenerate_correlation': ('相关系数处于边界', 'Correlation at the boundary'),
+    'spearman_interval_not_implemented': ('未计算 Spearman 区间', 'No Spearman interval was calculated'),
+}
+VALUES = {
+    'alternative': {'two-sided': ('双侧', 'Two-sided'), 'omnibus': ('总体检验', 'Omnibus test')},
+    'type': {'continuous': ('连续型', 'Continuous'), 'categorical': ('分类', 'Categorical')},
+    'kind': {'text': ('文本', 'Text'), 'number': ('数值', 'Number'), 'boolean': ('布尔值', 'Boolean')},
+    'distribution': {'normal': ('正态', 'Normal'), 'rank': ('基于秩', 'Rank-based'),
+                     'symmetric_differences': ('差值分布对称', 'Symmetric differences')},
+    'mode': {'pair': ('两个变量', 'Two variables')}, 'adjustment': {'holm': ('Holm 校正', 'Holm adjustment')},
+    'relationship_form': {'linear': ('线性', 'Linear'), 'monotonic': ('单调', 'Monotonic')},
+    'permutation_type': {'pairings': ('配对关系置换', 'Permuted pairings')},
+    'zero_method': {'wilcox': ('从秩计算中排除零差值', 'Exclude zeros from ranks')},
+    'rank_method': {'average': ('平均秩', 'Average rank')}, 'threshold_kind': {'value': ('数值阈值', 'Finite threshold')},
+    'score_kind': {'probability': ('概率', 'Probability'), 'general': ('一般评分', 'General score')},
+    'evaluation_role': {'apparent_exploratory': ('表观表现或探索性评估', 'Apparent or exploratory performance'),
+                        'external_validation': ('外部验证', 'External validation'),
+                        'held_out_validation': ('留出集验证', 'Held-out validation')},
+    'reason': _REASONS, 'ci_reason': _REASONS, 'median_reason': _REASONS,
+    'method': {
+        **comparison_facts.P_METHODS,
+        'pearson_beta_two_sided': ('Pearson 双侧 Beta 分布检验', 'Two-sided Pearson beta test'),
+        'fisher_z': ('Fisher Z 变换', 'Fisher z transformation'),
+        'spearman_pairings_exact': ('Spearman 精确置换检验', 'Exact Spearman permutation test'),
+        'spearman_pairings_monte_carlo': ('Spearman 蒙特卡洛置换检验', 'Monte Carlo Spearman permutation test'),
+        'spearman_asymptotic': ('Spearman 渐近检验', 'Asymptotic Spearman test'),
+        'delong_normal_clipped': ('DeLong 正态近似，区间限制在 0 到 1', 'DeLong normal approximation, bounded to 0–1'),
+    },
+    'warnings': {
+        **comparison_facts.WARNINGS, **REGRESSION_WARNINGS,
+        'rank_interval_unavailable': _NO_RANK_INTERVAL, 'exploratory_matrix': _MATRIX,
+        'association_not_causation': ('关联不能证明因果', 'Association does not establish causality'),
+        'correlation_not_causation': ('相关不能证明因果', 'Correlation does not establish causality'),
+        'auc_not_clinical_utility': ('曲线下面积不能证明临床效用', 'AUC does not establish clinical utility'),
+        'complete_case_selection_bias': ('完整记录分析可能存在选择偏倚', 'Complete-case analysis may introduce selection bias'),
+        'no_between_group_test': ('未进行组间检验', 'No between-group test was performed'),
+        'monte_carlo_p_value': ('P 值为蒙特卡洛估计', 'Monte Carlo estimate of the P value'),
+        'pointwise_intervals': ('逐时间点置信区间', 'Pointwise confidence intervals'),
+        'zero_time': ('存在零时长记录', 'Some records have zero follow-up time'),
+    },
+}

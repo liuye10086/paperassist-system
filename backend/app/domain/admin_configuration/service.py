@@ -116,11 +116,14 @@ class Configurations:
             if current and current['sha256']==target['sha256']:raise _error('configuration_no_change','配置内容与当前有效版本相同。')
             if operation=='rollback' and not db.execute('SELECT 1 FROM admin_configuration_events WHERE after_version_id=%s LIMIT 1',(version_id,)).fetchone():
                 raise _error('configuration_rollback_invalid','只能回退到曾有效的版本。')
+            # On first activation, compare legacy tasks against the same defaults used for the evidence check.
+            baseline,_=catalog.defaults()
+            installed=catalog.capabilities(baseline)
             evidence=db.execute('''SELECT id FROM admin_configuration_validations WHERE version_id=%s AND sha256=%s
                 AND validator_version=%s AND capability_version=%s AND status='passed' ORDER BY created_at DESC,id DESC LIMIT 1''',
-                (version_id,target['sha256'],catalog.VALIDATOR_VERSION,catalog.capability_version())).fetchone()
+                (version_id,target['sha256'],catalog.VALIDATOR_VERSION,catalog.capability_version(installed))).fetchone()
             if not evidence:raise _error('configuration_validation_required','此修订缺少当前能力版本对应的成功离线验证。')
-            legacy.check(db,legacy.changed_paths(current['bundle'] if current else catalog.defaults()[0],target['bundle']))
+            legacy.check(db,legacy.changed_paths(current['bundle'] if current else baseline,target['bundle']))
             revision=expected_revision+1
             changed=db.execute('UPDATE admin_configuration_pointer SET version_id=%s,revision=%s WHERE id=1 AND revision=%s',
                 (version_id,revision,expected_revision))

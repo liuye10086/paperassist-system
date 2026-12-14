@@ -3,6 +3,7 @@ import type {MaterialRef,Version} from '../research-intake/contracts'
 import type {AnalysisNavigation} from './analysisViews'
 import {materialPurposes} from '../research-intake/state'
 import {bulkRoute} from '../bio-insights/bulkWorkflow'
+import {excelGoals} from '../analysis/excelGoals'
 import {analysisTypes,deliveryChoices} from '../customer/customerRequirementChoices'
 
 export type AnalysisScope={id:string;title:string;status:string;delivery_kind:string}
@@ -20,8 +21,9 @@ const requestActions = {
  excel_statistics: {
   primary: [{label:'配置表格统计',navigation:{view:'setup',fileId:'',intent:'table'}}],
   choices: {
-   'customer.analysis.excel_statistics.descriptive':{label:'配置描述统计',navigation:{view:'setup',fileId:'',intent:'table'}},
-   'customer.analysis.excel_statistics.comparison':{label:'配置组间比较',navigation:{view:'setup',fileId:'',intent:'table'}},
+   ...Object.fromEntries(excelGoals.map(({id,action})=>[id,{
+     label:action, navigation:{view:'setup',fileId:'',intent:'table'},
+   } satisfies RequestAction])),
    'customer.figure.excel_statistics.boxplot':{label:'打开表格图表工作台',navigation:{view:'figure',fileId:'',intent:'figure'}},
    'customer.delivery.word':{label:'打开表格报告',navigation:{view:'report',fileId:'',intent:'report'}},
   },

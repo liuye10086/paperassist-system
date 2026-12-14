@@ -78,6 +78,7 @@ def _reader_summary(manifest, raw_manifest, language):
     rows = [
         ('Raw cells', value('raw_observations')) if en else ('原始细胞数', value('raw_observations')),
         ('Retained cells', value('retained_observations')) if en else ('保留细胞数', value('retained_observations')),
+        ('Excluded cells' if en else '排除细胞数', value('excluded_observations')),
         ('Raw genes', value('raw_features')) if en else ('原始基因数', value('raw_features')),
         ('Retained genes', value('retained_features')) if en else ('保留基因数', value('retained_features')),
         ('Non-zero entries', value('nnz')) if en else ('非零表达值数量', value('nnz')),
@@ -89,41 +90,74 @@ def _reader_summary(manifest, raw_manifest, language):
     return rows
 
 
-def _fallback_reader_narrative(manifest, raw_manifest, language):
-    """Reader prose used only when a model narrative has not been cached."""
+def _fallback_reader_narrative(manifest, language):
+    """Describe saved counts without guessing which optional methods ran."""
     summary = manifest.get('summary') if isinstance(manifest.get('summary'), dict) else {}
-    en = language == 'en'
-    cells = summary.get('retained_observations', 'NA')
-    genes = summary.get('retained_features', 'NA')
-    clusters = summary.get('clusters', 'NA')
-    excluded = summary.get('excluded_observations', 0)
-    if en:
+    cells = summary.get('retained_observations')
+    genes = summary.get('retained_features')
+    clusters = summary.get('clusters')
+    excluded = summary.get('excluded_observations')
+    if language == 'en':
         return {
-            'abstract': f'This exploratory single-cell analysis retained {cells} cells and {genes} genes and produced {clusters} exploratory clusters. No cells were automatically excluded in the saved run.',
-            'design_and_data': 'The report is based on a saved gene-by-cell expression matrix. Sample and donor metadata were not supplied, so the results describe cell-level structure and do not support donor-level inference.',
-            'quality_control': f'Quality-control checks completed with {excluded} cells excluded. Mitochondrial filtering and model-based doublet or ambient-RNA correction were not applied in this run.',
-            'methods_summary': 'The workflow performed library-size normalization, log1p transformation, highly variable gene selection, PCA, a neighbor graph, UMAP, exploratory Leiden clustering, marker screening and H5AD round-trip verification.',
-            'key_findings': f'The saved embedding and clustering workflow produced {clusters} exploratory clusters from {cells} retained cells. These groupings are useful for inspection and follow-up annotation, but they do not establish cell identity or biological mechanism.',
-            'limitations': 'The absence of sample and donor mappings prevents independent-replicate assessment and donor-level aggregation. Batch correction was not applied because the required batch information was unavailable.',
-            'reader_cautions': 'Treat the figures and clusters as exploratory evidence. Confirm sample provenance, mitochondrial rules, cell labels and biological replication before drawing scientific conclusions.',
+            'abstract': (f'The analysis retained {cells} cells and {genes} genes.'
+                         if cells is not None and genes is not None else
+                         'This report summarizes the saved single-cell analysis.'),
+            'design_and_data': 'The input files and available sample details are listed below.',
+            'quality_control': (f'The saved result records the exclusion of {excluded} cells.'
+                                if excluded is not None else 'The number of excluded cells was not recorded.'),
+            'methods_summary': 'See the saved analysis steps for the methods, parameters and completion status.',
+            'key_findings': (f'The analysis identified {clusters} exploratory clusters.'
+                             if clusters is not None else 'The number of clusters was not recorded.'),
+            'limitations': 'Clusters alone do not establish cell identity or biological mechanism.',
+            'reader_cautions': 'Check the sample and donor assignments before treating observations as independent.',
         }
     return {
-        'abstract': f'This exploratory single-cell analysis retained {cells} cells and {genes} genes and produced {clusters} exploratory clusters. No cells were automatically excluded in the saved run.',
-        'design_and_data': 'The report is based on a saved gene-by-cell expression matrix. Sample and donor metadata were not supplied, so the results describe cell-level structure and do not support donor-level inference.',
-        'quality_control': f'Quality-control checks completed with {excluded} cells excluded. Mitochondrial filtering and model-based doublet or ambient-RNA correction were not applied in this run.',
-        'methods_summary': 'The workflow performed library-size normalization, log1p transformation, highly variable gene selection, PCA, a neighbor graph, UMAP, exploratory Leiden clustering, marker screening, and H5AD round-trip verification.',
-        'key_findings': f'The saved embedding and clustering workflow produced {clusters} exploratory clusters from {cells} retained cells. These groupings are useful for inspection and follow-up annotation, but they do not establish cell identity or biological mechanism.',
-        'limitations': 'The absence of sample and donor mappings prevents independent-replicate assessment and donor-level aggregation. Batch correction was not applied because the required batch information was unavailable.',
-        'reader_cautions': 'Treat the figures and clusters as exploratory evidence. Confirm sample provenance, mitochondrial rules, cell labels, and biological replication before drawing scientific conclusions.',
+        'abstract': (f'本次分析保留了 {cells} 个细胞和 {genes} 个基因。'
+                     if cells is not None and genes is not None else '本报告汇总已保存的单细胞分析结果。'),
+        'design_and_data': '输入文件和已记录的样本信息见下文。',
+        'quality_control': (f'本次分析排除了 {excluded} 个细胞。'
+                            if excluded is not None else '本次结果未记录排除的细胞数。'),
+        'methods_summary': '具体方法、参数和完成情况请查阅本次分析的步骤记录。',
+        'key_findings': (f'本次分析得到 {clusters} 个探索性细胞群。'
+                         if clusters is not None else '本次结果未记录细胞群数。'),
+        'limitations': '仅凭聚类结果无法确认细胞身份或生物学机制。',
+        'reader_cautions': '判断观测是否相互独立前，请核对样本与供者的对应关系。',
     }
 
 
-def _build_reader_facing_report(manifest, raw_manifest, figures, language, narrative=None):
-    """Build the reader-facing Word endpoint without traceability fields."""
+_SAMPLE_FIELDS = ('sample_id', 'library_id', 'donor', 'batch', 'group')
+
+
+def _add_reader_samples(doc, samples, raw_manifest, en):
+    """Keep result assignments separate from the original intake metadata."""
+    imported = samples is None
+    records = raw_manifest.get('samples', []) if imported else samples
+    records = [row for row in records if any(row.get(field) for field in _SAMPLE_FIELDS)]
+    if not records:
+        doc.add_paragraph('No sample details were recorded for this result.' if en else '本次结果未记录样本信息。')
+        return
+    if imported:
+        doc.add_heading('Samples in input files' if en else '输入文件中的样本', 1)
+    else:
+        doc.add_heading('Samples in this result' if en else '本次结果中的样本', 1)
+    headers = ('Sample', 'Library', 'Donor', 'Batch', 'Group') if en else ('样本', '文库', '供者', '批次', '分组')
+    table = doc.add_table(rows=1, cols=len(headers))
+    table.style = 'Table Grid'
+    table.rows[0]._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
+    for cell, label in zip(table.rows[0].cells, headers):
+        cell.text = label
+    for record in records:
+        for cell, field in zip(table.add_row().cells, _SAMPLE_FIELDS):
+            cell.text = str(record.get(field) or '—')
+
+
+def _build_reader_facing_report(manifest, raw_manifest, figures, language, *, samples, narrative):
+    """Show saved scientific labels while keeping internal identifiers out of the document."""
     en = language == 'en'
     if isinstance(narrative, dict):
         narrative = narrative.get('narrative', narrative)
-    narrative = narrative or _fallback_reader_narrative(manifest, raw_manifest, language)
+    has_narrative = bool(narrative)
+    narrative = narrative or _fallback_reader_narrative(manifest, language)
     doc = Document()
     section = doc.sections[0]
     section.page_width = Mm(210); section.page_height = Mm(297)
@@ -135,10 +169,11 @@ def _build_reader_facing_report(manifest, raw_manifest, figures, language, narra
     doc.styles['Normal'].font.size = Pt(10)
     doc.styles['Normal'].paragraph_format.space_after = Pt(6)
     doc.add_paragraph('Single-cell RNA-seq analysis report' if en else '单细胞 RNA 测序分析报告', style='Title')
-    doc.add_paragraph(
-        'This report presents reader-facing scientific prose generated from the saved analysis facts. The language model was used only to organize explanations; it did not alter values, statuses or limitations.' if en else
-        '本报告将已保存的分析事实整理为面向读者的科研正文。语言模型只用于组织解释，不修改数值、状态或局限条件。'
-    )
+    if has_narrative:
+        doc.add_paragraph(
+            'A language model organized the explanations. Values and sample details come from the saved result.' if en else
+            '语言模型参与整理解读文字。报告中的数值和样本信息取自已保存的结果。'
+        )
     sections = [('Abstract', '摘要', 'abstract'), ('Study design and data', '研究设计与数据范围', 'design_and_data'),
                 ('Quality control and result usability', '质量控制与结果可用性', 'quality_control'),
                 ('Methods', '分析方法', 'methods_summary'), ('Key findings', '主要结果', 'key_findings'),
@@ -153,6 +188,7 @@ def _build_reader_facing_report(manifest, raw_manifest, figures, language, narra
     table.rows[0].cells[1].text = 'Value' if en else '结果'
     for label, value in _reader_summary(manifest, raw_manifest, language):
         row = table.add_row().cells; row[0].text = label; row[1].text = value
+    _add_reader_samples(doc, samples, raw_manifest, en)
     doc.add_heading('Figures' if en else '图件', 1)
     if not figures:
         doc.add_paragraph('No figures were saved for this result.' if en else '本次结果未保存图件。')
@@ -175,7 +211,7 @@ def _build_reader_facing_report(manifest, raw_manifest, figures, language, narra
 
 def build_single_cell_report(project, identifier, manifest_sha256, manifest, raw_manifest, figures, language='zh-CN', *, samples=None, library_algorithms=None, annotation=None, reader_mode=False, narrative=None):
     if reader_mode:
-        return _build_reader_facing_report(manifest, raw_manifest, figures, language, narrative=narrative)
+        return _build_reader_facing_report(manifest, raw_manifest, figures, language, samples=samples, narrative=narrative)
     source = FrozenResearchSource(
         project_id=project, source_kind='bio_processed_dataset_version', source_id=identifier,
         sha256=manifest_sha256, title='Single-cell analysis' if language=='en' else '单细胞分析结果',
@@ -346,7 +382,7 @@ def download_single_cell_report(assets, project, identifier, annotation_version_
                 library_algorithms=list(csv.DictReader(io.StringIO(store.objects.read(member).decode('utf-8')),delimiter='\t'))
             if member['key']=='observations' and member['format']=='tsv':
                 for observation in csv.DictReader(io.StringIO(store.objects.read(member).decode('utf-8')),delimiter='\t'):
-                    sample={field:observation.get(field) or None for field in ('sample_id','library_id','donor','batch','group')}
+                    sample={field:observation.get(field) or None for field in _SAMPLE_FIELDS}
                     samples.setdefault(tuple(sample.values()),sample)
             if member['format']=='png' and member['role']=='figure_png':
                 if any(member['key'].startswith(kind) for kind in refreshed_kinds):

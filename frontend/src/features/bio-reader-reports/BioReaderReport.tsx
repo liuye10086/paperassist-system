@@ -1,10 +1,10 @@
-import {useLayoutEffect,useRef,useState,type ReactNode} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {translateForLocale,useI18n} from '../../shared/i18n'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
 import type {NativeDeliveryTarget} from '../analyst/NativeDeliveryArtifact'
 import {projectBase,RESEARCH_LOADING_MESSAGE,RESEARCH_TIMEOUT_MS,useResearchRead} from '../research-results/api'
 import type {Report,ReportRequest} from '../research-results/contracts'
-import {NarrativePreparation} from '../research-results/ResearchReportNarrative'
+import {CompleteReportButton,NarrativePreparation} from '../research-results/ResearchReportNarrative'
 import {Members,OperationStatus,Paging,TaskStatus} from '../research-results/ResearchShared'
 import useResearchDraft from '../research-results/useResearchDraft'
 import useResearchOperation from '../research-results/useResearchOperation'
@@ -52,6 +52,7 @@ function SelectionPanel({projectId,active=true,title,selection,figures=[],initia
  const {t,locale}=useI18n()
  const bulk=selection.kind==='bulk'
  const [editing,setEditing]=useState(false)
+ const [start,setStart]=useState('')
  const editSelection=fixedEditing??editing
  const showFixed=!!restored&&!editSelection
  function initialDraft():Draft{
@@ -93,7 +94,14 @@ function SelectionPanel({projectId,active=true,title,selection,figures=[],initia
  const byId=new Map(figures.map(figure=>[figure.id,figure.title]))
  const missing=draft.figureIds.some(id=>!byId.has(id))
 
+ async function submit(complete=false){
+  setStart('')
+  if(context)saveDraft(old=>({...old,refreshing:signature}))
+  const result=await prepare.submit(bioReportsBase(projectId)+'/prepare',body)
+  if(complete&&validContext(result)&&matchesRequest(result,body))setStart(result.id)
+ }
  function setFigures(ids:string[]){
+  setStart('')
   prepare.clear()
   saveDraft(old=>({...old,figureIds:ids}))
  }
@@ -108,6 +116,7 @@ function SelectionPanel({projectId,active=true,title,selection,figures=[],initia
   <fieldset disabled={!active||locked||showFixed}>
    {!bulk&&<>
     <label>{t('报告语言')} <select value={draft.language} onChange={event=>{
+     setStart('')
      prepare.clear()
      saveDraft(old=>({...old,language:event.target.value as ReportLanguage}))
     }}><option value="zh-CN">{t('简体中文')}</option><option value="en">English</option></select></label>
@@ -129,11 +138,10 @@ function SelectionPanel({projectId,active=true,title,selection,figures=[],initia
      </li>)}</ol>}
     </fieldset>
    </>}
-   {!showFixed&&<button type="button" className="button-primary" disabled={missing||read.loading}
-    onClick={()=>{
-     if(context)saveDraft(old=>({...old,refreshing:signature}))
-     void prepare.submit(bioReportsBase(projectId)+'/prepare',body)
-    }}>{t(context||refreshing?'按当前需求重新准备':'准备详细报告')}</button>}
+   <div className="intake-actions">
+   {!showFixed&&!context&&<CompleteReportButton disabled={missing||read.loading} onClick={()=>void submit(true)}/>}
+   {!showFixed&&<button type="button" disabled={missing||read.loading} onClick={()=>void submit()}>{t(context||refreshing?'按当前需求重新准备':'查看报告材料与费用')}</button>}
+   </div>
   </fieldset>
   {!showFixed&&<>
    <OperationStatus operation={prepare}/>
@@ -142,13 +150,13 @@ function SelectionPanel({projectId,active=true,title,selection,figures=[],initia
    {read.error&&<p role="alert">{t(read.error)} <button type="button" onClick={read.refresh}>{t('重新读取')}</button></p>}
    {(prepare.value&&!last||read.data&&!saved)&&<p role="alert">{t(reportIdentityError)}</p>}
   </>}
-  {context&&<FixedBioReaderReport key={context.id} {...{projectId,context,active,location,deliveryTarget}}/>}
+  {context&&<FixedBioReaderReport key={context.id} start={!showFixed&&start===context.id} consume={()=>setStart('')} {...{projectId,context,active,location,deliveryTarget}}/>}
   {renderSelection?.(draft.figureIds.filter(id=>byId.has(id)))}
  </section>
 }
 
-export function FixedBioReaderReport({projectId,context,active=true,location,deliveryTarget,recovered,standalone=false}:{
- projectId:string;context:BioReportContext;active?:boolean;location?:ReportLocation;deliveryTarget?:NativeDeliveryTarget;
+export function FixedBioReaderReport({projectId,context,start=false,consume,active=true,location,deliveryTarget,recovered,standalone=false}:{
+ projectId:string;context:BioReportContext;start?:boolean;consume?:()=>void;active?:boolean;location?:ReportLocation;deliveryTarget?:NativeDeliveryTarget;
  recovered?:NarrativeBinding&{report:ReportRequest};standalone?:boolean
 }){
  const {t,locale}=useI18n(),[page,setPage]=useState(1)
@@ -156,6 +164,9 @@ export function FixedBioReaderReport({projectId,context,active=true,location,del
  const contextUrl=`${bioReportsBase(projectId)}/${encodeURIComponent(context.id)}`
  const history=useResearchRead<BioReportExportPage>(`${contextUrl}/reports?page=${page}`,active,
   value=>value.export_state==='active'||value.items.some(item=>item.task?.status==='queued'||item.task?.status==='running'))
+ useEffect(()=>{
+  if(start&&!history.loading&&(history.data||history.error))consume?.()
+ },[start,consume,history.loading,history.data,history.error])
  const latestHistory=useRef(history.data)
  useLayoutEffect(()=>{latestHistory.current=history.data},[history.data])
  const [historyBeforeExport,setHistoryBeforeExport]=useState<BioReportExportPage|null>(null)
@@ -179,8 +190,12 @@ export function FixedBioReaderReport({projectId,context,active=true,location,del
   &&items.every(item=>['failed','cancelled'].includes(item.task.status))
  const canGenerate=active&&canCreate&&history.valid&&!history.error&&!history.loading&&history.data!==historyBeforeExport
   &&!operation.busy&&!operation.unknown&&operation.valid
- const readyNarrative=preparation.read.loading||preparation.read.error?null:preparation.ready
+ const readyNarrative=preparation.ready
  const reportUrl=report.root_id?`${base}/research-reports/${encodeURIComponent(report.root_id)}/versions`:base+'/research-reports'
+ function exportLocal(){
+  if(canGenerate&&readyNarrative&&!preparation.blocking)
+   void operation.submit(reportUrl,{...report,reader_narrative_id:readyNarrative.id})
+ }
  const reportReturn=bioReportLink(projectId,context.id,location)
  const taskLink=(id:string)=>bioReportTaskLink(projectId,id,reportReturn)
  const navigateReport=(id:string)=>'#'+new URLSearchParams({project:projectId,section:'artifacts',view:'research-reports',artifact:id,
@@ -207,7 +222,7 @@ export function FixedBioReaderReport({projectId,context,active=true,location,del
     {item.task.updated_at&&<time dateTime={item.task.updated_at}>{new Date(item.task.updated_at).toLocaleString(locale)}</time>}
     <TaskStatus {...{projectId}} task={item.task} href={taskLink(item.task_id)}/>
     <a href={navigateReport(item.id)}>{t('打开正式报告')}</a>
-    {!!members.length&&<Members items={members} title={context.title} showDetails={false} zipLabel="报告复现成果包"/>}
+    {!!members.length&&<Members items={members} report={members.length===item.members.length?{project:projectId,id:item.id}:undefined} title={context.title} showDetails={false} zipLabel="报告复现成果包"/>}
     {members.length!==item.members.length&&<p role="alert">{t(reportIdentityError)}</p>}
     {context.selection.kind==='bulk'&&members.some(member=>member.role==='docx')&&members.some(member=>member.role==='xlsx')&&
      <ProjectDownloadLink nativePrepared href={prefix+'/bulk-reproduction/prepare'}
@@ -222,10 +237,9 @@ export function FixedBioReaderReport({projectId,context,active=true,location,del
   })}
   {history.data&&<Paging page={page} total={history.data.total} size={history.data.page_size} onPage={setPage}/>}
   {canCreate&&<>
-   <NarrativePreparation projectId={projectId} enabled={canGenerate} preparation={preparation} taskLink={taskLink}/>
-   <button type="button" className="button-primary" disabled={!canGenerate||preparation.blocking||!readyNarrative}
-    onClick={()=>{if(canGenerate&&readyNarrative&&!preparation.blocking)
-     void operation.submit(reportUrl,{...report,reader_narrative_id:readyNarrative.id})}}>
+   <NarrativePreparation projectId={projectId} enabled={canGenerate} preparation={preparation} taskLink={taskLink}
+    complete={{start,exportLocal,onSaved:()=>history.refresh()}}/>
+   <button type="button" className="button-primary" disabled={!canGenerate||preparation.blocking||!readyNarrative} onClick={exportLocal}>
     {t('生成固定报告与成果包')}
    </button>
   </>}
