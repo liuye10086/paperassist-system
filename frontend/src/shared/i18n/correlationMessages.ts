@@ -2,7 +2,7 @@ export const correlationMessages:Record<string,string>={
  '已保留原研究问题。建议的研究目标如下。':'Your original question is unchanged. The suggested objective is shown below.',
  '采用建议的研究目标':'Use the suggested objective',
  '获取分析建议':'Get analysis suggestions',
- '按模型用量计费。外发内容包括所选字段名、类型、单位、缺失计数和本次摘要，可先预览并修改名称。':'Billed by model usage. Sends the selected field names, types, units, missing counts and this summary. You can preview and edit names first.',
+ '生成建议会使用项目额度。外发内容包括所选字段名、类型、单位、缺失计数和本次摘要，可先预览并修改名称。':'Generating suggestions uses project credits. Sends the selected field names, types, units, missing counts and this summary. You can preview and edit names first.',
  '{method} 单对相关与散点图':'{method} pairwise correlation and scatter plot','{method} 探索相关矩阵与热力图（共同完整记录，仅系数）':'{method} exploratory correlation matrix and heatmap (common complete records, coefficients only)','研究问题保留原文；未填写的输出要求默认：{requirements}。':'The question is saved as entered. Empty output requirements default to: {requirements}.','生成后须逐项处理检查问题并确认发布，才能将该计划用于统计分析。':'Resolve the check issues and approve the plan before using it for statistical analysis.','尚未执行当前配置的相关分析。':'No correlation analysis has been run for the current setup.','正在计算相关分析，请稍候……':'Calculating correlation statistics…','请先完成相关分析，再生成图表、解释和报告。':'Complete correlation analysis before generating charts, explanations and reports.',
  '图表生成':'Chart generation',
  '已保存的旧中文成果仍可查看和下载；生成新成果将使用已确认的英文任务语言。':'Saved historical Chinese artifacts remain readable and downloadable. New generation uses the approved English task language.',

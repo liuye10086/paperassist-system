@@ -27,6 +27,8 @@ class WriteSession:
     user_id: str
     role: str
     token_hash: str
+    project_id: str | None = None
+    task_id: str | None = None
 
 
 _write_session = ContextVar[WriteSession | None]('request_write_session', default=None)
@@ -43,6 +45,21 @@ def require_write_session(db, session: WriteSession) -> None:
     if (row is None or row['role'] != session.role or row['review_status'] != 'approved'
             or session_expiry_reason(row, time(), settings().idle_seconds)):
         raise StorageError('authentication_required', '请登录后继续。', 401)
+    if session.project_id or session.task_id:
+        # The application write fence is held here. A staff freeze racing an edit
+        # applies to the next transaction, including a delegated analyst's changes.
+        from app.auth.project_access import current_assignment
+
+        assignment = current_assignment()
+        owner = assignment.owner_id if assignment else session.user_id
+        if session.project_id:
+            frozen = db.execute('SELECT 1 FROM billing_projects WHERE project_id=%s AND user_id=%s AND frozen',
+                                (session.project_id, owner)).fetchone()
+        else:
+            frozen = db.execute('''SELECT 1 FROM tasks t JOIN billing_projects b ON b.project_id=t.project_id
+                WHERE t.id=%s AND b.user_id=%s AND b.frozen''', (session.task_id, owner)).fetchone()
+        if frozen:
+            raise StorageError('billing_frozen', '项目已冻结，仅可查看和下载已有资料。请联系管理员核查。', 409)
 
 
 async def bind_write_session(request: Request):
@@ -52,7 +69,10 @@ async def bind_write_session(request: Request):
         token = request.cookies.get(COOKIE_NAME)
         if token is None:
             raise StorageError('authentication_required', '请登录后继续。', 401)
-        session = WriteSession(user['id'], user['role'], digest(token))
+        path = request.scope['route'].path_format
+        project_id = request.path_params.get('project_id') if path.startswith(PROJECT_PATH) else None
+        task_id = request.path_params.get('task_id') if path.startswith(TASK_PATH) and path != TASK_PATH+'/cancel' else None
+        session = WriteSession(user['id'], user['role'], digest(token), project_id, task_id)
     marker = _write_session.set(session)
     try:
         yield
@@ -62,6 +82,15 @@ async def bind_write_session(request: Request):
 # Match the registered route and method so new internal read and write routes
 # stay closed to customers by default.
 CUSTOMER_OPERATIONS = frozenset({
+    ('GET', '/api/v1/billing/catalog'),
+    ('GET', '/api/v1/billing/projects'),
+    ('GET', '/api/v1/billing/projects/{project_id}'),
+    ('GET', '/api/v1/billing/drafts'),
+    ('GET', '/api/v1/billing/drafts/{identifier}'),
+    ('GET', '/api/v1/billing/orders'),
+    ('GET', '/api/v1/billing/orders/{identifier}'),
+    ('POST', '/api/v1/billing/orders'),
+    ('POST', '/api/v1/billing/orders/{identifier}/{action}'),
     ('GET', '/api/v1/auth/me'),
     ('GET', '/api/v1/auth/preferences'),
     ('POST', '/api/v1/auth/logout'),

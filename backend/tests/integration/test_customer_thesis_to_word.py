@@ -1,4 +1,5 @@
 """Real customer and DOCX paths with an offline school-writing fixture."""
+from tests.helpers.writing import frozen_writing_bundle
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -442,7 +443,11 @@ def test_thesis_customer_supplies_missing_records_before_generating_word(monkeyp
             pending = request(client, 'GET', preview_url)
             resume = pending['school_chapter_resume']
             assert resume['request_id'] == task['id'] and resume['completed_steps'] == 1
-            assert pending['reserved_micro_usd'] < bundle['reserved_micro_usd']
+            assert 'reserved_micro_usd' not in pending and 'reserved_micro_usd' not in bundle
+            from app.domain.manuscript_writing.bundle import chapter_quote
+            stored = frozen_writing_bundle(bundle)
+            remaining = chapter_quote(stored['execution_contract'], resume['total_steps'] - resume['completed_steps'])
+            assert remaining < stored['reserved_micro_usd']
             changed = request(client, 'POST', root + '/writing-previews', status=201, key='changed-outline',
                               json=dict(selection, instructions='Compare the observed records in the discussion.'))
             assert changed['bundle_sha256'] != pending['bundle_sha256'] and 'school_chapter_resume' not in changed
@@ -611,7 +616,7 @@ def write_candidate(client, root, sources, evidence, quote, *, use_skills, monke
     provider = ThesisFixture(quote)
     result = run_manuscript_writing_task(task['id'], task['revision'], provider=provider)
     assert result['status'] == 'succeeded', result
-    assert provider.posts == [bundle['wire_json']]
+    assert provider.posts == [frozen_writing_bundle(bundle)['wire_json']]
     path = root + '/writing-requests/' + task['id']
     context = request(client, 'GET', path + '/review-context')
     provenance = context['candidate']['writing_provenance']

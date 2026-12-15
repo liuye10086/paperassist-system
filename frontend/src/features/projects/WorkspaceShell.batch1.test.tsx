@@ -2,7 +2,8 @@ import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { useState } from 'react'
-import WorkspaceShell, { type ProjectSection } from './WorkspaceShell'
+import { readFileSync } from 'node:fs'
+import WorkspaceShell, { WorkspaceFrame, type ProjectSection } from './WorkspaceShell'
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 function Harness({ type = 'sci' }: {type?: 'sci' | 'thesis'}) {
  const [section,setSection]=useState<ProjectSection>('overview')
@@ -35,4 +36,38 @@ test('leaving the mobile breakpoint closes the navigation dialog', async () => {
  act(() => { breakpoint.dispatchEvent(resize) })
  expect(screen.queryByRole('dialog', { name: '主要导航' })).toBeNull()
  expect(menu.getAttribute('aria-expanded')).toBe('false')
+})
+
+const shellCss = ['auth/auth.css', 'projects/workspace.css', 'operations/operations.css']
+  .map(path => readFileSync('src/features/' + path, 'utf8')).join('\n')
+
+test.each(['admin-workbench', 'customer-workbench', ''])('keeps navigation and both desktop offsets in lockstep for "%s"', async className => {
+ const user = userEvent.setup()
+ const { container } = render(<div className="authenticated-app">
+   <style>{shellCss}</style>
+   <header className="auth-topbar" />
+   <WorkspaceFrame className={className} onHome={vi.fn()} navigation={() => null}><p>Content</p></WorkspaceFrame>
+ </div>)
+ const sidebar = container.querySelector('.workspace-sidebar')!
+ const header = container.querySelector('.auth-topbar')!
+ const main = screen.getByRole('main')
+ const toggle = container.querySelector('.sidebar-toggle')!
+ const aligned = () => {
+   const width = getComputedStyle(sidebar).width
+   expect(width).toBeTruthy()
+   for (const region of [header, main]) {
+     const style = getComputedStyle(region)
+     expect(style.marginInlineStart).toBe(width)
+     // A separate offset animation can begin at zero while a fixed sidebar is already visible.
+     expect(style.transition).not.toMatch(/margin|\ball\b/)
+   }
+   expect(getComputedStyle(sidebar).transition).not.toMatch(/\bwidth\b|\ball\b/)
+ }
+ aligned()
+ await user.click(toggle)
+ expect(toggle.getAttribute('aria-expanded')).toBe('false')
+ aligned()
+ await user.click(toggle)
+ expect(toggle.getAttribute('aria-expanded')).toBe('true')
+ aligned()
 })

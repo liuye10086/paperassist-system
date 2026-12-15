@@ -7,6 +7,7 @@ import { ProjectWorkspaceVisibleContext, WorkspaceChromeContext } from '../../sh
 import { safeError, useI18n } from '../../shared/i18n'
 import AdminWorkspace from './AdminWorkspace'
 import UsagePanel from './UsagePanel'
+import StoragePanel from './StoragePanel'
 import { operationsRequest } from './operationsApi'
 import './operations.css'
 
@@ -114,7 +115,9 @@ export default function OperationsWorkspace({ children }: { children?: ReactNode
     </div>}
     {ownOpened && user && valid && <main hidden={view !== 'own'} className="operations-workspace">
       <h1>{t('本人用量')}</h1>
-      <UsagePanel admin={false} onForbidden={forbidden} active={view === 'own'} registerLeaveGuard={registerLeaveGuard} />
+      {isAdmin
+        ? <UsagePanel admin={false} onForbidden={forbidden} active={view === 'own'} registerLeaveGuard={registerLeaveGuard} />
+        : <StoragePanel admin={false} onForbidden={forbidden} active={view === 'own'} registerLeaveGuard={registerLeaveGuard} />}
     </main>}
     {isAdmin && adminOpened && <AdminWorkspace key={user.id} userId={user.id} active={view === 'admin'}
       onForbidden={forbidden} registerLeaveGuard={registerLeaveGuard} onProject={hasProjects ? () => openWorkspace('projects') : undefined} />}

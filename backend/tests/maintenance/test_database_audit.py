@@ -32,7 +32,18 @@ def test_native_datetime_keeps_legacy_text_validation_separate(value, expected):
         assert valid_timestamp(value)
 
 # 0093 added the figure cancellation timestamp to the 340 checks at 0090.
-CURRENT_AUDIT_CHECK_COUNT = 341
+# Keep the pre-billing checks pinned and name each additional timestamp explicitly.
+BILLING_COLUMNS = {
+    ('billing_activation', 'activated_at'),
+    *{('billing_' + table, 'created_at') for table in (
+        'exemptions', 'projects', 'drafts', 'orders', 'ledger', 'audit',
+        'model_prices', 'tasks', 'usage_events',
+    )},
+    *{('billing_orders', name) for name in (
+        'checkout_expires_at', 'declared_at', 'verified_at', 'granted_at', 'next_check_at',
+    )},
+}
+CURRENT_AUDIT_CHECK_COUNT = 341 + len(BILLING_COLUMNS)
 
 
 def test_clean_schema(postgres_schema):
@@ -43,6 +54,9 @@ def test_clean_schema(postgres_schema):
     # Includes plan lineage, lifecycle receipts and scope-trigger integrity.
     assert len(result['data_checks']) == CURRENT_AUDIT_CHECK_COUNT
     assert {'table': 'paper_figure_cancellations', 'column': 'cancelled_at', 'rows': 0, 'invalid': 0} in result['data_checks']
+    timestamps = {(row['table'], row['column']) for row in result['data_checks']
+                  if row['table'].startswith('billing_') and not row['invalid']}
+    assert timestamps == BILLING_COLUMNS
     version_checks = {(check['table'], check['column']) for check in result['data_checks']
                       if check['table'] in {'file_structure_versions', 'dataset_versions'}}
     assert version_checks == {

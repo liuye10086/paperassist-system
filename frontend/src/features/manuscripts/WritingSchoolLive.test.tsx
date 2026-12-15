@@ -41,7 +41,7 @@ it('opens school controlled writing and sends schema3 dynamic writable targets w
  fireEvent.click(screen.getByRole('button',{name:'核对章节与语言'}))
  await expectCopiedRecord('declaration-x · zh-CN')
  fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
- fireEvent.change(select,{target:{value:'methods-dynamic'}});fireEvent.click(screen.getByRole('button',{name:'冻结完整外发预览'}))
+ fireEvent.change(select,{target:{value:'methods-dynamic'}});fireEvent.click(screen.getByRole('button',{name:'冻结外发预览'}))
  await waitFor(()=>expect(fetcher.mock.calls.some(([,i])=>i?.method==='POST')).toBe(true))
  const input=JSON.parse(String(fetcher.mock.calls.find(([,i])=>i?.method==='POST')![1]?.body));expect(input.schema_version).toBe(3);expect(input.target_section).toBe('methods-dynamic')
 })
@@ -59,7 +59,7 @@ it('selects only writable school paragraphs for a scoped article request',async(
  const select=screen.getByLabelText('目标章节') as HTMLSelectElement
  expect(Array.from(select.options,o=>o.value)).toEqual(['abstract-zh','abstract-en','methods-dynamic'])
  for(const option of Array.from(select.options))option.selected=option.value==='methods-dynamic'
- fireEvent.change(select);fireEvent.click(screen.getByRole('button',{name:'冻结完整外发预览'}))
+ fireEvent.change(select);fireEvent.click(screen.getByRole('button',{name:'冻结外发预览'}))
  await waitFor(()=>expect(fetcher.mock.calls.some(([,i])=>i?.method==='POST')).toBe(true))
  const body=JSON.parse(String(fetcher.mock.calls.find(([,i])=>i?.method==='POST')![1]?.body))
  expect(body).toMatchObject({schema_version:4,document_kind:'thesis',article_type:'research',mode:'polish',target_sections:['methods-dynamic'],keywords:[],acknowledgements:''})
@@ -213,7 +213,7 @@ it('says generating again costs another fee on a thesis version that already has
  server.requests=[thesisRequest({bundle_id:bundle.id,authorization_id:thesisAuthIds[0],logical_task_id:'task-1'},bundle.request_json,0,{status:'succeeded',reason_code:null,error_code:null},rawSnapshot)]
  const fetcher=serveThesis(server)
  render(<WritingLive {...props} customerThesis/>);await thesisReady()
- expect(screen.getByText('这一版已经生成过正文。再次生成会产生新的写作费用，之前的生成结果仍可查看。')).toBeTruthy()
+ expect(screen.getByText('这一版已经生成过正文。再次生成会使用项目额度，之前的生成结果仍可查看。')).toBeTruthy()
  expect(screen.queryByRole('button',{name:'生成正文初稿'})).toBeNull()
  fireEvent.click(thesisGenerate())
  await waitFor(()=>expect(thesisPosts(fetcher,'/writing-requests')).toHaveLength(1))

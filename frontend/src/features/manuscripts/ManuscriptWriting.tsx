@@ -64,7 +64,7 @@ function Writing({projectId,manuscriptId,version,onPublished,onOpenTask,onShowOr
  }
  const candidate=selected?.candidate
  const preserved=selected?.input.mode!=='rewrite_section'||selected.preservation_check?.non_target_sections_preserved===true&&!!candidate&&selected.base_revision===version.revision&&['methods','results_groups','sources','citation_snapshot','references','issues'].every(key=>canonical(candidate[key as keyof Snapshot])===canonical(version.snapshot[key as keyof Snapshot]))&&(!version.snapshot.sections||version.snapshot.sections.filter(s=>s.id!==selected.input.target_section).every(s=>canonical(s)===canonical(candidate.sections?.find(c=>c.id===s.id))))
- return <section className="manuscript-panel" aria-label={t('完整写作与章节重写')}><h3>{t('完整写作与章节重写')}</h3><p>{t('冻结基础版本 {number}，来源、数值与引用仍须核实；候选须显式发布为新版本。',{number:version.revision})}</p>{!live&&<p className="warning-panel">{t('此处仅供离线模拟。进入受控写作与人工审核后，点击生成正文会按用量计费。')}</p>}
+ return <section className="manuscript-panel" aria-label={t('完整写作与章节重写')}><h3>{t('完整写作与章节重写')}</h3><p>{t('冻结基础版本 {number}，来源、数值与引用仍须核实；候选须显式发布为新版本。',{number:version.revision})}</p>{!live&&<p className="warning-panel">{t('此处仅供离线模拟。进入受控写作与人工审核后，生成正文会使用项目额度。')}</p>}
  <button type="button" aria-expanded={live} disabled={!validSession||version.status!=='published'} onClick={()=>{setLive(!live);setLiveVisited(true)}}>{t('受控写作与人工审核')}</button>
  {liveVisited&&validSession&&<div hidden={!live}><WritingLive projectId={projectId} manuscriptId={manuscriptId} version={version} active={active&&live} onPublished={onPublished}/></div>}
  <div hidden={live}>

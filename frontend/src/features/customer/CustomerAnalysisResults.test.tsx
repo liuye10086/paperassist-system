@@ -161,7 +161,7 @@ it('reports one unreadable analysis project with a retry, keeps the others and l
 
 it('has English for the page', async () => {
   setLocale('en')
-  serve(url => {
+  const fetch = serve(url => {
     if (url.startsWith('/api/v1/projects?')) return Response.json({ items: [project('ra', '分析项目甲')], total: 1, page: 1, page_size: 100 })
     if (url === deliveries('ra')) return Response.json({ items: [older] })
     if (url === deliveries('ra') + '/s1') return Response.json(detail)
@@ -172,12 +172,19 @@ it('has English for the page', async () => {
   expect(screen.getByText('Getting analysis results for “第 1 轮 · 意见 3”')).toBeTruthy()
   fireEvent.click(await screen.findByRole('button', { name: /分析项目甲 · 差异分析报告/ }))
   const files = await screen.findByRole('list', { name: 'Result files' })
-  expect(within(files).getAllByRole('listitem').map(row => row.querySelector('p')?.textContent?.split(' · ')[0])).toEqual(['Word', 'Excel'])
-  expect(within(files).getByText('Word · 2,048 bytes')).toBeTruthy()
-  expect(within(files).getByText(/^Excel · 2,048 bytes · /)).toBeTruthy()
-  expect(files.textContent).toContain('Put it into a Word file before uploading')
-  fireEvent.click(screen.getByRole('link', { name: 'Download all files' }))
+  const rows = within(files).getAllByRole('listitem')
+  expect(rows.map(row => row.querySelector('p')?.textContent)).toEqual([
+    'Word · 2 KB', 'Excel · 2 KB · Put it into a Word file before uploading',
+  ])
+  for (const row of rows) expect(within(row).getByTitle('2,048 bytes').textContent).toBe('2 KB')
+  expect(rows.map(row => within(row).getByRole('link').getAttribute('href'))).toEqual([
+    detail.members[1].download_url, detail.members[0].download_url,
+  ])
+  const download = screen.getByRole('link', { name: 'Download all files' })
+  expect(download.getAttribute('href')).toBe(detail.package_url)
+  fireEvent.click(download)
   expect(await screen.findByText('After downloading the files you need, you can return to 第 1 轮 · 意见 3 and upload them.')).toBeTruthy()
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/download')).map(([url]) => url)).toEqual([detail.package_url])
   expect(document.body.textContent).not.toMatch(/选择分析成果|成果文件|下载全部文件|正在为|需放进/)
 })
 

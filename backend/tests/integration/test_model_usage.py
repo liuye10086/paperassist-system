@@ -14,9 +14,18 @@ from tests.domain.test_model_pricing import policy
 
 @pytest.fixture
 def context(postgres_schema):
+    return usage_setup(postgres_schema, 'analyst')
+
+
+@pytest.fixture
+def admin_context(postgres_schema):
+    return usage_setup(postgres_schema, 'admin')
+
+
+def usage_setup(postgres_schema, role):
     from app.auth.service import create_user
     from app.domain.model_usage.service import ModelUsageService
-    user = create_user('model-test@local.test', 'safe-test-password-2026')['id']
+    user = create_user('model-test@local.test', 'safe-test-password-2026', role=role)['id']
     project, task = str(uuid4()), str(uuid4())
     now = datetime.now(timezone.utc)
     with database_connection(write=True) as db:

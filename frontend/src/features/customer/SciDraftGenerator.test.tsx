@@ -167,7 +167,7 @@ it('discloses the scope and per-call estimate before starting a thesis with one 
   mountThesis(submitted)
   fireEvent.change(await screen.findByRole('combobox',{name:'独立专题'}),{target:{value:'discussion'}})
   const generate = screen.getByRole('button',{name:'生成初稿'})
-  expect(screen.getByText(/OpenAI.*US\$0\.99/)).toBeTruthy()
+  expect(screen.getByText(/OpenAI.*新生成的内容使用本项目额度/)).toBeTruthy()
   expect(screen.getByText('查看发送范围和费用说明').closest('details')?.open).toBe(false)
   expect(submitPaperDraft).not.toHaveBeenCalled()
   fireEvent.click(generate)

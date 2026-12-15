@@ -20,6 +20,9 @@ from app.auth.project_access import bind_project_assignment
 from app.auth.routes import router as auth_router
 from app.auth.config import settings as auth_settings
 from app.api.projects import router as projects_router
+from app.api import billing
+from app.api.billing_visibility import BillingVisibility
+from app.domain.billing.payments import poll_due
 from app.core.exceptions import StorageError
 from app.adapters.storage import check_database_ready
 from app.api.analysis import router as analysis_router
@@ -65,6 +68,10 @@ async def lifespan(app):
     if local_config().get('PAPERASSIST_PLOT_WORKER_ENABLED', '1') != '0':
         tasks = [asyncio.create_task(run_recovery_worker(poll, name)) for poll, name in
                  ((poll_pending_figures, 'Plot'), (poll_pending_explanations, 'Explanation'))]
+    config = local_config()
+    default_worker = '0' if config.get('PAPERASSIST_ENV') == 'test' else '1'
+    if config.get('PAPERASSIST_BILLING_WORKER_ENABLED', default_worker) == '1':
+        tasks.append(asyncio.create_task(run_recovery_worker(poll_due, 'Billing')))
     try:
         yield
     finally:
@@ -76,6 +83,7 @@ async def lifespan(app):
 
 app = FastAPI(title="PaperAssist System", lifespan=lifespan,
               dependencies=[Depends(require_customer_permission), Depends(bind_write_session), Depends(bind_project_assignment)])
+app.add_middleware(BillingVisibility)
 app.add_middleware(UploadLimitMiddleware)
 app.add_middleware(AuthMiddleware)
 app.add_middleware(RequestIdMiddleware)
@@ -84,6 +92,9 @@ from app.api.runtime_status import router as runtime_status_router
 app.include_router(runtime_status_router)
 app.include_router(excel_router)
 app.include_router(projects_router)
+app.include_router(billing.router)
+app.include_router(billing.admin)
+app.include_router(billing.hooks)
 app.include_router(analysis_router)
 app.include_router(descriptive_router)
 app.include_router(boxplot_router)

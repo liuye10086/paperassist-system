@@ -149,7 +149,7 @@ def test_usage_latest_observation_unknowns_and_provenance(admin, accounts):
     assert data['by_provenance']['synthetic_fixture']['call_count']==1
     assert data['by_provenance']['unknown']['call_count']==1
     assert data['by_provenance']['openai_live']['call_count']==0
-    assert data['groups'][0]['key']==task and data['user_charge_enabled'] is False
+    assert data['groups'][0]['key']==task and data['billing_scope']=='project'
     assert 'PRIVATE' not in result.text and 'policy_snapshot' not in result.text
 
 

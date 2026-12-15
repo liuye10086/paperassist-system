@@ -91,12 +91,12 @@ it('names the writing materials on the confirmation page by version and save tim
   expect(region.textContent).toMatch(/第 1 版 · \d{4}/)
   expect(region.querySelector('time')?.getAttribute('dateTime')).toBe(savedAt)
   expect(document.body.textContent).not.toMatch(banned)
-  expect(screen.queryByRole('region', { name: '完整外发材料' })).toBeNull()
+  expect(screen.queryByRole('region', { name: '外发内容预览' })).toBeNull()
 })
 
 it('keeps the staff readable bundle title when no save time is given', () => {
   render(<WritingBundlePreview bundle={bundleFixture()} readableSnapshot={snapshotFixture as unknown as Snapshot} />)
-  const region = screen.getByRole('region', { name: '完整外发材料' })
+  const region = screen.getByRole('region', { name: '外发内容预览' })
   expect(region.textContent).toContain('固定版本 1')
 })
 

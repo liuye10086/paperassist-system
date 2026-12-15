@@ -248,7 +248,7 @@ export const researchResultsMessages:Record<string,string> = {
   "刷新报告版本": "Refresh report versions",
   "复用原解读更新排版": "Update formatting using the saved interpretation",
   "用差异结果表更新解读": "Update interpretation with differential expression results",
-  "旧版解读未使用差异结果表。更新将优先复用已有解读，否则向外部模型发送差异结果摘要、研究问题和图件，按实际用量计费。旧报告仍可下载。": "The previous interpretation did not use the differential expression table. We will reuse an updated interpretation if available. Otherwise, we will send the results summary, research question and figures to an external model and charge for actual usage. The previous report remains available for download.",
+  "旧版解读未使用差异结果表。更新将优先复用已有解读，否则向外部模型发送差异结果摘要、研究问题和图件，并使用项目额度。旧报告仍可下载。": "The previous interpretation did not use the differential expression table. We will reuse an updated interpretation if available. Otherwise, we will send the results summary, research question and figures to an external model and use project credits. The previous report remains available for download.",
   "正在读取报告……": "Loading reports…",
   "固定发现版本": "Fixed findings version",
   "报告成员": "Report members",

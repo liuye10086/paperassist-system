@@ -1,5 +1,5 @@
 import { AnalysisActivityContext } from '../analysis/analysisActivityContext'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import WordReport from './WordReport'
 import { setLocale } from '../../shared/i18n'
@@ -271,8 +271,16 @@ it('creates a detailed report beside a short historical Word and uses only its t
   expect(server.mock.calls.every(([, init]) => !init?.method)).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: '生成详细报告' }))
   expect(await screen.findByText('Fixed results for this report.')).toBeTruthy()
-  expect(screen.getByText('Read the axes.')).toBeTruthy()
-  expect(screen.getByText('Descriptive evidence.')).toBeTruthy()
+  const narrative = screen.getByRole('region', { name: '详细报告解读' })
+  const inspect = within(narrative).getByRole('button', { name: '查看逐图解读（1 张）' })
+  fireEvent.click(inspect)
+  const figure = within(screen.getByRole('dialog', { name: '逐图解读' }))
+  expect(figure.getByRole('heading', { name: '图 1 Fixed result panel', level: 6 })).toBeTruthy()
+  expect(figure.getByText('读图方式').nextElementSibling?.textContent).toBe('Read the axes.')
+  expect(figure.getByText('解释').nextElementSibling?.textContent).toBe('Descriptive evidence.')
+  fireEvent.click(figure.getByRole('button', { name: '关闭详情' }))
+  expect(screen.queryByRole('dialog', { name: '逐图解读' })).toBeNull()
+  expect(document.activeElement).toBe(inspect)
   expect(screen.queryByText(/解读由模型生成/)).toBeNull()
   expect(screen.getByRole('link',{name:'下载 Word 报告'}).getAttribute('href')).toBe(detail.members[0].download_url)
   expect(screen.getByRole('link',{name:'下载 XLSX 结果表'}).getAttribute('href')).toBe(detail.members[1].download_url)

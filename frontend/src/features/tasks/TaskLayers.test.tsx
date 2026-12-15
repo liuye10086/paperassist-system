@@ -1,3 +1,4 @@
+import { AuthIdentityContext } from '../auth/AuthIdentityContext'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useState } from 'react'
@@ -24,7 +25,7 @@ it('shows only the selected detail view and reads events and usage on demand', a
   const fetch = taskApi()
   const change = vi.fn()
   const props = { projectId: 'p1', taskId: 't1', onChanged: vi.fn(), onViewChange: change }
-  const view = render(<TaskDetail {...props} view="overview" />)
+  const view = render(<TaskDetail {...props} view="overview" />, { wrapper: ({ children }) => <AuthIdentityContext.Provider value={{ id: 'staff', email: 'staff@example.test', role: 'admin' }}>{children}</AuthIdentityContext.Provider> })
   await screen.findByText('分析配置 v1')
   expect(screen.queryByRole('button', { name: '继续原任务' })).toBeNull()
   expect(screen.queryByRole('region', { name: '此任务的成果' })).toBeNull()
@@ -44,7 +45,7 @@ it('shows only the selected detail view and reads events and usage on demand', a
   expect(screen.queryByRole('region', { name: '执行记录' })).toBeNull()
 })
 
-it('shows restricted recommendation usage on demand for the owner only', async () => {
+it('shows restricted recommendation usage on demand for an authorized administrator', async () => {
   const input = { ...reviewFixture.input_version, kind: 'analysis_recommendation', workflow_version: 'analysis_recommendation_v1' }
   const task = { ...reviewFixture.task, origin: 'unified', task_type: 'analysis_recommendation', input_version: input }
   const workspace = { ...workspaceFixture, task, wait: null, allowed_actions: [],
@@ -53,7 +54,7 @@ it('shows restricted recommendation usage on demand for the owner only', async (
   const fetch = vi.fn(async (url: string) => Response.json(url.endsWith('/workspace') ? workspace : usage))
   vi.stubGlobal('fetch', fetch)
   const props = { projectId: task.project_id, taskId: task.id, onChanged: vi.fn(), onViewChange: vi.fn() }
-  const view = render(<TaskDetail {...props} view="overview" allowUsage={false} />)
+  const view = render(<TaskDetail {...props} view="overview" allowUsage={false} />, { wrapper: ({ children }) => <AuthIdentityContext.Provider value={{ id: 'staff', email: 'staff@example.test', role: 'admin' }}>{children}</AuthIdentityContext.Provider> })
   await screen.findByText('实验.xlsx')
   expect(screen.queryByRole('button', { name: '用量' })).toBeNull()
   expect(fetch.mock.calls.every(([url]) => url.endsWith('/workspace'))).toBe(true)

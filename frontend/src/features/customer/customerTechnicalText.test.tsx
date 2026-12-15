@@ -335,7 +335,7 @@ it.each([['with writing requirements', true], ['without writing requirements', f
     const discussion = await screen.findByLabelText('段落主张分类 讨论 · 段落 1')
     await waitFor(() => expect(discussion.matches(':disabled')).toBe(false))
     expect(screen.getByText(/本次写作回执/)).toBeTruthy()
-    expect(screen.getByText(/费用为预估，以用量记录为准/)).toBeTruthy()
+    expect(screen.queryByText(/费用为预估|US\$|输入 token/)).toBeNull()
     expect(screen.getByRole('button', { name: '开始逐段核对' })).toBeTruthy()
     fireEvent.change(discussion, { target: { value: 'literature_claim' } })
     fireEvent.click(screen.getByRole('button', { name: '为此精确文本创建新主张' }))

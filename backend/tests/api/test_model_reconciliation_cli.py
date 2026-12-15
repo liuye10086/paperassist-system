@@ -255,6 +255,25 @@ def test_tool_partial_full_and_negative_correction_via_cli(context, tmp_path, ca
     assert service.get_call(saved['id'])['estimated_cost_micro_usd'] == 1010
 
 
+def test_cli_can_reconcile_existing_receipt_after_account_deactivation(context, tmp_path, capsys):
+    from app.manage_model_reconciliation import main
+    service, saved = call(context)
+    response(service, saved)
+    with database_connection(write=True) as db:
+        db.execute('UPDATE users SET active=false WHERE id=%s', (context[1],))
+    record = record_file(tmp_path)
+    assert main(arguments('show', call_id=saved['id'])) == 0
+    assert json.loads(capsys.readouterr().out)['call_id'] == saved['id']
+    before = snapshot()
+    assert main(arguments('preview', record, saved['id'])) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert snapshot() == before
+    assert main(arguments('apply', record, saved['id'])) == 0
+    assert json.loads(capsys.readouterr().out) == preview
+    with pytest.raises(StorageError):
+        service.get_call(saved['id'])
+
+
 def test_cli_denies_other_account_and_missing_active_user(context, tmp_path, capsys):
     from app.auth.service import create_user
     from app.manage_model_reconciliation import main

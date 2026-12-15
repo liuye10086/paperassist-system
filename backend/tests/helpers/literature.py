@@ -39,3 +39,18 @@ class SyntheticNcbi:
             records.append(f'<PubmedArticle><MedlineCitation><PMID>{pmid}</PMID><Article><ArticleTitle>Synthetic record {pmid} {escape(self.suffix)}</ArticleTitle><Journal><Title>Synthetic fixture journal</Title><JournalIssue>{year}</JournalIssue></Journal><AuthorList><Author><CollectiveName>Synthetic testing group</CollectiveName></Author></AuthorList>{abstract}</Article></MedlineCitation><PubmedData><ArticleIdList>{identifiers}</ArticleIdList></PubmedData></PubmedArticle>')
         raw = ('<?xml version="1.0"?><PubmedArticleSet>' + ''.join(records) + '</PubmedArticleSet>').encode()
         return parse_fetch(raw, pmids)
+
+
+def internal_call(task, value):
+    """Compare the public projection to the frozen ledger for the same task."""
+    from app.db.database import database_connection
+    from app.domain.literature_assistance.service import saved_calls
+
+    with database_connection() as db:
+        stored = db.execute('SELECT * FROM tasks WHERE id=%s', (task['id'],)).fetchone()
+        [call] = saved_calls(db, stored)
+    [public] = value['model_calls']
+    assert public == {key: item for key, item in call.items()
+                      if key not in ('usage', 'estimated_cost_micro_usd')}
+    assert 'total_tokens' not in str(public) and 'micro_usd' not in str(public)
+    return call

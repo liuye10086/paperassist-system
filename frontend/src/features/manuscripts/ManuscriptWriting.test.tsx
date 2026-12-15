@@ -115,7 +115,7 @@ it('differentiates local simulations from the direct paid writing action', async
  vi.stubGlobal('fetch',fetcher)
  render(<ManuscriptWriting {...props}/>)
  await screen.findByText('暂无写作任务。')
- expect(screen.getByText('此处仅供离线模拟。进入受控写作与人工审核后，点击生成正文会按用量计费。')).toBeTruthy()
+ expect(screen.getByText('此处仅供离线模拟。进入受控写作与人工审核后，生成正文会使用项目额度。')).toBeTruthy()
  expect(screen.queryByText(/须在受控工作区预览材料并明确授权/)).toBeNull()
 })
 

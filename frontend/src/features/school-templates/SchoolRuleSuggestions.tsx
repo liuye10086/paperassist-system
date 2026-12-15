@@ -1,6 +1,7 @@
 import {callStates,protocolLabel} from '../../shared/i18n/protocolLabels'
 import DetailDialog from '../../shared/components/DetailDialog'
 import PagedList from '../../shared/components/PagedList'
+import {useCanViewModelUsage} from '../auth/AuthIdentityContext'
 import ReadableDetails from '../../shared/components/ReadableDetails'
 import WritingNotice from '../manuscripts/WritingNotice'
 import {useCallback,useEffect,useRef,useState} from 'react'
@@ -21,6 +22,7 @@ const savedActionLabels={accept:'已接受建议值',reject:'已拒绝并保留�
 
 export default function SchoolRuleSuggestions({projectId,item,active,busy,customerView=false,onSelection,onPendingChange,onFork,onUnavailable,registerLeaveGuard}:Props){
  const {t}=useI18n();const visible=useDocumentVisible()
+ const internalUsage=useCanViewModelUsage()&&!customerView
  const [noteIds,setNoteIds]=useState<string[]>([]);const [preview,setPreview]=useState<SuggestionPreview|null>(null)
  const [views,setViews]=useState<SuggestionView[]>([]);const [selectedId,setSelectedId]=useState('');const [selectedView,setSelectedView]=useState<SuggestionView|null>(null)
  const selectedViewRef=useRef(selectedView);selectedViewRef.current=selectedView
@@ -144,11 +146,11 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,custom
    {!item.analysis?.notes.length&&<p>{t('没有可选的内嵌说明。')}</p>}
   </fieldset>}
   {!frozen&&eligibleSelection&&!preview&&(quoteError?<p role="alert">{t(quoteError)} <button type="button"
-    onClick={()=>{setQuoteError('');setQuoteAttempt(n=>n+1)}}>{t('重试')}</button></p>:<p role="status">{t('正在估算费用……')}</p>)}
+    onClick={()=>{setQuoteError('');setQuoteAttempt(n=>n+1)}}>{t('重试')}</button></p>:<p role="status">{t('正在核对外发材料……')}</p>)}
   {!frozen&&preview&&<WritingNotice action="rules" estimate={preview.reserved_micro_usd}>
-   <p>{t('模型')} {preview.policy.model} · {t('输入 token 上限')} {preview.input_token_allowance}</p>
+   <p>{t('模型')} {preview.policy.model}{internalUsage&&<> · {t('输入 token 上限')} {preview.input_token_allowance}</>}</p>
 <DetailDialog title={t('学校规范建议')} trigger={t('查看外发材料明细')}>
-   {!customerView&&<section><h5>{t('查看模型政策与价格')}</h5><ReadableDetails readerView value={preview.policy}/></section>}
+   {internalUsage&&<section><h5>{t('查看模型政策与价格')}</h5><ReadableDetails readerView value={preview.policy}/></section>}
    <PagedList items={preview.notes} pageSize={6}>{notes=>notes.map(note=><article key={note.id}>
     <strong>{sourceLabel(note.source)}</strong><p className="template-text">{note.text}</p>
     {!customerView&&<><p>{note.source.path}</p><small>{note.source.part}</small></>}
@@ -166,7 +168,7 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,custom
   {!frozen&&submitted&&<p role="status">{t('已提交规范建议，请在下方查看进度。')}</p>}
   {!frozen&&unknown&&<><p role="status">{t('建议请求结果尚未确认；请刷新建议列表核对，勿重复创建。')}</p><button type="button" disabled={busy||pending} onClick={()=>void run(create)}>{t('重试同一建议请求')}</button></>}
   {needsList&&<><button type="button" disabled={busy||pending} onClick={()=>void run(refreshList)}>{t('刷新建议列表')}</button>
-  <ul>{views.map((view,index)=><li key={view.id}>{suggestionName(index)} · {t(statuses[view.task.status]??'状态未知')}{!customerView&&view.model_calls.map(call=><p key={call.id}>{call.model} · {protocolLabel(callStates,call.status,statuses[call.status]??'状态未知')} · {t(call.provider_provenance?provenance[call.provider_provenance]:'调用来源未记录')} · {call.estimated_cost_micro_usd??'—'} micro USD</p>)}</li>)}</ul>
+  <ul>{views.map((view,index)=><li key={view.id}>{suggestionName(index)} · {t(statuses[view.task.status]??'状态未知')}{internalUsage&&view.model_calls.map(call=><p key={call.id}>{call.model} · {protocolLabel(callStates,call.status,statuses[call.status]??'状态未知')} · {t(call.provider_provenance?provenance[call.provider_provenance]:'调用来源未记录')} · {call.estimated_cost_micro_usd??'—'} micro USD</p>)}</li>)}</ul>
   <label>{t('纳入确认的建议产物')}<select value={selectedId} disabled={frozen||busy||pending} onChange={event=>selectArtifact(event.target.value)}><option value="">{t('不使用建议产物')}</option>{views.map((view,index)=><option key={view.id} value={view.id} disabled={view.task.status!=='succeeded'||!view.artifact_sha256||!view.result}>{suggestionName(index)} · {t(statuses[view.task.status]??'状态未知')}</option>)}</select></label></>}
   {shownView&&<>{shownView.result?.candidates.map((candidate,index)=>{
    const decision=saved?.decisions.find(d=>d.candidate_id===candidate.id)

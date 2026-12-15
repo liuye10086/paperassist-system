@@ -306,6 +306,13 @@ def test_keyless_failed_post_resumes_original_without_loading_new_policy(client,
 
 def test_config_endpoint_exposes_only_safe_metadata(client, cloud, writer):
     response = client.get('/api/v1/ai/explanation-config')
+    assert response.status_code == 200 and response.json()['configured'] is True
+    assert set(response.json()) == {'configured', 'model', 'message', 'message_code', 'message_params'}
+    assert 'price' not in response.text and 'micro_usd' not in response.text
+
+
+def test_explanation_limit_is_only_available_to_admin(cost_admin, cloud, writer):
+    response = cost_admin.get('/api/v1/ai/explanation-config')
     assert response.status_code == 200
     assert response.json()['configured'] is True
     assert set(response.json()) == {'configured', 'model', 'message', 'message_code', 'message_params', 'token_cost_limit_micro_usd'}

@@ -1,4 +1,5 @@
 """A/B synthetic school live chain with an injected provider, never OpenAI."""
+from tests.helpers.writing import frozen_writing_bundle
 from copy import deepcopy
 import json
 import pytest
@@ -84,7 +85,7 @@ def school_chain(client,bilingual,*,include_toc=False,monkeypatch=None,real_layo
     assert created.status_code==202,created.text
     task=created.json()['task'];provider=SchoolFixture()
     assert run_manuscript_writing_task(task['id'],task['revision'],provider=provider)['status']=='succeeded'
-    assert provider.posts==[bundle['wire_json']]
+    assert provider.posts==[frozen_writing_bundle(bundle)['wire_json']]
     endpoint=base+'/writing-requests/'+task['id'];ctx=client.get(endpoint+'/review-context').json()
     raw=ctx['candidate'];original=original_version['snapshot']
     assert raw['title']==original['title'] and raw['sections'][0]==original['sections'][0]

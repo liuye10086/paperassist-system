@@ -208,8 +208,16 @@ def test_project_edit_preserves_artifacts_and_uses_project_at_first_report_expor
     exported = export(client, report_url, figure, explanation)
     assert exported.status_code == 200
     if report:
-        assert exported.json()['report'] == report
-        assert business_snapshot() == after
+        # The research topic supplies the report question. A changed question
+        # gets a new reader export, but both original downloads stay immutable.
+        assert exported.json()['report']['id'] != report['id']
+        assert exported.json()['report']['reader_export']['task_id'] != report['reader_export']['task_id']
+        for url, expected_bytes in content.items():
+            assert client.get(url).content == expected_bytes
+        with database_connection() as db:
+            saved = db.execute('SELECT input_snapshot FROM tasks WHERE id=%s',
+                               (report['reader_export']['task_id'],)).fetchone()['input_snapshot']
+            assert saved['project']['research_topic'] == project['research_topic']
     report = exported.json()['report']
     download = report_url + '/' + report['id'] + '/download'
     word = client.get(download).content
@@ -217,14 +225,17 @@ def test_project_edit_preserves_artifacts_and_uses_project_at_first_report_expor
     with database_connection() as db:
         snapshot = db.execute('SELECT input_snapshot FROM tasks WHERE id=%s',
                               (report['reader_export']['task_id'],)).fetchone()['input_snapshot']
-    assert snapshot['project']['name'] == expected['name'] and snapshot['project']['research_topic'] == expected['research_topic']
+    assert snapshot['project']['name'] == response.json()['name']
+    assert snapshot['project']['research_topic'] == response.json()['research_topic']
     assert hashlib.sha256(word).hexdigest() == report['sha256']
     old_word = client.get(report_url + '/' + historical['id'] + '/download')
     assert old_word.status_code == 200
     with ZipFile(BytesIO(old_word.content)) as archive:
         xml = archive.read('word/document.xml').decode()
     assert expected['name'] in xml and expected['research_topic'] in xml
+    stable = business_snapshot()
     assert export(client, report_url, figure, explanation).json()['report'] == report
+    assert business_snapshot() == stable
     assert client.get(download).content == word
     # The report fixture uses seeded historical figure and explanation; editing never submits it again.
     assert (len(cloud.calls), len(writer.calls)) == calls == (0, 0)

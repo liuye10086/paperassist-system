@@ -64,7 +64,8 @@ it('keeps ordered native figures in the context and discloses the cost before th
  click('查看报告材料与费用')
  const confirm=await screen.findByRole('button',{name:'生成详细解读'})
  expect(confirm).toHaveProperty('disabled',false)
- expect(screen.getByText(/fixture-model.*0\.002/)).toBeTruthy()
+ expect(screen.getByText(/点击生成将向外部模型发送.*使用项目额度/)).toBeTruthy()
+ expect(screen.queryByText(/0\.002|费用估算上限/)).toBeNull()
  expect(fetch.mock.calls.filter(([url])=>url===narratives)).toHaveLength(0)
  expect(screen.getByRole('button',{name:'生成固定报告与成果包'})).toHaveProperty('disabled',true)
  expect(screen.queryByRole('checkbox',{name:/同意发送/})).toBeNull()
@@ -272,7 +273,7 @@ it.each([false,true])('updates old expression reports only on request and preser
  render(<FixedBioReaderReport projectId="p1" start context={original} recovered={{id:'legacy',report:original.report,
   fingerprint:JSON.stringify(original.report),binding,bundle:sha}}/>)
  const action=await screen.findByRole('button',{name:'用差异结果表更新解读'})
- expect(screen.getByText(/旧版解读.*外部模型.*按实际用量计费/)).toBeTruthy()
+ expect(screen.getByText(/旧版解读.*外部模型.*使用项目额度/)).toBeTruthy()
  expect(screen.getByRole('link',{name:/下载 .*docx/}).getAttribute('href')).toBe(memberUrl)
  expect(fetch.mock.calls.map(([url])=>url)).toEqual([historyUrl])
  fireEvent.click(action)

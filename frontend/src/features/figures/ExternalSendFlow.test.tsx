@@ -16,13 +16,14 @@ const disclosure = (kind: string) => ({ version: 1, provider: 'openai', task_typ
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); setLocale('zh-CN') })
 
 describe.each(cases)('$kind external send review', item => {
-  it('shows cost before a single generation click and freezes the verified disclosure exactly once', async () => {
+  it('shows credit use before a single generation click and freezes the verified disclosure exactly once', async () => {
     const material = disclosure(item.kind)
     const fetch = vi.fn(async (url: string, _init?: RequestInit) => Response.json(url.endsWith('config')
       ? {configured:true, model:'fixture-only', token_cost_limit_micro_usd:125000}
       : url.endsWith('/disclosure') ? material : item.empty))
     vi.stubGlobal('fetch', fetch); render(item.panel())
-    await screen.findByText(/fixture-only.*0\.125/)
+    await screen.findByText(/fixture-only.*新生成的内容使用本项目额度/)
+    expect(screen.queryByText(/0\.125|Token 费用/)).toBeNull()
     expect(fetch.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0)
     const generate = screen.getByRole('button', {name:item.generate})
     fireEvent.click(generate); fireEvent.click(generate)

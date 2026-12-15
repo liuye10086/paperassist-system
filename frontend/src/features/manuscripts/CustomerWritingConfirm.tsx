@@ -53,7 +53,7 @@ export default function CustomerWritingConfirm({bundle,version,capabilities,cust
   </>:<>
    {check==='failed'&&bundle&&<p role="alert">{t(materialsChanged)}</p>}
    {edited&&<p role="status">{t('写作材料已修改，生成时将使用当前选择。')}</p>}
-   {generated&&<p className="warning-panel">{t('这一版已经生成过正文。再次生成会产生新的写作费用，之前的生成结果仍可查看。')}</p>}
+   {generated&&<p className="warning-panel">{t('这一版已经生成过正文。再次生成会使用项目额度，之前的生成结果仍可查看。')}</p>}
    {bundle?.school_chapter_resume && <p>{t('沿用上次完成的 {count} 步',{count:bundle.school_chapter_resume.completed_steps})}</p>}
    <WritingNotice id={termsId} action="draft" provider={capabilities?.provider??null} estimate={estimate} split={customerThesis} total={!!bundle?.school_chapter_posts}>
     {customerThesis && lengthTarget && <ThesisLengthTarget target={lengthTarget}/>}

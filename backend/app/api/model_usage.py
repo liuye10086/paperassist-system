@@ -2,17 +2,18 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, BeforeValidator, Field
 
 from app.api.tasks import decimal_query_integer
+from app.api.admin import Admin
 from app.domain.model_usage.service import ModelUsageService
 
 router = APIRouter(prefix='/api/v1', tags=['模型调用与用量'])
 
 
-def get_request_usage_service(request: Request) -> ModelUsageService:
-    return ModelUsageService(request.state.user['id'])
+def get_request_usage_service(service: Admin) -> ModelUsageService:
+    return ModelUsageService(service.user_id)
 
 
 Service = Annotated[ModelUsageService, Depends(get_request_usage_service)]

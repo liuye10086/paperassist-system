@@ -187,7 +187,8 @@ def test_recommendation_read_rejects_a_receipt_for_different_material(client,mon
     assert client.get('/api/v1/tasks/'+task['id']+'/analysis-recommendation').status_code==409
 
 
-def test_recommendation_receipt_is_readable_in_project_and_task_usage(client,monkeypatch):
+def test_recommendation_receipt_is_readable_in_project_and_task_usage(cost_admin,monkeypatch):
+    client = cost_admin
     from app.domain.tasks.recommendation_execution import run_recommendation_task
     _,_,task=queued_recommendation(client,monkeypatch);provider=RecommendationProvider()
     assert run_recommendation_task(task['id'],task['revision'],provider_factory=lambda:provider)['status']=='succeeded'

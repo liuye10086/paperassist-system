@@ -1,6 +1,8 @@
 """Default-deny API authentication and browser write protection."""
 
 import hmac
+import re
+from starlette.responses import RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.concurrency import run_in_threadpool
 from app.core.exceptions import StorageError
@@ -9,6 +11,10 @@ from app.auth.config import settings
 from app.auth.service import resolve_session
 
 COOKIE_NAME = "paperassist_session"
+PAYMENT_NOTIFICATIONS = frozenset(
+    f'/api/v1/billing/webhooks/{channel}/{environment}'
+    for channel in ('stripe', 'alipay') for environment in ('test', 'live')
+)
 
 
 def error_response(exc):
@@ -20,14 +26,26 @@ def error_response(exc):
 
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
-        if not request.url.path.startswith("/api/"):
+        path = request.scope['path']
+        if request.method == 'GET' and path.startswith('/api/v1/billing/return/alipay/'):
+            # The browser return is untrusted. Drop provider query fields before
+            # access logging and redirect only to a fixed route on this origin.
+            request.scope['query_string'] = b''
+            match = re.fullmatch(r'/api/v1/billing/return/alipay/([A-Za-z0-9_-]{1,64})', path)
+            if match:
+                return RedirectResponse('/?billing_order=' + match[1], status_code=303, headers={
+                    'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+                })
+        if not path.startswith("/api/"):
             return await call_next(request)
         try:
             try:
                 config = settings()
             except ValueError:
                 raise StorageError('authentication_configuration', '认证配置无效，请检查受信源和会话期限。') from None
-            public = request.url.path in ("/api/v1/health", "/api/v1/runtime/status", "/api/v1/auth/login",
+            # Only these POST routes authenticate the raw body with a provider signature.
+            notification = request.method == 'POST' and request.url.path in PAYMENT_NOTIFICATIONS
+            public = notification or request.url.path in ("/api/v1/health", "/api/v1/runtime/status", "/api/v1/auth/login",
                                           "/api/v1/auth/register", "/api/v1/auth/reset-password")
             session = None
             if not public:
@@ -39,7 +57,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     raise StorageError("authentication_required", "请登录后继续。", 401)
                 request.state.user = session["user"]
                 request.state.csrf_token = session["csrf_token"]
-            if request.method not in ("GET", "HEAD", "OPTIONS"):
+            if not notification and request.method not in ("GET", "HEAD", "OPTIONS"):
                 if request.headers.get("X-PaperAssist-Client") != "web":
                     raise StorageError("csrf_invalid", "请求缺少安全标头。", 403)
                 origin = request.headers.get("Origin")

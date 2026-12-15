@@ -1,0 +1,224 @@
+import { useState } from 'react'
+import { useI18n } from '../../shared/i18n'
+import { useOperationsRead } from '../operations/operationsApi'
+import useDraftLeaveGuard from '../projects/useDraftLeaveGuard'
+import { IntakeError } from '../research-intake/api'
+import { adminBase, useBillingAction } from './api'
+import { channelNames, modeNames, productNames, type Mode } from './contracts'
+import { minorUnits, priceLabels, type AdminProps, type Price, type Settings } from './adminContracts'
+import { ReadResult } from './OrderDetails'
+import { AccountAudit } from './AdminOrders'
+
+type SetupProduct = Settings['products'][number]
+type ProductInput = { usd: string; cny: string; grant: string; qr_image: string | null; payment_link: string }
+type SetupDraft = { base: Settings; products: ProductInput[]; channels: Settings['channels'] }
+
+function editProduct(product: SetupProduct): ProductInput {
+  return {
+    usd: String(product.usd_cents / 100), cny: String(product.cny_fen / 100),
+    grant: String(product.grant_micro_usd / 1_000_000),
+    qr_image: product.qr_image, payment_link: product.payment_link ?? '',
+  }
+}
+
+function prepareProduct(value: ProductInput, original: SetupProduct) {
+  return {
+    code: original.code, cny_fen: minorUnits(value.cny, 2), usd_cents: minorUnits(value.usd, 2),
+    grant_micro_usd: minorUnits(value.grant, 6), qr_image: value.qr_image, payment_link: value.payment_link.trim() || null,
+  }
+}
+
+function FixedProduct({ original, value, change, reading }: {
+  original: SetupProduct; value: ProductInput; change: (value: Partial<ProductInput>) => void; reading: (busy: boolean) => void
+}) {
+  const { t } = useI18n()
+  const [error, setError] = useState('')
+  const plan = t(productNames[original.code])
+  function upload(file: File) {
+    setError('')
+    if (!['image/png', 'image/jpeg'].includes(file.type) || !file.size || file.size > 512 * 1024) {
+      setError('请选择不超过 512 KB 的 PNG 或 JPEG 图片。')
+      return
+    }
+    reading(true)
+    const reader = new FileReader()
+    reader.onload = () => change({ qr_image: String(reader.result) })
+    reader.onerror = () => setError('无法读取图片，请重试。')
+    reader.onloadend = () => reading(false)
+    reader.readAsDataURL(file)
+  }
+  return <fieldset className="admin-billing-product">
+    <legend>{plan}</legend>
+    <label>{t('{plan} Stripe 价格（美元）', { plan })}
+      <input inputMode="decimal" required value={value.usd} onChange={event => change({ usd: event.target.value })} /></label>
+    <label>{t('{plan} 支付宝价格（元）', { plan })}
+      <input inputMode="decimal" required value={value.cny} onChange={event => change({ cny: event.target.value })} /></label>
+    <label>{t('{plan} 项目额度（美元）', { plan })}
+      <input inputMode="decimal" required value={value.grant} onChange={event => change({ grant: event.target.value })} /></label>
+    <label>{t('{plan} Stripe 收款链接', { plan })}
+      <input type="url" autoComplete="off" placeholder={t('暂未配置')} value={value.payment_link}
+        onChange={event => change({ payment_link: event.target.value })} /></label>
+    <label>{t('{plan} 支付宝固定码', { plan })}
+      <input type="file" accept="image/png,image/jpeg" onChange={event => {
+        const file = event.target.files?.[0]
+        event.target.value = ''
+        if (file) upload(file)
+      }} /></label>
+    <div className="billing-row admin-billing-qr">
+      {value.qr_image ? <>
+        <img src={value.qr_image} alt={t('{plan} 二维码预览', { plan })} />
+        <button type="button" onClick={() => change({ qr_image: null })}>{t('清除 {plan} 二维码', { plan })}</button>
+      </> : <span className="muted">{t('尚未配置固定码。')}</span>}
+    </div>
+    {error && <p role="alert" className="error-panel">{t(error)}</p>}
+  </fieldset>
+}
+
+function SettingsForm({ original, onForbidden, registerLeaveGuard, saved, reload, readError, success }: Pick<AdminProps, 'onForbidden' | 'registerLeaveGuard'> & {
+  original: Settings | null; readError: string; success: boolean; saved: () => void; reload: () => void
+}) {
+  const { t } = useI18n()
+  const [draft, setDraft] = useState<SetupDraft | null>(null)
+  const [reading, setReading] = useState(false)
+  const [conflict, setConflict] = useState(false)
+  const { busy, run, error, setError } = useBillingAction(onForbidden)
+  useDraftLeaveGuard(registerLeaveGuard, !!draft, busy || reading, false)
+  // Keep the first version and its price book together until the operator discards the edits.
+  const base = draft?.base ?? original
+  if (!base) return <ReadResult error={readError} retry={reload} />
+  const stale = conflict || !!original && base.revision !== original.revision
+  const current = draft ?? { base, products: base.products.map(editProduct), channels: base.channels }
+  const products = current.products.map((value, i) => prepareProduct(value, base.products[i]))
+  const invalid = products.some(item => !item.usd_cents || !item.cny_fen || !item.grant_micro_usd)
+  const mismatch = products.some((item, i) => {
+    const old = base.products[i]
+    return item.cny_fen !== old.cny_fen && item.qr_image && item.qr_image === old.qr_image ||
+      item.usd_cents !== old.usd_cents && item.payment_link && item.payment_link === old.payment_link
+  })
+  function changeChannel(code: string, patch: { enabled?: boolean; mode?: Mode }) {
+    setDraft({ ...current, channels: current.channels.map(channel => channel.code === code ? { ...channel, ...patch } : channel) })
+  }
+  return <form onSubmit={event => {
+    event.preventDefault()
+    if (invalid || mismatch || !draft || reading || stale || !original) return
+    const channels = draft.channels.map(({ code, enabled, mode, test }) => ({ code, enabled, mode, test }))
+    void run<Settings>(adminBase + '/settings', { revision: draft.base.revision, products, channels }, () => {
+      setDraft(null)
+      saved()
+    }, { method: 'PUT', onError: cause => {
+      if (cause instanceof IntakeError && cause.status === 409 && cause.code === 'billing_settings_changed') {
+        setConflict(true)
+      }
+    } })
+  }}>
+    {success && !draft && <p role="status">{t('收款设置已保存。')}</p>}
+    <p className="operations-note">{t('设置只对新订单生效。修改价格时请同时更换对应固定码或收款链接。收款环境由服务器控制，密钥仅在服务器配置。')}</p>
+    <fieldset className="admin-billing-edit" disabled={busy || reading || stale || !original}>
+      <legend className="visually-hidden">{t('支付渠道')}</legend>
+      <div className="admin-billing-channels">{current.channels.map(channel => {
+        const label = t(channelNames[channel.code])
+        const configured = channel.test ? channel.test_configured : channel.live_configured
+        return <div key={channel.code} className="admin-billing-item">
+          <div className="billing-row"><h3>{label}</h3><span className="billing-chip">{t(channel.test ? '测试环境' : '正式环境')}</span></div>
+          <label><input type="checkbox" checked={channel.enabled}
+            onChange={event => changeChannel(channel.code, { enabled: event.target.checked })} />{t('启用 {channel}', { channel: label })}</label>
+          <label>{t('{channel} 核对方式', { channel: label })}<select value={channel.mode}
+            onChange={event => changeChannel(channel.code, { mode: event.target.value as Mode })}>
+            {Object.entries(modeNames).map(([code, name]) => <option key={code} value={code}>{t(name)}</option>)}
+          </select></label>
+          <small>{t('自动支付配置')} · {t('测试环境')} {t(channel.test_configured ? '已配置' : '未配置')}
+            {' / '}{t('正式环境')} {t(channel.live_configured ? '已配置' : '未配置')}</small>
+          {channel.enabled && channel.mode === 'automatic' && !configured && <p className="billing-warning">{t('当前环境尚未配置自动支付。')}</p>}
+        </div>
+      })}</div>
+      <p className="muted">{t('上传固定码请使用 512 KB 以内的 PNG 或 JPEG。Stripe 仅接受对应固定金额的 Payment Link。')}</p>
+      <div className="admin-billing-products">
+        {base.products.map((original, i) => <FixedProduct key={original.code} value={current.products[i]} original={original}
+          change={patch => setDraft({ ...current, products: current.products.map((v, index) => index === i ? { ...v, ...patch } : v) })}
+          reading={setReading} />)}
+      </div>
+      {invalid && <p role="alert" className="billing-warning">{t('价格和额度须大于零。价格最多两位小数，额度最多六位小数。')}</p>}
+      {mismatch && <p role="alert" className="billing-warning">{t('价格已变更，请同步更换或清除对应的固定码或收款链接。')}</p>}
+      {error && !stale && <p role="alert" className="error-panel">{t(error)}</p>}
+      <div className="billing-row">
+        <button type="submit" className="button-primary" disabled={!draft || invalid || mismatch || stale || !original}>{t('保存收款设置')}</button>
+        {!stale && <button type="button" disabled={!draft} onClick={() => { setDraft(null); setError('') }}>{t('放弃修改')}</button>}
+      </div>
+    </fieldset>
+    {stale ? <div className="billing-row error-panel" role="alert">
+      <span>{t(conflict ? error : '收款设置已更新。本页修改尚未保存，请重新加载后再编辑。')}</span>
+      <button type="button" disabled={busy || reading} onClick={() => {
+        setDraft(null)
+        setConflict(false)
+        setError('')
+        reload()
+      }}>{t('放弃修改并重新加载')}</button>
+    </div> : !original && <ReadResult error={readError} retry={reload} />}
+  </form>
+}
+
+type PriceKey = keyof typeof priceLabels
+const priceKeys = Object.keys(priceLabels) as PriceKey[]
+const priceInputs = { model: '', input_micro_usd_per_million: '', cached_input_micro_usd_per_million: '',
+  output_micro_usd_per_million: '', cache_write_micro_usd_per_million: '', tool_micro_usd: '' }
+
+function ModelPrices({ active, onForbidden, registerLeaveGuard }: AdminProps) {
+  const { t } = useI18n()
+  const read = useOperationsRead<{ items: Price[] }>(adminBase + '/prices', onForbidden, active)
+  const [draft, setDraft] = useState(priceInputs)
+  const [saved, setSaved] = useState(false)
+  const { busy, error, run, setError } = useBillingAction(onForbidden)
+  useDraftLeaveGuard(registerLeaveGuard, draft !== priceInputs, busy, false)
+  return <section>
+    <h3>{t('模型与工具单价')}</h3>
+    <p className="muted">{t('模型单价按每百万 Token 的微美元数填写，工具单价按每次调用的微美元数填写。留空表示未知。新版只影响后续调用。')}</p>
+    <form className="admin-billing-form" onChange={() => setSaved(false)} onSubmit={event => {
+      event.preventDefault()
+      const prices = Object.fromEntries(priceKeys.map(key => [key, draft[key] === '' ? null : Number(draft[key])]))
+      if (!draft.model.trim() || Object.values(prices).some(v => v !== null && (!Number.isSafeInteger(v) || v < 0))) {
+        setError('请填写模型名称和非负整数单价。')
+        return
+      }
+      void run(adminBase + '/prices', { model: draft.model.trim(), ...prices }, () => {
+        setSaved(true)
+        setDraft(priceInputs)
+        read.reload()
+      })
+    }}>
+      <label>{t('模型名称')}<input required disabled={busy} value={draft.model} maxLength={128}
+        onChange={event => setDraft({ ...draft, model: event.target.value })} /></label>
+      {priceKeys.map(key => <label key={key}>{t(priceLabels[key])}
+        <input disabled={busy} type="number" min={0} step={1} value={draft[key]}
+          required={key !== 'cache_write_micro_usd_per_million' && key !== 'tool_micro_usd'}
+          onChange={event => setDraft({ ...draft, [key]: event.target.value })} /></label>)}
+      <button type="submit" className="button-primary" disabled={busy}>{t('保存新版单价')}</button>
+    </form>
+    {error && <p role="alert" className="error-panel">{t(error)}</p>}
+    {saved && <p role="status">{t('已保存新版单价。')}</p>}
+    {!read.data ? <ReadResult error={read.error} retry={read.reload} /> : read.data.items.map(item =>
+      <details key={item.model + ':' + item.version}><summary>{item.model} · {item.version}</summary>
+        <dl className="operations-facts">{priceKeys.map(key => <div key={key}><dt>{t(priceLabels[key])}</dt><dd>{item[key] ?? t('未知')}</dd></div>)}</dl>
+        <button type="button" disabled={busy} onClick={() => {
+          const values = { ...priceInputs, model: item.model }
+          for (const key of priceKeys) values[key] = String(item[key] ?? '')
+          setSaved(false)
+          setDraft(values)
+        }}>{t('用此版本填写')}</button>
+      </details>)}
+  </section>
+}
+
+export default function AdminSettings(props: AdminProps) {
+  const { t } = useI18n()
+  const [saved, setSaved] = useState(0)
+  const read = useOperationsRead<Settings>(adminBase + '/settings', props.onForbidden, props.active)
+  const invalidVersion = read.data && (!Number.isSafeInteger(read.data.revision) || read.data.revision < 0)
+  return <>
+    <h2>{t('套餐与收款设置')}</h2>
+    <SettingsForm original={invalidVersion ? null : read.data} {...props} success={saved > 0}
+      readError={invalidVersion ? '无法核实收款设置版本，请重新加载。' : read.error}
+      saved={() => { setSaved(n => n + 1); read.reload() }} reload={() => { setSaved(0); read.reload() }} />
+    <ModelPrices {...props} />
+    <AccountAudit key={saved} {...props} />
+  </>
+}

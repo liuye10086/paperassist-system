@@ -113,13 +113,21 @@ def list_projects(
                                 q=q if q is not None else '', project_type=project_type)
 
 
-@router.post("", status_code=201, response_model=Project)
+class ProjectDraft(BaseModel):
+    draft_id: str
+
+
+@router.post("", status_code=201, response_model=Project | ProjectDraft,
+             responses={202: {'model': ProjectDraft}})
 def create_project(project: ProjectInput, store: Store, response: Response,
-                   idempotency_key: Annotated[str | None, Header(alias='Idempotency-Key')] = None):
+                   idempotency_key: Annotated[str | None, Header(alias='Idempotency-Key')] = None,
+                   draft_id: Annotated[str | None, Header(alias='Billing-Draft-Id')] = None):
     data = project.model_dump()
     if project.thesis_requirements is not None:
         data['thesis_requirements'] = project.thesis_requirements.model_dump(exclude_unset=True)
-    result=store.create_project(**data,idempotency_key=idempotency_key)
+    result = store.create_project(**data, idempotency_key=idempotency_key, draft_id=draft_id)
+    if 'draft_id' in result:
+        response.status_code = 202
     if result.pop('_creation_replayed',False):
         response.status_code=200
     return result

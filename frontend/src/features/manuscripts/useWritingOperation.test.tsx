@@ -11,7 +11,12 @@ afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals()})
 it('loads previews, capabilities and request history automatically on StrictMode mount',async()=>{
  const bundle=bundleFixture();const fetcher=vi.fn(async(url:string)=>Response.json(url.endsWith('/writing-previews')?{items:[bundle],capabilities:{real_calls_enabled:true}}:{items:[liveRequest]}));vi.stubGlobal('fetch',fetcher)
  render(<StrictMode><WritingLive projectId="p1" manuscriptId="m1" version={manuscriptFixture.versions[0] as unknown as ManuscriptVersion} onPublished={vi.fn()}/></StrictMode>)
- expect(await screen.findByRole('option',{name:/b1 · 完整七部分初稿/})).toBeTruthy();expect(screen.getByText('服务端真实调用门禁已配置；账户可用性尚未验证。')).toBeTruthy();expect(await screen.findByRole('button',{name:'审核此原始候选'})).toBeTruthy();expect(fetcher.mock.calls.filter(([url])=>url.endsWith('/writing-previews'))).toHaveLength(2)
+ const preview=await screen.findByRole('option',{name:'写作预览 1 · 完整七部分初稿 · 英文'})
+ expect(preview).toHaveProperty('value',bundle.id)
+ expect(preview.textContent).not.toContain(bundle.id)
+ expect(screen.getByText('服务端真实调用门禁已配置；账户可用性尚未验证。')).toBeTruthy()
+ expect(await screen.findByRole('button',{name:'审核此原始候选'})).toBeTruthy()
+ expect(fetcher.mock.calls.filter(([url])=>url.endsWith('/writing-previews'))).toHaveLength(2)
 })
 function AutomaticRead(){const op=useWritingOperation()
  // The test models the real mount-triggered read, including StrictMode replay.

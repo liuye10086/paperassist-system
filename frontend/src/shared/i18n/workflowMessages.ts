@@ -146,7 +146,7 @@ export const workflowMessages: Record<string, string> = {
   "读取类型：formula": "Read type: formula",
 
   '已提交的绘图响应无法恢复，请联系管理员核对。': 'The submitted plot response cannot be recovered. Contact the administrator.',
-  '远端绘图文件已过期，无法继续下载。再次生成可能产生额外费用。': 'The remote plot files have expired and cannot be downloaded. Generating again may incur additional charges.',
+  '远端绘图文件已过期，无法继续下载。再次生成会使用项目额度。': 'The remote plot files have expired and cannot be downloaded. Generating again uses project credits.',
   '继续绘图任务': 'Continue the plot task',
   '绘图任务已排队，可继续浏览工作台。': 'The plot is queued. You can keep browsing the workspace.',
   '正在生成图表，可继续浏览工作台。': 'The plot is running. You can keep browsing the workspace.',
@@ -317,7 +317,7 @@ export const workflowMessages: Record<string, string> = {
   '请保存当前字段并执行对应配置的描述统计后，再生成图表。': 'Save the current fields and run descriptive statistics for that setup before generating a chart.',
   '上次提交状态不确定，不能确认是否已计费。': 'The last submission has an uncertain status, so billing cannot be confirmed. ',
   '上次生成失败。': 'The last generation failed. ',
-  '再次调用 API 可能产生额外费用，请确认后点击重试。': 'Another API call may incur additional charges. Select retry only after confirming.',
+  '再次调用 API 会使用项目额度，请确认后点击重试。': 'Another API call uses project credits. Select retry only after confirming.',
   '重试生成（再次调用 API）': 'Retry generation (another API call)',
   '使用 OpenAI 生成箱线图': 'Generate a boxplot with OpenAI',
   '重新读取图表': 'Reload chart',

@@ -1,3 +1,4 @@
+import { AuthIdentityContext } from '../auth/AuthIdentityContext'
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import ManuscriptWriting from './ManuscriptWriting'
@@ -80,7 +81,7 @@ it.each([false,true])('requires an explicit original-key retry for an unconfirme
   }
   return Response.json(url.endsWith('/manuscripts')?{items:[manuscriptFixture]}:url.endsWith('/writing-previews')?{items:[bundle],capabilities:{real_calls_enabled:true}}:url.endsWith('/writing-authorizations')?{items:[authorization]}:{items:[]})
  });vi.stubGlobal('fetch',fetcher)
- render(<WritingLive {...props}/>);await screen.findByRole('option',{name:/b1 · 完整七部分初稿/});await waitFor(()=>expect(screen.getByLabelText('选择已冻结预览').matches(':disabled')).toBe(false));fireEvent.change(screen.getByLabelText('选择已冻结预览'),{target:{value:'b1'}});await screen.findByText('完整 wire 字节与 SHA 已核对。');fireEvent.click(screen.getByText('批量写作与已有授权'));fireEvent.click(screen.getByRole('button',{name:'读取同项目稿件与授权'}));await screen.findByRole('option',{name:'auth1 · 有效'});fireEvent.change(screen.getByLabelText('明确选择已有授权'),{target:{value:'auth1'}});fireEvent.change(screen.getByLabelText('授权逻辑任务'),{target:{value:'task-1'}});expect(screen.getByRole('button',{name:'提交已授权写作'}).matches(':disabled')).toBe(false);expect(screen.queryByLabelText(/我确认执行当前精确/)).toBeNull()
+ render(<WritingLive {...props}/>);await screen.findByRole('option',{name:/写作预览 1 · 完整七部分初稿/});await waitFor(()=>expect(screen.getByLabelText('选择已冻结预览').matches(':disabled')).toBe(false));fireEvent.change(screen.getByLabelText('选择已冻结预览'),{target:{value:'b1'}});await screen.findByText('已核对预览字节数和摘要。');fireEvent.click(screen.getByText('批量写作与已有授权'));fireEvent.click(screen.getByRole('button',{name:'读取同项目稿件与授权'}));await screen.findByRole('option',{name:'授权 1 · 有效'});fireEvent.change(screen.getByLabelText('明确选择已有授权'),{target:{value:'auth1'}});fireEvent.change(screen.getByLabelText('授权逻辑任务'),{target:{value:'task-1'}});expect(screen.getByRole('button',{name:'提交已授权写作'}).matches(':disabled')).toBe(false);expect(screen.queryByLabelText(/我确认执行当前精确/)).toBeNull()
  const run=within(screen.getByRole('group',{name:'明确执行一个已授权任务'}))
  expect(run.getByText(/将写作材料.*发给/)).toBeTruthy()
  expect(run.getByText('查看发送范围和费用说明')).toBeTruthy()
@@ -90,7 +91,8 @@ it.each([false,true])('requires an explicit original-key retry for an unconfirme
   expect(posts).toHaveLength(1)
   fireEvent.click(screen.getByRole('button',{name:'使用原写作请求重试'}))
  }
- await screen.findByText('实际费用未知，请核对原始回执。')
+ await screen.findByText(/本次写作回执/)
+ expect(screen.queryByText('实际费用未知，请核对原始回执。')).toBeNull()
  expect(posts).toHaveLength(interrupted?2:1)
  expect(JSON.parse(String(posts[0].body))).toEqual({schema_version:2,bundle_id:'b1',bundle_sha256:bundle.bundle_sha256,authorization_id:'auth1',logical_task_id:'task-1'})
  if(interrupted){
@@ -103,7 +105,7 @@ it.each([false,true])('requires an explicit original-key retry for an unconfirme
 
 it.each(['reserved','released'] as const)('shows a %s call as not submitted without an executed provider receipt',async status=>{
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('/writing-previews')?{items:[],capabilities:{real_calls_enabled:false}}:{items:[unsubmittedRequest(status)]})))
- render(<WritingLive {...props}/>);fireEvent.click(await screen.findByRole('button',{name:'审核此原始候选'}));expect(screen.getByText(/尚未提交；没有供应商回执。/)).toBeTruthy();expect(screen.queryByText(/真实 provider 回执|离线模拟回执/)).toBeNull();expect(screen.getByText(status==='released'?'调用已释放，无执行回执。':'尚未提交，等待执行。')).toBeTruthy()
+ render(<AuthIdentityContext.Provider value={{ id: 'staff', email: 'staff@example.test', role: 'admin' }}><WritingLive {...props}/></AuthIdentityContext.Provider>);fireEvent.click(await screen.findByRole('button',{name:'审核此原始候选'}));expect(screen.getByText(/尚未提交；没有供应商回执。/)).toBeTruthy();expect(screen.queryByText(/真实 provider 回执|离线模拟回执/)).toBeNull();expect(screen.getByText(status==='released'?'调用已释放，无执行回执。':'尚未提交，等待执行。')).toBeTruthy()
 })
 
 it('uses the article contract and sends explicit article scope fields',async()=>{
@@ -115,7 +117,7 @@ it('uses the article contract and sends explicit article scope fields',async()=>
  fireEvent.change(screen.getByLabelText('受控写作方式'),{target:{value:'polish'}})
  const targetSections=screen.getByLabelText('目标章节') as HTMLSelectElement;targetSections.options[0].selected=true;fireEvent.change(targetSections)
  const targetParagraphs=screen.getByLabelText('目标段落') as HTMLSelectElement;targetParagraphs.options[0].selected=true;fireEvent.change(targetParagraphs)
- fireEvent.click(screen.getByRole('button',{name:'冻结完整外发预览'}));await waitFor(()=>expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(true))
+ fireEvent.click(screen.getByRole('button',{name:'冻结外发预览'}));await waitFor(()=>expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(true))
  const post=fetcher.mock.calls.find(([,init])=>init?.method==='POST')!;expect(JSON.parse(String(post[1]?.body))).toMatchObject({schema_version:4,document_kind:'sci',article_type:'methods',mode:'polish',target_sections:['discussion'],target_paragraph_ids:['discussion:1'],paragraph_plan:[]})
 })
 
@@ -125,8 +127,8 @@ it('reopens a nonresearch root in its article structure without a legacy writing
  await waitFor(()=>expect(screen.getByLabelText('受控写作方式').matches(':disabled')).toBe(false))
  expect(screen.getByLabelText('文章类型')).toHaveProperty('value','narrative_review')
  expect(screen.getByLabelText('文章类型与范围编辑').matches(':disabled')).toBe(true)
- expect(screen.queryByRole('option',{name:/b1 · 完整七部分初稿/})).toBeNull()
- fireEvent.click(screen.getByRole('button',{name:'冻结完整外发预览'}))
+ expect(screen.queryByRole('option',{name:/写作预览 1 · 完整七部分初稿/})).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'冻结外发预览'}))
  await waitFor(()=>expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(true))
  expect(JSON.parse(String(fetcher.mock.calls.find(([,init])=>init?.method==='POST')![1]?.body))).toMatchObject({schema_version:4,article_type:'narrative_review',mode:'full_draft'})
 })
@@ -138,7 +140,7 @@ it('serializes an explicit W1 paragraph lineage plan for restructure',async()=>{
  fireEvent.click(screen.getByLabelText('文章类型与范围编辑'));fireEvent.change(screen.getByLabelText('受控写作方式'),{target:{value:'expand_restructure'}})
  const targetSections=screen.getByLabelText('目标章节') as HTMLSelectElement;targetSections.options[0].selected=true;fireEvent.change(targetSections)
  const sources=screen.getByLabelText('来源段落 1') as HTMLSelectElement;expect(sources.value).toBe('discussion:1')
- fireEvent.click(screen.getByRole('button',{name:'冻结完整外发预览'}));await waitFor(()=>expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(true))
+ fireEvent.click(screen.getByRole('button',{name:'冻结外发预览'}));await waitFor(()=>expect(fetcher.mock.calls.some(([,init])=>init?.method==='POST')).toBe(true))
  const post=fetcher.mock.calls.find(([,init])=>init?.method==='POST')!;expect(JSON.parse(String(post[1]?.body))).toMatchObject({schema_version:4,mode:'expand_restructure',target_sections:['discussion'],paragraph_plan:[{id:expect.stringMatching(/^rewrite-/),section_id:'discussion',source_paragraph_ids:['discussion:1']}]})
 })
 
@@ -180,11 +182,11 @@ it.each(['research','narrative_review'] as const)('prepares the SCI customer %s 
  await waitFor(()=>expect(fetcher.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(1))
  expect(screen.getByLabelText('写作关键词（每行一项）')).toHaveProperty('value','cell fate\nlineage')
  expect(screen.queryByLabelText('受控写作关键词（每行一项）')).toBeNull()
- expect(screen.queryByRole('option',{name:/b1 · 完整七部分初稿/})).toBeNull()
+ expect(screen.queryByRole('option',{name:/写作预览 1 · 完整七部分初稿/})).toBeNull()
  const post=fetcher.mock.calls.find(([,init])=>init?.method==='POST')!
  expect(post[0].endsWith('/writing-previews')).toBe(true)
  expect(JSON.parse(String(post[1]?.body))).toMatchObject({schema_version:4,document_kind:'sci',article_type,keywords:['cell fate','lineage'],selected_source_ids:[],selected_evidence_ids:[]})
- for(const name of ['冻结完整外发预览','提交已授权写作','核对受控写作记录','明确创建批次授权'])expect(screen.queryByRole('button',{name})).toBeNull()
+ for(const name of ['冻结外发预览','提交已授权写作','核对受控写作记录','明确创建批次授权'])expect(screen.queryByRole('button',{name})).toBeNull()
  expect(screen.queryByLabelText('选择已冻结预览')).toBeNull()
 })
 

@@ -11,7 +11,7 @@ from app.domain.explanation_content import LIMITATIONS, VERSION, render_explanat
 from app.domain.model_usage.contracts import CallRequest, ModelPolicy
 from app.domain.model_usage.gateway import ModelGateway, ModelGatewayError, input_digest
 from app.domain.model_usage.service import ModelUsageService
-from app.domain.tasks.errors import classify_read_error
+from app.domain.tasks.errors import classify_read_error, error_category
 from app.domain.regression.common import NumericError
 from app.domain.tasks.numeric_failure import fail_numeric_task
 
@@ -60,7 +60,7 @@ def run_explanation_task(task_id, task_revision, *, config=None, directory=None,
         try:
             if exc.code in CONFIGURATION_ERRORS:
                 return repository.fail(lease, exc.code)
-            if exc.code in SOURCE_ERRORS | OUTPUT_ERRORS:
+            if exc.code in SOURCE_ERRORS | OUTPUT_ERRORS or error_category(exc.code) == 'budget':
                 return repository.fail(lease, exc.code)
         except LeaseLost:
             return None

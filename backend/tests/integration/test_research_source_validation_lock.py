@@ -94,11 +94,11 @@ def test_delivery_package_initial_source_validation_is_read_only(client, tmp_pat
     original = DeliveryService.require_sources
     observed = []
 
-    def validate(self, db, task, *, progress=None):
-        if progress is None:
+    def validate(self, db, task, *, progress=None, keep_bytes=True):
+        if progress is None and keep_bytes:
             assert db.execute('SHOW transaction_read_only').fetchone()['transaction_read_only'] == 'on'
             observed.append(task['id'])
-        return original(self, db, task, progress=progress)
+        return original(self, db, task, progress=progress, keep_bytes=keep_bytes)
 
     monkeypatch.setattr(DeliveryService, 'require_sources', validate)
     done = run_research_task(task['id'], task['revision'], task_type='delivery_package',

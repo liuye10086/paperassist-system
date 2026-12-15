@@ -87,7 +87,7 @@ it.each(['failed'])('only explicit %s retry adds retry and warns about cost', as
   const fetch = api({ ...empty, job: job(status) }); vi.stubGlobal('fetch', fetch); render(<AnalysisExplanation {...props} />)
   const retry = await screen.findByRole('button', { name: '重试生成解释（再次调用 API）' })
   await waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false))
-  expect(screen.getByText(/额外费用/)).toBeTruthy(); expect(fetch.mock.calls.every(call => !call[1]?.method)).toBe(true)
+  expect(screen.getByText(/再次调用 API 会使用项目额度/)).toBeTruthy(); expect(fetch.mock.calls.every(call => !call[1]?.method)).toBe(true)
   fireEvent.click(retry); await act(async () => {})
   expect(JSON.parse(fetch.mock.calls.find(call => call[1]?.method === 'POST')![1]!.body as string)).toEqual({ expected_revision: 1, figure_id: 'figure', retry: true, expected_predecessor_id: 'job', external_processing: { version: 1, confirmed: true, source_digest: 'source', labels: Object.fromEntries(disclosure.labels.map(label => [label.key, label.value])) } })
 })

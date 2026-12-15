@@ -184,9 +184,9 @@ def main(argv=None):
         email = normalize_email(args.user_email)
         config = get_database_config()
         with database_connection(config=config) as db:
-            user = db.execute('SELECT id FROM users WHERE email=%s AND active', (email,)).fetchone()
+            user = db.execute('SELECT id FROM users WHERE email=%s', (email,)).fetchone()
         if user is None:
-            print('未找到启用的目标账号。', file=sys.stderr)
+            print('未找到目标账号。', file=sys.stderr)
             return 1
         service = ModelReconciliationService(user['id'], config)
         if args.command == 'show':

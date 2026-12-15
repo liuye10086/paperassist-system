@@ -8,7 +8,7 @@ import { clearApiSession, setApiSession } from '../../shared/api/client'
 import { eventsFixture, taskFixture, usageFixture, workspaceFixture } from '../tasks/taskFixtures'
 const summary = {call_count:1,estimated_micro_usd:123,estimated_unknown_count:1,actual_micro_usd:null,actual_known_micro_usd:7,actual_unknown_count:1,reconciled_count:0,partial_count:0,pending_count:1,not_applicable_count:0,reserved_micro_usd:5,accounted_micro_usd:128,tool_call_count:0,input_tokens:{known:0,unknown_count:1},output_tokens:{known:10,unknown_count:0},total_tokens:{known:0,unknown_count:1}}
 const provenance = {openai_live:{...summary,call_count:0},synthetic_fixture:summary,unknown:{...summary,call_count:0}}
-const usage = {currency:'USD',period:{kind:'cumulative',timezone:'UTC',from:null,to:null},coverage:{historical_missing_is_zero:false},user_charge_enabled:false,quota:{configured:false},budget_scope:'cumulative_unfiltered',budgets:[],summary,by_provenance:provenance,items:[{id:'call1',user_id:'self',project_id:'p1',task_id:'t1',task_type:'boxplot',model:'fixture-model',status:'completed',provider_provenance:'synthetic_fixture',created_at:'2026-10-23T00:00:00Z',input_tokens:null,output_tokens:10,total_tokens:null,estimated_cost_micro_usd:null,reconciliation:{status:'pending',actual_micro_usd:null},reserved_micro_usd:5,accounted_micro_usd:128}],total:21,page:1,page_size:10,groups:[{key:'fixture-model',summary,by_provenance:provenance}],group_total:51,group_page:1,group_page_size:50}
+const usage = {currency:'USD',period:{kind:'cumulative',timezone:'UTC',from:null,to:null},coverage:{historical_missing_is_zero:false},billing_scope:'project',quota:{configured:false},budget_scope:'cumulative_unfiltered',budgets:[],summary,by_provenance:provenance,items:[{id:'call1',user_id:'self',project_id:'p1',task_id:'t1',task_type:'boxplot',model:'fixture-model',status:'completed',provider_provenance:'synthetic_fixture',created_at:'2026-10-23T00:00:00Z',input_tokens:null,output_tokens:10,total_tokens:null,estimated_cost_micro_usd:null,reconciliation:{status:'pending',actual_micro_usd:null},reserved_micro_usd:5,accounted_micro_usd:128}],total:21,page:1,page_size:10,groups:[{key:'fixture-model',summary,by_provenance:provenance}],group_total:51,group_page:1,group_page_size:50}
 const account = {id:'other',email:'other@example.test',role:'analyst',review_status:'approved',active:true,admin_revision:3,updated_at:1792700000,allowed_actions:['edit']}
 const pending = {user_id:'pending', email:'pending@example.test', display_name:'待审申请人',
   organization:'示例单位', submitted_at:1792700000, review_status:'pending', role:null, admin_revision:3}
@@ -52,7 +52,16 @@ async function accountRow(email = account.email) {
   return within((await screen.findByText(email)).closest('tr')!)
 }
 it('shows server-confirmed admin and own usage while preserving projects',async()=>{mount();await screen.findByRole('button',{name:'管理员'});expect(screen.getByText('Project workspace retained')).toBeTruthy();await admin();await screen.findByText('other@example.test');fireEvent.click(screen.getByRole('button',{name:'项目工作区'}));expect(screen.getByText('Project workspace retained')).toBeTruthy()})
-it('ordinary users only load own usage without user_id',async()=>{role='user';mount();fireEvent.click(await screen.findByRole('button',{name:'本人用量'}));await screen.findByText('fixture-model');expect(screen.queryByRole('button',{name:'管理员'})).toBeNull();expect(screen.queryByLabelText('用户标识')).toBeNull();expect(fetchMock.mock.calls.some(([u])=>u.startsWith('/api/v1/me/usage?')&&!u.includes('user_id'))).toBe(true)})
+it('ordinary users only load their own storage', async () => {
+ role='user'
+ mount()
+ fireEvent.click(await screen.findByRole('button',{name:'本人用量'}))
+ await screen.findByRole('heading',{name:'本人存储'})
+ expect(screen.queryByRole('button',{name:'管理员'})).toBeNull()
+ expect(screen.queryByLabelText('用户标识')).toBeNull()
+ expect(fetchMock.mock.calls.some(([u])=>u.startsWith('/api/v1/me/storage'))).toBe(true)
+ expect(fetchMock.mock.calls.some(([u])=>u.includes('/usage?'))).toBe(false)
+})
 it('disabled sessions have no operations entries',async()=>{active=false;mount();await waitFor(()=>expect(fetchMock).toHaveBeenCalled());await act(async()=>{});expect(screen.queryByRole('button',{name:'管理员'})).toBeNull();expect(screen.queryByRole('button',{name:'本人用量'})).toBeNull()})
 it('saves row role and status from the actions column and links the audit', async () => {
   mount()
@@ -89,7 +98,7 @@ it('reloads on revision conflicts and translates safe code', async () => {
 })
 it('only reads safe metadata for another owner and displays unknown attempt time',async()=>{mount();await admin('系统任务');fireEvent.click(await screen.findByRole('button',{name:'查看安全详情'}));await screen.findByText('此任务属于其他账号，仅可查看运营信息。');expect(fetchMock.mock.calls.some(([u])=>/\/tasks\/t1\/(workspace|events|model-usage)/.test(u))).toBe(false);expect(screen.queryByRole('link',{name:'在项目中打开'})).toBeNull();expect(screen.getAllByText('未知').length).toBeGreaterThan(0)})
 it('opens own TaskDetail and reuses exact retry contract',async()=>{own=true;mount();await admin('系统任务');fireEvent.click(await screen.findByRole('button',{name:'查看安全详情'}));fireEvent.click(await screen.findByRole('button',{name:'打开本人的任务详情'}));await act(()=>vi.dynamicImportSettled());fireEvent.click(await screen.findByRole('button',{name:'待处理'}));fireEvent.click(await screen.findByRole('button',{name:'重试原任务'}));await waitFor(()=>expect(fetchMock.mock.calls.some(([u])=>u==='/api/v1/tasks/t1/resume')).toBe(true));expect(JSON.parse(fetchMock.mock.calls.find(([u])=>u==='/api/v1/tasks/t1/resume')![1].body)).toEqual({operation:'retry',wait_id:null,expected_task_revision:3,input_version:taskFixture.input_version});fireEvent.click(screen.getByRole('button',{name:'返回任务安全详情'}));expect(screen.getByRole('link',{name:'在项目中打开'}).getAttribute('href')).toBe('#project=p1&section=tasks&task=t1')})
-it('separates provenance and never presents unknown tokens or actual spend as zero',async()=>{role='user';mount();fireEvent.click(await screen.findByRole('button',{name:'本人用量'}));fireEvent.click(screen.getByRole('button',{name:'来源口径'}));await screen.findByRole('region',{name:'已证实真实调用'});for(const source of ['已证实真实调用','合成验收样例','来源未知']){fireEvent.click(screen.getByRole('button',{name:source}));const current=screen.getByRole('region',{name:source});expect(within(current).getByText('未知（尚未完整核对）')).toBeTruthy();expect(within(current).getAllByText('已知 0；未知 1 次').length).toBeGreaterThan(0)}expect(screen.getByText('用户收费未启用')).toBeTruthy();expect(screen.getByText('容量配额未配置')).toBeTruthy();expect(screen.getAllByText(/0.000007/).length).toBeGreaterThan(0)})
+it('separates provenance and never presents unknown tokens or actual spend as zero',async()=>{role='admin';mount();fireEvent.click(await screen.findByRole('button',{name:'本人用量'}));fireEvent.click(screen.getByRole('button',{name:'来源口径'}));await screen.findByRole('region',{name:'已证实真实调用'});for(const source of ['已证实真实调用','合成验收样例','来源未知']){fireEvent.click(screen.getByRole('button',{name:source}));const current=screen.getByRole('region',{name:source});expect(within(current).getByText('未知（尚未完整核对）')).toBeTruthy();expect(within(current).getAllByText('已知 0；未知 1 次').length).toBeGreaterThan(0)}expect(screen.getByText('项目收款与额度请在付费管理中查看。')).toBeTruthy();expect(screen.queryByText('用户收费未启用')).toBeNull();expect(screen.getByText('容量配额未配置')).toBeTruthy();expect(screen.getAllByText(/0.000007/).length).toBeGreaterThan(0)})
 it('applies exact model grouping and independent call/group pages',async()=>{mount();await admin('用量统计');await screen.findAllByText('fixture-model');fireEvent.change(screen.getByLabelText('精确模型'),{target:{value:'exact-model'}});fireEvent.change(screen.getByLabelText('聚合维度'),{target:{value:'day'}});fireEvent.click(screen.getByRole('button',{name:'应用筛选'}));await waitFor(()=>expect(fetchMock.mock.calls.some(([u])=>u.includes('model=exact-model')&&u.includes('group_by=day'))).toBe(true));fireEvent.click(screen.getByRole('button',{name:'逐次调用'}));fireEvent.click(screen.getByRole('button',{name:'下一页调用'}));await waitFor(()=>expect(fetchMock.mock.calls.some(([u])=>u.includes('page=2')&&u.includes('group_page=1'))).toBe(true));fireEvent.click(screen.getByRole('button',{name:'聚合明细'}));fireEvent.click(screen.getByRole('button',{name:'下一页聚合'}));await waitFor(()=>expect(fetchMock.mock.calls.some(([u])=>u.includes('page=2')&&u.includes('group_page=2'))).toBe(true))})
 it('shows metrics coverage, safe logs and escaped audit reason',async()=>{mount();await admin('运行日志');await screen.findByText('/api/v1/tasks/{task_id}/retry');expect(screen.getAllByText('历史缺失采集不代表零；本次请求可能在下次刷新后出现。').length).toBeGreaterThan(0);fireEvent.click(screen.getByRole('button',{name:'请求指标'}));expect(await screen.findByText('请求数')).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'操作审计'}));await screen.findByText('<script>operator text</script>');expect(document.querySelector('script')).toBeNull();expect(screen.getByText('local-admin')).toBeTruthy()})
 it('renders English account filters',async()=>{setLocale('en');mount();await admin('Accounts','en');expect(await screen.findByRole('button',{name:'Apply filters'})).toBeTruthy();expect(screen.getByLabelText('Account search')).toBeTruthy()})
@@ -249,6 +258,28 @@ describe('permanent account deletion', () => {
     await screen.findByText('没有符合筛选条件的记录。')
   })
 
+  it('explains an unsettled billing block without exposing the server message or implying deletion', async () => {
+    let attempts = 0
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        attempts++
+        return Response.json({ detail: { code: 'account_billing_unsettled', message: 'untrusted response' } }, { status: 409 })
+      }
+      return url.startsWith('/api/v1/admin/users?')
+        ? Response.json({ items: [deletable], total: 1, page: 1, page_size: 10 }) : fixture(url, init)
+    })
+    mount()
+    await admin()
+    fireEvent.click((await accountRow()).getByRole('button', { name: '删除' }))
+    const dialog = within(screen.getByRole('dialog', { name: '永久删除账号' }))
+    fireEvent.click(dialog.getByRole('button', { name: '确认永久删除' }))
+    const message = await dialog.findByRole('alert')
+    expect(message.textContent).toBe('请先核查该账号未完成的订单并补发已付款权益。')
+    act(() => setLocale('en'))
+    expect(message.textContent).toBe('Review unfinished orders and grant any outstanding paid access or credits before deleting this account.')
+    expect(attempts).toBe(1)
+  })
+
   it('allows retry after incomplete cleanup takes the account out of the active filter', async () => {
     let attempts = 0
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
@@ -325,7 +356,7 @@ it('approves the role from the application row and shows the confirmed result in
 
 it('translates empty and safe error states in English',async()=>{setLocale('en');let error=false;fetchMock.mockImplementation(async(url:string,init?:RequestInit)=>url.startsWith('/api/v1/admin/users?')?error?Response.json({detail:{code:'admin_query_invalid',message:'SECRET'}},{status:422}):Response.json({items:[],total:0,page:1,page_size:10}):fixture(url,init));mount();await admin('Accounts','en');await screen.findByText('No records match these filters.');error=true;fireEvent.click(screen.getByRole('button',{name:'Refresh'}));await screen.findByText('Operational filters are invalid. Check identifiers and the time range.');expect(screen.queryByText('SECRET')).toBeNull()})
 it.each(['zh-CN','en'] as const)('renders all call states and uncertain-submission warning in %s',async(locale)=>{
- role='user';setLocale(locale)
+ role='admin';setLocale(locale)
  const states=['reserved','submitting','submitted','submission_unknown','completed','failed','released','future_status']
  const labels=locale==='en'?['Reserved, not submitted','Submitting','Submitted; waiting for result','Submission outcome unknown','Completed','Execution failed','Released before submission','Unknown']:['已预留，尚未提交','正在提交','已提交，等待结果','提交结果未知','已完成','执行失败','未提交已释放','未知']
  fetchMock.mockImplementation(async(url:string,init?:RequestInit)=>url.includes('/usage?')?Response.json({...usage,items:states.map(status=>({...usage.items[0],id:`call-${status}`,status})),total:states.length}):fixture(url,init))

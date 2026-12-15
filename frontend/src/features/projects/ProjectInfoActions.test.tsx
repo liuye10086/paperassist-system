@@ -1,3 +1,4 @@
+import { AuthIdentityContext } from '../auth/AuthIdentityContext'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
@@ -26,7 +27,7 @@ test('loads usage on first visit and retains its page and subview without cleari
   })
   vi.stubGlobal('fetch', fetcher)
   const user = userEvent.setup()
-  render(<Harness />)
+  render(<AuthIdentityContext.Provider value={{ id: 'staff', email: 'staff@example.test', role: 'admin' }}><Harness /></AuthIdentityContext.Provider>)
   expect(fetcher).not.toHaveBeenCalled()
   await user.click(screen.getByRole('tab', { name: '项目用量' }))
   await user.click(screen.getByRole('button', { name: '逐次调用' }))

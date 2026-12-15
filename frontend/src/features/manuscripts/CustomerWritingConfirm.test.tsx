@@ -86,13 +86,14 @@ it('prepares one writing preview on entry and reuses a preview with the same req
  expect(fetcher.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(0)
 })
 
-it('offers a generation action with a visible estimate and no checkbox after the free preview',async()=>{
+it('offers a generation action with a project credit notice and no checkbox after the free preview',async()=>{
  const fetcher=serve({previews:[],auths:[],requests:[],enabled:true})
  render(<WritingLive {...props}/>)
  await screen.findByText('本次将使用以下材料生成正文')
  const panel=within(screen.getByRole('region',{name:'生成正文确认'}))
  expect(panel.queryByRole('checkbox')).toBeNull()
- expect(panel.getByText(/单次调用预计最多 US\$0\.19/)).toBeTruthy()
+ expect(panel.getByText(/新生成的内容使用本项目额度/)).toBeTruthy()
+ expect(panel.queryByText(/US\$/)).toBeNull()
  await waitFor(()=>expect(panel.getByRole('button',{name:'生成正文'}).matches(':disabled')).toBe(false))
  expect(posts(fetcher,'/writing-authorizations')).toHaveLength(0)
  expect(posts(fetcher,'/writing-requests')).toHaveLength(0)
@@ -113,10 +114,10 @@ it('shows the English writing notice and overwrite decisions',async()=>{
  try{
   act(()=>setLocale('en'))
   expect(screen.getByRole('button',{name:'Generate text'})).toBeTruthy()
-  expect(screen.getByText(/The provider stores the response after submission/)).toBeTruthy()
-  expect(screen.getByText(/Sends .* to OpenAI, estimated up to US\$0.19 per call/)).toBeTruthy()
-  expect(translate('这一版已经生成过正文。再次生成会产生新的写作费用，之前的生成结果仍可查看。')).toBe('This version already has generated text. Generating again incurs a new writing charge; the earlier result stays available.')
-  expect(translate('保存后，这份稿件会按新材料更新为第 {next} 版。第 {revision} 版已生成的正文和核对结果不会带到新版本，需要重新生成正文并重新核对，重新生成会再次产生写作费用。',{next:3,revision:2})).toBe('After saving, this manuscript will be updated to version 3 with the new materials. The text and checks generated for version 2 will not carry over: you will need to generate the text again and recheck it, and generating again incurs a new writing charge.')
+  expect(screen.getByText(/The provider retains a record of the generation after submission/)).toBeTruthy()
+  expect(screen.getByText(/Sends .* to OpenAI, new generations use this project’s credits/)).toBeTruthy()
+  expect(translate('这一版已经生成过正文。再次生成会使用项目额度，之前的生成结果仍可查看。')).toBe('This version already has generated text. Generating again uses project credits. The earlier result stays available.')
+  expect(translate('保存后，这份稿件会按新材料更新为第 {next} 版。第 {revision} 版已生成的正文和核对结果不会带到新版本，需要重新生成正文并重新核对，重新生成会使用项目额度。',{next:3,revision:2})).toBe('After saving, this manuscript will be updated to version 3 with the new materials. The text and checks generated for version 2 will not carry over. You will need to generate and check the text again. Generating new text uses project credits.')
   expect(translate('第 {revision} 版、已下载的 Word 和已开始的返修保持原样，可以在历史中查看。',{revision:2})).toBe('Version 2, downloaded Word files and revision rounds already started stay unchanged and remain available in the history.')
  }finally{act(()=>setLocale('zh-CN'))}
 })
@@ -248,7 +249,7 @@ it('warns before generating again and creates a new authorization for the same p
  server.requests=[makeRequest({bundle_id:bundle.id,authorization_id:authIds[0],logical_task_id:'task-1'},bundle.request_json,0,{status:'succeeded',reason_code:null,error_code:null},rawSnapshot)]
  fetcher=serve(server)
  render(<WritingLive {...props}/>);await ready()
- expect(screen.getByText('这一版已经生成过正文。再次生成会产生新的写作费用，之前的生成结果仍可查看。')).toBeTruthy()
+ expect(screen.getByText('这一版已经生成过正文。再次生成会使用项目额度，之前的生成结果仍可查看。')).toBeTruthy()
  expect(screen.queryByRole('button',{name:'生成正文初稿'})).toBeNull()
  fireEvent.click(generate())
  await waitFor(()=>expect(posts(fetcher,'/writing-requests')).toHaveLength(1))
@@ -317,14 +318,15 @@ it('names the receiving service and storage scope only from the server',async()=
  serve({previews:[],auths:[],requests:[],enabled:true,capabilities:{provider:'OpenAI',storage_scope:'OpenAI stores background responses; selected material is transmitted externally.'}})
  const view=render(<WritingLive {...props}/>);await ready()
  expect(screen.getByText(/将写作材料、所选文献摘录和适用图件发给 OpenAI/)).toBeTruthy()
- expect(screen.getByText(/单次调用预计最多 US\$0\.19。/)).toBeTruthy()
+ expect(screen.getByText(/新生成的内容使用本项目额度。/)).toBeTruthy()
+ expect(screen.queryByText(/US\$/)).toBeNull()
  view.unmount();sessionStorage.clear()
  serve({previews:[],auths:[],requests:[],enabled:true,reserved:0})
  render(<WritingLive {...props}/>);await ready()
  expect(screen.getByText(/将写作材料、所选文献摘录和适用图件发给 外部写作服务/)).toBeTruthy()
  expect(screen.queryByText(/OpenAI/)).toBeNull()
  expect(screen.queryByText(/预计费用|US\$|免费/)).toBeNull()
- expect(screen.getByText(/按实际用量计费。/)).toBeTruthy()
+ expect(screen.getByText(/新生成的内容使用本项目额度。/)).toBeTruthy()
 })
 
 it('opens the science check by itself once the writing task succeeds',async()=>{
@@ -474,7 +476,7 @@ it('sends a single staff writing task from the same disclosed action without usi
  render(<WritingLive {...props} customerSci={undefined}/>)
  const generateOne=await screen.findByRole('button',{name:'生成正文'})
  await waitFor(()=>expect(generateOne.matches(':disabled')).toBe(false))
- expect(screen.getByText(/OpenAI.*US\$0\.23/)).toBeTruthy()
+ expect(screen.getByText(/OpenAI.*新生成的内容使用本项目额度/)).toBeTruthy()
  expect(posts(fetcher,'/writing-authorizations')).toHaveLength(0)
  fireEvent.click(generateOne)
  await waitFor(()=>expect(posts(fetcher,'/writing-requests')).toHaveLength(1))

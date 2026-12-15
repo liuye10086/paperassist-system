@@ -1,9 +1,9 @@
-"""New paid task types retain the public usage/receipt contract."""
-from tests.api.test_analysis import client
+"""New paid task types retain the administrator usage/receipt contract."""
 from tests.integration.test_batch05_figure_execution import complete_figure_bundle
 
 
-def test_project_and_task_usage_include_figure_and_explanation_calls(client, monkeypatch):
+def test_project_and_task_usage_include_figure_and_explanation_calls(cost_admin, monkeypatch):
+    client = cost_admin
     _, project, _, _ = complete_figure_bundle(client, monkeypatch)
     response = client.get(f'/api/v1/projects/{project}/model-usage')
     assert response.status_code == 200, response.text

@@ -400,3 +400,9 @@ delivery_artifact_sources = define_delivery_artifact_sources(metadata)
 
 from .statistics_legacy_export_schema import define_statistics_legacy_exports
 define_statistics_legacy_exports(metadata)
+
+from .billing_schema import define_billing_tables
+billing_tables = define_billing_tables(metadata)
+
+from .billing_usage_schema import define_billing_usage_tables
+define_billing_usage_tables(metadata)

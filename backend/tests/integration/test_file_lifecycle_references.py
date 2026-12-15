@@ -197,7 +197,7 @@ def test_malformed_producer_source_container_is_blocked(client, kind, bad):
 
 
 @pytest.mark.parametrize('damage', ['producer_owner','producer_project'])
-def test_artifact_public_sources_verify_result_fk_producer_scope(client, monkeypatch, damage):
+def test_artifact_public_sources_verify_result_fk_producer_scope(client, monkeypatch, damage, postgres_migration_config):
     from tests.integration.test_dataset_artifact_chain import complete_chain
     from tests.integration.test_project_ownership import account_client
     from tests.api.test_projects import create_project
@@ -212,8 +212,20 @@ def test_artifact_public_sources_verify_result_fk_producer_scope(client, monkeyp
     else:
         column, foreign = 'project_id', create_project(client)['id']
     hidden.append(foreign)
-    with database_connection(write=True) as db:
+    with database_connection() as db:
         task = db.execute('SELECT id FROM tasks WHERE result_figure_id=%s', (result['figure']['id'],)).fetchone()
+    if damage == 'producer_project':
+        # The new composite FK rejects this corruption on a metered task. Verify
+        # that protection before injecting legacy damage into this disposable schema.
+        from sqlalchemy.exc import IntegrityError
+        from app.db.database import migration_connection
+        with pytest.raises(IntegrityError) as rejected, database_connection(write=True) as db:
+            db.execute('UPDATE tasks SET project_id=%s WHERE id=%s', (foreign, task['id']))
+        assert rejected.value.orig.diag.constraint_name == 'billing_task_scope'
+        assert postgres_migration_config.schema.startswith('pa_test_')
+        with migration_connection(config=postgres_migration_config) as db:
+            db.execute('ALTER TABLE billing_tasks DROP CONSTRAINT billing_task_scope')
+    with database_connection(write=True) as db:
         db.execute(f'UPDATE tasks SET {column}=%s WHERE id=%s', (foreign, task['id']))
     value, page = assert_blocked_public_history(client, base, hidden)
     for kind in ('figures','explanations','reports'):

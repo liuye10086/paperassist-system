@@ -7,7 +7,7 @@ keeps tables, sequences, functions, triggers, seed rows and grants identical.
 Safety:
 - The template is built with the real ``migrate_database`` on first use and
   reused only while the migration sources are unchanged (the template name is
-  derived from a hash of ``alembic/versions``), so a changed migration builds a
+  derived from ``alembic/versions`` and ``app/db``), so a changed migration builds a
   new template.
 - Every clone is verified: Alembic head and object counts must match the
   template, otherwise the caller falls back to running migrations.
@@ -35,7 +35,9 @@ def enabled() -> bool:
 
 def template_name() -> str:
     digest = hashlib.sha256()
-    for path in sorted(_VERSIONS.glob('*')):
+    # Revisions that reuse a versioned SQLAlchemy definition also depend on its content.
+    definitions = _VERSIONS.parent.parent / 'app' / 'db'
+    for path in sorted([*_VERSIONS.glob('*'), *definitions.glob('*.py')]):
         if path.suffix in {'.py', '.sql'} and path.is_file():
             digest.update(path.name.encode())
             digest.update(path.read_bytes())

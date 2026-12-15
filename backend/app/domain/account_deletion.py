@@ -76,6 +76,18 @@ def delete_account(operator, target, expected_revision):
             _target(db, target, expected_revision)
             pending = db.execute('SELECT 1 FROM account_deletions WHERE user_id=%s', (target,)).fetchone()
             if not pending:
+                # Keep a buyer and their validated draft available until open receipts
+                # have been matched and any missing entitlement has been resolved.
+                # A locally cancelled checkout can still settle, even after automatic
+                # polling has stopped. Wait for the channel's final state.
+                if db.execute("""SELECT 1 FROM billing_orders WHERE user_id=%s AND
+                    (payment_status IN ('pending','review') OR grant_status='failed'
+                     OR (mode='automatic' AND (
+                        payment_status IN ('unpaid','processing')
+                        OR (payment_status='cancelled' AND provider_order_id IS NOT NULL
+                            AND coalesce(reason,'') NOT IN ('failed','cancelled'))
+                     ))) LIMIT 1""",(target,)).fetchone():
+                    raise StorageError('account_billing_unsettled','请先核查该账号未完成的订单并补发已付款权益。',409)
                 projects = [r['id'] for r in db.execute('SELECT id FROM projects WHERE owner_id=%s', (target,))]
                 assets = collect_account_assets(db, root, target, projects)
                 local_keys = [asset['object_key'] for asset in assets
@@ -85,8 +97,19 @@ def delete_account(operator, target, expected_revision):
                        OR EXISTS (SELECT 1 FROM storage_reservations s WHERE (s.namespace,s.object_key)=(o.namespace,o.object_key)
                                   AND s.project_id=ANY(%s))
                        OR (o.namespace=%s AND o.object_key=ANY(%s))''', (projects, projects, NAMESPACE, local_keys))]
+                # Erasure removes task-scoped calls. Keep only their anonymous daily financial totals.
+                from app.domain.model_usage.billing import archive_user_costs
+                archive_user_costs(db, target)
                 _erase_records(db, operator, target, expected_revision, {'root': str(root), 'files': assets})
                 _cleanup_storage_ledger(db, object_ids, assets)
+                # The financial archive retains amounts, settlement time and the transaction
+                # reference. Remove user input and any remaining payment destinations.
+                db.execute("""UPDATE billing_orders SET user_id=%s,project_name='—',request_key='closed:'||id,
+                        payment_url=NULL,qr_image=NULL,reason=NULL,next_check_at=NULL,
+                        payment_status=CASE WHEN payment_status='unpaid' THEN 'cancelled' ELSE payment_status END
+                    WHERE user_id=%s""",(DELETED_ACTOR_ID,target))
+                # Keep opaque actor IDs in the append-only financial audit and grant ledger.
+                # These tables never contain a project payload or an account email.
     except IntegrityError as exc:
         raise _error('account_delete_blocked') from exc
 

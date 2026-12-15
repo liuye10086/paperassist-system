@@ -24,7 +24,8 @@ def prepared(client):
         request_key='layout-one', layout={'source_sha256':catalog.json()['source_sha256']})
 
 
-def test_layout_catalog_create_idempotency_and_permissions(client):
+def test_layout_catalog_create_idempotency_and_permissions(cost_admin):
+    client = cost_admin
     path, source, request = prepared(client)
     saved = client.post(path, json=request)
     assert saved.status_code == 201, saved.text
@@ -256,10 +257,10 @@ def test_layout_failed_publication_never_exposes_candidate(client,monkeypatch,fa
         return raw
     monkeypatch.setattr('app.domain.layout_exports.execution.prepare_layout_docx',prepare)
     finish=TaskExecutionStore._finish
-    def fail_finish(self,db,task,status,code):
+    def fail_finish(self,db,task,status,code,*,requeuing=False):
         if failure=='transaction_rollback' and status=='succeeded' and task['task_type']=='layout_docx':
             raise RuntimeError('private controlled rollback')
-        return finish(self,db,task,status,code)
+        return finish(self,db,task,status,code,requeuing=requeuing)
     monkeypatch.setattr(TaskExecutionStore,'_finish',fail_finish)
     run_task(saved['task_id'],1)
     state=client.get(path+'/'+saved['id']).json()

@@ -1,3 +1,4 @@
+from tests.helpers.writing import frozen_writing_bundle
 import base64
 from io import BytesIO
 import json
@@ -112,7 +113,8 @@ def test_review_freezes_auto_and_specified_figures_and_exports_each_in_its_secti
         assert word.status_code == 200, word.text[:100] if word.status_code != 200 else ''
         document = Document(BytesIO(word.content))
         assert len(document.inline_shapes) == 3
-        assert caption in [p.text for p in document.paragraphs]
+        # Original images with no academic title use the caption on the numbered line.
+        assert [p.text for p in document.paragraphs if caption in p.text] == ['Figure 1  ' + caption]
 
         revision = selection | dict(revision_of_request_id=reader.split('/')[-2], target_sections=['introduction'],
                                     instructions='Clarify what Figure 1 illustrates.')
@@ -127,7 +129,7 @@ def test_review_freezes_auto_and_specified_figures_and_exports_each_in_its_secti
         assert [s['id'] for s in payload['original_draft']] == ['introduction']
         assert [item['number'] for item in payload['illustrations']] == [1, 2, 3]
         assert payload['revision_figure_context'] == [
-            dict(number=1, section_ids=['introduction'], title='Review illustration', caption=caption),
+            dict(number=1, section_ids=['introduction'], title='', caption=caption),
         ]
         revised_text = 'Figure 1 illustrates the scope of this review.'
         task = queue_write(client, project, root, revised_bundle, 'revise-with-image')
@@ -135,7 +137,7 @@ def test_review_freezes_auto_and_specified_figures_and_exports_each_in_its_secti
                                      paragraphs={'introduction': {'text': revised_text}})
         finished = run_manuscript_writing_task(task['id'], task['revision'], provider=provider)
         assert finished['status'] == 'succeeded', finished
-        assert provider.posts == [revised_bundle['wire_json']]
+        assert provider.posts == [frozen_writing_bundle(revised_bundle)['wire_json']]
         revised_path = root + '/writing-requests/' + task['id']
         revised = request(client, 'GET', revised_path)
         assert [s for s in revised['candidate']['sections'] if s['id'] != 'introduction'] == [
@@ -155,7 +157,7 @@ def test_review_freezes_auto_and_specified_figures_and_exports_each_in_its_secti
         provider = ChatStreamFixture(observe=lambda: None, prefix='Explain how Figure 3', advice=advice_text)
         finished = run_manuscript_writing_task(advice_task['id'], advice_task['revision'], provider=provider)
         assert finished['status'] == 'succeeded', finished
-        assert provider.posts == [advice_bundle['wire_json']]
+        assert provider.posts == [frozen_writing_bundle(advice_bundle)['wire_json']]
         advice_view = request(client, 'GET', root + '/writing-requests/' + advice_task['id'] + '/draft-reader?revision=1')
         assert advice_view['advice'] == advice_text and advice_view['draft'] is None
 
@@ -173,7 +175,7 @@ def test_review_freezes_auto_and_specified_figures_and_exports_each_in_its_secti
 
 def test_auto_placement_uses_a_unique_saved_theme_and_recovers_a_removed_target(postgres_migration_config):
     with TestClient(app) as client, TestClient(app) as foreign:
-        sign_in(client, 'review-themes@manuscript.test', 'customer')
+        customer = sign_in(client, 'review-themes@manuscript.test', 'customer')
         uploader = sign_in(foreign, 'unreleased-figure@manuscript.test', 'customer')
         settings = {k: v for k, v in SCI_SETTINGS.items() if k != 'figure_findings'}
         themes = [dict(id='overview', heading='Disease mechanisms', content='Mechanisms of disease.'),
@@ -203,6 +205,9 @@ def test_auto_placement_uses_a_unique_saved_theme_and_recovers_a_removed_target(
         config = alembic_config()
         with migration_connection(write=True) as db:
             config.attributes.update(database_config=postgres_migration_config, connection=db.raw_connection)
+            # Remove only the two test fixtures' free-account flags so the older
+            # figure migration can be reached without tripping the billing history guard.
+            db.execute('DELETE FROM billing_exemptions WHERE user_id IN (%s,%s)', (customer, uploader))
             with pytest.raises(RuntimeError, match='Caption-free figure placements'):
                 command.downgrade(config, '0090_material_submissions')
 

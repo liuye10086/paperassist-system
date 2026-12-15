@@ -1,4 +1,4 @@
-import type { Ref } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { PROJECT_PAGE_SIZE, typeNames, type Project } from './projectTypes'
 import { fileCountLabel, useI18n } from '../../shared/i18n'
 import './projectList.css'
@@ -22,6 +22,7 @@ type ProjectListProps = {
   onOpen: (projectId: string) => void
   onRetry: () => void
   presentation?: 'cards' | 'table'
+  cardStatus?: (item: Project) => ReactNode
   emptyMessage?: string
   typeLabels?: Record<Project['project_type'], string>
   /** Projects per page as requested by the host; analysts keep the shared default. */
@@ -31,7 +32,7 @@ type ProjectListProps = {
 }
 
 export default function ProjectList({ ref, items, total, query, searchDraft, loading, error,
-  onSearchDraftChange, onQueryChange, onOpen, onRetry, presentation = 'table',
+  onSearchDraftChange, onQueryChange, onOpen, onRetry, presentation = 'table', cardStatus,
   emptyMessage = '还没有项目，请先创建一个项目。', typeLabels = typeNames, pageSize = PROJECT_PAGE_SIZE, onCreate }: ProjectListProps) {
   const { t, locale } = useI18n()
   const pages = Math.max(1, Math.ceil(total / pageSize))
@@ -68,6 +69,7 @@ export default function ProjectList({ ref, items, total, query, searchDraft, loa
       {cards ? <div className="project-card-list">
         {items.map(project => <article key={project.id} className="research-project-card">
           <span className="project-type-badge">{t(typeLabels[project.project_type])}</span>
+          {cardStatus?.(project)}
           <h3><button type="button" className="project-name" onClick={() => onOpen(project.id)}>{project.name}</button></h3>
           <p>{project.research_topic}</p>
           <div className="research-project-meta"><span>{fileCountLabel(project.file_count)}</span>

@@ -454,7 +454,7 @@ def test_invalid_sci_scope_preview_is_a_422_input_error(monkeypatch):
     service.manuscripts=SimpleNamespace(assets=SimpleNamespace(customer=False),root=lambda *args:dict(current_revision=1),version=lambda *args:dict(id='version',task_id='task',snapshot_json=published_base()))
     monkeypatch.setattr(auth,'resolve_document_context',lambda *args,**kwargs:dict(document_kind='sci'))
     monkeypatch.setattr(auth,'resolve',lambda *args:None)
-    monkeypatch.setattr(auth,'changes',lambda *args:[])
+    monkeypatch.setattr(auth,'require_unchanged_writing_sources',lambda *args:None)
     body=request(mode='rewrite_section',target_section='unknown-section')
     with pytest.raises(StorageError) as error:service.preview('project','manuscript',body,'preview-key')
     assert error.value.status==422

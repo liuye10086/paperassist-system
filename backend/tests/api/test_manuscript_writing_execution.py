@@ -50,7 +50,8 @@ def test_default_writer_waits_without_authorization(client):
         assert db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n']==0
 
 
-def test_synthetic_async_writer_uses_one_submission_and_persists_traceable_candidate(client):
+def test_synthetic_async_writer_uses_one_submission_and_persists_traceable_candidate(cost_admin):
+    client = cost_admin
     task,endpoint=create(client);provider=WritingProvider(pending=True)
     waiting=run_manuscript_writing_task(task['id'],task['revision'],provider=provider)
     assert waiting['status']=='running',waiting

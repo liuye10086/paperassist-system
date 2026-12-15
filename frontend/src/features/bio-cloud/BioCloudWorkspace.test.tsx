@@ -1,3 +1,4 @@
+import { AuthIdentityContext } from '../auth/AuthIdentityContext'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import BioCloudWorkspace from './BioCloudWorkspace'
@@ -163,16 +164,24 @@ it.each(['FAILED','CANCELLED'])('does not offer cancellation after provider term
  await screen.findByText('S / L · STARsolo')
  expect(screen.queryByRole('button',{name:'请求取消云运行'})).toBeNull()
 })
-it('shows only administrator-verified estimated run fee and separates additional charges',async()=>{
+it('keeps the cloud transfer notice without internal pricing for a non-admin',async()=>{
  network({...capabilities,profiles:[{...profile,estimated_run_cost_usd:12.5}]})
  render(<BioCloudWorkspace projectId="p" active onSelectMatrix={()=>{}}/>)
+ await screen.findByText('STARsolo · human · ref')
+ fireEvent.change(screen.getByLabelText('云流程'),{target:{value:'profile'}})
+ expect(screen.queryByText(/USD 12.50|预计单次分析费|按显示报价/)).toBeNull()
+ expect(screen.getByText(/点击提交即确认所选材料可交给该境外服务分析/)).toBeTruthy()
+})
+it('shows only administrator-verified estimated run fee and separates additional charges',async()=>{
+ network({...capabilities,profiles:[{...profile,estimated_run_cost_usd:12.5}]})
+ render(<AuthIdentityContext.Provider value={{ id: 'staff', email: 'staff@example.test', role: 'admin' }}><BioCloudWorkspace projectId="p" active onSelectMatrix={()=>{}}/></AuthIdentityContext.Provider>)
  await screen.findByText('STARsolo · human · ref')
  fireEvent.change(screen.getByLabelText('云流程'),{target:{value:'profile'}})
  expect(screen.getByText('预计单次分析费：USD 12.50（管理员已核实报价）')).toBeTruthy()
  expect(screen.getByText(/S3、网络和日志费用另计/)).toBeTruthy()
 })
 it('does not invent estimated fee when profile quote is absent',async()=>{
- network();render(<BioCloudWorkspace projectId="p" active onSelectMatrix={()=>{}}/>)
+ network();render(<AuthIdentityContext.Provider value={{ id: 'staff', email: 'staff@example.test', role: 'admin' }}><BioCloudWorkspace projectId="p" active onSelectMatrix={()=>{}}/></AuthIdentityContext.Provider>)
  await screen.findByText('STARsolo · human · ref')
  fireEvent.change(screen.getByLabelText('云流程'),{target:{value:'profile'}})
  expect(screen.getByText('预计单次分析费：待核实。')).toBeTruthy()

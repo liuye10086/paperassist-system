@@ -62,6 +62,10 @@ class RequestIdMiddleware:
         async def logged_send(message):
             nonlocal response_status,candidate_overflow,candidate_json
             if message['type'] == 'http.response.start':
+                if path.startswith('/api/v1/admin/billing/'):
+                    # Legacy filter URLs may contain a receipt or an email.
+                    # Route matching is finished. Uvicorn logs the URL at send time.
+                    scope['query_string'] = b''
                 status = message['status']
                 response_status=status
                 headers={key.lower():value.lower() for key,value in message.get('headers',[])}

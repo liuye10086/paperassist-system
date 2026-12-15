@@ -12,6 +12,11 @@ import { taskDetailViews } from '../projects/reviewViews'
 import { isTaskId } from '../tasks/taskTypes'
 import { projectBase } from '../research-intake/api'
 import { useResearchRead } from '../research-results/api'
+import CustomerBilling from '../billing/CustomerBilling'
+import ProjectBalance, { BalanceLabel } from '../billing/ProjectBalance'
+import { useBillingRead } from '../billing/api'
+import { billingAddress, billingRoute, paymentReturn, type BillingRoute } from '../billing/route'
+import type { Balance, BillingDraft, Order } from '../billing/contracts'
 import CustomerDeliveries from './CustomerDeliveries'
 import CustomerLegacyTask from './CustomerLegacyTask'
 import CustomerMaterials, { ThesisMaterialOrganizer } from './CustomerMaterials'
@@ -47,7 +52,8 @@ const paperSteps = [
 const thesisSteps = [paperSteps[0], paperSteps[1], ['thesis-figures', '图件拼版'], ['school', '模板与资料整理'], paperSteps[2]] as const
 const sciSteps = [paperSteps[0], paperSteps[1], ['sci-figures', '图件拼版'], ['sci-template', '模板设定和资源配置'], paperSteps[2]] as const
 type Step = typeof analysisSteps[number][0] | typeof sciSteps[number][0] | typeof thesisSteps[number][0] | 'word' | 'reviews' | 'citations' | 'tasks' | 'journals'
-type Route = { projectId: string; step: Step; params?: URLSearchParams } | null
+type Route = { projectId: string; step: Step; params?: URLSearchParams; billing?: never }
+  | { billing: BillingRoute; projectId?: never; step?: never; params?: never } | null
 type RouteOptions = { confirmed?: boolean; replace?: boolean }
 const allowedSteps = new Set<string>([...analysisSteps, ...sciSteps, ...thesisSteps].map(([key]) => key))
 for (const key of ['word', 'reviews', 'citations', 'tasks', 'journals']) allowedSteps.add(key)
@@ -56,11 +62,17 @@ const navigationIndexKey = 'paperassistCustomerNavigationIndex'
 const customerPageSize = 12
 
 function readRoute(): Route {
+  const id = paymentReturn()
+  if (id) return { billing: { kind: 'order', id, followGrant: true } }
   return routeFromHash(window.location.hash)
 }
 
 function routeFromHash(hash: string): Route {
   const params = new URLSearchParams(hash.slice(1))
+  if (params.has('billing')) {
+    const billing = billingRoute(params)
+    return billing ? { billing } : null
+  }
   if (!params.has('customer-project')) return readLegacyCustomerRoute(hash)
   const projectId = params.get('customer-project')
   if (!validCustomerRouteId(projectId) || new Set(params.keys()).size !== [...params.keys()].length) return null
@@ -75,6 +87,7 @@ function routeFromHash(hash: string): Route {
 
 function address(route: Route) {
   if (!route) return ''
+  if (route.billing) return billingAddress(route.billing)
   const params = new URLSearchParams({ 'customer-project': route.projectId, step: route.step })
   route.params?.forEach((value, key) => params.append(key, value))
   return '#' + params.toString()
@@ -87,7 +100,8 @@ export default function CustomerWorkspace() {
   const navigationIndex = useRef(0)
   const restoringEntry = useRef(false)
   const [unavailable, setUnavailable] = useState('')
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState<true | BillingDraft | false>(false)
+  const [checkoutRevision, setCheckoutRevision] = useState(0)
   const [query, setQuery] = useState<ProjectListQuery>({ page: 1, q: '', type: '' })
   const [search, setSearch] = useState('')
   const [chapterRevision, setChapterRevision] = useState(0)
@@ -124,6 +138,8 @@ export default function CustomerWorkspace() {
   if (query.q) params.set('q', query.q)
   if (query.type) params.set('type', query.type)
   const list = useResearchRead<ProjectPage>(`/api/v1/projects?${params}`, !route)
+  const ids = list.data?.items?.map(item => encodeURIComponent(item.id)).join(',') ?? ''
+  const balances = useBillingRead<{items: Balance[]}>('/projects?ids=' + ids, !route && !!ids)
   const details = useResearchRead<Project>(projectId ? projectBase(projectId) : '', !!projectId && !projectUnavailable)
   const project = !details.error && !projectUnavailable && details.data?.id === projectId ? details.data : null
   const isAnalysis = project?.project_type === 'research'
@@ -165,6 +181,7 @@ export default function CustomerWorkspace() {
     // Any navigation by the customer supersedes a summary landing that has not arrived yet.
     setLanding(null)
     if (address(next) === address(currentRoute.current) || (!confirmed && !canLeave(next))) return
+    setCreating(false)
     currentRoute.current = next
     const url = window.location.pathname + window.location.search + address(next)
     if (replace) {
@@ -179,7 +196,12 @@ export default function CustomerWorkspace() {
   useEffect(() => {
     const savedIndex = window.history.state?.[navigationIndexKey]
     navigationIndex.current = Number.isInteger(savedIndex) ? savedIndex : 0
-    window.history.replaceState({ ...window.history.state, [navigationIndexKey]: navigationIndex.current }, '')
+    const returned = paymentReturn()
+    const url = new URL(window.location.href)
+    // A provider may append signatures and transaction references, even to an invalid return.
+    if (url.searchParams.has('billing_order')) url.search = ''
+    if (returned) url.hash = billingAddress({ kind: 'order', id: returned })
+    window.history.replaceState({ ...window.history.state, [navigationIndexKey]: navigationIndex.current }, '', url)
     const restore = () => {
       let nextIndex = window.history.state?.[navigationIndexKey]
       if (restoringEntry.current) {
@@ -203,6 +225,7 @@ export default function CustomerWorkspace() {
       navigationIndex.current = nextIndex
       currentRoute.current = next
       setLanding(null)
+      setCreating(false)
       setRoute(next)
     }
     const warn = (event: BeforeUnloadEvent) => {
@@ -301,7 +324,7 @@ export default function CustomerWorkspace() {
   // Copies the current parameters, so `return` and its location parameters stay in place.
   function updatePaperRoute(patch: Record<string, string | number | undefined>, confirmed = false, replace = false) {
     const current = currentRoute.current
-    if (!current || current.projectId !== projectId) return
+    if (!current || current.billing || current.projectId !== projectId) return
     const next = new URLSearchParams(current.params)
     for (const [key, value] of Object.entries(patch)) {
       if (value) next.set(key, String(value))
@@ -310,6 +333,16 @@ export default function CustomerWorkspace() {
     navigate({ ...current, step: activeStep, params: next }, { confirmed, replace })
   }
 
+  function enterProject(id: string, type: Project['project_type'], order?: Order) {
+    setCreating(false)
+    setQuery({ page: 1, q: '', type: '' })
+    setSearch('')
+    const firstStep = { research: 'upload', sci: 'materials', thesis: 'details' } as const
+    navigate({ projectId: id, step: order?.project_frozen || order?.product === 'topup' ? 'details' : firstStep[type] },
+      { confirmed: true, replace: !!order })
+  }
+
+  const orders = () => navigate({ billing: { kind: 'orders' } })
   return <WorkspaceFrame className="customer-workbench" homeLabel="返回我的项目" onHome={() => navigate(null)}
     location={route ? undefined : '我的项目'}
     sidebarAction={closeMenu => <button type="button" className="sidebar-create"
@@ -321,6 +354,10 @@ export default function CustomerWorkspace() {
         aria-label={t('我的项目')} title={t('我的项目')} onClick={() => { navigate(null); closeMenu() }}>
         <WorkspaceIcon name="folder" /><span className="sidebar-text">{t('我的项目')}</span>
       </button>
+      <button type="button" className="workspace-nav-item" aria-current={route?.billing ? 'page' : undefined}
+        aria-label={t('我的订单')} title={t('我的订单')} onClick={() => { orders(); closeMenu() }}>
+        <WorkspaceIcon name="receipt" /><span className="sidebar-text">{t('我的订单')}</span>
+      </button>
       {project && <div className="sidebar-current">
         <p className="sidebar-label">{t('当前项目')}</p>
         <button type="button" className="workspace-nav-item current-project-name" aria-current="page"
@@ -330,7 +367,11 @@ export default function CustomerWorkspace() {
         </button>
       </div>}
     </nav>}>
-    <div className={route ? 'customer-workspace' : 'customer-workspace project-list-panel'}>
+    {route?.billing ? <CustomerBilling key={address(route) + ':' + checkoutRevision} route={route.billing}
+      navigate={(billing, replace) => navigate({ billing }, { replace })}
+      onEdit={setCreating} onHome={() => navigate(null)} onProject={openProject}
+      onGranted={order => { if (order.project_id) enterProject(order.project_id, order.project_type, order) }} />
+      : <div className={route ? 'customer-workspace' : 'customer-workspace project-list-panel'}>
       {!route && <>
         <div className="customer-section-heading">
           <h1 ref={projectListHeading} tabIndex={-1}>{t('我的项目')}</h1>
@@ -339,6 +380,10 @@ export default function CustomerWorkspace() {
           query={query} searchDraft={search} loading={list.loading || (!list.data && !list.error)} error={list.error}
           onSearchDraftChange={setSearch} onQueryChange={setQuery} onOpen={openProject} onRetry={list.refresh}
           presentation="cards" typeLabels={customerProjectTypeNames}
+          cardStatus={item => {
+            const value = balances.data?.items?.find(balance => balance.project_id === item.id)
+            return value && (value.frozen ? <span className="billing-chip">{t('已冻结')}</span> : <BalanceLabel balance={value} />)
+          }}
           emptyMessage="还没有项目。新建一个项目，开始数据分析或论文写作。" onCreate={() => { if (canLeave()) setCreating(true) }} />
       </>}
       {route && projectUnavailable && <div className="customer-section">
@@ -353,6 +398,8 @@ export default function CustomerWorkspace() {
         <p role="status">{t('正在读取项目……')}</p>
       </div>}
       {route && project && <>
+        <ProjectBalance key={'balance-' + project.id} projectId={project.id} onOrders={orders}
+          onTopup={() => navigate({ billing: { kind: 'topup', id: project.id } })} />
         <WorkspaceSteps current={projectSteps.findIndex(([key]) => key === activeStep)} steps={projectSteps.map(([key, title]) => ({
           title, action: () => chooseStep(key),
         }))} />
@@ -450,13 +497,13 @@ export default function CustomerWorkspace() {
               openSearch={oldLiterature || requestedStep === 'citations'} />}
         </div>
       </>}
-    </div>
-    {creating && <CustomerProjectCreate onClose={() => setCreating(false)} onCreated={created => {
-      setCreating(false)
-      setQuery({ page: 1, q: '', type: '' })
-      setSearch('')
-      const firstStep = { research: 'upload', sci: 'materials', thesis: 'details' } as const
-      navigate({ projectId: created.id, step: firstStep[created.project_type] }, { confirmed: true })
-    }} />}
+    </div>}
+    {creating && <CustomerProjectCreate restored={creating === true ? undefined : creating}
+      onClose={() => setCreating(false)} onCreated={created => enterProject(created.id, created.project_type)}
+      onCheckout={id => {
+        setCreating(false)
+        setCheckoutRevision(value => value + 1)
+        navigate({ billing: { kind: 'draft', id } }, { confirmed: true, replace: creating !== true })
+      }} />}
   </WorkspaceFrame>
 }

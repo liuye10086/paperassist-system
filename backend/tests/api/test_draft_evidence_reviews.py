@@ -12,6 +12,7 @@ from tests.api.test_manuscript_writing_live import authorize, request_v2
 from tests.api.test_manuscripts import body
 from tests.integration.test_customer_sci_to_word import SciFixtureProvider, create_fact, request, selected_pubmed_reference
 from tests.integration.test_literature_assistance import SyntheticProvider
+from tests.helpers.literature import internal_call
 
 
 def make_cited_draft(client):
@@ -161,7 +162,7 @@ def test_disabling_new_checks_after_post_still_gets_and_accounts_for_the_respons
 
 def test_draft_checks_require_consent_and_one_charge_for_one_frozen_selection(monkeypatch):
     with TestClient(app) as client, TestClient(app) as other:
-        sign_in(client,'evidence-owner@example.test','customer')
+        owner = sign_in(client,'evidence-owner@example.test','customer')
         sign_in(other,'evidence-other@example.test','customer')
         reader, root, payload, selection, quote = make_cited_draft(client)
         path = reader+'/evidence-reviews'
@@ -176,7 +177,16 @@ def test_draft_checks_require_consent_and_one_charge_for_one_frozen_selection(mo
         execution = installed_execution_policy()
         estimate = reserve_micro_usd(ModelPolicy.model_validate(execution['policy']), execution['input_token_allowance'])
         before = client.get(path, params=history).json()
-        assert before['call_estimate_micro_usd'] == estimate
+        assert 'call_estimate_micro_usd' not in before
+        # Public responses omit cost. The internal execution policy still uses the same reserve.
+        from app.domain.literature_assistance.draft_review import DraftEvidenceReviews
+        from app.domain.report_collections.service import scoped_store
+        project, _, manuscript, _, writing_id, _ = reader.removeprefix('/api/v1/projects/').split('/')
+        internal = DraftEvidenceReviews(scoped_store(owner)).list(
+            project, manuscript, writing_id, 1, selection['section_id'], selection['paragraph_id'],
+            selection['part_index'], selection['reference_id'])
+        assert internal.pop('call_estimate_micro_usd') == estimate
+        assert internal == before
         assert before['items'] == [] and before['is_current']
         assert before['can_submit'] is True
         assert client.post(preview,json=dict(selection, sentence='Private text from a different draft.')).status_code == 409
@@ -207,7 +217,7 @@ def test_draft_checks_require_consent_and_one_charge_for_one_frozen_selection(mo
         check = request(client,'GET',path,params=history)['items'][0]
         assert check['result']['status'] == 'partial'
         assert check['result']['evidence_ids'] == selection['evidence_ids']
-        assert check['model_calls'][0]['usage']['total_tokens'] == 150
+        assert internal_call(job, check)['usage']['total_tokens'] == 150
         assert check['model_calls'][0]['provenance'] == 'synthetic_fixture'
         with database_connection() as db:
             from app.maintenance.literature_assistance_audit import audit_literature_assistance

@@ -1,4 +1,5 @@
 """Configuration consumption with synthetic providers, never external transport."""
+from tests.helpers.writing import frozen_writing_bundle
 from copy import deepcopy
 import json
 import pytest
@@ -38,10 +39,13 @@ def test_old_bundle_authorization_and_fake_post_keep_price_instruction_and_caps(
     task=response.json()['task']
     provider=LiveFixture()
     assert run_manuscript_writing_task(task['id'],task['revision'],provider=provider)['status']=='succeeded'
-    assert provider.posts==[bundle['wire_json']]
+    original_bundle = frozen_writing_bundle(bundle)
+    assert provider.posts==[original_bundle['wire_json']]
     newer=post(client,root+'/writing-previews',bundle['request_json'],'new-preview').json()
     assert 'Use short paragraphs.' in json.loads(newer['wire_json'])['instructions']
-    assert newer['policy_json']['price']['version']=='synthetic-v2'
+    assert 'price' not in newer['policy_json']
+    next_bundle = frozen_writing_bundle(newer)
+    assert next_bundle['policy_json']['price']['version']=='synthetic-v2'
     assert 'logical_task_cap_micro_usd' not in client.get(root+'/writing-previews').json()['capabilities']
     authorization_path=root.split('/manuscripts/')[0]+'/writing-authorizations'
     authorization_request=dict(schema_version=2,confirmed=True,tasks=[dict(logical_task_id='task-'+str(i),bundles=[dict(bundle_id=newer['id'],bundle_sha256=newer['bundle_sha256'])]) for i in range(4)])
@@ -53,14 +57,14 @@ def test_old_bundle_authorization_and_fake_post_keep_price_instruction_and_caps(
     assert next_response.status_code==202,next_response.text
     next_task=next_response.json()['task'];next_provider=LiveFixture()
     assert run_manuscript_writing_task(next_task['id'],next_task['revision'],provider=next_provider)['status']=='succeeded'
-    assert next_provider.posts==[newer['wire_json']]
+    assert next_provider.posts==[next_bundle['wire_json']]
     with database_connection() as db:
         call=db.execute('SELECT price_snapshot FROM model_calls WHERE task_id=%s',(task['id'],)).fetchone()
-        assert call['price_snapshot']==bundle['policy_json']['price']
+        assert call['price_snapshot']==original_bundle['policy_json']['price']
         binding=db.execute("SELECT version_id FROM admin_configuration_bindings WHERE kind='task' AND object_id=%s",(task['id'],)).fetchone()
         assert binding['version_id']==one['id']
         next_call=db.execute('SELECT price_snapshot FROM model_calls WHERE task_id=%s',(next_task['id'],)).fetchone()
-        assert next_call['price_snapshot']==newer['policy_json']['price'] and next_call['price_snapshot']!=call['price_snapshot']
+        assert next_call['price_snapshot']==next_bundle['policy_json']['price'] and next_call['price_snapshot']!=call['price_snapshot']
     assert switch(admin,one,2,'back','rollback').status_code==200
     after=post(client,root+'/writing-previews',bundle['request_json'],'rollback-preview').json()
     assert after['wire_json']==bundle['wire_json']

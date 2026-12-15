@@ -26,7 +26,7 @@ export default function OverwriteConfirm({ revision, busy, onConfirm, onCancel }
     onCancel={event => { event.preventDefault(); if (!busy) onCancel() }}>
     <h2 id={`${id}-title`}>{t('覆盖之前的写作材料？')}</h2>
     <div id={`${id}-body`}>
-      <p>{t('保存后，这份稿件会按新材料更新为第 {next} 版。第 {revision} 版已生成的正文和核对结果不会带到新版本，需要重新生成正文并重新核对，重新生成会再次产生写作费用。', { next: revision + 1, revision })}</p>
+      <p>{t('保存后，这份稿件会按新材料更新为第 {next} 版。第 {revision} 版已生成的正文和核对结果不会带到新版本，需要重新生成正文并重新核对，重新生成会使用项目额度。', { next: revision + 1, revision })}</p>
       <p>{t('第 {revision} 版、已下载的 Word 和已开始的返修保持原样，可以在历史中查看。', { revision })}</p>
     </div>
     <div className="manuscript-overwrite-actions">

@@ -1,7 +1,7 @@
 """Frozen-price integer estimates, preserving uncertainty rather than zeroing it."""
 from app.domain.model_usage.contracts import MAX_ACCOUNTED_MICRO_USD, MAX_MICRO_USD
 from app.domain.model_usage.sol_policy import (
-    GPT_62_SOL, GPT_62_SOL_LONG_INPUT_THRESHOLD, GPT_62_SOL_STANDARD_PRICE_VERSION,
+    ADMIN_STANDARD_PRICE_PREFIX, GPT_62_SOL, GPT_62_SOL_LONG_INPUT_THRESHOLD, GPT_62_SOL_STANDARD_PRICE_VERSION,
 )
 
 MILLION = 1_000_000
@@ -22,7 +22,8 @@ def _token_rates(price, input_tokens):
     writes = price.cache_write_micro_usd_per_million or 0
     output = price.output_micro_usd_per_million
     # This published Standard price charges the long rates for the whole request.
-    if (price.model == GPT_62_SOL and price.version == GPT_62_SOL_STANDARD_PRICE_VERSION
+    standard = price.version == GPT_62_SOL_STANDARD_PRICE_VERSION or price.version.startswith(ADMIN_STANDARD_PRICE_PREFIX)
+    if (price.model == GPT_62_SOL and standard
             and input_tokens > GPT_62_SOL_LONG_INPUT_THRESHOLD):
         return regular * 2, cached * 2, writes * 2, output * 3 // 2
     return regular, cached, writes, output
@@ -34,6 +35,30 @@ def reserve_micro_usd(policy, input_token_allowance, tool_reserve_micro_usd=0):
     amount = _ceil_micro(input_token_allowance * max(regular_rate, cached_rate, write_rate)
                          + policy.max_output_tokens * output_rate)
     return amount + tool_reserve_micro_usd
+
+
+def reliable_token_estimate(price, measured, tool_cost_micro_usd):
+    """Price only proven categories. A rough full estimate still belongs to the original usage record."""
+    amount = measured['estimated_cost_micro_usd']
+    if measured['reason_code'] in (None, 'tool_cost_unknown'):
+        return amount - (tool_cost_micro_usd or 0) if amount is not None else None
+    if measured['reason_code'] not in ('usage_missing', 'price_unsupported'):
+        return None
+    usage = measured['provider_usage'] or {}
+    inputs = usage.get('input_tokens')
+    if inputs is None:  # The input threshold can change even the output rate.
+        return None
+    regular_rate, cached_rate, write_rate, output_rate = _token_rates(price, inputs)
+    details = usage.get('input_tokens_details', {})
+    cached = details.get('cached_tokens', 0)
+    written = details.get('cache_write_tokens', 0)
+    classified = {'cached_tokens', 'cache_write_tokens'} <= details.keys()
+    regular = inputs - cached - written if classified else 0
+    if 'cache_write_tokens_details' in details:
+        # A partial breakdown cannot establish the TTL of the remaining writes.
+        written = details['cache_write_tokens_details'].get('ttl_30m_tokens', 0)
+    return _ceil_micro(regular * regular_rate + cached * cached_rate + written * write_rate
+                       + usage.get('output_tokens', 0) * output_rate)
 
 
 def estimate_usage(price, usage, *, tools=None, tool_cost_micro_usd=None):

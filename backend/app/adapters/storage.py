@@ -175,11 +175,11 @@ class ProjectStore(MaterialVisibility):
         return dict(row)
 
     def create_project(self, name: str, research_topic: str, project_type: str, default_output_language: str = 'zh-CN',
-                       *, delivery_kinds=None, sci_settings=None, thesis_requirements=None, idempotency_key=None):
+                       *, delivery_kinds=None, sci_settings=None, thesis_requirements=None, idempotency_key=None,
+                       draft_id=None):
         if default_output_language not in ('zh-CN', 'en'):
             raise StorageError('project_language_invalid', '项目默认输出语言仅支持中文或英文。', 422)
         from app.domain.research_intake.service import digest, request_key
-        from app.adapters.research_intake_store import initialize_intake
         body = dict(name=name, research_topic=research_topic, project_type=project_type,
                     default_output_language=default_output_language)
         if project_type == 'research':
@@ -198,8 +198,6 @@ class ProjectStore(MaterialVisibility):
             if not self.owner_id:
                 raise StorageError('research_requirement_invalid', '建项回执须绑定项目所有者。', 422)
             creation_digest = digest(body)
-        project_id = str(uuid4())
-        now = datetime.now(timezone.utc).isoformat()
         with self.connection(write=True) as db:
             if creation_digest is not None:
                 replay = db.execute('SELECT project_id,creation_digest FROM research_intakes WHERE owner_id=%s AND creation_request_key=%s',(self.owner_id,idempotency_key)).fetchone()
@@ -217,18 +215,35 @@ class ProjectStore(MaterialVisibility):
                     raise sci_target_journal_required()
             if self.customer and project_type == 'research' and delivery_kinds != ['analysis']:
                 raise StorageError('research_requirement_invalid', '分析项目建项须选择数据分析交付。', 422)
-            db.execute("""INSERT INTO projects
-                (id, name, research_topic, project_type, created_at, updated_at, owner_id, default_output_language)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                       (project_id, name, research_topic, project_type, now, now, self.owner_id, default_output_language))
-            from app.domain.storage_governance.service import initialize_policy
-            initialize_policy(db,'project',project_id)
-            initialize_intake(db,project_id,self.owner_id,project_type,delivery_kinds=delivery_kinds,
-                              creation_key=idempotency_key,creation_digest=creation_digest,sci_settings=sci_settings)
-            if thesis_requirements is not None:
-                from app.domain.school_templates.thesis_requirements import initialize_thesis_requirements
-                initialize_thesis_requirements(db, self, project_id, thesis_requirements, default_output_language)
+            if self.customer:
+                from app.domain.billing.orders import prepare_draft
+                if thesis_requirements is not None:
+                    from app.domain.school_templates.thesis_length import validate_new_override
+                    validate_new_override(default_output_language, thesis_requirements.get('length_override'))
+                pending = prepare_draft(db, self.owner_id, body, idempotency_key, creation_digest, draft_id)
+                if pending:
+                    return {'draft_id': pending}
+            project_id = self._insert_project(db, body, idempotency_key, creation_digest)
         return self.project(project_id)
+
+    def _insert_project(self, db, body, idempotency_key, creation_digest):
+        """Insert an already validated project and its receipt in the caller's transaction."""
+        from app.adapters.research_intake_store import initialize_intake
+        project_id = str(uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        db.execute("""INSERT INTO projects
+            (id, name, research_topic, project_type, created_at, updated_at, owner_id, default_output_language)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                   (project_id, body['name'], body['research_topic'], body['project_type'], now, now,
+                    self.owner_id, body['default_output_language']))
+        from app.domain.storage_governance.service import initialize_policy
+        initialize_policy(db,'project',project_id)
+        initialize_intake(db,project_id,self.owner_id,body['project_type'],delivery_kinds=body.get('delivery_kinds'),
+                          creation_key=idempotency_key,creation_digest=creation_digest,sci_settings=body.get('sci_settings'))
+        if 'thesis_requirements' in body:
+            from app.domain.school_templates.thesis_requirements import initialize_thesis_requirements
+            initialize_thesis_requirements(db, self, project_id, body['thesis_requirements'], body['default_output_language'])
+        return project_id
 
     def project_creation_request(self, key):
         from app.domain.research_intake.service import request_key

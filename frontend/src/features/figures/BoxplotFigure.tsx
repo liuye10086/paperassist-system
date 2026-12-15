@@ -81,17 +81,28 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
   const [imageError, setImageError] = useState(false)
   const [imageAttempt, setImageAttempt] = useState(0)
   const [attempt, setAttempt] = useState(0)
-  const [storageCapability,setStorageCapability]=useState<{id:string;revision:number;retry:boolean}|null>(null)
+  const [recovery, setRecovery] = useState<{
+    id: string; revision: number; attempt: number; result: 'resume' | 'no-retry' | 'unavailable'
+  } | null>(null)
   const active = useRef(true)
   const action = useRef<AbortController | null>(null)
   const reading = useRef<AbortController | null>(null)
   const task = state?.task
-  const storageFailure=task?.status==='failed'&&task.error_code?.startsWith('storage_')
-  const storageRetry=storageCapability?.id===task?.id&&storageCapability?.revision===task?.revision&&storageCapability?.retry
+  const storageFailure = task?.status === 'failed' && task.error_code?.startsWith('storage_')
+  const frozenFailure = task?.status === 'failed' && task.error_code === 'billing_frozen'
+  const needsCapability = storageFailure || frozenFailure
+  const recoveryTask = needsCapability ? task?.id : null
+  const recoveryRevision = needsCapability ? task?.revision : null
+  const capability = recovery?.id === recoveryTask && recovery?.revision === recoveryRevision && recovery?.attempt === attempt
+    ? recovery.result : null
+  // A frozen task can already have a recoverable provider receipt. Only a matching
+  // workspace revision that explicitly rules out retry can start a fresh generation.
+  const canResume = capability === 'resume'
+  const blockReplacement = storageFailure || frozenFailure && (capability !== 'no-retry' || task.reason_code === 'submission_unknown')
   const legacyMode=!task&&state?.job?.status==='failed'?state.job.recovery_mode:null
   const legacyRecover=legacyMode==='local_candidate'||legacyMode==='original_response'
   const legacyBlocked=legacyMode==='blocked'
-  const originalRecovery=legacyRecover||!!(storageFailure&&storageRetry)
+  const originalRecovery = legacyRecover || canResume
   const running = !!state && needsPoll(state)
   const hasCurrentFigure=!!state?.figure&&state.generation_compatible!==false
   const matchingFigure = hasCurrentFigure && state.figure?.setup_revision === revision && state.figure.analysis_run_id === runId
@@ -101,17 +112,33 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
   const unavailable = !hasCurrentFigure && task?.error_code === 'model_response_not_found'
   const expired = !hasCurrentFigure && task?.error_code === 'plot_container_expired'
   const legacyWait = !hasCurrentFigure && task?.status === 'waiting_confirmation' && task.reason_code === 'budget_exceeded'
-  const resume = !hasCurrentFigure && !unavailable && (!storageFailure||storageRetry) && (legacyWait || (task?.status === 'failed' && !!task.error_code && !outputFailures.has(task.error_code)))
-  const retry = !hasCurrentFigure && !storageFailure && !legacyRecover && !legacyBlocked && (task ? task.status === 'failed' && !resume && !unavailable : state?.job?.status === 'failed')
+  const resume = !hasCurrentFigure && !unavailable && (needsCapability ? canResume
+    : legacyWait || (task?.status === 'failed' && !!task.error_code && !outputFailures.has(task.error_code)))
+  const retry = !hasCurrentFigure && !blockReplacement && !legacyRecover && !legacyBlocked && (task ? task.status === 'failed' && !resume && !unavailable : state?.job?.status === 'failed')
   const busy = submitting || previewing
   const ready = sessionValid && (canGenerate || originalRecovery) && !disabled && !!state?.is_current && state.current_revision === revision && !loading && !busy && !explanationBusy && !error
-  const allowed = (!!config?.configured || legacyRecover) && !legacyBlocked && !storageFailure && ready && !running && !unknown && !resume && !unavailable
+  const allowed = (!!config?.configured || legacyRecover) && !legacyBlocked && !blockReplacement && ready && !running && !unknown && !resume && !unavailable
     && !unconfirmed && (!task || task.status === 'failed' || task.status === 'succeeded')
 
   useAnalysisLeaveGuard(sessionValid && (!!review || unconfirmed || unknown), () => sessionValid && !!(action.current || preview.current))
 
-  const storageTaskId=storageFailure?task?.id:null,storageTaskRevision=storageFailure?task?.revision:null
-  useEffect(()=>{if(!sessionValid||!storageTaskId||storageTaskRevision==null)return;const controller=new AbortController();void rawRequest<{task:{id:string;revision:number};allowed_actions:string[]}>(`/api/v1/tasks/${encodeURIComponent(storageTaskId)}/workspace`,controller).then(value=>{if(!controller.signal.aborted&&value.task?.id===storageTaskId&&value.task.revision===storageTaskRevision)setStorageCapability({id:storageTaskId,revision:storageTaskRevision,retry:Array.isArray(value.allowed_actions)&&value.allowed_actions.includes('retry')})}).catch(()=>{});return()=>controller.abort()},[sessionValid,storageTaskId,storageTaskRevision,attempt])
+  useEffect(() => {
+    if (!sessionValid || !recoveryTask || recoveryRevision == null || loading) return
+    const controller = new AbortController()
+    const key = { id: recoveryTask, revision: recoveryRevision, attempt }
+    let active = true
+    const path = `/api/v1/tasks/${encodeURIComponent(recoveryTask)}/workspace`
+    void rawRequest<{ task: { id: string; revision: number }; allowed_actions: string[] }>(path, controller).then(value => {
+      if (!active) return
+      const actions = value?.allowed_actions
+      const matched = value?.task?.id === recoveryTask && value.task.revision === recoveryRevision
+        && Array.isArray(actions) && actions.every(name => typeof name === 'string')
+      setRecovery({ ...key, result: !matched ? 'unavailable' : actions.includes('retry') ? 'resume' : 'no-retry' })
+    }).catch(() => {
+      if (active) setRecovery({ ...key, result: 'unavailable' })
+    })
+    return () => { active = false; controller.abort() }
+  }, [sessionValid, recoveryTask, recoveryRevision, attempt, loading])
 
   function clearReview() { preview.current?.abort(); preview.current = null; setPreviewing(false); setReview(null) }
   function clearSubmission() { submission.current = null; setUnconfirmed(false) }
@@ -263,15 +290,15 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
       :'此图表绑定统计配置修订 {number}，当前修订为 {current}。请载入已发布分析计划并完成对应统计，再预览外发材料。',{number:revision,current:staleRevision})}</p>}
     {legacyRecover&&<p className="warning-panel">{t(legacyMode==='local_candidate'?'原候选已保留；仅本地恢复，不新建收费调用。':'恢复需读取原远端响应，不会新建生成调用。')}</p>}
     {legacyBlocked&&<p className="warning-panel">{t('原候选无法安全恢复，请联系管理员核对。')}</p>}
-    {retry && !unconfirmed && <p className="warning-panel">{t("上次生成失败。")}{t("再次调用 API 可能产生额外费用，请确认后点击重试。")}</p>}
+    {retry && !unconfirmed && <p className="warning-panel">{t("上次生成失败。")}{t("再次调用 API 会使用项目额度，请确认后点击重试。")}</p>}
     {unknown && !unconfirmed && <p className="warning-panel">{t('提交结果尚未核实，已停止再次调用。请联系管理员核对。')}</p>}
     {unavailable && <p className="warning-panel">{t('已提交的绘图响应无法恢复，请联系管理员核对。')}</p>}
-    {expired && <p className="warning-panel">{t('远端绘图文件已过期，无法继续下载。再次生成可能产生额外费用。')}</p>}
+    {expired && <p className="warning-panel">{t('远端绘图文件已过期，无法继续下载。再次生成会使用项目额度。')}</p>}
     {unconfirmed && <p className="warning-panel">{t('上次提交尚未确认。请先重新读取，再确认上次提交；确认不会另建一次生成。')}</p>}
     <div className="analysis-actions">
       {unconfirmed && <button type="button" disabled={!ready} onClick={() => void generate()}>{t('确认上次提交')}</button>}
       {resume ? <button type="button" disabled={!ready || unknown || unconfirmed} onClick={() => void generate()}>{t('继续绘图任务')}</button>
-        : legacyBlocked || storageFailure ? null : <button type="button" disabled={!allowed || !!review} onClick={() => void generate()}>{legacyRecover ? t(legacyMode==='local_candidate'?'恢复原绘图候选':'读取原远端响应恢复') : retry ? t("重试生成（再次调用 API）") : figureKind==='boxplot'?t('使用 OpenAI 生成箱线图'):t('使用 OpenAI 生成{figure}',{figure:t(figureLabel)})}</button>}
+        : legacyBlocked || blockReplacement ? null : <button type="button" disabled={!allowed || !!review} onClick={() => void generate()}>{legacyRecover ? t(legacyMode==='local_candidate'?'恢复原绘图候选':'读取原远端响应恢复') : retry ? t("重试生成（再次调用 API）") : figureKind==='boxplot'?t('使用 OpenAI 生成箱线图'):t('使用 OpenAI 生成{figure}',{figure:t(figureLabel)})}</button>}
       {!hasCurrentFigure && !resume && !originalRecovery && !review &&
         <button type="button" disabled={!allowed} onClick={() => void openReview()}>{t('查看或修改外发名称')}</button>}
       <button type="button" disabled={loading || submitting || explanationBusy} onClick={reload}>{t("重新读取图表")}</button>
@@ -281,7 +308,9 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
     {loading && <p role="status">{t("正在读取图表……")}</p>}
     {(submitting || running) && <p role="status">{task ? t(task.status === 'queued' ? '绘图任务已排队，可继续浏览工作台。' : task.status === 'succeeded' ? '正在读取已保存的图表……' : '正在生成图表，可继续浏览工作台。')
       : state?.job ? t(apiError({ code: state.job.message_code ?? `task_${state.job.status}`, params: state.job.message_params }, '任务状态暂不可用。')) : t("正在提交 OpenAI 绘图任务，请稍候……")}</p>}
-    {(retry || resume || storageFailure) && task?.error_code && <p role="status">{t(apiError({ code: task.error_code }, '任务状态暂不可用。'))}</p>}
+    {capability === 'unavailable' && <p role="alert">{t('无法核对原绘图任务的恢复方式，请重新读取图表。')}</p>}
+    {frozenFailure ? <p role="status">{t('上次绘图因项目冻结中止。请确认项目已解冻，再继续。')}</p>
+      : (retry || resume || storageFailure) && task?.error_code && <p role="status">{t(apiError({ code: task.error_code }, '任务状态暂不可用。'))}</p>}
     {retry && !task && state?.job && <p role="status">{t(apiError({ code: state.job.message_code ?? `task_${state.job.status}`, params: state.job.message_params }, '任务状态暂不可用。'))}</p>}
     {error && <div role="alert" className="error-panel"><p>{t(error)}</p>{sourceConflict&&staleRevision===null&&<p>{t(figureKind==='boxplot'
       ?'此箱线图绑定统计配置修订 {number}。请重新读取图表，回到分析方案核对已发布版本后再次预览。'

@@ -44,7 +44,8 @@ def error_category(code):
         return 'permission'
     if code in ('model_submission_unknown','model_observation_expired'):
         return 'submission_unknown'
-    if code in ('model_budget_missing', 'model_budget_exceeded'):
+    if code in ('model_budget_missing', 'model_budget_exceeded', 'billing_empty', 'billing_frozen',
+                'billing_busy', 'billing_task_limit', 'billing_project_missing'):
         return 'budget'
     if code == 'task_worker_interrupted':
         return 'interrupted'

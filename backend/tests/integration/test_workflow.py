@@ -65,6 +65,18 @@ def assert_bindings(project, file, result, figure, explanation, report, payload)
         assert local_payload[key] == value
         assert key not in outbound_payload
     assert explanation['provenance']['input_sha256'] == digest(local_payload)
+    # The report binds the exact saved artifacts including provider evidence.
+    # The viewer must get the same material, without token counts.
+    with database_connection() as db:
+        stored_figure = json.loads(db.execute('SELECT figure_json FROM figures WHERE id=%s',
+                                              (figure['id'],)).fetchone()['figure_json'])
+        stored_explanation = json.loads(db.execute('SELECT explanation_json FROM explanations WHERE id=%s',
+                                                   (explanation['id'],)).fetchone()['explanation_json'])
+    for public, stored in ((figure, stored_figure), (explanation, stored_explanation)):
+        provenance = stored['provenance']
+        assert provenance['usage']['input_tokens'] > 0
+        assert public == {**stored, 'provenance': {**provenance, 'usage': {}}}
+    figure, explanation = stored_figure, stored_explanation
     snapshot = {'project': {key: project[key] for key in ('id', 'name', 'research_topic', 'project_type', 'created_at')},
                 'result': result, 'figure': figure, 'explanation': explanation}
     if 'reader_export' in report:

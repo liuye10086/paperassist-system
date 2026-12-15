@@ -389,7 +389,9 @@ class TaskStore:
 
     @staticmethod
     def enqueue(db, task, *, validated_file_ids=None):
+        from app.domain.model_usage.project_meter import enqueue_task
         TaskStore.require_start_access(db, task, validated_file_ids=validated_file_ids)
+        enqueue_task(db, task)
         db.execute('''INSERT INTO task_outbox
             (id,task_id,task_revision,event_type,available_at,created_at,published_at,publish_attempts)
             VALUES (%s,%s,%s,'task_ready',%s,%s,NULL,0)''',
@@ -418,7 +420,7 @@ class TaskStore:
             raise StorageError('task_transition_invalid', '当前任务执行记录不一致，请重新读取任务。', 409)
 
     @staticmethod
-    def update_task(db, task, expected_revision):
+    def update_task(db, task, expected_revision, *, requeuing=False):
         task['error_code'] = safe_error_code(task.get('error_code'))
         updated = db.execute('''UPDATE tasks
             SET status=%s,phase=%s,revision=%s,current_attempt=%s,reason_code=%s,updated_at=%s,
@@ -430,3 +432,6 @@ class TaskStore:
              task.get('result_explanation_id'), task.get('result_figure_id'), task.get('retry_count', 0), task.get('result_analysis_run_id'), Jsonb(task['execution_receipt']) if task.get('execution_receipt') is not None else None, task.get('result_bio_dataset_version_id'), task.get('result_bio_processed_dataset_version_id'), task.get('result_bio_figure_version_id'), task.get('result_bio_resource_version_id'), task.get('result_bio_insight_result_version_id'), task.get('result_research_figure_version_id'), task.get('result_research_report_version_id'), task.get('result_research_candidate_id'), task['id'], expected_revision))
         if updated.rowcount != 1:
             raise StorageError('task_revision_conflict', '任务已发生变化，请重新读取后再操作。', 409)
+        if not requeuing:
+            from app.domain.model_usage.project_meter import task_updated
+            task_updated(db, task)

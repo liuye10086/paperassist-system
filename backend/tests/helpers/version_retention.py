@@ -203,7 +203,12 @@ def create_retention_scenario(client, monkeypatch) -> dict:
                 assert initial.pop('current_revision') == 1
                 assert historical.pop('current_revision') == 2
                 assert historical == initial
-                assert historical['explanation'] == chain['explanation']
+                stored = chain['explanation']
+                provenance = stored['provenance']
+                assert provenance['usage']['input_tokens'] > 0
+                assert historical['explanation'] == {
+                    **stored, 'provenance': {**provenance, 'usage': {}},
+                }
             else:
                 assert response.content == expected, kind
         with monkeypatch.context() as original_download:

@@ -241,7 +241,8 @@ def test_explanation_cross_run_table_reference_is_hidden(client, cloud, writer):
     assert client.get(f'/api/v1/projects/{project}/tasks?task_type=explanation').json()['total'] == 0
 
 
-def test_mapped_jobs_do_not_claim_word_or_fabricate_costs(client, cloud, writer):
+def test_mapped_jobs_do_not_claim_word_or_fabricate_costs(cost_admin, cloud, writer):
+    client = cost_admin
     from tests.integration.test_reports import report_ready, export
     _, _, _, figure, explanation, url = report_ready(client)
     response = export(client, url, figure, explanation)

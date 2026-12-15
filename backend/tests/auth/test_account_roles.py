@@ -121,7 +121,9 @@ def test_unreviewed_accounts_cannot_use_login_sessions_or_generic_account_edits(
             db.execute("UPDATE users SET role='analyst', active=true WHERE id='pending'")
 
 
-def test_customer_can_submit_requirements_but_cannot_configure_or_run_analysis():
+@pytest.mark.parametrize('plan', ['basic', 'pro'])
+def test_customer_can_submit_requirements_but_cannot_configure_or_run_analysis(plan):
+    from tests.helpers.billing import act, ok, order
     account = create_user('customer@roles.test', PASSWORD, role='customer')
     with TestClient(app) as client:
         response = login(client, account['email'])
@@ -130,8 +132,12 @@ def test_customer_can_submit_requirements_but_cannot_configure_or_run_analysis()
             'name': 'Customer project', 'research_topic': 'Test research', 'project_type': 'research',
             'delivery_kinds': ['analysis'],
         })
-        assert created.status_code == 201, created.text
-        project = f"/api/v1/projects/{created.json()['id']}"
+        assert created.status_code == 202, created.text
+        assert ok(client.get('/api/v1/projects')) == []
+        receipt = ok(order(client, created.json()['draft_id'], plan))
+        active = ok(act(client, receipt, 'declare'))
+        assert active['payment_status'] == 'pending' and active['grant_status'] == 'granted'
+        project = f"/api/v1/projects/{active['project_id']}"
         requirement = client.post(project + '/requirements', headers={'Idempotency-Key': 'customer-requirement'}, json={
             'expected_revision': 1, 'operation': 'confirm',
             'content': {'schema_version': 1, 'services': ['analysis'], 'notes': 'Customer request'},

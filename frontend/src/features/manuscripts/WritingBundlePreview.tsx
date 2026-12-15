@@ -2,13 +2,24 @@ import WritingRecordDetails,{CopyRecord} from './WritingRecordDetails'
 import DetailDialog from '../../shared/components/DetailDialog'
 import {useEffect,useState} from 'react'
 import {useI18n} from '../../shared/i18n'
-import {object,wireDigest,dollars,writingSkillsWorkflow,type Bundle} from './writingLiveTypes'
+import {object,writingSkillsWorkflow,type Bundle} from './writingLiveTypes'
+import {intactBundle} from './useCustomerWritingSubmit'
 import type {Snapshot} from './manuscriptTypes'
 import {plannedSectionTitle} from './paperPlan'
 import {readingScopeName} from '../literature/evidenceApi'
 import VersionLabel from '../../shared/VersionLabel'
 import ReadableDetails from '../../shared/components/ReadableDetails'
 const records=(value:unknown)=>Array.isArray(value)?value.filter(object):[]
+// Older saved previews may still contain the provider's internal output budget.
+// Keep the signed original untouched for authorization, including all customer inputs.
+function publicPreview(text:string){
+ try {
+  const request:unknown=JSON.parse(text)
+  if(!object(request)||!Object.hasOwn(request,'max_output_tokens'))return text
+  delete request.max_output_tokens
+  return JSON.stringify(request)
+ } catch {return ''}
+}
 const strings=(value:unknown)=>Array.isArray(value)?value.filter((item):item is string=>typeof item==='string'):[]
 const ruleLabels = new Map([
  ['sci_narrative_review','综述写作规则'],
@@ -32,7 +43,7 @@ function WireTable({columns,rows}:{columns:string[];rows:string[][]}){
  </table></div>
 }
 
-// materialsOnly: the customer one-confirmation page shows its own check, fee and external-send notice, and names the
+// materialsOnly: the customer one-confirmation page shows its own check and external-send notice, and names the
 // base version as “第 N 版 · 时间” when it is given savedAt.
 function ReadableWritingBundle({bundle,snapshot,wire,verified,failed,materialsOnly=false,savedAt}:{bundle:Bundle;snapshot:Snapshot;wire:unknown;verified:boolean;failed:boolean;materialsOnly?:boolean;savedAt?:string}){
  const {t}=useI18n()
@@ -45,7 +56,7 @@ function ReadableWritingBundle({bundle,snapshot,wire,verified,failed,materialsOn
   &&object(wire)&&typeof wire.instructions==='string'&&wire.instructions.includes(skill.instructions)?skill.instructions:null
  const views:Array<[View,string]>=[['content','发送内容'],['omitted','未外发材料清单']]
  if(rules&&ruleLabel)views.push(['rules',ruleLabel])
- if(!materialsOnly)views.push(['request','完整请求原文'])
+ if(!materialsOnly)views.push(['request','外发请求预览'])
  const activeView=view==='rules'&&!rules?'content':view
  const rawInput=object(wire)?wire.input:undefined
  const content=records(records(rawInput)[0]?.content)
@@ -82,17 +93,17 @@ function ReadableWritingBundle({bundle,snapshot,wire,verified,failed,materialsOn
   .map(item=>String(item.text)))]
  const omitted=strings(bundle.omitted_manifest).filter(key=>Object.hasOwn(omittedLabels,key))
  const customerTitle=materialsOnly&&savedAt!==undefined
- return <section aria-label={t(materialsOnly?'本次写作材料':'完整外发材料')}>
-  {!materialsOnly&&<h4>{t('完整外发材料')}</h4>}
+ return <section aria-label={t(materialsOnly?'本次写作材料':'外发内容预览')}>
+  {!materialsOnly&&<h4>{t('外发内容预览')}</h4>}
   <p>{snapshot.title} · {customerTitle?<VersionLabel revision={bundle.request_json.base_revision} savedAt={savedAt}/>:t('固定版本 {number}',{number:bundle.request_json.base_revision})}</p>
   {!materialsOnly&&<><p role={failed?'alert':'status'}>{t(failed?'发送材料未通过完整性核对，无法授权或执行。':verified?'已核对发送材料。此次预览未调用模型。':'正在核对发送材料……')}</p>
-  <p>{t('模型')} {bundle.policy_json.model} · {t('预计费用')} {bundle.reserved_micro_usd==null?t('待核对'):dollars(bundle.reserved_micro_usd)}</p>
+  <p>{t('模型')} {bundle.policy_json.model}</p>
   <p>{t('授权并提交后，后台响应会由模型服务商保存。')}</p></>}
   <nav className="manuscript-view-nav" aria-label={t('发送材料视图')}>
    {views.map(([id,label])=><button type="button" key={id} aria-pressed={activeView===id} onClick={()=>setView(id)}>{t(label)}</button>)}
   </nav>
   {activeView==='omitted'&&<ul>{omitted.map(key=><li key={key}>{t(omittedLabels[key])}</li>)}</ul>}
-  {activeView==='request'&&<CopyRecord label={t('复制完整请求原文')} text={bundle.wire_json}/>}
+  {activeView==='request'&&<CopyRecord label={t('复制外发请求预览')} text={publicPreview(bundle.wire_json)}/>}
   {activeView==='rules'&&<pre className="paper-plan-note" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{rules}</pre>}
   {activeView==='content'&&<>
   {imageCount>0&&<p>{t('本次会随写作材料发送 {count} 张图片。',{count:imageCount})}</p>}
@@ -104,7 +115,7 @@ function ReadableWritingBundle({bundle,snapshot,wire,verified,failed,materialsOn
         <> · {t(chapterPlan?.unit==='words' ? '{count} 词':'{count} 个汉字',{count:step.target})}</>}
     </li>)}</ol>
     {steps.some(step=>step.kind==='abstracts') && <p>{t('系统根据已完成的正文撰写摘要。')}</p>}
-    {typeof corrections==='number' && corrections>0 && <p>{t('预计费用覆盖整稿，含最多 {count} 次局部修正。',{count:corrections})}</p>}
+    {typeof corrections==='number' && corrections>0 && <p>{t('生成整稿时最多自动修正 {count} 次，自动修正不额外扣减额度。',{count:corrections})}</p>}
   </details> : names.length>0&&<p><strong>{t('写作章节')}</strong> · {names.join(' · ')}</p>}
   {keywords.length>0&&<p><strong>{t('关键词')}</strong> · {keywords.join(' · ')}</p>}
   {typeof input.research_topic==='string'&&input.research_topic&&input.research_topic!==snapshot.title&&
@@ -171,21 +182,30 @@ function ReadableWritingBundle({bundle,snapshot,wire,verified,failed,materialsOn
 
 export default function WritingBundlePreview({bundle,onVerified,customerThesis=false,readableSnapshot,materialsOnly=false,savedAt}:{bundle:Bundle;onVerified?:(sha:string)=>void;customerThesis?:boolean;readableSnapshot?:Snapshot;materialsOnly?:boolean;savedAt?:string}){
  const {t}=useI18n(),[verified,setVerified]=useState(false),[failed,setFailed]=useState(false)
- useEffect(()=>{let current=true;void wireDigest(bundle.wire_json).then(hash=>{if(!current)return;const matches=hash===bundle.bundle_sha256&&new TextEncoder().encode(bundle.wire_json).length===bundle.wire_bytes;setVerified(matches);setFailed(!matches);if(matches)onVerified?.(hash)}).catch(()=>{if(current)setFailed(true)});return()=>{current=false}},[bundle,onVerified])
- let wire:unknown;try{wire=JSON.parse(bundle.wire_json);if(object(wire)&&typeof wire.input==='string')wire={...wire,input:JSON.parse(wire.input)}}catch{wire=null}
- function download(){const url=URL.createObjectURL(new Blob([bundle.wire_json],{type:'application/json;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=`writing-wire-${bundle.id}.json`;link.click();URL.revokeObjectURL(url)}
- const price=bundle.policy_json.price
+ useEffect(()=>{
+  let current=true
+  void intactBundle(bundle).then(matches=>{
+   if(!current)return
+   setVerified(matches)
+   setFailed(!matches)
+   if(matches)onVerified?.(bundle.bundle_sha256)
+  })
+  return()=>{current=false}
+ },[bundle,onVerified])
+ const preview=publicPreview(bundle.wire_json)
+ let wire:unknown;try{wire=JSON.parse(preview);if(object(wire)&&typeof wire.input==='string')wire={...wire,input:JSON.parse(wire.input)}}catch{wire=null}
+ function download(){const url=URL.createObjectURL(new Blob([preview],{type:'application/json;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=`writing-preview-${bundle.id}.json`;link.click();URL.revokeObjectURL(url)}
  const [reviewView,setReviewView]=useState<'wire'|'raw'|'omitted'>('wire')
  const reviewViews=[
   ['wire','逐项查看外发材料与响应格式',<ReadableDetails readerView key="wire" value={wire}/>],
-  ['raw','完整 wire（无截断）',<CopyRecord key="raw" label={t('复制完整请求原文')} text={bundle.wire_json}/>],
+  ['raw','外发请求预览',<CopyRecord key="raw" label={t('复制外发请求预览')} text={preview}/>],
   ['omitted','未外发材料清单',<ReadableDetails readerView key="omitted" value={bundle.omitted_manifest}/>],
  ] as const
  if(readableSnapshot)return <ReadableWritingBundle bundle={bundle} snapshot={readableSnapshot} wire={wire} verified={verified} failed={failed} materialsOnly={materialsOnly} savedAt={savedAt}/>
- return <section aria-label={t('完整外发材料')}><h4>{t('完整外发材料')}</h4><p>{t('基础版本')} {bundle.request_json.base_revision} · {t(bundle.request_json.output_language==='zh-CN'?'中文':'英文')} · {bundle.wire_bytes} {t('字节')}</p>
-  <WritingRecordDetails title={t('核对预览版本')} items={[{label:t('稿件'),id:bundle.manuscript_id},{label:t('完整外发材料'),id:bundle.id,digest:bundle.bundle_sha256}]}/><p role={failed?'alert':'status'}>{t(failed?'完整 wire 哈希校验失败，禁止授权或执行。':verified?'完整 wire 字节与 SHA 已核对。':'正在核对完整 wire……')}</p><p>{bundle.policy_json.model} · {price.version}</p><p>{t('每百万 token：输入 / 缓存输入 / 输出')} {dollars(price.input_micro_usd_per_million)} / {dollars(price.cached_input_micro_usd_per_million)} / {dollars(price.output_micro_usd_per_million)}</p><p>{t('输入保守上限')} {bundle.input_token_allowance} · {t('输出上限')} {bundle.policy_json.max_output_tokens} · {t('预计费用')} {bundle.reserved_micro_usd==null?t('待核对'):dollars(bundle.reserved_micro_usd)}</p><p><code>https://api.openai.com/v1/responses</code></p><p>{t('固定官方端点；服务等级 default；无工具；不自动重试 POST。后台响应由供应商保存。账户模型可用性未验证。')}</p>{customerThesis?<>
-  <nav className="manuscript-view-nav" aria-label={t('完整外发材料')}>{reviewViews.map(([key,label])=><button key={key} type="button" aria-pressed={reviewView===key} onClick={()=>setReviewView(key)}>{t(label)}</button>)}</nav>
+ return <section aria-label={t('外发内容预览')}><h4>{t('外发内容预览')}</h4><p>{t('基础版本')} {bundle.request_json.base_revision} · {t(bundle.request_json.output_language==='zh-CN'?'中文':'英文')} · {bundle.wire_bytes} {t('字节')}</p>
+  <WritingRecordDetails title={t('核对预览版本')} items={[{label:t('稿件'),id:bundle.manuscript_id},{label:t('外发内容预览'),id:bundle.id,digest:bundle.wire_sha256}]}/><p role={failed?'alert':'status'}>{t(failed?'外发预览校验失败，无法授权或执行。':verified?'已核对预览字节数和摘要。':'正在核对外发预览……')}</p><p>{bundle.policy_json.model}</p><p><code>https://api.openai.com/v1/responses</code></p><p>{t('固定官方端点；服务等级 default；无工具；不自动重试 POST。后台响应由供应商保存。账户模型可用性未验证。')}</p>{customerThesis?<>
+  <nav className="manuscript-view-nav" aria-label={t('外发内容预览')}>{reviewViews.map(([key,label])=><button key={key} type="button" aria-pressed={reviewView===key} onClick={()=>setReviewView(key)}>{t(label)}</button>)}</nav>
   {reviewViews.find(([key])=>key===reviewView)?.[2]}
  </>:reviewViews.map(([key,label,content])=><DetailDialog key={key} title={t(label)} trigger={t(label)}>{content}</DetailDialog>)}
- <button type="button" disabled={!verified} onClick={download}>{t('下载完整 wire')}</button></section>
+ <button type="button" disabled={!verified} onClick={download}>{t('下载外发预览')}</button></section>
 }

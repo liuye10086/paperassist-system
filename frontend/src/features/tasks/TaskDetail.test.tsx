@@ -1,3 +1,4 @@
+import { AuthIdentityContext } from '../auth/AuthIdentityContext'
 import {STANDARD_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -288,7 +289,7 @@ it('clears a missing task without invalidating its project', async () => {
   expect(unavailable).not.toHaveBeenCalled(); stop()
 })
 it('clears private task detail, events and usage after session invalidation', async () => {
-  api(); render(<TaskDetail {...props} />)
+  api(); render(<AuthIdentityContext.Provider value={{ id: 'staff', email: 'staff@example.test', role: 'admin' }}><TaskDetail {...props} /></AuthIdentityContext.Provider>)
   await screen.findByText('实验.xlsx')
   await screen.findByText('test-model')
   act(() => clearApiSession())

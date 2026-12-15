@@ -1,4 +1,5 @@
 """New isolated synthetic context science/language/publication/export chain."""
+from tests.helpers.writing import frozen_writing_bundle
 from copy import deepcopy
 from io import BytesIO
 import json
@@ -37,7 +38,7 @@ def test_context_science_requires_explicit_decision_then_language_and_exact_publ
             return result
     provider=ContextFixture()
     assert run_manuscript_writing_task(task['id'],task['revision'],provider=provider)['status']=='succeeded'
-    assert provider.posts==[bundle['wire_json']]
+    assert provider.posts==[frozen_writing_bundle(bundle)['wire_json']]
     path=root+'/writing-requests/'+task['id'];response=client.get(path+'/review-context')
     assert response.status_code==200,response.text
     context=response.json();raw=deepcopy(context['candidate']);paragraph=raw['sections'][5]['paragraphs'][0]

@@ -90,6 +90,11 @@ def define_model_usage_tables(metadata):
         Column('provider_state', JSONB(none_as_null=True)),
         Column('actual_token_micro_usd', BigInteger),
         Column('actual_tool_micro_usd', BigInteger),
+        Column('billing_tool_micro_usd', BigInteger),
+        Column('billing_tool_estimate_micro_usd', BigInteger),
+        Column('billing_token_estimate_micro_usd', BigInteger),
+        CheckConstraint('billing_tool_micro_usd >= 0 AND billing_tool_estimate_micro_usd >= 0 '
+                        'AND billing_token_estimate_micro_usd >= 0', name='model_calls_billing_estimate'),
         Column('reconciliation_revision', Integer, nullable=False, server_default=text('0')),
         UniqueConstraint('provider', 'provider_response_id', name='model_calls_response_key'),
         CheckConstraint('attempt_no >= 1', name='model_calls_attempt_check'),

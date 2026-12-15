@@ -219,7 +219,8 @@ def test_trajectory_reader_freezes_input_library_and_feature_counts(client, monk
     assert reading['narrative']['design_and_data'] == draft['narrative']['design_and_data']
 
 
-def test_reader_needs_no_budget_and_reuses_paid_pre_upgrade_result(client, monkeypatch):
+def test_reader_needs_no_budget_and_reuses_paid_pre_upgrade_result(cost_admin, monkeypatch):
+    client = cost_admin
     endpoint, report = report_request(client)
     from app.domain.reader_reports import policy
     from app.domain.reader_reports.content import binding_digest
@@ -275,7 +276,8 @@ def test_reader_needs_no_budget_and_reuses_paid_pre_upgrade_result(client, monke
     assert record['provenance']['artifact_sha256'] == saved['artifact_sha256']
 
 
-def test_reader_reuses_saved_result_when_only_the_skill_pack_changes(client, monkeypatch):
+def test_reader_reuses_saved_result_when_only_the_skill_pack_changes(cost_admin, monkeypatch):
+    client = cost_admin
     from app.domain.runtime_skills import runtime
 
     endpoint, report = report_request(client)

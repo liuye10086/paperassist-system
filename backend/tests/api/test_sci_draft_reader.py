@@ -130,7 +130,7 @@ def test_sci_word_keeps_image_caption_and_panel_descriptions_together(title, exp
 
 def test_saved_customer_draft_before_review_and_after_a_new_request():
     with TestClient(app) as client, TestClient(app) as other:
-        sign_in(client, 'reader-owner@example.test', 'customer')
+        owner = sign_in(client, 'reader-owner@example.test', 'customer')
         sign_in(other, 'reader-other@example.test', 'customer')
         project = sci_project(client, 'narrative_review')
         current = project + '/sci-current-draft'
@@ -160,9 +160,19 @@ def test_saved_customer_draft_before_review_and_after_a_new_request():
         assert response['status'] == 'succeeded' and response['can_revise']
         from app.domain.manuscript_writing.policy import input_limit, policy
         from app.domain.model_usage.pricing import reserve_micro_usd
-        assert response['writing_call_estimate_micro_usd'] == reserve_micro_usd(policy(), input_limit())
+        from app.adapters.storage import ProjectStore
+        from app.core.config import get_data_dir
+        from app.domain.manuscripts.service import ManuscriptService
+        from app.domain.sci_draft_reader import SciDraftReader
         candidates = request(client, 'GET', project + '/manuscripts/candidates')
-        assert candidates['writing_call_estimate_micro_usd'] == reserve_micro_usd(policy(), input_limit(sci_initial=True))
+        assert 'writing_call_estimate_micro_usd' not in response
+        assert 'writing_call_estimate_micro_usd' not in candidates
+        assets = ProjectStore(get_data_dir(), owner_id=owner, customer=True)
+        pid = project.rsplit('/', 1)[1]
+        internal = SciDraftReader(assets).detail(pid, saved['manuscript_id'], task['id'], 1)
+        source = ManuscriptService(assets).candidates(pid)
+        assert internal['writing_call_estimate_micro_usd'] == reserve_micro_usd(policy(), input_limit())
+        assert source['writing_call_estimate_micro_usd'] == reserve_micro_usd(policy(), input_limit(sci_initial=True))
         assert response['can_review'] is False and response['published_revision'] is None
         assert client.get(reader.rsplit('/', 1)[0] + '/review-context').status_code == 403
         manuscript = response['draft']

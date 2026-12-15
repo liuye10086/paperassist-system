@@ -276,7 +276,7 @@ function GenerateReport({projectId,active,scope,report,recovered,start,enabled,t
   setChangedRecovered(true)
  })
  if(updateExpression&&!requested&&!preparation.matching&&!preparation.operation.unknown)return <>
-  <p className="muted">{t('旧版解读未使用差异结果表。更新将优先复用已有解读，否则向外部模型发送差异结果摘要、研究问题和图件，按实际用量计费。旧报告仍可下载。')}</p>
+  <p className="muted">{t('旧版解读未使用差异结果表。更新将优先复用已有解读，否则向外部模型发送差异结果摘要、研究问题和图件，并使用项目额度。旧报告仍可下载。')}</p>
   <button type="button" disabled={!enabled||preparation.blocking} onClick={()=>setRequested(true)}>{t('用差异结果表更新解读')}</button>
  </>
  function exportLocal(){

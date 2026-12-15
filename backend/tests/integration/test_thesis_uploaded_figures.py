@@ -146,7 +146,8 @@ def test_thesis_composed_figure_uses_the_school_chapter_and_replaces_its_raw_pan
                                     instructions='结合组合图说明研究方法。')
         revision_bundle = request(client, 'POST', previews, status=201, key='method-chat', json=revision)
         assert chapter_id in initial['editable_section_ids']
-        frozen_wire = revision_bundle['wire_json']
+        from tests.helpers.writing import frozen_writing_bundle
+        frozen_wire = frozen_writing_bundle(revision_bundle)['wire_json']
         payload = wire_payload(frozen_wire)
         alias = aliases['2 研究方法']
         assert payload['draft_revision_scope'] == 'selected_sections'
@@ -195,7 +196,7 @@ def test_thesis_composed_figure_uses_the_school_chapter_and_replaces_its_raw_pan
         advice_input = revision | dict(revision_of_request_id=revised_task['id'], draft_advice=True,
                                        instructions='这张研究方法组合图还需要说明什么？')
         advice_bundle = request(client, 'POST', previews, status=201, key='method-advice', json=advice_input)
-        advice_wire = advice_bundle['wire_json']
+        advice_wire = frozen_writing_bundle(advice_bundle)['wire_json']
         assert wire_payload(advice_wire)['revision_figure_context'] == [context]
         assert json.loads(advice_wire)['input'][0]['content'][1:] == [visual_part]
         advice_task = queue_write(client, project, base, advice_bundle, 'thesis-figure-advice')

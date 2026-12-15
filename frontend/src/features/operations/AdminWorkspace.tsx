@@ -13,11 +13,13 @@ import RuntimeStatus from './RuntimeStatus'
 import StoragePanel from './StoragePanel'
 import TasksPanel from './TasksPanel'
 import UsagePanel from './UsagePanel'
+import AdminBilling from '../billing/AdminBilling'
 
 const pageNames = {
   reviews: '审核管理',
   accounts: '账号管理',
   permissions: '权限管理',
+  billing: '付费管理',
   tasks: '系统任务',
   usage: '用量统计',
   logs: '运行日志',
@@ -27,7 +29,7 @@ const pageNames = {
 } as const
 type Page = keyof typeof pageNames
 
-const primaryPages = [['reviews', 'file'], ['accounts', 'home'], ['permissions', 'files']] as const
+const primaryPages = [['reviews', 'file'], ['accounts', 'home'], ['permissions', 'files'], ['billing', 'receipt']] as const
 const toolPages = ['tasks', 'usage', 'logs', 'configurations', 'storage', 'runtime'] as const
 
 function addressPage(): Page {
@@ -112,6 +114,7 @@ export default function AdminWorkspace({ userId, active, onForbidden, onProject,
         {visited.includes('reviews') && <div hidden={!shown('reviews')}><RegistrationQueuePanel {...shared} active={shown('reviews')} /></div>}
         {visited.includes('accounts') && <div hidden={!shown('accounts')}><AccountsPanel {...shared} userId={userId} active={shown('accounts')} onAudit={id => openLogs(id, '')} /></div>}
         {visited.includes('permissions') && <div hidden={!shown('permissions')}><ProjectAssignmentsPanel {...shared} active={shown('permissions')} /></div>}
+        {visited.includes('billing') && <div hidden={!shown('billing')}><AdminBilling {...shared} active={shown('billing')} /></div>}
         {visited.includes('tasks') && <div hidden={!shown('tasks')}><TasksPanel {...shared} userId={userId} active={shown('tasks')} onProject={onProject} onLogs={id => openLogs('', id)} /></div>}
         {visited.includes('usage') && <div hidden={!shown('usage')}><UsagePanel {...shared} admin active={shown('usage')} /></div>}
         {visited.includes('logs') && <div hidden={!shown('logs')}><LogsPanel onForbidden={onForbidden} active={shown('logs')} {...logLink} /></div>}

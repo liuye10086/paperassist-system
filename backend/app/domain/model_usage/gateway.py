@@ -252,7 +252,8 @@ class ModelGateway:
             code = 'plot_container_expired' if expired else 'model_provider_request_failed'
             if expired:
                 try:
-                    self.service.fail_plot_preparation(call['id'], error_code=code, request_id=request_id)
+                    self.service.fail_plot_preparation(call['id'], error_code=code,
+                                                       status_code=exc.status_code, request_id=request_id)
                 except Exception:
                     self._mark_unknown(call['id'], 'model_receipt_persistence_failed', request_id)
                     raise ModelGatewayError('model_receipt_persistence_failed', request_id=request_id) from None

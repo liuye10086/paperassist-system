@@ -3,6 +3,7 @@ from tests.api.test_analysis import client  # noqa: F401
 from tests.api.test_literature import project
 from tests.integration.test_literature_assistance import create,SyntheticProvider
 from app.domain.literature_assistance.execution import run_assistance_task
+from tests.helpers.literature import internal_call
 
 
 def detail(client, task):
@@ -15,7 +16,7 @@ def test_saved_usage_projection_never_infers_live_source_or_exposes_internal_ide
     assert run_assistance_task(task['id'],task['revision'],provider_factory=lambda:provider)['status']=='succeeded'
     value=detail(client,task)
     assert len(value['model_calls'])==1
-    call=value['model_calls'][0]
+    call=internal_call(task, value)
     assert call['provenance']=='synthetic_fixture'
     assert call['model']=='gpt-5.6-sol' and call['status']=='completed'
     assert call['usage']==dict(input_tokens=100,output_tokens=50,total_tokens=150,cached_input_tokens=0)
@@ -28,7 +29,7 @@ def test_no_call_and_failed_unknown_call_do_not_invent_zero_usage_or_cost(client
     task=create(client,project(client));assert detail(client,task)['model_calls']==[]
     provider=SyntheticProvider(unknown=True)
     run_assistance_task(task['id'],task['revision'],provider_factory=lambda:provider)
-    call=detail(client,task)['model_calls'][0]
+    call=internal_call(task, detail(client,task))
     assert call['status']=='submission_unknown' and call['provenance']=='synthetic_fixture'
     assert call['usage'] is None and call['estimated_cost_micro_usd'] is None
 
@@ -42,7 +43,7 @@ def test_mock_official_model_completed_call_remains_unknown_source_when_business
     _,provider=bound_provider(tmp_path,task,lambda request:httpx.Response(200,json=response(invalid)))
     saved=run_assistance_task(task['id'],task['revision'],provider_factory=lambda:provider)
     assert saved['status']=='failed' and saved['error_code']=='literature_assistance_invalid'
-    value=detail(client,task);call=value['model_calls'][0]
+    value=detail(client,task);call=internal_call(task, value)
     assert value['result'] is None and value['task']['status']=='failed'
     assert call['status']=='completed' and call['model']=='gpt-6.1-sol'
     assert call['provenance']=='not_recorded'

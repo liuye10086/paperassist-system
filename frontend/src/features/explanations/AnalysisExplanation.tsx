@@ -240,7 +240,7 @@ function ExplanationPanel({ base, runId, revision, figureId, canGenerate, canExp
     {!canGenerate && !archived && <p className="warning-panel">{t("请保存当前字段并完成对应配置的描述统计和图表后，再生成解释。")}</p>}
     {explanation && !current && !archived && <p className="warning-panel">{t('以下解释对应旧配置或旧图表，仅供查看，请使用当前结果重新生成。')}</p>}
     {archived && <p className="muted">{t('历史分析版本。可核验原响应或导出已保存的成果，不会重新调用模型。')}</p>}
-    {retry && !archived && !unconfirmed && <p className="warning-panel">{t("上次解释生成失败。")}{t("再次调用 API 可能产生额外费用，请确认后点击重试。")}</p>}
+    {retry && !archived && !unconfirmed && <p className="warning-panel">{t("上次解释生成失败。")}{t("再次调用 API 会使用项目额度，请确认后点击重试。")}</p>}
     {canRecheck && task.project_id && <a href={`#project=${encodeURIComponent(task.project_id)}&section=tasks&task=${encodeURIComponent(task.id)}`}>{t('查看任务进度与恢复')}</a>}
     {unknown && !unconfirmed && <p className="warning-panel">{t('提交结果尚未核实，已停止再次调用。请联系管理员核对。')}</p>}
     {unavailable && <p className="warning-panel">{t('已提交的解释无法恢复，请联系管理员核对。')}</p>}

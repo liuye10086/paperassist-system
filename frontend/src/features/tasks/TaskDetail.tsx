@@ -22,6 +22,7 @@ import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
 import {ReportNarrativeView} from '../research-results/ResearchReportNarrative'
 import StatisticsReportDownloads from '../reports/StatisticsReportDownloads'
 import {statisticsFormalReportHref,validStatisticsReaderExport} from '../reports/statisticsReaderExport'
+import { useCanViewModelUsage } from '../auth/AuthIdentityContext'
 import TaskModelUsage from '../model-usage/TaskModelUsage'
 import { supportsTaskUsage } from '../model-usage/modelUsageTypes'
 import TaskEvents from './TaskEvents'
@@ -63,9 +64,11 @@ function customerBasis(task: TaskView) {
     : customerBasisByType[task.task_type] ?? (task.task_type.startsWith('bio_') ? '项目中已保存的分析资料' : '已保存的分析配置')
 }
 export default function TaskDetail(props: Props) { return <Detail key={`${props.projectId}:${props.taskId}`} {...props} /> }
-function Detail({ projectId, taskId, onChanged, onOpenFiles, onOpenLiterature, onOpenManuscripts, onOpenJournals, active = true, view, taskReportReturn, onViewChange, registerLeaveGuard, allowUsage = true, customerView = false, embedded = false }: Props) {
+function Detail({ projectId, taskId, onChanged, onOpenFiles, onOpenLiterature, onOpenManuscripts, onOpenJournals, active = true, view: requestedView, taskReportReturn, onViewChange, registerLeaveGuard, allowUsage = true, customerView = false, embedded = false }: Props) {
   const { t, locale } = useI18n()
   const visible = useDocumentVisible()
+  const showUsage = useCanViewModelUsage() && allowUsage && !customerView
+  const view = requestedView === 'usage' && !showUsage ? 'overview' : requestedView
   const [data, setData] = useState<TaskWorkspace | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -97,7 +100,7 @@ function Detail({ projectId, taskId, onChanged, onOpenFiles, onOpenLiterature, o
     return stop.current
   }, [projectId, taskId, active, sessionValid, visible, attempt, customerView])
   function refresh() { stop.current?.(); setLoading(true); setError(''); setAttempt(value => value + 1) }
-  const shown = (name: TaskDetailView) => (name !== 'usage' || allowUsage) && (view === undefined || view === name)
+  const shown = (name: TaskDetailView) => (name !== 'usage' || showUsage) && (view === undefined || view === name)
   const actionActive = active && shown('actions')
   const viewLabels: Record<TaskDetailView, string> = { overview: '概况', actions: '待处理', result: '成果', events: '事件', usage: '用量' }
   const live = !!data && isLiveTask(data.task)
@@ -115,7 +118,7 @@ function Detail({ projectId, taskId, onChanged, onOpenFiles, onOpenLiterature, o
   return <section className="task-detail" data-layered={view!==undefined} aria-label={t('任务详情')} hidden={!active} aria-busy={loading}>
     <div className="task-section-heading">{!embedded && <h2 ref={heading} tabIndex={-1}>{t('任务详情')}</h2>}
       <button type="button" disabled={loading || !sessionValid} onClick={refresh}>{t('重新读取任务')}</button></div>
-    {view !== undefined && onViewChange && <nav className="task-detail-nav" aria-label={t('任务详情视图')}>{taskDetailViews.filter(name => name !== 'usage' || allowUsage).map(name => <button type="button" key={name} aria-current={view === name ? 'page' : undefined} onClick={() => onViewChange(name)}>{t(viewLabels[name])}</button>)}</nav>}
+    {view !== undefined && onViewChange && <nav className="task-detail-nav" aria-label={t('任务详情视图')}>{taskDetailViews.filter(name => name !== 'usage' || showUsage).map(name => <button type="button" key={name} aria-current={view === name ? 'page' : undefined} onClick={() => onViewChange(name)}>{t(viewLabels[name])}</button>)}</nav>}
     {loading && !data && <p role="status">{t('正在读取任务详情……')}</p>}
     {error === reconnectMessage && <p role="status" className="task-scope-note">{t(reconnectMessage)} {data && t('当前显示上次读取的任务状态。')}</p>}
     {error && error !== reconnectMessage && <p role="alert" className="error-panel">{t(error)}</p>}
@@ -184,7 +187,7 @@ function Detail({ projectId, taskId, onChanged, onOpenFiles, onOpenLiterature, o
       </div>
       {data.task.origin !== 'legacy' && <><div className="task-events-view" hidden={!shown('events')}>{(data.task.task_type==='research_report'||data.task.task_type==='delivery_package')&&<TaskCheckpointProgress projectId={projectId} taskId={taskId} taskType={data.task.task_type} active={active&&shown('events')}/>}<TaskEvents active={active && shown('events')} customerView={customerView} taskId={taskId} taskType={data.task.task_type} live={live} refreshKey={attempt} /></div>
         <div className="task-usage-view" hidden={!shown('usage')}>
-          {allowUsage && supportsTaskUsage(data.task.task_type)
+          {showUsage && supportsTaskUsage(data.task.task_type)
             ? <TaskModelUsage layered={view !== undefined} active={active && shown('usage')} taskId={taskId} refreshKey={attempt + data.task.revision} />
             : shown('usage') && view !== undefined && <p className="task-empty">{t('此任务未提供独立模型用量视图。')}</p>}
         </div></>}

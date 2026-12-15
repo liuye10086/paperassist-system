@@ -166,10 +166,14 @@ it('dismisses account actions only after keyboard focus leaves the account contr
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/me')
     ? Response.json({ ...session, user: { ...session.user, role: 'analyst' } }) : empty(url)))
   render(<App />)
-  const account = await screen.findByRole('button', { name: '账号' })
+  // The analyst workspace mounts its account actions into the header asynchronously
+  // and gives the assigned-project list initial focus before keyboard navigation starts.
+  await screen.findByRole('heading', { name: '分配给我的项目' })
+  const account = screen.getByRole('button', { name: '账号' })
   await user.click(account)
   for (const name of actions) {
     await user.tab()
+    expect(account.getAttribute('aria-expanded')).toBe('true')
     expect(document.activeElement).toBe(screen.getByRole('button', { name }))
   }
   await user.tab()

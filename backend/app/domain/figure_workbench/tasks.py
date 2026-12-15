@@ -12,6 +12,7 @@ from app.adapters.figure_workbench_store import FigureWorkbenchStore,projection_
 from app.domain.external_processing import digest
 from app.domain.figure_workbench.contracts import RENDERER
 from app.domain.figure_workbench import skill_approval
+from app.domain.model_usage.accounting import tool_only_failure
 from app.core.exceptions import StorageError
 
 PLOT_KEY='figure_workbench:v1'
@@ -188,8 +189,12 @@ def submit(workbench,project_id,file_id,run_id,version_id,request,*,figure_id=No
             call=_call(db,active)
             from app.domain.plot_tasks import _unknown_submission
             if _unknown_submission(call):raise StorageError('task_transition_invalid','已有提交结果未知，请先核对调用回执。',409)
-            if call and call['status']!='released' and (active.get('error_code') not in OUTPUT_FAILURES or call['status'] not in ('completed','failed')):
-                raise StorageError('task_transition_invalid','此任务仍可恢复，请恢复已有任务。',409)
+            if call and call['status']!='released':
+                confirmed_preparation = not explanation and tool_only_failure(call)
+                confirmed_output = (active.get('error_code') in OUTPUT_FAILURES
+                    and call['status'] in ('completed','failed') and call.get('provider_response_id'))
+                if not (confirmed_preparation or confirmed_output):
+                    raise StorageError('task_transition_invalid','请先恢复已有任务或核对调用回执。',409)
         now=datetime.now(timezone.utc)
         snapshot={'schema_version':2,'result':result,'source':result['source'],'output_language':row['config_json']['language'],
             'figure_workbench':{'version_id':version_id,'projection_id':projection['id'],'configuration_sha256':row['sha256'],

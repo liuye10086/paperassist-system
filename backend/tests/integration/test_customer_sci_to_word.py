@@ -1,4 +1,5 @@
 """Real customer, PostgreSQL and DOCX paths with offline synthetic evidence."""
+from tests.helpers.writing import frozen_writing_bundle
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -128,7 +129,7 @@ def submit_candidate(client, project, root, bundle, provider, *, resume=False):
         result = run_manuscript_writing_task(task['id'], result['revision'], provider=provider)
         assert len(provider.gets) == 1
     assert result['status'] == 'succeeded', result
-    assert provider.posts == [bundle['wire_json']]
+    assert provider.posts == [frozen_writing_bundle(bundle)['wire_json']]
     path = root + '/writing-requests/' + task['id']
     saved = request(client, 'GET', path)
     provenance = saved['candidate']['writing_provenance']
@@ -185,7 +186,8 @@ def test_customer_research_freezes_uploaded_result_numeric_context_and_figure_in
         bundle = request(client, 'POST', root + '/writing-previews', status=201, key='preview', json=article_request(
             'research', selected_source_ids=[result_source['id'], figure_source['id']], keywords=['synthetic fixture'],
         ))
-        frozen = bundle['execution_contract']
+        snapshot = frozen_writing_bundle(bundle)
+        frozen = snapshot['execution_contract']
         skills = frozen.get('skills_snapshot')
         if use_skills:
             assert skills is not None
@@ -200,7 +202,7 @@ def test_customer_research_freezes_uploaded_result_numeric_context_and_figure_in
             baseline = {name: value for name, value in frozen.items() if name != 'skills_snapshot'}
             original = build_bundle(base_snapshot, bundle['request_json'], execution_contract=baseline)
             original_wire = json.loads(original['wire_json'])
-            skill_wire = json.loads(bundle['wire_json'])
+            skill_wire = json.loads(snapshot['wire_json'])
             assert approved_instructions in skill_wire['instructions']
             assert original_wire.pop('instructions') != skill_wire.pop('instructions')
             assert original_wire == skill_wire
@@ -221,7 +223,7 @@ def test_customer_research_freezes_uploaded_result_numeric_context_and_figure_in
         result_number = dict(source_alias=reported['alias'], **reported['values'][0])
         assert result_number['value'] == '4'
         assert bundle['local_manifest']['numeric_context'][reported['alias']]['source_ids'] == [result_source['id']]
-        legacy = build_bundle(base_snapshot, bundle['request_json'], execution_contract=bundle['execution_contract'],
+        legacy = build_bundle(base_snapshot, bundle['request_json'], execution_contract=frozen,
                               include_reported_results=False)
         legacy.update(base_snapshot=base_snapshot, request_json=bundle['request_json'])
         assert validate_bundle(legacy)['bundle_sha256'] != bundle['bundle_sha256']
@@ -335,7 +337,8 @@ def test_customer_narrative_review_exports_suggested_excerpts_and_review_structu
             assert skills_wire.pop('instructions').endswith('\n\n' + skills['instructions'])
             assert skills_wire == original_wire
             assert bundle['bundle_sha256'] != original['bundle_sha256']
-            assert bundle['bundle_sha256'] == sha256(bundle['wire_json'].encode()).hexdigest()
+            snapshot = frozen_writing_bundle(bundle)
+            assert bundle['bundle_sha256'] == sha256(snapshot['wire_json'].encode()).hexdigest()
             with monkeypatch.context() as disabled:
                 disabled.setenv('PAPERASSIST_SKILL_WORKFLOWS', '')
                 reset = request(client, 'POST', previews, status=201, key='disabled-preview', json=body_json)
@@ -344,7 +347,7 @@ def test_customer_narrative_review_exports_suggested_excerpts_and_review_structu
             # The preview and every worker attempt must read the stored instructions and trace.
             monkeypatch.setenv('PAPERASSIST_SKILLS_DIR', str(tmp_path / 'missing-skills'))
             assert request(client, 'GET', previews + '/' + bundle['id']) == bundle
-            validate_wire(bundle['wire_json'], bundle['execution_contract'])
+            validate_wire(snapshot['wire_json'], snapshot['execution_contract'])
             wrong_ref = dict(bundle_id=bundle['id'], bundle_sha256=original['bundle_sha256'])
             denied = request(client, 'POST', project + '/writing-authorizations', status=409, key='wrong-wire',
                              json=dict(schema_version=2, confirmed=True,

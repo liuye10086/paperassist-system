@@ -49,7 +49,7 @@ def word_image_section(data):
 @pytest.mark.parametrize(('article_type', 'caption'), [('research', None), ('narrative_review', 'Two panels supplied for this fixture.')])
 def test_sci_composed_figure_is_frozen_in_the_confirmed_chapter_and_word(article_type, caption, tmp_path):
     with TestClient(app) as client:
-        sign_in(client, f'figure-word-{article_type}@example.test', 'customer')
+        owner = sign_in(client, f'figure-word-{article_type}@example.test', 'customer')
         project = sci_project(client, article_type)
         template_url = project + '/sci-template'
         state = request(client, 'GET', template_url)
@@ -100,13 +100,21 @@ def test_sci_composed_figure_is_frozen_in_the_confirmed_chapter_and_word(article
         if bibliography:
             evidence = [base['citation_snapshot']['paragraphs'][0]['fragments'][0]['bindings'][0]['evidence'][0]['id']]
         capabilities = request(client, 'GET', root + '/writing-previews?capabilities_only=true')['capabilities']
-        assert capabilities['max_input_tokens'] == 200_000
+        assert 'max_input_tokens' not in capabilities
+        from app.adapters.storage import ProjectStore
+        from app.core.config import get_data_dir
+        from app.domain.manuscript_writing.authorization import LiveWritingService
+        from tests.helpers.writing import frozen_writing_bundle
+        writing = LiveWritingService(ProjectStore(get_data_dir(), owner_id=owner, customer=True))
+        internal = writing.list_previews(project.rsplit('/', 1)[1], root.rsplit('/', 1)[1], capabilities_only=True)
+        assert internal['capabilities']['max_input_tokens'] == 200_000
         preview = request(client, 'POST', root + '/writing-previews', status=201, key='preview',
                           json=article_request(article_type, selected_source_ids=[figure['id']], selected_evidence_ids=evidence))
         assert preview['execution_contract']['sci_initial_capacity'] is True
         expected_revision = 'sci-review-prose-v5' if article_type == 'narrative_review' else 'sci-research-prose-v4'
         assert preview['execution_contract']['article_instruction_revision'] == expected_revision
-        assert preview['execution_contract']['max_input_allowance'] == 200_000
+        assert 'max_input_allowance' not in preview['execution_contract']
+        assert frozen_writing_bundle(preview)['execution_contract']['max_input_allowance'] == 200_000
         payload = wire_payload(preview['wire_json'])
         assert [(image['number'], image['section_id']) for image in payload['illustrations']] == [(1, custom_id)]
         [figure_context] = payload['initial_figure_context']

@@ -4,6 +4,12 @@ button.copy-reference.button-quiet {
 }
 button.copy-reference.button-quiet:hover { background:var(--accent-surface) }
 .copy-reference svg { flex:none }
+/* The fixed sidebar, top bar and page content all read the same interpolated width. */
+@property --sidebar-width {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 248px;
+}
 :root {
   color-scheme: light;
   --background: #F7F9F5;

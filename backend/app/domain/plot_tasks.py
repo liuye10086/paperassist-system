@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from app.adapters.task_store import TaskStore, source_conflict, workflow_version, snapshots_match, task_source_matches
 from app.core.exceptions import StorageError
 from app.domain.boxplot import RENDERER, STATISTICS_ENGINE, public_job, result_source
+from app.domain.model_usage.accounting import tool_only_failure
 from app.domain.tasks.contracts import TaskCreateRequest
 from app.domain.tasks.service import TaskService
 from app.domain.artifact_contracts import figure_renderer
@@ -126,11 +127,13 @@ def submit_boxplot(project_id, file_id, run_id, request, store, idempotency_key=
         if _can_resume(task, call):
             state['task'] = retry_boxplot_task(service.store, task['id'], task['revision'])
             return state, 202
+        if (task.get('error_code') == 'billing_frozen' and call and call['status'] != 'released'
+                and not tool_only_failure(call)):
+            raise StorageError('task_transition_invalid', '无法确认此前的提交状态，请先核对调用回执。', 409)
         if _unknown_submission(call):
             return state, 200
         if task.get('error_code') == 'plot_container_expired' and (not call or
-                not call.get('provider_response_id') and not (
-                    call['status'] == 'failed' and call.get('error_code') == 'plot_container_expired')):
+                not call.get('provider_response_id') and not tool_only_failure(call)):
             return state, 200
         predecessor = task['id']
     elif state['job']:

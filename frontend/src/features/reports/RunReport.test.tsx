@@ -181,7 +181,7 @@ it.each(['new','cached','saved','mismatch','wrong-task','disabled','local-failur
   vi.stubGlobal('fetch',fetch)
   render(<RunReport base={base} result={result} disabled={false}/>)
   const button=screen.getByRole('button',{name:'生成完整报告'})
-  expect(screen.getByText(/按实际用量计费/)).toBeTruthy()
+  expect(screen.getByText(/使用项目额度/)).toBeTruthy()
   fireEvent.click(button);fireEvent.click(button)
   if(mode==='mismatch'||mode==='wrong-task')await screen.findByRole('alert')
   else if(mode==='disabled')await screen.findByText('当前未启用真实模型调用。')

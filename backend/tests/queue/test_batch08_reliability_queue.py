@@ -8,6 +8,7 @@ import pytest
 
 from tests.queue.delivery_crash_support import replay_published
 
+from app.adapters.task_execution_store import LEASE_SECONDS
 from app.core.config import local_config
 from app.core.paths import PROJECT_ROOT
 from app.db.database import database_connection
@@ -69,12 +70,33 @@ def test_collection_wait_restart_and_word_crash_retain_isolated_volume(
         client, isolated_worker_stack, tmp_path, monkeypatch, offline_statistics, offline_worker)
 
 
-def wait_for(check,seconds=240):
-    deadline=time.monotonic()+seconds
-    while time.monotonic()<deadline:
-        value=check()
-        if value:return value
-        time.sleep(.5)
+def wait_for(check, *, data, stage, tasks, seconds=240):
+    # A forced process exit blocks the serial queue until its lease expires.
+    # Credit one lease only after this task's bootstrap records the expected exit.
+    modes = {
+        'figure': ('response-unknown', 'response-saved', 'candidate'),
+        'explanation': ('response-unknown', 'response-saved'),
+    }[stage]
+    pending = {
+        data / ('.batch08-crash-' + tasks[mode][-1]['id']): f'{stage}-{mode}'
+        for mode in modes
+    }
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = check()
+        for marker, expected in tuple(pending.items()):
+            if not marker.is_file():
+                continue
+            observed = marker.read_text(encoding='ascii')
+            if not observed:  # The bootstrap may still be writing the marker.
+                continue
+            assert observed == expected, ('Unexpected crash checkpoint', expected, observed)
+            deadline += LEASE_SECONDS
+            del pending[marker]
+        if value:
+            assert not pending, ('Missing forced exit markers', tuple(pending.values()))
+            return value
+        time.sleep(0.5)
     pytest.fail('The isolated current artifact queue did not reach its expected state.')
 
 
@@ -117,7 +139,7 @@ def test_current_figure_and_explanation_real_crash_recovery(
         states={mode:client.get('/api/v1/tasks/'+values[-1]['id']).json() for mode,values in items.items()}
         assert all(s['status']!='failed' for s in states.values()),states
         return states if all(s['status']==('waiting_confirmation' if mode=='response-unknown' else 'succeeded') for mode,s in states.items()) else None
-    figures=wait_for(lambda:finished(cases))
+    figures = wait_for(lambda: finished(cases), data=tmp_path / 'data', stage='figure', tasks=cases)
     originals={}
     for mode,(store,project,result,version,task) in cases.items():
         tid=task['id'];state=figures[mode]
@@ -163,7 +185,7 @@ def test_current_figure_and_explanation_real_crash_recovery(
         assert submit(store,project,result['file_id'],result['id'],version,request,figure_id=figure_id)['task']['id']==task['id']
         with database_connection() as db:snapshots[task['id']]=db.execute('SELECT input_snapshot FROM tasks WHERE id=%s',(task['id'],)).fetchone()['input_snapshot']
         explanations[mode]=(store,project,result,version,task)
-    explained=wait_for(lambda:finished(explanations))
+    explained = wait_for(lambda: finished(explanations), data=tmp_path / 'data', stage='explanation', tasks=explanations)
     for mode,(store,project,result,version,task) in explanations.items():
         tid=task['id'];state=explained[mode]
         actions=(tmp_path/'data'/('.batch08-calls-'+tid)).read_text().splitlines()

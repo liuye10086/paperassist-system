@@ -419,7 +419,7 @@ export default function AnalysisRecommendation({
  <label>{t('本次外发研究摘要')}
   <textarea value={summary} maxLength={4000} rows={3} disabled={editingLocked} onChange={e=>setSummary(e.target.value)}/>
  </label>
- <p className="muted">{t('按模型用量计费。外发内容包括所选字段名、类型、单位、缺失计数和本次摘要，可先预览并修改名称。')}</p>
+ <p className="muted">{t('生成建议会使用项目额度。外发内容包括所选字段名、类型、单位、缺失计数和本次摘要，可先预览并修改名称。')}</p>
  {!preview&&!unconfirmed&&<div className="analysis-actions">
   <button type="button" disabled={!canPrepare} onClick={e=>{if(e.detail<2)void requestAdvice('start')}}>
    {t('获取分析建议')}

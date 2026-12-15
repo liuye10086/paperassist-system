@@ -5,11 +5,23 @@ def tool_applicable(call):
     return 'code_interpreter' in call['policy_snapshot'].get('tools', [])
 
 
+def tool_only_failure(call):
+    """A confirmed failure before POST /responses leaves no token bill to verify."""
+    state = call.get('provider_state') or {}
+    frozen = call.get('error_code') == 'billing_frozen' and state.get('phase') in ('container_ready', 'file_ready')
+    # Older gateways only wrote this failure during upload for a definite HTTP 404/410.
+    expired = (call.get('error_code') == 'plot_container_expired' and state.get('phase') == 'file_uploading'
+               and ('upload_status_code' not in state or state['upload_status_code'] in (404, 410)))
+    return (call.get('status') == 'failed' and (frozen or expired)
+            and not call.get('provider_response_id') and not call.get('provider_status')
+            and bool(state.get('container_id')) and tool_applicable(call))
+
+
 def reconciliation_status(call):
     if call['status'] == 'released':
         return 'not_applicable'
     token, tool = call.get('actual_token_micro_usd'), call.get('actual_tool_micro_usd')
-    if token is not None and (not tool_applicable(call) or tool is not None):
+    if (token is not None or tool_only_failure(call)) and (not tool_applicable(call) or tool is not None):
         return 'reconciled'
     return 'partial' if token is not None or tool is not None else 'pending'
 

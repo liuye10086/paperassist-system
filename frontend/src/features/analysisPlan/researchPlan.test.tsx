@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import AnalysisPlanLauncher from './AnalysisPlanLauncher'
 import AnalysisPlanReview from './AnalysisPlanReview'
@@ -87,12 +87,21 @@ test('shows frozen v2 research, row basis, unavailable inferential metrics and a
   setLocale('en')
   vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('/analysis-result') ? { current_revision: 2, is_current: true, result } : { current_revision: 2, is_current: true, figure: null, job: null })))
   render(<StatisticsResults base="/api/v1/projects/p1/files/f1" savedRevision={2} savedSource={candidate.source as PreparedDatasetAnalysisSource} fieldsMatch disabled={false} onBusyChange={() => {}} />)
-  await screen.findByText('Describe synthetic observations.')
+  const open = await screen.findByRole('button', { name: 'View research question and analysis rationale' })
+  expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.getByText('Statistics describe rows. Paired or repeated-measures inference and correlation adjustments were not performed.')).toBeTruthy()
   expect(screen.getByText('P values, effect sizes and confidence intervals are not computed because this analysis is descriptive.')).toBeTruthy()
-  expect(screen.getByText('New artifacts use the approved task language. Saved historical artifacts retain their original language.')).toBeTruthy()
+  const user = userEvent.setup()
+  await user.click(open)
+  const basis = within(screen.getByRole('dialog', { name: 'Research requirement and analysis basis' }))
+  expect(basis.getByText('Describe synthetic observations.')).toBeTruthy()
+  expect(basis.getByText('Two rows per pair')).toBeTruthy()
+  expect(basis.getByText('New artifacts use the approved task language. Saved historical artifacts retain their original language.')).toBeTruthy()
   expect(document.body.textContent).not.toContain('plan-v2')
   expect(document.body.textContent).not.toContain('c'.repeat(64))
+  await user.click(basis.getByRole('button', { name: 'Close details' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(open)
 })
 
 test.each(['revision', 'context'] as const)('rejects current statistics with mismatching %s', async field => {

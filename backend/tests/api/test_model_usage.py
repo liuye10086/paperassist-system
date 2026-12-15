@@ -5,13 +5,13 @@ from fastapi.testclient import TestClient
 from app.main import app
 from tests.api.test_task_request_id import assert_request_id
 from tests.helpers.auth import login_test_client
-from tests.integration.test_model_usage import context, request  # noqa: F401
+from tests.integration.test_model_usage import admin_context as context, request  # noqa: F401
 
 
 @pytest.fixture
 def client():
     with TestClient(app) as instance:
-        yield login_test_client(instance)
+        yield login_test_client(instance, role='admin')
 
 
 @pytest.mark.parametrize('scope', ['projects', 'tasks'])

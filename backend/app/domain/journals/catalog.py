@@ -35,8 +35,11 @@ class Selection(Strict):
 
 def read_json(url):
     # Callers construct every URL from the two provider origins; no publisher URLs are fetched.
+    # DOAJ search and record lookups can take 20s before the first byte.
+    # Keep the original connect deadline and the shorter optional Crossref lookup.
+    timeout = httpx.Timeout(12, read=30 if url.startswith(DOAJ + '/api/') else 12)
     try:
-        with httpx.stream('GET', url, timeout=12, follow_redirects=False,
+        with httpx.stream('GET', url, timeout=timeout, follow_redirects=False,
                           headers={'Accept': 'application/json', 'User-Agent': 'PaperAssist-Journal-Catalog/1.0'}) as response:
             response.raise_for_status()
             payload = bytearray()

@@ -14,6 +14,7 @@ def test_sub4_owns_new_paths_and_exact_accepted_base(monkeypatch):
     assert state['url'] == 'http://127.0.0.88:18088'
     assert module.RUNTIME.name == 'client-requirements-b05-sub4'
     assert module.BASE_IMAGE_ID == 'sha256:9044d608aaad22e9e185ca225d5ba91f5c28d6d1b6bc143305fc519ca8a655c0'
+    monkeypatch.setattr(module.os, 'environ', module.os.environ.copy())
     module.configure(state)
     assert module.os.environ['PAPERASSIST_SINGLE_CELL_RUNTIME_MANIFEST'] == str(module.SINGLE_CELL_GATE)
 

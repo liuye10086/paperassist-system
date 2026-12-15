@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from app.adapters.model_usage_store import ModelUsageStore
 from app.domain.model_usage.accounting import accounting_projection, public_reconciliation, reconciliation_status, tool_applicable
+from app.domain.model_usage.billing import cost_projection
 from app.domain.model_usage.contracts import MAX_ACCOUNTED_MICRO_USD
 from app.domain.model_usage.reconciliation_contracts import ReconciliationRequest
 from app.domain.model_usage.service import _digest, _error
@@ -17,7 +18,7 @@ class ModelReconciliationService:
 
     def inspect(self, call_id):
         with self.store.connection() as db:
-            call = self.store.require_call(db, call_id)
+            call = self.store.require_accounting_call(db, call_id)
             history = [dict(row) for row in db.execute("""SELECT event_key,created_at,reconciliation FROM usage_events
                 WHERE call_id=%s AND event_type='reconciliation' ORDER BY created_at,id""", (call_id,)).fetchall()]
             return dict(call_id=call_id, status=call['status'], provider_response_id=call['provider_response_id'],
@@ -39,7 +40,7 @@ class ModelReconciliationService:
             raise _error('model_reconciliation_input_invalid', '实际费用核对参数或凭证格式无效。', 422) from exc
         body, digest = request.model_dump(), _digest(request.model_dump())
         with self.store.connection(write=write) as db:
-            call = self.store.require_call(db, call_id)
+            call = self.store.require_accounting_call(db, call_id)
             existing = self.store.find_event(db, call_id, request.event_key)
             if existing:
                 if existing['event_type'] != 'reconciliation' or existing['event_digest'] != digest:
@@ -70,10 +71,9 @@ class ModelReconciliationService:
             changed = {**call, 'actual_' + request.component + '_micro_usd': request.amount_micro_usd,
                 'reconciliation_revision': call['reconciliation_revision'] + 1}
             after, reserved = accounting_projection(changed, reservation)
-            if after > MAX_ACCOUNTED_MICRO_USD:
-                raise _error('model_reconciliation_input_invalid', '实际费用合计超出支持范围。', 422)
             actual = (changed.get('actual_token_micro_usd') or 0) + (changed.get('actual_tool_micro_usd') or 0)
-            if actual > MAX_ACCOUNTED_MICRO_USD:
+            # A verified component may coexist with an estimate for the other one.
+            if max(after, actual, cost_projection(changed)[0]) > MAX_ACCOUNTED_MICRO_USD:
                 raise _error('model_reconciliation_input_invalid', '实际费用合计超出支持范围。', 422)
             state = reconciliation_status(changed)
             receipt = dict(call_id=call_id, revision=changed['reconciliation_revision'], component=request.component,
@@ -98,4 +98,6 @@ class ModelReconciliationService:
             db.execute('''UPDATE budget_reservations SET accounted_micro_usd=%s,
                 status=%s,updated_at=%s WHERE call_id=%s''',
                 (after, 'settled' if state == 'reconciled' else 'held', now, call_id))
+            from app.domain.model_usage.project_meter import refresh_settlement
+            refresh_settlement(db, changed)
             return receipt

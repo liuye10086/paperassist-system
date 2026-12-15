@@ -1,4 +1,5 @@
 """Two independently readable, unpublished customer drafts with a synthetic model."""
+from tests.helpers.writing import frozen_writing_bundle
 import json
 from datetime import datetime
 
@@ -33,7 +34,7 @@ def write(client, project, root, bundle, logical, paragraphs):
     provider = SciFixtureProvider(paragraphs)
     finished = run_manuscript_writing_task(task['id'], task['revision'], provider=provider)
     assert finished['status'] == 'succeeded', finished
-    assert provider.posts == [bundle['wire_json']]
+    assert provider.posts == [frozen_writing_bundle(bundle)['wire_json']]
     return request(client, 'GET', root + '/writing-requests/' + task['id'])
 
 
@@ -122,7 +123,7 @@ def test_customer_revises_generated_text_with_feedback_without_publishing_or_add
                                      paragraphs=prose | {'discussion': {'text': changed_text}})
         finished = run_manuscript_writing_task(task['id'], task['revision'], provider=provider)
         assert finished['status'] == 'succeeded', finished
-        assert provider.posts == [second['wire_json']] and provider.gets == []
+        assert provider.posts == [frozen_writing_bundle(second)['wire_json']] and provider.gets == []
         assert first_preview_at(task['id']).tzinfo is not None
         modified = request(client, 'GET', modified_url)
         assert original['id'] != modified['id'] and original['base_revision'] == modified['base_revision'] == 1

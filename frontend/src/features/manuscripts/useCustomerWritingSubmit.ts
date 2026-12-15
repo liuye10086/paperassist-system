@@ -11,7 +11,7 @@ const singleBundle=(grant:Grant,bundle:Bundle)=>grant.bundles.length===1&&grant.
 
 // The exact SHA check runs here, on the client, before anything is sent (DESIGN 8.2).
 export async function intactBundle(bundle:Bundle){
- try{return await wireDigest(bundle.wire_json)===bundle.bundle_sha256&&new TextEncoder().encode(bundle.wire_json).length===bundle.wire_bytes}catch{return false}
+ try{return await wireDigest(bundle.wire_json)===bundle.wire_sha256&&new TextEncoder().encode(bundle.wire_json).length===bundle.wire_bytes}catch{return false}
 }
 
 // A single click authorizes the exact digest and starts one writing request.

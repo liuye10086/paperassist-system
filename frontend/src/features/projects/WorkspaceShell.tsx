@@ -18,8 +18,9 @@ const projectSections: { value: ProjectSection; label: string; icon: 'home' | 'f
   { value: 'tasks', label: '项目任务', icon: 'files' },
 ]
 
-export function WorkspaceIcon({ name }: { name: 'home' | 'folder' | 'plus' | 'arrow' | 'file' | 'menu' | 'chart' | 'files' | 'collapse' | 'expand' }) {
+export function WorkspaceIcon({ name }: { name: 'home' | 'folder' | 'plus' | 'arrow' | 'file' | 'menu' | 'chart' | 'files' | 'collapse' | 'expand' | 'receipt' }) {
   const paths = {
+    receipt: <path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21V3ZM9 8h6m-6 4h6" />,
     home: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
     folder: <path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
     plus: <path d="M12 5v14M5 12h14" />,

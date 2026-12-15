@@ -101,6 +101,9 @@ def test_public_matrix_normal_worker(client, monkeypatch, tmp_path, libraries):
     assert result['manifest']['assay'] == 'single_cell'
     assert len(result['manifest']['samples']) == libraries
     assert all(s['species_taxon_id'] == 9606 and s['donor'] == '10x_pbmc3k_6k_donor' for s in result['manifest']['samples'])
+    assert {(s['sample_id'], s['reference_id']) for s in result['manifest']['samples']} == {
+        (source['sample'], 'hg19') for source in sources
+    }
     assert result['figures'] and all(m['format'] != 'pdf' for f in result['figures'] for m in f['members'])
     assert any(m['format'] == 'h5ad' for m in result['members'])
     if qc_tools:
@@ -127,10 +130,25 @@ def test_public_matrix_normal_worker(client, monkeypatch, tmp_path, libraries):
     assert response.status_code == 200, response.text
     document = Document(io.BytesIO(response.content))
     assert len(document.inline_shapes) == len(result['figures'])
-    texts = '\n'.join(p.text for p in document.paragraphs) + '\n' + '\n'.join(c.text for t in document.tables for row in t.rows for c in row.cells)
-    assert all(value in texts for value in ('pbmc3k', '9606', 'hg19'))
+    # The reader download reports result assignments and metrics. Technical provenance
+    # belongs to the manifest above, independently of the document language.
+    metrics = {row.cells[0].text: row.cells[1].text for row in document.tables[0].rows[1:]}
+    for zh, en, key in (('原始细胞数', 'Raw cells', 'raw_observations'),
+                        ('保留细胞数', 'Retained cells', 'retained_observations')):
+        assert metrics.get(zh, metrics.get(en)) == str(result['shape'][key])
+    assignments = [tuple(cell.text for cell in row.cells) for row in document.tables[1].rows[1:]]
+    assert sorted(assignments) == sorted(
+        tuple(sample[key] for key in ('sample_id', 'library_id', 'donor', 'batch', 'group'))
+        for sample in samples
+    )
+    texts = '\n'.join(p.text for p in document.paragraphs) + '\n' + '\n'.join(
+        c.text for t in document.tables for row in t.rows for c in row.cells
+    )
+    assert all(source['filename'] in texts for source in sources)
+    assert not any(value in texts for value in (identifier, task['id'], 'micro_usd', 'input_tokens'))
     if qc_tools:
-        assert 'scDblFinder' in texts and 'decontX' in texts
+        versions = result['manifest']['summary']['single_cell_algorithms']['versions']
+        assert versions['scDblFinder'] and versions['decontX']
     (destination / 'single-cell-report.docx').write_bytes(response.content)
     summary = dict(input_sources=sources, biological_scope='same donor, descriptive analysis; no independent replication',
         runtime_gate='actual probes and normal runtime_identity, no injected capability',

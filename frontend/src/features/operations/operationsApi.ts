@@ -47,7 +47,7 @@ export type Summary=ToolUsage&{call_count:number;estimated_micro_usd:number|null
 export const provenanceNames={openai_live:'已证实真实调用',synthetic_fixture:'合成验收样例',unknown:'来源未知'} as const
 export type Provenance=Record<keyof typeof provenanceNames,Summary>
 export type Call=ToolUsage&{tool_call_count:number|null;tool_call_known_count:number;id:string;user_id:string;user_email?:string;project_id:string;task_id:string;task_type:string;model:string;status:string;provider_provenance:keyof typeof provenanceNames;created_at:string;input_tokens:number|null;output_tokens:number|null;total_tokens:number|null;estimated_cost_micro_usd:number|null;reconciliation:{status:string;actual_micro_usd:number|null};reserved_micro_usd:number;accounted_micro_usd:number}
-export type Usage=Page<Call>&{currency:string;period:{kind:string;timezone:string;from:string|null;to:string|null};coverage:{historical_missing_is_zero:boolean};user_charge_enabled:boolean;quota:{configured:boolean};summary:Summary;by_provenance:Provenance;groups:{key:string;summary:Summary;by_provenance:Provenance}[];group_by:string;group_total:number;group_page:number;group_page_size:number}
+export type Usage=Page<Call>&{currency:string;period:{kind:string;timezone:string;from:string|null;to:string|null};coverage:{historical_missing_is_zero:boolean};billing_scope:'project';quota:{configured:boolean};summary:Summary;by_provenance:Provenance;groups:{key:string;summary:Summary;by_provenance:Provenance}[];group_by:string;group_total:number;group_page:number;group_page_size:number}
 export type Coverage={started_at:string;historical_missing_is_zero:false;policy:string}
 export type Log={request_id:string;task_operation?:'retry'|'resume'|null;route_template:string|null;method:string;status:number;elapsed_ms:number;user_id:string|null;task_id:string|null;error_code:string|null;created_at:string}
 export type Audit={id:string;source:string;operator:string|null;actor_user_id:string|null;target_user_id:string;before_role:string|null;after_role:string|null;before_active:boolean|null;after_active:boolean;reason:string;effective_at:number;request_id:string|null;before_review_status?:AccountReviewStatus|null;after_review_status?:AccountReviewStatus|null}
@@ -59,19 +59,23 @@ export async function operationsRequest<T>(url:string,signal:AbortSignal,init:Re
  if(data===null||typeof data!=='object')throw new Error('运营信息读取失败，请重试。')
  return data as T
 }
-export function useOperationsRead<T>(url: string, onForbidden: () => void, active = true) {
+export function useOperationsRead<T>(url: string, onForbidden: () => void, active = true, jsonBody?: string) {
  const visible = useDocumentVisible()
  const [sessionValid,setSessionValid] = useState(true)
  const [revision, setRevision] = useState(0)
  const [result, setResult] = useState<{key: string; data: T | null; error: string}>({key: '', data: null, error: ''})
  const request = useRef<AbortController | null>(null)
- const key = `${revision}:${url}`
+ // A JSON search may share a URL with other searches. Keep its identity in memory only.
+ const key = JSON.stringify([revision, url, jsonBody])
  useEffect(()=>onApiSessionChanged(()=>{request.current?.abort();setSessionValid(false);setResult({key:'',data:null,error:''})}),[])
  useEffect(() => {
   if (!active || !visible || !sessionValid) return
   const controller = new AbortController()
   request.current = controller
-  void operationsRequest<T>(url, controller.signal).then(value => {
+  const init: RequestInit = jsonBody === undefined ? {} : {
+   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: jsonBody,
+  }
+  void operationsRequest<T>(url, controller.signal, init).then(value => {
    if (!controller.signal.aborted) setResult({key, data: value, error: ''})
   }).catch(cause => {
    if (controller.signal.aborted) return
@@ -79,7 +83,7 @@ export function useOperationsRead<T>(url: string, onForbidden: () => void, activ
    setResult({key, data: null, error: safeError(cause, '运营信息读取失败，请重试。')})
   })
   return () => controller.abort()
- }, [url, key, onForbidden, active, visible, sessionValid])
+ }, [url, key, jsonBody, onForbidden, active, visible, sessionValid])
  return {
   data: result.key === key ? result.data : null,
   error: result.key === key ? result.error : '',

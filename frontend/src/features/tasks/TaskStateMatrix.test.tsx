@@ -1,3 +1,4 @@
+import { AuthIdentityContext } from '../auth/AuthIdentityContext'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import ProjectTasks from './ProjectTasks'
@@ -135,7 +136,7 @@ it('shows bilingual unknown submission and pending cost without inventing a free
     reconciliation: { status: 'pending', token_micro_usd: null, tool_micro_usd: null, tool_applicable: true,
       actual_micro_usd: null, reconciled_at: null } }] }
   const fetch = mockApi(() => workspace, usage)
-  render(<TaskDetail {...props} />)
+  render(<AuthIdentityContext.Provider value={{ id: 'staff', email: 'staff@example.test', role: 'admin' }}><TaskDetail {...props} /></AuthIdentityContext.Provider>)
   await screen.findByText('test-model', { exact: true })
   for (const locale of locales) {
     act(() => setLocale(locale))

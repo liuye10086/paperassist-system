@@ -426,8 +426,9 @@ class WorkerStackTests(unittest.TestCase):
 
     def test_acl_identity_accepts_utf8_localized_account_name(self):
         whoami = subprocess.CompletedProcess([], 0, '"用户","S-1-5-21-123"\r\n'.encode('utf-8'), b'')
+        directory = Path('.')  # Use the host's path type before mocking the Windows ACL branch.
         with patch.object(worker_stack.os, 'name', 'nt'), patch.object(worker_stack.subprocess, 'run', return_value=whoami) as run:
-            worker_stack.protect_directory(Path('.'))
+            worker_stack.protect_directory(directory)
         self.assertIn('*S-1-5-21-123:(OI)(CI)F', run.call_args.args[0])
 
     def values(self):

@@ -1,3 +1,4 @@
+from tests.helpers.writing import frozen_writing_bundle
 import json
 from io import BytesIO
 
@@ -335,5 +336,5 @@ def test_sci_customer_retries_failed_word_with_its_fixed_input(monkeypatch):
         downloaded = client.get(word)
         assert downloaded.status_code == 200
         assert candidate['title'] == Document(BytesIO(downloaded.content)).paragraphs[0].text
-        assert provider.posts == [preview['wire_json']]
+        assert provider.posts == [frozen_writing_bundle(preview)['wire_json']]
         assert len(request(client, 'GET', root)['versions']) == 1

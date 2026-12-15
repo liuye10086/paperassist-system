@@ -195,8 +195,8 @@ def admin_usage(service:Admin,query:Annotated[AdminUsageQuery,Query()]):
 
 
 @router.get('/me/usage')
-def own_usage(request:Request,query:Annotated[OwnUsageQuery,Query()]):
-    return UsageReporting(request.state.user['id']).read(**query.model_dump())
+def own_usage(service:Admin,query:Annotated[OwnUsageQuery,Query()]):
+    return UsageReporting(service.user_id).read(**query.model_dump())
 
 
 @router.post('/admin/usage/summaries',status_code=201)

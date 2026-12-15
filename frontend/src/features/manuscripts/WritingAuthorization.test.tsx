@@ -18,7 +18,7 @@ it('shows the signed school chapter plan and last abstract step before submissio
   {kind:'body',aliases:['chapter2'],target:1800},{kind:'abstracts',aliases:['chapter1'],target:null}]}
  const wire=JSON.stringify({input:JSON.stringify({chapters,chapter_plan})})
  const bundle={...bundleFixture(),execution_contract:{school_chapter_plan_version:1,max_corrections:2},
-  wire_json:wire,bundle_sha256:hash(wire),wire_bytes:new TextEncoder().encode(wire).length}
+  wire_json:wire,bundle_sha256:hash(wire),wire_sha256:hash(wire),wire_bytes:new TextEncoder().encode(wire).length}
  render(<WritingBundlePreview bundle={bundle} readableSnapshot={snapshotFixture as Snapshot} materialsOnly/>)
  fireEvent.click(await screen.findByText(/分章写作计划/))
  expect(screen.getByText(/研究结果 · 1800 个汉字/)).toBeTruthy()
@@ -37,20 +37,24 @@ it('shows the effective length frozen for this preview even on an old manuscript
  expect(await screen.findByText(/最多 15000/)).toBeTruthy()
  expect(screen.getByText(/GS501 正文条款/)).toBeTruthy()
 })
-it('displays and downloads the complete exact wire, prices and hash, refusing a changed SHA',async()=>{
- const bundle=bundleFixture();const onVerified=vi.fn(),blobs:Blob[]=[];URL.createObjectURL=vi.fn((blob:Blob|MediaSource)=>{blobs.push(blob as Blob);return 'blob:test'});URL.revokeObjectURL=vi.fn();vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
- const view=render(<WritingBundlePreview bundle={bundle} onVerified={onVerified}/>);await screen.findByText('完整 wire 字节与 SHA 已核对。');expect(screen.queryByText(bundle.wire_json)).toBeNull()
+it('displays and downloads the redacted preview with its own hash, refusing a changed SHA',async()=>{
+ const original=bundleFixture(),raw=JSON.parse(original.wire_json)
+ delete raw.max_output_tokens
+ const wire=JSON.stringify(raw)
+ const bundle={...original,wire_json:wire,wire_sha256:hash(wire),wire_bytes:new TextEncoder().encode(wire).length}
+ const onVerified=vi.fn(),blobs:Blob[]=[];URL.createObjectURL=vi.fn((blob:Blob|MediaSource)=>{blobs.push(blob as Blob);return 'blob:test'});URL.revokeObjectURL=vi.fn();vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
+ const view=render(<WritingBundlePreview bundle={bundle} onVerified={onVerified}/>);await screen.findByText('已核对预览字节数和摘要。');expect(screen.queryByText(bundle.wire_json)).toBeNull()
  expect(screen.queryByText(bundle.bundle_sha256)).toBeNull()
  fireEvent.click(screen.getByRole('button',{name:'核对预览版本'}))
  expect(screen.queryByText(bundle.bundle_sha256)).toBeNull()
  expect(screen.queryByText(bundle.id)).toBeNull()
- await expectCopiedRecord(bundle.id+'\n'+bundle.bundle_sha256,1)
+ await expectCopiedRecord(bundle.id+'\n'+bundle.wire_sha256,1)
  fireEvent.click(screen.getByRole('button',{name:'关闭详情'}))
- fireEvent.click(screen.getByRole('button',{name:'完整 wire（无截断）'}))
+ fireEvent.click(screen.getByRole('button',{name:'外发请求预览'}))
  expect(screen.queryByText(bundle.wire_json)).toBeNull()
- await expectCopiedRecord(bundle.wire_json,0,'复制完整请求原文')
- fireEvent.click(screen.getByRole('button',{name:'关闭详情'}));expect(screen.getByText(/US\$2.500000 \/ US\$0.250000 \/ US\$15.000000/)).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'下载完整 wire'}));expect(blobs[0].size).toBe(bundle.wire_bytes);expect(onVerified).toHaveBeenCalledWith(bundle.bundle_sha256)
- view.rerender(<WritingBundlePreview key="changed" bundle={{...bundle,wire_json:bundle.wire_json+' '}} onVerified={onVerified}/>);await screen.findByRole('alert');expect(screen.getByRole('button',{name:'下载完整 wire'}).matches(':disabled')).toBe(true)
+ await expectCopiedRecord(bundle.wire_json,0,'复制外发请求预览')
+ fireEvent.click(screen.getByRole('button',{name:'关闭详情'}));expect(screen.queryByText(/US\$|输入 token/)).toBeNull();fireEvent.click(screen.getByRole('button',{name:'下载外发预览'}));expect(blobs[0].size).toBe(bundle.wire_bytes);expect(onVerified).toHaveBeenCalledWith(bundle.bundle_sha256)
+ view.rerender(<WritingBundlePreview key="changed" bundle={{...bundle,wire_json:bundle.wire_json+' '}} onVerified={onVerified}/>);await screen.findByRole('alert');expect(screen.getByRole('button',{name:'下载外发预览'}).matches(':disabled')).toBe(true)
 })
 it('shows the customer the frozen outgoing passages, report, sources and illustration cells before authorization',async()=>{
  const original=bundleFixture()
@@ -64,7 +68,7 @@ it('shows the customer the frozen outgoing passages, report, sources and illustr
   illustrations:[{kind:'table',number:1,columns:['Group','Ratio'],rows:[['A','50.00%']]},
    {kind:'figure',number:1,title:'Fixed figure title',caption:'Fixed figure caption',panels:[{label:'B',description:'Fixed panel description'}]}],
  })})
- const bundle={...original,wire_json:wire,bundle_sha256:hash(wire),wire_bytes:new TextEncoder().encode(wire).length}
+ const bundle={...original,wire_json:wire,bundle_sha256:hash(wire),wire_sha256:hash(wire),wire_bytes:new TextEncoder().encode(wire).length}
  const onVerified=vi.fn()
  render(<WritingBundlePreview bundle={bundle} readableSnapshot={snapshotFixture as Snapshot} onVerified={onVerified}/>)
  await screen.findByText('已核对发送材料。此次预览未调用模型。')
@@ -74,9 +78,9 @@ it('shows the customer the frozen outgoing passages, report, sources and illustr
  expect(screen.getByRole('cell',{name:'+0.190'})).toBeTruthy()
  fireEvent.click(screen.getByRole('button',{name:'未外发材料清单'}))
  expect(screen.getByText('文件附件')).toBeTruthy()
- fireEvent.click(screen.getByRole('button',{name:'完整请求原文'}))
+ fireEvent.click(screen.getByRole('button',{name:'外发请求预览'}))
  expect(screen.queryByText(wire)).toBeNull()
- await expectCopiedRecord(wire,0,'复制完整请求原文')
+ await expectCopiedRecord(wire,0,'复制外发请求预览')
  expect(onVerified).toHaveBeenCalledWith(bundle.bundle_sha256)
 })
 it.each([
@@ -87,12 +91,12 @@ it.each([
  const original=bundleFixture()
  const instructions='Use only the recorded review evidence.'
  const wire=JSON.stringify({instructions:'Base writing instructions.\n\n'+instructions,input:JSON.stringify({sources:[]})})
- const bundle={...original,wire_json:wire,bundle_sha256:hash(wire),wire_bytes:new TextEncoder().encode(wire).length,
+ const bundle={...original,wire_json:wire,bundle_sha256:hash(wire),wire_sha256:hash(wire),wire_bytes:new TextEncoder().encode(wire).length,
   execution_contract:{skills_snapshot:{schema_version:1,instructions,trace:{workflow}}}}
  const view=render(<WritingBundlePreview bundle={bundle} readableSnapshot={snapshotFixture as Snapshot} materialsOnly/>)
  fireEvent.click(await screen.findByRole('button',{name:label}))
  expect(screen.getByText(instructions)).toBeTruthy()
- expect(screen.queryByRole('button',{name:'完整请求原文'})).toBeNull()
+ expect(screen.queryByRole('button',{name:'外发请求预览'})).toBeNull()
  view.rerender(<WritingBundlePreview bundle={original} readableSnapshot={snapshotFixture as Snapshot} materialsOnly/>)
  expect(screen.queryByRole('button',{name:label})).toBeNull()
  expect(screen.getByRole('button',{name:'发送内容'}).getAttribute('aria-pressed')).toBe('true')
@@ -114,13 +118,13 @@ it('combines four distinct cross-manuscript tasks and known correction bundles o
  fireEvent.change(screen.getByLabelText('明确选择已有授权'),{target:{value:'auth1'}});expect(onSelect).toHaveBeenLastCalledWith(authorization);fireEvent.click(screen.getByRole('button',{name:'关闭此授权'}));await waitFor(()=>expect(onSelect).toHaveBeenLastCalledWith(null));expect(screen.getByRole('button',{name:'关闭此授权'}).matches(':disabled')).toBe(true)
 })
 it('editing requirements invalidates frozen preview and execution while preserving its history',async()=>{
- const bundle=bundleFixture();const fetcher=vi.fn(async(url:string,init?:RequestInit)=>Response.json(url.endsWith('/writing-previews')?init?.method==='POST'?bundle:{items:[],capabilities:{real_calls_enabled:false}}:{items:[]}));vi.stubGlobal('fetch',fetcher);render(<WritingLive projectId="p1" manuscriptId="m1" version={manuscriptFixture.versions[0] as unknown as ManuscriptVersion} onPublished={vi.fn()}/>);await waitFor(()=>expect(screen.getByRole('button',{name:'冻结完整外发预览'}).matches(':disabled')).toBe(false));fireEvent.click(screen.getByRole('button',{name:'冻结完整外发预览'}));await screen.findByText('完整 wire 字节与 SHA 已核对。');fireEvent.change(screen.getByLabelText('本次受控写作要求'),{target:{value:'Different instructions'}});expect(screen.queryByRole('button',{name:'下载完整 wire'})).toBeNull();expect(screen.getByRole('button',{name:'提交已授权写作'}).matches(':disabled')).toBe(true);expect(fetcher.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(1)
+ const bundle=bundleFixture();const fetcher=vi.fn(async(url:string,init?:RequestInit)=>Response.json(url.endsWith('/writing-previews')?init?.method==='POST'?bundle:{items:[],capabilities:{real_calls_enabled:false}}:{items:[]}));vi.stubGlobal('fetch',fetcher);render(<WritingLive projectId="p1" manuscriptId="m1" version={manuscriptFixture.versions[0] as unknown as ManuscriptVersion} onPublished={vi.fn()}/>);await waitFor(()=>expect(screen.getByRole('button',{name:'冻结外发预览'}).matches(':disabled')).toBe(false));fireEvent.click(screen.getByRole('button',{name:'冻结外发预览'}));await screen.findByText('已核对预览字节数和摘要。');fireEvent.change(screen.getByLabelText('本次受控写作要求'),{target:{value:'Different instructions'}});expect(screen.queryByRole('button',{name:'下载外发预览'})).toBeNull();expect(screen.getByRole('button',{name:'提交已授权写作'}).matches(':disabled')).toBe(true);expect(fetcher.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(1)
 })
 it('offers generated figure versions as initial sources and includes their identity in result groups',async()=>{
  const source={kind:'figure_language_version',id:'fv1',file_id:'file1',label:'Frozen English figure',version:null,allowed_roles:['image_observation'],download_url:null};const fetcher=vi.fn(async(url:string,init?:RequestInit)=>Response.json(url.endsWith('/candidates')?{...candidatesFixture,items:[source]}:init?.method==='POST'?snapshotFixture:{items:[]}));vi.stubGlobal('fetch',fetcher);render(<ProjectManuscripts projectId="p1" researchTopic="Test" outputLanguage="en" active/>);fireEvent.click(await screen.findByRole('checkbox',{name:'Frozen English figure'}));fireEvent.click(screen.getByRole('button',{name:'添加 Results 分组'}));const group=screen.getByRole('group',{name:'Results 分组 1'});fireEvent.change(within(group).getByLabelText('分组标题'),{target:{value:'Result'}});fireEvent.click(within(group).getByRole('checkbox',{name:'Frozen English figure'}));fireEvent.click(screen.getByRole('button',{name:'预览事实稿'}));await screen.findByText('Local deterministic draft');const body=JSON.parse(String(fetcher.mock.calls.find(([,init])=>init?.method==='POST')![1]?.body));expect(body.sources).toEqual([{kind:'figure_language_version',id:'fv1',file_id:'file1',role:'image_observation'}]);expect(body.results_groups[0].figure_ids).toEqual(['fv1'])
 })
 it('ignores a late preview after the manuscript scope unmounts',async()=>{
- let finish:(r:Response)=>void=()=>{};vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>init?.method==='POST'?new Promise<Response>(resolve=>{finish=resolve}):Promise.resolve(Response.json(url.endsWith('/writing-previews')?{items:[],capabilities:{real_calls_enabled:false}}:{items:[]}))));const view=render(<WritingLive projectId="p1" manuscriptId="m1" version={manuscriptFixture.versions[0] as unknown as ManuscriptVersion} onPublished={vi.fn()}/>);await waitFor(()=>expect(screen.getByRole('button',{name:'冻结完整外发预览'}).matches(':disabled')).toBe(false));fireEvent.click(screen.getByRole('button',{name:'冻结完整外发预览'}));view.unmount();await act(async()=>finish(Response.json(bundleFixture())));expect(screen.queryByText('完整外发材料')).toBeNull()
+ let finish:(r:Response)=>void=()=>{};vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>init?.method==='POST'?new Promise<Response>(resolve=>{finish=resolve}):Promise.resolve(Response.json(url.endsWith('/writing-previews')?{items:[],capabilities:{real_calls_enabled:false}}:{items:[]}))));const view=render(<WritingLive projectId="p1" manuscriptId="m1" version={manuscriptFixture.versions[0] as unknown as ManuscriptVersion} onPublished={vi.fn()}/>);await waitFor(()=>expect(screen.getByRole('button',{name:'冻结外发预览'}).matches(':disabled')).toBe(false));fireEvent.click(screen.getByRole('button',{name:'冻结外发预览'}));view.unmount();await act(async()=>finish(Response.json(bundleFixture())));expect(screen.queryByText('外发内容预览')).toBeNull()
 })
 
 it('invalidates a previously selected grant when rereading current authorization status',async()=>{

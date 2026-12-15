@@ -155,7 +155,7 @@ def test_confirmed_workers_preserve_aliases_and_report_checks(client, monkeypatc
     assert client.get(url + '/report').json()['report'] is not None
 
 
-def test_configuration_budget_recovery_preserves_frozen_confirmation(client, monkeypatch):
+def test_configuration_recovery_preserves_frozen_confirmation(client, monkeypatch):
     from app.domain import plot_policy
     task, owner, base, result = queued(client)
     external = attach_confirmation(task, owner, 'boxplot')
@@ -164,7 +164,13 @@ def test_configuration_budget_recovery_preserves_frozen_confirmation(client, mon
         db.execute("UPDATE tasks SET input_snapshot=input_snapshot-'boxplot_policy' WHERE id=%s", (task['id'],))
     provider = ConfirmedPlotProvider(result, pending=False)
     waiting = run(task, provider)
-    assert waiting['status'] == 'waiting_confirmation' and not provider.posts
+    # A missing execution policy is a configuration failure. No old-style
+    # budget confirmation, upstream submission or charge should be created.
+    assert waiting['status'] == 'failed' and waiting['error_code'] == 'plot_not_configured'
+    assert not provider.posts
+    with database_connection() as db:
+        assert not db.execute('SELECT 1 FROM model_calls WHERE task_id=%s', (task['id'],)).fetchone()
+        assert not db.execute('SELECT 1 FROM billing_usage_events WHERE task_id=%s', (task['id'],)).fetchone()
     monkeypatch.setattr(plot_policy, 'get_execution_policy', lambda payload=None, *, result=None: frozen)
     response = client.post('/api/v1/tasks/' + task['id'] + '/retry', json={'expected_revision': waiting['revision']})
     assert response.status_code == 202, response.text

@@ -215,6 +215,18 @@ class BrowserControls:
             assert receipt, 'A real HTTP resume/retry receipt is required.'
         assert any(item == {'method': 'POST', 'path': '/api/v1/tasks/' + task_id + '/resume', 'status': 202}
                    for item in self.server.safe_requests()), 'Recovery must traverse the loopback HTTP server.'
+        # The current Worker serializes all active tasks in this test schema.
+        # Only after an explicit recovery, park the synthetic display examples
+        # using ordinary task transitions so they cannot block the real lease.
+        from app.domain.tasks.service import TaskService
+        display = TaskService(self.flow['owner'], self.config)
+        for sample_id in self.flow['display_active']:
+            row = display.store.get(sample_id)
+            if row['status'] == 'queued':
+                row = display.transition(sample_id, expected_revision=row['revision'], status='running')
+            if row['status'] == 'running':
+                display.transition(sample_id, expected_revision=row['revision'],
+                                   status='waiting_input', reason_code='input_required')
         for _ in range(4):
             if key == 'budget_task_id':
                 task = run_boxplot_task(task_id, task['revision'], config=self.config,

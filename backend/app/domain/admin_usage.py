@@ -6,6 +6,7 @@ from app.db.database import database_connection
 from app.domain.admin_operations import bounds,filtered_time,period,require_identity
 from app.domain.model_usage.accounting import accounting_projection,public_reconciliation
 from app.domain.model_usage.tool_evidence import tool_count
+from app.domain.model_usage.provenance import PROVENANCE_MARKERS_JOIN
 
 PROVENANCES=('openai_live','synthetic_fixture','unknown')
 TOKEN_FIELDS=('input_tokens','output_tokens','total_tokens')
@@ -83,9 +84,10 @@ def call_projection(row):
         'reserved_micro_usd':reserved,'accounted_micro_usd':accounted}
 
 
-CALL_SOURCE='''model_calls c JOIN users u ON u.id=c.user_id
+CALL_SOURCE=f'''model_calls c JOIN users u ON u.id=c.user_id
     JOIN tasks t ON t.id=c.task_id AND t.user_id=c.user_id AND t.project_id=c.project_id
     JOIN projects p ON p.id=c.project_id AND p.owner_id=c.user_id
+    {PROVENANCE_MARKERS_JOIN}
     LEFT JOIN LATERAL (SELECT e.provider_usage FROM (
         SELECT DISTINCT ON (event_digest) provider_usage,created_at,id FROM usage_events
         WHERE call_id=c.id AND event_type='observation'
@@ -94,7 +96,7 @@ CALL_SOURCE='''model_calls c JOIN users u ON u.id=c.user_id
     LEFT JOIN LATERAL (SELECT r.reserved_micro_usd,r.accounted_micro_usd,r.status
         FROM budget_reservations r JOIN model_budgets b ON b.id=r.budget_id
         WHERE r.call_id=c.id ORDER BY CASE b.scope_type WHEN 'user' THEN 0 WHEN 'project' THEN 1 ELSE 2 END,b.id LIMIT 1) reservation ON true'''
-CALL_SELECT='''c.*,u.email AS user_email,t.task_type,t.workflow_version,t.input_snapshot,latest.provider_usage,
+CALL_SELECT='''c.*,u.email AS user_email,t.task_type,t.workflow_version,to_jsonb(flags) AS input_snapshot,latest.provider_usage,
     reservation.reserved_micro_usd AS reservation_reserved,reservation.accounted_micro_usd AS reservation_accounted,
     reservation.status AS reservation_status,
     (SELECT max(e.created_at) FROM usage_events e WHERE e.call_id=c.id AND e.event_type='reconciliation') AS reconciled_at'''
@@ -160,4 +162,4 @@ class UsageReporting:
                                  group_page=group_page,group_page_size=group_page_size)
             return dict(**result,currency='USD',period=period(start,end),
                 coverage=dict(scope='persisted_unified_model_calls',historical_missing_is_zero=False),
-                user_charge_enabled=False,quota={'configured':False})
+                billing_scope='project',quota={'configured':False})

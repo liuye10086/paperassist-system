@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.db.database import database_connection
-from tests.integration.test_model_usage import context, request  # noqa: F401
+from tests.integration.test_model_usage import admin_context as context, request  # noqa: F401
 from tests.integration.test_model_reconciliation import plot, reconciliation, evidence
 
 

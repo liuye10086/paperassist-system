@@ -83,6 +83,24 @@ def test_catalog_empty_unavailable_and_literal_query(monkeypatch):
     assert catalog.annual_count(journal()['bibjson']['eissn'], 2024)['count'] is None
 
 
+def test_catalog_allows_slow_doaj_reads_without_extending_crossref_or_connect(monkeypatch):
+    from contextlib import nullcontext
+
+    timeouts = []
+
+    def respond(method, url, *, timeout, follow_redirects, headers):
+        assert method == 'GET' and not follow_redirects
+        timeouts.append((timeout.connect, timeout.read))
+        request = catalog.httpx.Request(method, url)
+        return nullcontext(catalog.httpx.Response(200, json={}, request=request))
+
+    monkeypatch.setattr(catalog.httpx, 'stream', respond)
+    for url in (catalog.DOAJ + '/api/search/journals/example', catalog.DOAJ + '/api/journals/' + DOAJ_ID,
+                catalog.CROSSREF + '/journals/1932-6203/works'):
+        assert catalog.read_json(url) == {}
+    assert timeouts == [(12, 30), (12, 30), (12, 12)]
+
+
 @pytest.mark.skipif(os.getenv('PAPERASSIST_TEST_PUBLIC_JOURNAL_CATALOG') != '1',
                     reason='Explicit opt-in for a live, public DOAJ and Crossref check.')
 def test_public_plos_journal_customer_roundtrip():

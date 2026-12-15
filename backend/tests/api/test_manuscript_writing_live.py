@@ -1,4 +1,5 @@
 """Isolated synthetic v2 consent and submission tests; never real provider evidence."""
+from tests.helpers.writing import frozen_writing_bundle
 import hashlib
 import json
 from copy import deepcopy
@@ -59,7 +60,8 @@ def seed_legacy_authorization(authorization):
 
 
 def test_preview_is_exact_minimal_and_does_not_create_model_call(client):
-    root, bundle = preview(client)
+    root, public = preview(client)
+    bundle = frozen_writing_bundle(public)
     wire = bundle['wire_json']
     assert hashlib.sha256(wire.encode()).hexdigest() == bundle['wire_sha256'] == bundle['bundle_sha256']
     parsed = json.loads(wire)
@@ -75,7 +77,7 @@ def test_preview_is_exact_minimal_and_does_not_create_model_call(client):
         ModelPolicy.model_validate(bundle['policy_json']), bundle['input_token_allowance'])
     for excluded in ('base_snapshot', 'project_id', 'user_id', 'metadata_source', 'api_key', 'file_path'):
         assert excluded not in wire
-    assert client.get(root + '/writing-previews/' + bundle['id']).json() == bundle
+    assert client.get(root + '/writing-previews/' + public['id']).json() == public
     with database_connection() as db:
         assert db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n'] == 0
 
@@ -155,14 +157,20 @@ def test_retired_authorization_cannot_submit_an_older_queued_task(client, monkey
         assert db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n'] == 0
     view = client.get(path + '/' + authorization['id']).json()
     assert view['status'] == 'closed'
-    assert view['manifest'] == authorization['manifest']
+    private = {'cap_micro_usd', 'logical_task_cap_micro_usd'}
+    assert view['manifest'] == {k: v for k, v in authorization['manifest'].items() if k not in private}
+    with database_connection() as db:
+        retained = db.execute('SELECT manifest_json,manifest_sha256 FROM manuscript_writing_authorizations WHERE id=%s',
+                              (authorization['id'],)).fetchone()
+        assert retained['manifest_json'] == authorization['manifest']
+        assert retained['manifest_sha256'] == authorization['manifest_sha256']
 
 
 def test_live_candidate_is_synthetic_pending_and_publication_is_blocked(client):
     root,bundle,path,auth,task=create_live(client);provider=LiveFixture()
     result=run_manuscript_writing_task(task['id'],task['revision'],provider=provider)
     assert result['status']=='succeeded',result
-    assert provider.posts==[bundle['wire_json']]
+    assert provider.posts==[frozen_writing_bundle(bundle)['wire_json']]
     view=client.get(root+'/writing-requests/'+task['id']).json()
     assert view['candidate']['writing_provenance']['verification_status']=='pending'
     assert view['candidate']['writing_provenance']['provider_provenance']=='synthetic_fixture'
@@ -220,7 +228,9 @@ def test_uncertain_receipt_leaves_usage_pending_and_model_mismatch_has_no_candid
         call=db.execute('SELECT * FROM model_calls').fetchone()
         assert call['usage_status']=='pending' and call['estimated_cost_micro_usd'] is None
         assert db.execute('SELECT status FROM budget_reservations LIMIT 1').fetchone() is None
-    assert client.get(path+'/'+auth['id']).json()['occupied_micro_usd']==0
+        from app.domain.manuscript_writing.authorization import usage
+        assert sum(usage(db,auth['id'])[1].values()) == 0
+    assert 'occupied_micro_usd' not in client.get(path+'/'+auth['id']).json()
 
 
 def test_default_v2_never_uses_environment_key_in_test(client,monkeypatch):
@@ -413,7 +423,7 @@ def test_preapproved_correction_counts_against_same_logical_task(client):
         response=post(client,root+'/writing-requests',request_v2(selected,auth),'explicit-'+str(i));assert response.status_code==202,response.text
         task=response.json()['task']
         provider=LiveFixture();assert run_manuscript_writing_task(task['id'],task['revision'],provider=provider)['status']=='succeeded'
-        assert provider.posts==[selected['wire_json']]
+        assert provider.posts==[frozen_writing_bundle(selected)['wire_json']]
     view=client.get(path+'/'+auth['id']).json()
     assert view['occupied_posts']==2
     assert view['logical_task_usage'][0]['occupied_posts']==2

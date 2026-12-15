@@ -4,6 +4,7 @@ from app.domain.model_usage.contracts import PriceSnapshot
 GPT_62_SOL = 'gpt-6.2-sol'
 GPT_62_SOL_STANDARD_PRICE_VERSION = 'openai-standard-2026-12-10-gpt-6.2-sol'
 GPT_62_SOL_LONG_INPUT_THRESHOLD = 272_000
+ADMIN_STANDARD_PRICE_PREFIX = 'admin-standard-'
 
 DEFAULT_MODEL = GPT_62_SOL
 LEGACY_SOL_MODEL = 'gpt-6.1-sol'

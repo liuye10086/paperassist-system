@@ -5,6 +5,11 @@ from app.core.exceptions import StorageError
 
 _SEAL = object()
 _FIELDS = {'version','kind','adapter','transport','task_id','input_digest','operation'}
+SYNTHETIC_FLAGS = ('synthetic_fixture', 'synthetic', 'fixture', 'synthetic_scope')
+SYNTHETIC_KINDS = ('provider_provenance', 'writing_provider_provenance', 'source_kind', 'scope', 'provenance')
+# Both administrator reports read only these top-level markers from a task.
+_MARKER_FIELDS = ','.join(key + ' jsonb' for key in (*SYNTHETIC_FLAGS, *SYNTHETIC_KINDS))
+PROVENANCE_MARKERS_JOIN = f'CROSS JOIN LATERAL jsonb_to_record(t.input_snapshot) AS flags({_MARKER_FIELDS})'
 _TEXT_FLOWS = {
     'school_rule_suggestion': {'school_rule_suggestion_v1'},
     'explanation': {'explanation_v1','explanation_v2'},
@@ -84,8 +89,8 @@ def apply_admission_provenance(call,task,context):
 def _synthetic(call):
     for container in (call.get('input_snapshot'),call.get('provider_state'),call.get('policy_snapshot')):
         if not isinstance(container,dict):continue
-        if any(container.get(key) is True for key in ('synthetic_fixture','synthetic','fixture','synthetic_scope')):return True
-        if any(container.get(key)=='synthetic_fixture' for key in ('provider_provenance','writing_provider_provenance','source_kind','scope','provenance')):return True
+        if any(container.get(key) is True for key in SYNTHETIC_FLAGS):return True
+        if any(container.get(key)=='synthetic_fixture' for key in SYNTHETIC_KINDS):return True
     return False
 
 

@@ -72,7 +72,7 @@ def test_signed_release_prevents_downgrade_past_its_attribution(postgres_migrati
     from tests.api.test_customer_workspace import create_customer_project, sign_in, write_requirements
 
     with TestClient(app) as customer, TestClient(app) as analyst, TestClient(app) as admin:
-        sign_in(customer, 'owner@audit.test', 'customer')
+        owner_id = sign_in(customer, 'owner@audit.test', 'customer')
         analyst_id = sign_in(analyst, 'analyst@audit.test', 'analyst')
         sign_in(admin, 'admin@audit.test', 'admin')
         project = create_customer_project(customer)
@@ -91,6 +91,12 @@ def test_signed_release_prevents_downgrade_past_its_attribution(postgres_migrati
         assert published.status_code == 201, published.text
     settings = alembic_config()
     settings.attributes['database_config'] = postgres_migration_config
+    with pytest.raises(RuntimeError, match='Billing records exist'):
+        command.downgrade(settings, '0097_delivery_release_audit')
+    # Remove only the fixture exemption before testing the older release guard.
+    with database_connection(write=True) as db:
+        assert db.execute('DELETE FROM billing_exemptions WHERE user_id=%s RETURNING user_id',
+                          (owner_id,)).fetchone()['user_id'] == owner_id
     command.downgrade(settings, '0097_delivery_release_audit')
     with pytest.raises(RuntimeError, match='Customer release audit history exists'):
         command.downgrade(settings, '0096_statistics_report_context')

@@ -1,4 +1,5 @@
 """Minimal new approvals and exact legacy group rules, synthetic local DB only."""
+from tests.helpers.writing import frozen_writing_bundle
 from uuid import uuid4
 import pytest
 from psycopg.types.json import Jsonb
@@ -84,6 +85,6 @@ def test_schema1_authorized_fake_post_keeps_original_wire_after_new_configuratio
     from app.domain.manuscript_writing.execution import run_manuscript_writing_task
     fixture=LiveFixture()
     assert run_manuscript_writing_task(task['id'],task['revision'],provider=fixture)['status']=='succeeded'
-    assert fixture.posts==[old['wire_json']]
+    assert fixture.posts==[frozen_writing_bundle(old)['wire_json']]
     assert 'Original frozen instruction.' in fixture.posts[0] and 'A different new instruction.' not in fixture.posts[0]
     assert client.get(root+'/writing-previews/'+old['id']).json()==old

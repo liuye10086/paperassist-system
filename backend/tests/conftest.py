@@ -144,3 +144,13 @@ def reject_database_write(postgres_schema):
                 db.execute('DROP FUNCTION reject_test_write()')
 
     return rejecting
+
+
+@pytest.fixture
+def cost_admin():
+    """Only administrators may inspect prices and individual model call costs."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from tests.helpers.auth import login_test_client
+    with TestClient(app) as instance:
+        yield login_test_client(instance, role='admin')

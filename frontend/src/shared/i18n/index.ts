@@ -67,6 +67,7 @@ import { fileLifecycleMessages } from './fileLifecycleMessages'
 import { rootMessages } from './rootMessages'
 import { workflowMessages as originalWorkflowMessages } from './workflowMessages'
 import { customerWorkspaceMessages } from './customerWorkspaceMessages'
+import { billingMessages } from './billingMessages'
 import { deliveryPackageMessages } from './deliveryPackageMessages'
 import { analystWorkspaceMessages } from '../../features/analyst/analystWorkspaceMessages'
 import { customerRequirementMessages } from '../../features/customer/customerRequirementMessages'
@@ -91,6 +92,7 @@ const messages: Record<string, string> = {
   ...readableDetailsMessages,
   ...analystWorkspaceMessages,
   ...customerWorkspaceMessages,
+  ...billingMessages,
   ...customerRequirementMessages,
   ...platformBatch4Messages,
   ...platformJourneyMessages,

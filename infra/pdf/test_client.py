@@ -31,7 +31,7 @@ def test_response_must_match_fixed_renderer_identity(monkeypatch):
     class Opener:
         def open(self, *_, **__):
             return Response(json.dumps({'source_sha256': adapter.hashlib.sha256(b'docx').hexdigest(), 'fields': {}, 'toc_lines': []}).encode())
-    monkeypatch.setattr(adapter, 'local_config', lambda: {})
+    monkeypatch.setattr(adapter, 'local_config', lambda: {'PAPERASSIST_ENV': 'test'})
     monkeypatch.setattr(adapter, 'build_opener', lambda *_: Opener())
     monkeypatch.setattr(adapter, 'renderer_identity', lambda: identity.copy())
     assert adapter.update_layout_fields(b'docx')['fields'] == {}
@@ -67,7 +67,7 @@ def test_field_cache_transport_checks_manifest_and_content_binding(monkeypatch):
     import hashlib
     identity = {'contract_version': 'synthetic'}
     class Response(BytesIO):
-        url = 'http://pdf-renderer:8080/layout-cache'
+        url = 'http://127.0.0.1:8185/layout-cache'
         status = 200
         headers = {'X-Renderer-Manifest': b64encode(json.dumps(identity).encode()).decode()}
     class Opener:
@@ -77,3 +77,10 @@ def test_field_cache_transport_checks_manifest_and_content_binding(monkeypatch):
     monkeypatch.setattr(adapter, 'build_opener', lambda *_: Opener())
     monkeypatch.setattr(adapter, 'renderer_identity', lambda: identity)
     assert adapter.update_layout_fields(b'docx')['fields'] == {}
+    with pytest.raises(StorageError) as error:
+        adapter.update_layout_fields(b'different-docx')
+    assert error.value.code == 'pdf_conversion_failed'
+    Response.url = 'http://pdf-renderer:8080/layout-cache'
+    with pytest.raises(StorageError) as error:
+        adapter.update_layout_fields(b'docx')
+    assert error.value.code == 'pdf_renderer_mismatch'

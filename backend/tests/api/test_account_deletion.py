@@ -8,7 +8,7 @@ from app.core.exceptions import StorageError
 from app.db.database import database_connection
 from app.main import app
 from tests.api.test_admin_operations import PASSWORD, login, seed_task
-from tests.api.test_customer_workspace import create_customer_project, write_requirements
+from tests.api.test_customer_workspace import create_customer_project, workspace_account, write_requirements
 from tests.api.test_excel import workbook_bytes
 from tests.api.test_project_assignments import assign
 
@@ -19,7 +19,7 @@ def delete(client, account, revision=1):
 
 
 def test_delete_owned_project_files_and_local_account_history(monkeypatch):
-    target = create_user('customer@account-deletion.test', PASSWORD, 'customer')
+    target = workspace_account('customer@account-deletion.test', password=PASSWORD)
     operator = create_user('admin@account-deletion.test', PASSWORD, 'admin')
     retained, _ = seed_task(operator['id'])
     _, terminal_task = seed_task(target['id'])
@@ -123,7 +123,7 @@ def test_delete_bulk_reader_archive_cache_preserves_another_account(tmp_path, mo
 
 def test_delete_analyst_keeps_customer_project_and_delegated_files():
     analyst = create_user('analyst@account-deletion.test', PASSWORD, 'analyst')
-    customer = create_user('owner@account-deletion.test', PASSWORD, 'customer')
+    customer = workspace_account('owner@account-deletion.test', password=PASSWORD)
     operator = create_user('admin@account-deletion.test', PASSWORD, 'admin')
     with TestClient(app) as owner, TestClient(app) as delegate, TestClient(app) as admin:
         login(owner, customer)

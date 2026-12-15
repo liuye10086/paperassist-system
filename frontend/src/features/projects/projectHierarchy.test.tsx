@@ -1,3 +1,4 @@
+import { AuthIdentityContext } from '../auth/AuthIdentityContext'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -35,7 +36,7 @@ function setup(hash = '#project=p1') {
     return Response.json({ ...project, ...(init?.body ? JSON.parse(String(init.body)) : {}) })
   })
   vi.stubGlobal('fetch', fetcher)
-  render(<ProjectWorkspace />)
+  render(<AuthIdentityContext.Provider value={{ id: 'staff', email: 'staff@example.test', role: 'admin' }}><ProjectWorkspace /></AuthIdentityContext.Provider>)
   return { user: userEvent.setup(), fetcher }
 }
 

@@ -1,4 +1,4 @@
-import {act,cleanup,fireEvent,render,screen} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,within} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import {setLocale} from './index'
 import FigureLanguagePanel from '../../features/manuscripts/FigureLanguagePanel'
@@ -39,11 +39,21 @@ it('safely localizes unknown deletion error codes and retains original reason, k
  fireEvent.change(screen.getByLabelText('删除项目标识'),{target:{value:'p1'}})
  fireEvent.change(screen.getByLabelText('删除理由'),{target:{value:'用户理由'}})
  fireEvent.click(screen.getByRole('button',{name:'预览处置范围'}))
- expect(await screen.findByText('original-kind')).toBeTruthy()
- expect(screen.getByText('original-reason')).toBeTruthy()
- expect(screen.queryByText('PRIVATE_UNTRUSTED_TRACE')).toBeNull()
+ const inspect=await screen.findByRole('button',{name:'查看处置清单（1）'})
+ fireEvent.click(inspect)
+ const scope=within(screen.getByRole('dialog',{name:'本次处置范围'}))
+ expect(scope.getByRole('cell',{name:'original-kind'})).toBeTruthy()
+ expect(scope.getByText('original-reason')).toBeTruthy()
+ expect(scope.getByText('对象处置失败，请查看任务详情。')).toBeTruthy()
+ expect(document.body.textContent).not.toContain('PRIVATE_UNTRUSTED_TRACE')
  act(()=>setLocale('en'))
- expect(screen.getByText('Object deletion failed. Please view task details.')).toBeTruthy()
+ const translated=within(screen.getByRole('dialog',{name:'Objects in scope'}))
+ expect(translated.getByRole('cell',{name:'original-kind'})).toBeTruthy()
+ expect(translated.getByText('original-reason')).toBeTruthy()
+ expect(translated.getByText('Object deletion failed. Please view task details.')).toBeTruthy()
+ expect(document.body.textContent).not.toContain('PRIVATE_UNTRUSTED_TRACE')
+ fireEvent.click(translated.getByRole('button',{name:'Close details'}))
+ expect(document.activeElement).toBe(inspect)
  expect(screen.getByDisplayValue('用户理由')).toBeTruthy();expect(screen.getByDisplayValue('p1')).toBeTruthy()
  expect(plan.items[0].error_code).toBe('PRIVATE_UNTRUSTED_TRACE')
 })

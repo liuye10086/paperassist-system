@@ -799,12 +799,12 @@ class TaskExecutionStore:
             self._finish(db, task, 'succeeded', None)
             return TaskStore.public_task(task)
 
-    def _finish(self, db, task, status, error):
+    def _finish(self, db, task, status, error, *, requeuing=False):
         revision = task['revision']
         task.update(status=status, revision=revision + 1, updated_at=max(self.now(db), task['updated_at']),
                     reason_code='execution_failed' if status == 'failed' else None, error_code=safe_error_code(error))
         TaskStore.finish_attempt(db, task)
-        TaskStore.update_task(db, task, revision)
+        TaskStore.update_task(db, task, revision, requeuing=requeuing)
         TaskStore.append_event(db, task, status)
         if task['task_type'] == 'parse_file':
             from app.domain.file_parsing import sync_file_status
@@ -942,20 +942,21 @@ class TaskExecutionStore:
                     else:
                         from app.domain.layout_exports.execution import clean_expired_attempt
                     clean_expired_attempt(self,db,task)
-                self._finish(db, task, 'failed', 'task_worker_interrupted')
-                # Three automatic attempts total. A later explicit user retry still
-                # gets one execution, but a lost manual attempt does not restart a loop.
-                # Human OCR review saves each start a fresh finite local node;
-                # lifetime attempt ordinals include successful human wait cycles.
-                if (task['task_type'] in ('bio_cloud_run', 'review_ocr', 'analysis_plan') and task['retry_count'] >= AUTO_ATTEMPTS-1
-                        or task['task_type'] not in ('bio_cloud_run', 'review_ocr', 'analysis_plan') and task['current_attempt'] >= AUTO_ATTEMPTS):
-                    continue
-                try:
-                    self.require_owner(db, task)
-                except StorageError:
+                # Human review can start a new finite node, so those workflows count retries
+                # rather than lifetime attempts. Only a terminal failure settles the task.
+                count_retries = task['task_type'] in ('bio_cloud_run', 'review_ocr', 'analysis_plan')
+                attempts = task['retry_count'] + 1 if count_retries else task['current_attempt']
+                requeuing = attempts < AUTO_ATTEMPTS
+                if requeuing:
+                    try:
+                        self.require_owner(db, task)
+                    except StorageError:
+                        requeuing = False
+                self._finish(db, task, 'failed', 'task_worker_interrupted', requeuing=requeuing)
+                if not requeuing:
                     continue
                 revision = task['revision']
-                if task['task_type'] in ('bio_cloud_run', 'review_ocr', 'analysis_plan'):
+                if count_retries:
                     task['retry_count'] += 1
                 task.update(status='queued', revision=revision + 1, updated_at=max(self.now(db), task['updated_at']),
                             reason_code='retry_requested', error_code=None, _retry_reason='worker_interrupted')
@@ -973,24 +974,32 @@ class TaskExecutionStore:
             return len(rows) + self._recover_boxplot_receipts(db, limit) + self._recover_recommendation_receipts(db, limit)
 
     def _recover_recommendation_receipts(self, db, limit):
+        from app.domain.model_usage.project_meter import project_busy
         rows=db.execute(f"""SELECT t.* FROM tasks t JOIN model_calls c ON c.task_id=t.id
             JOIN projects p ON p.id=t.project_id AND p.owner_id=t.user_id
             JOIN users u ON u.id=t.user_id AND u.active
             WHERE t.task_type IN ('explanation','analysis_recommendation','figure_explanation','literature_assistance','manuscript_writing','school_rule_suggestion','reader_report_narrative') AND t.status='waiting_confirmation'
                 AND t.reason_code='submission_unknown' AND c.call_key=({RECOVERY_CALL_KEY_SQL})
                 AND c.user_id=t.user_id AND c.project_id=t.project_id AND c.provider_response_id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM billing_tasks b WHERE b.project_id=t.project_id
+                                AND b.task_id<>t.id AND b.paid AND b.active)
             ORDER BY t.updated_at,t.id LIMIT %s""",(limit,)).fetchall()
         from app.domain.tasks.waits import resolve_open_wait
+        resumed = 0
         for row in rows:
+            if project_busy(db, row):
+                continue
             task=dict(row);previous=task['revision']
             task.update(status='queued',revision=previous+1,reason_code='confirmation_received',error_code=None,
                 updated_at=max(self.now(db),task['updated_at']))
             TaskStore.update_task(db,task,previous);resolve_open_wait(db,task)
             TaskStore.append_event(db,task,'requeued');TaskStore.enqueue(db,task)
-        return len(rows)
+            resumed += 1
+        return resumed
 
     def _recover_boxplot_receipts(self, db, limit):
         """Resume only when a late durable receipt has removed submission uncertainty."""
+        from app.domain.model_usage.project_meter import project_busy
         rows = db.execute('''SELECT t.*,c.provider_response_id AS recovery_response_id,
                 c.status AS recovery_call_status,c.error_code AS recovery_error_code
             FROM tasks t JOIN model_calls c ON c.task_id=t.id AND c.call_key=CASE WHEN t.task_type='figure_workbench' THEN 'figure_workbench:v1' ELSE 'boxplot:v1' END
@@ -998,11 +1007,16 @@ class TaskExecutionStore:
             JOIN users u ON u.id=t.user_id AND u.active
             WHERE t.task_type IN ('boxplot','figure_workbench') AND t.status='waiting_confirmation'
               AND t.reason_code='submission_unknown' AND c.user_id=t.user_id AND c.project_id=t.project_id
+              AND NOT EXISTS (SELECT 1 FROM billing_tasks b WHERE b.project_id=t.project_id
+                              AND b.task_id<>t.id AND b.paid AND b.active)
               AND (c.provider_response_id IS NOT NULL
                    OR (c.status='submitting' AND c.provider_state->>'phase' IN ('container_ready','file_ready'))
                    OR (c.status='failed' AND c.error_code='plot_container_expired'))
             ORDER BY t.updated_at,t.id LIMIT %s''', (limit,)).fetchall()
+        resumed = 0
         for row in rows:
+            if project_busy(db, row):
+                continue
             task = dict(row)
             self.require_owner(db, task)
             revision = task['revision']
@@ -1031,4 +1045,5 @@ class TaskExecutionStore:
             resolve_open_wait(db, task, status='resolved' if event == 'requeued' else 'superseded')
             if event == 'requeued':
                 TaskStore.enqueue(db, task)
-        return len(rows)
+            resumed += 1
+        return resumed

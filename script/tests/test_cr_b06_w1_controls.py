@@ -26,6 +26,7 @@ def test_w1_rejects_source_schema_and_accepted_asset_directory():
 
 def test_w1_disables_inherited_real_calls(monkeypatch):
     module = control()
+    monkeypatch.setattr(module.os, 'environ', module.os.environ.copy())
     monkeypatch.setenv('PAPERASSIST_WRITING_LIVE_ENABLED', '1')
     monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-never-used')
     monkeypatch.setenv('PAPERASSIST_NCBI_ENABLED', '1')

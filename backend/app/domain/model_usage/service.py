@@ -9,8 +9,11 @@ from pydantic import ValidationError
 
 from app.adapters.model_usage_store import ModelUsageStore
 from app.core.exceptions import StorageError
+from app.domain.model_usage.accounting import tool_only_failure
 from app.domain.model_usage.contracts import CallRequest, MAX_ACCOUNTED_MICRO_USD, PriceSnapshot
-from app.domain.model_usage.pricing import estimate_usage
+from app.domain.model_usage.observation import SUPPORTED_TASKS
+from app.domain.model_usage.pricing import estimate_usage, reliable_token_estimate
+from app.domain.model_usage.project_meter import admit_task, price_new_call, refresh_settlement
 
 TERMINAL = {'completed', 'incomplete', 'failed', 'cancelled'}
 
@@ -34,6 +37,45 @@ def _digest(value):
         separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
 
 
+def _release_reserved(db, call, event_key, reason_code):
+    call_id = call['id']
+    digest = _digest(dict(event_type='release', reason_code=reason_code))
+    existing = ModelUsageStore.find_event(db, call_id, event_key)
+    if existing:
+        if existing['event_digest'] != digest:
+            raise _error('model_usage_event_conflict', '调用撤销事件标识内容冲突。')
+        return call
+    if call['status'] != 'reserved':
+        raise _error('model_call_transition_invalid', '已开始提交或结果未知的调用不能撤销。')
+    now = datetime.now(timezone.utc)
+    ModelUsageStore.insert_event(db, dict(id=str(uuid4()), call_id=call_id, event_key=event_key,
+        event_digest=digest, event_type='release', provider_usage=None, price_snapshot=call['price_snapshot'],
+        estimated_cost_micro_usd=0, usage_status='estimated', reason_code=reason_code, created_at=now))
+    call.update(status='released', estimated_cost_micro_usd=0, usage_status='estimated', updated_at=now)
+    ModelUsageStore.update_call(db, call)
+    db.execute("UPDATE budget_reservations SET status='released',accounted_micro_usd=0,updated_at=%s WHERE call_id=%s",
+               (now, call_id))
+    db.execute("""UPDATE manuscript_writing_call_admissions SET status='released'
+        WHERE model_call_id=%s AND status='reserved'""", (call_id,))
+    return call
+
+
+def close_frozen_calls(db, task):
+    """A freeze can interrupt a reservation or a confirmed, partially completed plot."""
+    scope = (task['id'], task['project_id'], task['user_id'])
+    for row in db.execute("""SELECT * FROM model_calls WHERE task_id=%s AND project_id=%s
+            AND user_id=%s AND status='reserved'""", scope).fetchall():
+        _release_reserved(db, dict(row), 'billing:freeze:release', 'billing_frozen')
+    # Preserve container evidence and cost. Never close a POST of unknown outcome
+    # or a saved response that still has to be retrieved.
+    db.execute("""UPDATE model_calls SET status='failed',error_code='billing_frozen',updated_at=clock_timestamp(),
+        estimated_cost_micro_usd=billing_tool_estimate_micro_usd,
+        usage_status=CASE WHEN billing_tool_estimate_micro_usd IS NULL THEN 'pending' ELSE 'estimated' END
+        WHERE task_id=%s AND project_id=%s AND user_id=%s AND status='submitting'
+        AND provider_response_id IS NULL AND provider_status IS NULL AND provider_state->>'container_id' IS NOT NULL
+        AND provider_state->>'phase' IN ('container_ready','file_ready')""", scope)
+
+
 class ModelUsageService:
     def __init__(self, user_id, config=None):
         self.store = ModelUsageStore(user_id, config)
@@ -46,7 +88,7 @@ class ModelUsageService:
     def _require_running(task, revision):
         if task['revision'] != revision:
             raise _error('task_revision_conflict', '任务版本已变化，请重新读取。')
-        if task['status'] != 'running' or task['task_type'] in ('word_report','collection_word_report','figure_projection','statistics_compute'):
+        if task['status'] != 'running' or task['task_type'] not in SUPPORTED_TASKS:
             raise _error('task_transition_invalid', '当前任务不能执行模型调用。')
 
     @staticmethod
@@ -92,12 +134,13 @@ class ModelUsageService:
                 self._require_execution_lease(db, task, execution_lease)
                 from app.domain.manuscript_writing.authorization import reserve_admission
                 admission = reserve_admission(self.store, db, task, request)
+            price, tool = price_new_call(db, task, request)
             now = datetime.now(timezone.utc)
             policy['expected_task_revision'] = request.expected_task_revision
             call = dict(id=str(uuid4()), user_id=self.store.user_id, project_id=task['project_id'],
                 task_id=task['id'], attempt_no=task['current_attempt'], call_key=request.call_key,
                 input_digest=request.input_digest, provider='openai', model=request.policy.model,
-                policy_snapshot=policy, price_snapshot=request.policy.price.model_dump(), status='reserved',
+                policy_snapshot=policy, price_snapshot=price, billing_tool_micro_usd=tool, status='reserved',
                 provider_status=None, provider_request_id=None, provider_response_id=None, error_code=None,
                 estimated_cost_micro_usd=None, usage_status='pending', created_at=now, updated_at=now)
             self.store.insert_call(db, call)
@@ -118,6 +161,7 @@ class ModelUsageService:
                 if expected_task_revision is not None:
                     revision = expected_task_revision
             self._require_running(task, revision)
+            admit_task(db, task)
             if task['task_type'] == 'literature_assistance' and task['input_snapshot'].get('schema_version') == 3:
                 self._require_execution_lease(db, task, execution_lease)
                 from app.domain.literature_assistance.draft_review import verify_submission
@@ -169,6 +213,7 @@ class ModelUsageService:
             if (call['provider_response_id'] or state.get('phase') != previous
                     or call['status'] != ('reserved' if step == 'container' else 'submitting')):
                 return False
+            admit_task(db, task)
             # Excel reconstruction happens outside a write transaction. Recheck
             # its frozen sources under the same lock that authorizes this POST.
             from app.adapters.task_execution_store import TaskExecutionStore
@@ -201,7 +246,7 @@ class ModelUsageService:
         else:
             raise _error('model_usage_input_invalid', '图表供应商回执无效。', 422)
         with self.store.connection(write=True) as db:
-            call = self.store.require_call(db, call_id)
+            call = self.store.require_accounting_call(db, call_id)
             state = dict(call.get('provider_state') or {})
             # Duplicate acknowledgements must never overwrite IDs or roll phases back.
             identifiers = {key: value for key, value in values.items() if not key.endswith('request_id')}
@@ -211,35 +256,46 @@ class ModelUsageService:
                     or call['status'] not in ('submitting', 'submission_unknown')):
                 raise _error('model_call_transition_invalid', '图表执行回执与已保存阶段不一致。')
             state.update(values, phase=after)
+            if step == 'container':
+                # This adapter creates one dedicated container, independent of the number of Python runs.
+                call['billing_tool_estimate_micro_usd'] = call['billing_tool_micro_usd']
             call.update(provider_state=state, status='submitting', error_code=None,
                         updated_at=datetime.now(timezone.utc))
             self.store.update_call(db, call)
+            if step == 'container':
+                refresh_settlement(db, call)
             return call
 
-    def fail_plot_preparation(self, call_id, *, error_code, request_id=None):
+    def fail_plot_preparation(self, call_id, *, error_code, status_code, request_id=None):
         """A definite upload-to-expired-container response is not a lost POST receipt."""
-        if error_code != 'plot_container_expired' or (request_id is not None and not _key(request_id, 256)):
+        if (error_code != 'plot_container_expired' or status_code not in (404, 410)
+                or (request_id is not None and not _key(request_id, 256))):
             raise _error('model_usage_input_invalid', '图表准备失败回执无效。', 422)
         with self.store.connection(write=True) as db:
-            call = self.store.require_call(db, call_id)
+            call = self.store.require_accounting_call(db, call_id)
             state = dict(call.get('provider_state') or {})
             if call['status'] == 'failed' and call['error_code'] == error_code:
                 return call
-            if (call['provider_response_id'] or state.get('phase') != 'file_uploading'
+            if (call['provider_response_id'] or call['provider_status'] or not state.get('container_id')
+                    or state.get('phase') != 'file_uploading'
                     or call['status'] not in ('submitting', 'submission_unknown')):
                 raise _error('model_call_transition_invalid', '图表准备失败与已保存阶段不一致。')
+            state['upload_status_code'] = status_code
             if request_id is not None:
                 state['upload_request_id'] = request_id
+            estimate = call.get('billing_tool_estimate_micro_usd')
             call.update(status='failed', error_code=error_code, provider_state=state,
+                        estimated_cost_micro_usd=estimate, usage_status='pending' if estimate is None else 'estimated',
                         updated_at=datetime.now(timezone.utc))
             self.store.update_call(db, call)
+            refresh_settlement(db, call)
             return call
 
     def mark_submission_unknown(self, call_id, *, error_code, request_id=None):
         if not _key(error_code) or (request_id is not None and not _key(request_id, 256)):
             raise _error('model_usage_input_invalid', '模型提交状态参数无效。', 422)
         with self.store.connection(write=True) as db:
-            call = self.store.require_call(db, call_id)
+            call = self.store.require_accounting_call(db, call_id)
             if call['status'] in ('completed', 'failed', 'released'):
                 return call
             # A lost COMMIT acknowledgement must not erase a durable receipt.
@@ -270,13 +326,15 @@ class ModelUsageService:
         except (TypeError, ValueError) as exc:
             raise _error('model_usage_input_invalid', '模型用量回执格式无效。', 422) from exc
         with self.store.connection(write=True) as db:
-            call = self.store.require_call(db, call_id)
+            call = self.store.require_accounting_call(db, call_id)
             event = self.store.find_event(db, call_id, event_key)
             if event and event['event_digest'] != digest:
                 raise _error('model_usage_event_conflict', '同一用量事件标识已用于不同内容。')
             if call['provider_response_id'] and call['provider_response_id'] != response_id:
                 raise _error('model_usage_event_conflict', '模型回执与已记录响应不一致。')
-            if call['status'] == 'released' or call['status'] == 'reserved':
+            if (call['status'] in ('released', 'reserved') or tool_only_failure(call)
+                    or (call.get('provider_state') or {}).get('phase') in (
+                        'container_creating', 'container_ready', 'file_uploading', 'file_ready')):
                 raise _error('model_call_transition_invalid', '此调用不能保存供应商回执。')
             other = db.execute('SELECT id FROM model_calls WHERE provider=%s AND provider_response_id=%s AND id<>%s',
                                (call['provider'], response_id, call_id)).fetchone()
@@ -302,15 +360,21 @@ class ModelUsageService:
             same_receipt = db.execute('''SELECT * FROM usage_events
                 WHERE call_id=%s AND event_type='observation' AND event_digest=%s''',
                 (call_id, digest)).fetchone()
-            if terminal_saved and call['usage_status'] == 'estimated' and not call.get('reconciliation_revision'):
-                if not same_receipt:
-                    raise _error('model_usage_event_conflict', '已结算的供应商终态用量不能变更。')
-                # Bind the new audit key without reapplying historical pending evidence.
+            if terminal_saved and same_receipt:
+                # Retain the new audit key without letting an old receipt undo a
+                # correction, even while another component is still unpriced.
                 replay = dict(same_receipt)
                 replay.update(id=str(uuid4()), event_key=event_key, created_at=datetime.now(timezone.utc))
                 self.store.insert_event(db, replay)
                 return call
+            if terminal_saved and call['usage_status'] == 'estimated' and not call.get('reconciliation_revision'):
+                raise _error('model_usage_event_conflict', '已结算的供应商终态用量不能变更。')
             price = PriceSnapshot.model_validate(call['price_snapshot'])
+            if call['policy_snapshot']['tools']:
+                if tool_cost_micro_usd is None and state.get('container_id'):
+                    tool_cost_micro_usd = call['billing_tool_micro_usd']
+                if tool_cost_micro_usd is not None:
+                    call['billing_tool_estimate_micro_usd'] = tool_cost_micro_usd
             measured = estimate_usage(price, usage, tools=call['policy_snapshot']['tools'],
                                       tool_cost_micro_usd=tool_cost_micro_usd)
             if model != call['model']:
@@ -332,6 +396,19 @@ class ModelUsageService:
                 # is audited separately without rewriting a completed estimate.
                 return call
             original_status = call['status']
+            if status in TERMINAL:
+                tokens = reliable_token_estimate(price, measured, tool_cost_micro_usd)
+                if tokens is not None:
+                    pending = measured['reason_code'] in ('usage_missing', 'price_unsupported')
+                    current = call.get('billing_token_estimate_micro_usd')
+                    state = dict(call.get('provider_state') or {})
+                    if pending and (current is None or state.get('billing_token_pending')):
+                        call['billing_token_estimate_micro_usd'] = max(current or 0, tokens)
+                        state['billing_token_pending'] = True
+                    elif not pending:
+                        call['billing_token_estimate_micro_usd'] = tokens
+                        state.pop('billing_token_pending', None)
+                    call['provider_state'] = state
             call.update(status=('completed' if status in ('completed', 'incomplete') else 'failed')
                 if status in TERMINAL else 'submitted', provider_status=status,
                 provider_request_id=request_id or call['provider_request_id'], provider_response_id=response_id,
@@ -341,6 +418,8 @@ class ModelUsageService:
             if call.get('reconciliation_revision'):
                 call['status'] = original_status
             self.store.update_call(db, call)
+            if status in TERMINAL:
+                refresh_settlement(db, call)
             if call.get('reconciliation_revision'):
                 from app.domain.model_usage.accounting import accounting_projection, reconciliation_status
                 if reconciliation_status(call) == 'reconciled':
@@ -359,26 +438,9 @@ class ModelUsageService:
     def release_unsubmitted(self, call_id, *, event_key, reason_code):
         if not _key(event_key) or not _key(reason_code):
             raise _error('model_usage_input_invalid', '撤销模型调用的参数无效。', 422)
-        digest = _digest(dict(event_type='release', reason_code=reason_code))
         with self.store.connection(write=True) as db:
             call = self.store.require_call(db, call_id)
-            existing = self.store.find_event(db, call_id, event_key)
-            if existing:
-                if existing['event_digest'] != digest:
-                    raise _error('model_usage_event_conflict', '调用撤销事件标识内容冲突。')
-                return call
-            if call['status'] != 'reserved':
-                raise _error('model_call_transition_invalid', '已开始提交或结果未知的调用不能撤销。')
-            now = datetime.now(timezone.utc)
-            self.store.insert_event(db, dict(id=str(uuid4()), call_id=call_id, event_key=event_key,
-                event_digest=digest, event_type='release', provider_usage=None, price_snapshot=call['price_snapshot'],
-                estimated_cost_micro_usd=0, usage_status='estimated', reason_code=reason_code, created_at=now))
-            call.update(status='released', estimated_cost_micro_usd=0, usage_status='estimated', updated_at=now)
-            self.store.update_call(db, call)
-            db.execute("UPDATE budget_reservations SET status='released',accounted_micro_usd=0,updated_at=%s WHERE call_id=%s",
-                       (now, call_id))
-            db.execute("UPDATE manuscript_writing_call_admissions SET status='released' WHERE model_call_id=%s AND status='reserved'",(call_id,))
-            return call
+            return _release_reserved(db, call, event_key, reason_code)
 
     def project_usage(self, project_id, *, page=1, page_size=10):
         return self._usage(project_id, None, page, page_size)

@@ -68,7 +68,8 @@ function mockServer({unknown = false, lookupMissing = false, waiting = false, te
 }
 
 async function confirmNarrative(label = '生成详细解读') {
-  expect(await screen.findByText(/vision-model.*0\.125/)).toBeTruthy()
+  expect(await screen.findByText(/点击生成将向外部模型发送所选结果摘要、图片及图注/)).toBeTruthy()
+  expect(screen.queryByText(/0\.125|费用估算上限/)).toBeNull()
   const confirm = screen.getByRole('button', {name: label})
   expect(screen.queryByRole('checkbox', {name: /同意发送/})).toBeNull()
   expect(confirm).toHaveProperty('disabled', false)

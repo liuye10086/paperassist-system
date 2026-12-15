@@ -301,7 +301,8 @@ def test_late_receipt_recovery_and_lease_loss_never_repeat_submission(client):
 
 
 @pytest.mark.parametrize('scope',['projects','tasks'])
-def test_completed_assistance_usage_is_readable_in_public_api(client,scope):
+def test_completed_assistance_usage_is_readable_by_admin(cost_admin,scope):
+    client = cost_admin
     from app.domain.literature_assistance.execution import run_assistance_task
     task=create(client,project(client))
     provider=SyntheticProvider()

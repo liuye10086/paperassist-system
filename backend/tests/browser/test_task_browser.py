@@ -68,24 +68,28 @@ def test_task_browser_session(client, cloud, writer, postgres_schema, tmp_path, 
     figure, explanation = saved_material(client, base, result)
     request = request_for(file, result, figure=figure, explanation=explanation)
     service = TaskService(owner, postgres_schema)
-    historic, _ = service.create(flow_project['id'], request, idempotency_key='old-local-word')
+    # Current reader exports reuse the same question and recover in the report
+    # workspace. The task-level retry contract applies to pre-upgrade Word tasks.
+    from tests.helpers.tasks import historical_word_task
+    from tests.integration.test_reports import stored_report_path
+    historic = historical_word_task(service.store, flow_project['id'], request, 'old-local-word')
     historic = run_word_task(historic['id'], historic['revision'], config=postgres_schema)
     assert historic['status'] == 'succeeded'
-    retry, _ = service.create(flow_project['id'], request, idempotency_key='synthetic-safe-failure')
+    old_report = client.get(base + '/analysis-runs/' + result['id'] + '/report').json()['historical_report']
+    assert old_report['id'] == historic['result_report_id']
+    retry = historical_word_task(service.store, flow_project['id'], request, 'synthetic-safe-failure')
     execution = TaskExecutionStore(config=postgres_schema)
     lease = execution.claim(retry['id'], retry['revision'], task_type='word_report')
     assert lease
     retry = execution.fail(lease, 'report_render_failed')
     assert retry['status'] == 'failed' and retry['error_code'] == 'report_render_failed'
-    states = matrix(client, owner, display['id'])
-    assert cloud.calls == writer.calls == []
-
+    # Finish local statistics before the display matrix seeds unfinished tasks.
+    budget_base, _, budget_result = source(client, flow_project['id'], '合成预算等待流程.xlsx')
     # Task acceptance reads a real temporary policy and real HTTP confirmation.
     frozen = temporary_policy('boxplot')
     policy_file = tmp_path / 'synthetic-browser-plot-policy.json'
     policy_file.write_text(json.dumps(frozen), encoding='utf-8')
     monkeypatch.setenv('PAPERASSIST_PLOT_POLICY_FILE', str(policy_file))
-    budget_base, _, budget_result = source(client, flow_project['id'], '合成预算等待流程.xlsx')
     plot_url = budget_base + '/analysis-runs/' + budget_result['id'] + '/boxplot'
     accepted = client.post(plot_url, json={'expected_revision': 1,
         'external_processing': confirmation(client, plot_url)}, headers={'Idempotency-Key': 'browser-budget-flow'})
@@ -97,6 +101,8 @@ def test_task_browser_session(client, cloud, writer, postgres_schema, tmp_path, 
     assert waiting['status'] == 'waiting_confirmation' and waiting['reason_code'] == 'budget_exceeded'
     assert waiting['error_code'] == 'model_budget_exceeded' and provider.posts == []
     assert_task_admission_empty(waiting['id'])
+    states = matrix(client, owner, display['id'])
+    assert cloud.calls == writer.calls == []
     # Finish setup with every legacy/default construction path disabled as well.
     def no_implicit_provider(*args, **kwargs):
         attempts.append('blocked_implicit_provider')
@@ -109,7 +115,7 @@ def test_task_browser_session(client, cloud, writer, postgres_schema, tmp_path, 
     original_bytes = {}
     def old_snapshot():
         files = {'png': data / 'figures' / (figure['id'] + '.png'),
-                 'word': data / 'reports' / (historic['result_report_id'] + '.docx')}
+                 'word': stored_report_path(old_report)}
         result = {}
         for key, path in files.items():
             content = path.read_bytes()
@@ -127,7 +133,8 @@ def test_task_browser_session(client, cloud, writer, postgres_schema, tmp_path, 
 
     server = LoopbackServer(ROOT / 'frontend' / 'dist')
     flow = {'owner': owner, 'project_id': flow_project['id'], 'budget_task_id': waiting['id'],
-            'retry_task_id': retry['id']}
+            'retry_task_id': retry['id'],
+            'display_active': [s['task_id'] for s in states if s['status'] in ('running', 'queued')]}
     controls = BrowserControls(client, postgres_schema, flow, old_snapshot, provider, server, attempts)
     page = client.get(f'/api/v1/projects/{display["id"]}/tasks?page_size=50')
     assert page.status_code == 200

@@ -7,8 +7,10 @@ import { IntakeError, intakeRequest } from '../research-intake/api'
 import useResearchDraft from '../research-results/useResearchDraft'
 import SciSettingsFields from './SciSettingsFields'
 import ThesisBasicsFields from './ThesisBasicsFields'
-import { prepareSciSettings, restoreSciSettingsDraft, type StoredSciSettingsDraft } from './sciProjectSettings'
+import { prepareSciSettings, restoreSciSettingsDraft, sciSettingsDraft, type StoredSciSettingsDraft } from './sciProjectSettings'
 import { prepareThesisBasics, thesisBasicsDraft, type ThesisBasicsDraft } from './thesisProjectRequirements'
+import type { BillingDraft } from '../billing/contracts'
+import { validCustomerRouteId } from './customerReviewNavigation'
 
 type Draft = {
   name: string
@@ -21,12 +23,24 @@ type Draft = {
 }
 const emptyDraft = (): Draft => ({ name: '', goal: '', submission: null })
 
-export default function CustomerProjectCreate({ onCreated, onClose }: {
+function restoreDraft(saved?: BillingDraft): Draft {
+  if (!saved) return emptyDraft()
+  const { name, research_topic, project_type, sci_settings, thesis_requirements, default_output_language } = saved.project
+  return {
+    name, goal: research_topic, projectType: project_type, submission: null,
+    ...(sci_settings && { sci: sciSettingsDraft(sci_settings) }),
+    ...(thesis_requirements && { thesis: { ...thesis_requirements, language: default_output_language, keywordInput: '' } }),
+  }
+}
+
+export default function CustomerProjectCreate({ onCreated, onClose, onCheckout, restored }: {
   onCreated: (project: Project) => void
   onClose: () => void
+  onCheckout?: (draftId: string) => void
+  restored?: BillingDraft
 }) {
   const { t, locale } = useI18n()
-  const [draft, setDraft] = useResearchDraft('new-project', 'customer-project-create', emptyDraft)
+  const [draft, setDraft] = useResearchDraft(restored?.id ?? 'new-project', 'customer-project-create', () => restoreDraft(restored))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const request = useRef<AbortController | null>(null)
@@ -60,7 +74,7 @@ export default function CustomerProjectCreate({ onCreated, onClose }: {
       const thesisRequirements = isThesis && includeThesisRequirements ? prepareThesisBasics(thesis) : null
       if (thesisRequirements && 'error' in thesisRequirements) { setError(thesisRequirements.error); return }
       submission = createArtifactSubmission({
-        name, research_topic: goal, project_type: projectType, default_output_language: thesisRequirements?.language ?? locale,
+        name, research_topic: goal, project_type: projectType, default_output_language: thesisRequirements?.language ?? restored?.project.default_output_language ?? locale,
         ...(projectType === 'research' ? { delivery_kinds: ['analysis'] } : {}),
         ...(validated ? { sci_settings: validated.settings } : {}),
         ...(thesisRequirements ? { thesis_requirements: thesisRequirements.basics } : {}),
@@ -73,7 +87,7 @@ export default function CustomerProjectCreate({ onCreated, onClose }: {
     setError('')
     let checkingReceipt = !!draft.submission
     try {
-      let project: Project | undefined
+      let project: Project | { draft_id: string } | undefined
       if (checkingReceipt) {
         try {
           project = await intakeRequest<Project>(`/api/v1/project-create-requests/${encodeURIComponent(submission.key)}`, {
@@ -84,11 +98,17 @@ export default function CustomerProjectCreate({ onCreated, onClose }: {
           checkingReceipt = false
         }
       }
-      if (!checkingReceipt) project = await intakeRequest<Project>('/api/v1/projects', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': submission.key },
+      if (!checkingReceipt) project = await intakeRequest<Project | { draft_id: string }>('/api/v1/projects', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': submission.key,
+          ...(restored && { 'Billing-Draft-Id': restored.id }) },
         body: submission.body, signal: controller.signal,
       })
       if (controller.signal.aborted) return
+      if (project && 'draft_id' in project && validCustomerRouteId(project.draft_id) && onCheckout) {
+        setDraft(restored ? { ...draft, submission: null } : emptyDraft())
+        onCheckout(project.draft_id)
+        return
+      }
       if (!isProject(project) || project.project_type !== projectType) throw new Error('项目响应格式不正确，请刷新项目列表。')
       setDraft(emptyDraft())
       onCreated(project)
@@ -106,7 +126,7 @@ export default function CustomerProjectCreate({ onCreated, onClose }: {
     }
   }
 
-  return <ProjectCreateDialog busy={busy} onClose={onClose}>
+  return <ProjectCreateDialog busy={busy} onClose={onClose} title={restored ? '修改项目信息' : '新建项目'}>
     <form className="project-form customer-project-form" noValidate aria-busy={busy} onSubmit={event => void create(event)}>
       <div className="project-fields">
         <label>{t('项目类型')}<select value={projectType} disabled={locked}

@@ -118,7 +118,6 @@
   padding-inline: var(--topbar-start) var(--page-gutter);
   border-bottom: 1px solid var(--border);
   background: var(--card);
-  transition: margin-inline-start var(--motion-panel) var(--motion-ease);
 }
 .auth-project-navigation { display: contents; }
 .auth-topbar :is(.workspace-location, .admin-page-title, .auth-topbar-brand) {
@@ -211,6 +210,10 @@
 }
 @media (max-width: 520px) {
   .workspace-location:has(strong) :is(.workspace-location-label, .workspace-location-divider) { display: none; }
+}
+@media (max-width: 360px) {
+  .auth-topbar-brand { font-size: 14px; }
+  .auth-topbar .language-control select { width: 84px; padding-inline: 4px; font-size: 13px; }
 }
 @media (max-width: 430px) { .auth-register-identity { grid-template-columns: 1fr; gap: 10px; } }
 @media (pointer: coarse) {

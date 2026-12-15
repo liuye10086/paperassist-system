@@ -3,6 +3,7 @@ import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
 import DetailDialog from '../../shared/components/DetailDialog'
 import PagedList from '../../shared/components/PagedList'
 import ReadableDetails from '../../shared/components/ReadableDetails'
+import {useCanViewModelUsage} from '../auth/AuthIdentityContext'
 import {apiError, useI18n} from '../../shared/i18n'
 import type {ReportNarrative} from './contracts'
 import {OperationStatus, TaskStatus} from './ResearchShared'
@@ -17,8 +18,8 @@ export function CompleteReportButton({disabled, onClick, statistics=false}: {
   const {t}=useI18n()
   return <>
     <p className="muted report-disclosure">{t(statistics
-      ? '优先复用现有报告或解读。需要新解读时，将向外部模型发送当前统计摘要和研究问题，按实际用量计费。随后自动生成 Word 和成果包。'
-      : '优先复用现有报告或解读。需要新解读时，将向外部模型发送所选摘要、问题、图片及图注，按实际用量计费。随后自动生成 Word 和成果包。')}</p>
+      ? '优先复用现有报告或解读。需要新解读时，将向外部模型发送当前统计摘要和研究问题，并使用项目额度。随后自动生成 Word 和成果包。'
+      : '优先复用现有报告或解读。需要新解读时，将向外部模型发送所选摘要、问题、图片及图注，并使用项目额度。随后自动生成 Word 和成果包。')}</p>
     <button type="button" className="button-primary" disabled={disabled} onClick={onClick}>{t('生成完整报告')}</button>
   </>
 }
@@ -80,13 +81,14 @@ export function NarrativePreparation({projectId, enabled, preparation, taskLink,
     const timer = window.setTimeout(() => void inspect(controller.signal), 200)
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [checking, preparation.fingerprint])
-  const cost = preview?.reserved_micro_usd != null && new Intl.NumberFormat(locale, {style: 'currency', currency: 'USD', maximumFractionDigits: 6}).format(preview.reserved_micro_usd / 1_000_000)
+  const internal = useCanViewModelUsage()
+  const cost = internal && preview?.reserved_micro_usd != null && new Intl.NumberFormat(locale, {style: 'currency', currency: 'USD', maximumFractionDigits: 6}).format(preview.reserved_micro_usd / 1_000_000)
   return <section className="research-detail-block">
     {eligible && !checking && <button type="button" onClick={preparation.cancelPreview}>{t('重新核对材料与费用')}</button>}
     {preview && <section aria-label={t('外发材料与费用')}>
       <h4>{t('外发材料与费用')}</h4>
-      <p>{t('点击生成将向外部模型发送所选结果摘要、图片及图注，按实际用量计费。')}</p>
-      <p>{t('模型 {model} · 费用估算上限 {amount}', {model: preview.model, amount: cost || t('待核对')})}</p>
+      <p>{t('点击生成将向外部模型发送所选结果摘要、图片及图注，并使用项目额度。')}</p>
+      {internal && <p>{t('模型 {model} · 费用估算上限 {amount}', {model: preview.model, amount: cost || t('待核对')})}</p>}
       <p>{t('结果摘要包含 {facts} 项内容，图片 {figures} 张。', {facts: preview.fact_count, figures: preview.figures.length})}</p>
       <div className="intake-actions">
       {complete && !preparation.canRegenerate && <button type="button" className="button-primary"

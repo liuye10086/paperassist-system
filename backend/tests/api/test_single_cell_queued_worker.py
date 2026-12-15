@@ -20,7 +20,8 @@ import httpx
 import numpy as np
 import pytest
 
-from tests.api.test_customer_workspace import create_customer_project, sign_in, write_requirements
+from tests.api.test_customer_workspace import sign_in, write_requirements
+from tests.helpers.billing import A, B, P, act, draft, ok, order
 from tests.api.test_project_assignments import assign
 from tests.api.test_single_cell_mainline import _bundle
 
@@ -101,10 +102,20 @@ def test_customer_matrix_assigned_analyst_real_worker(tmp_path, monkeypatch):
         else:
             pytest.fail('HTTP API did not start')
 
-        sign_in(customer, 'customer@matrix.test', 'customer')
+        owner = sign_in(customer, 'customer@matrix.test', 'customer')
         sign_in(admin, 'admin@matrix.test', 'admin')
         analyst_id = sign_in(analyst, 'analyst@matrix.test', 'analyst')
-        project = create_customer_project(customer)
+        # Use a paid order so an accidental debit cannot hide behind the default
+        # workspace fixture's exemption. Only the isolated test channel is used.
+        ok(admin.put(f'{A}/users/{owner}', json={'exempt': False, 'reason': 'Synthetic paid workflow'}))
+        purchase = ok(order(customer, draft(customer), 'pro', 'alipay'))
+        assert purchase['test'] and purchase['mode'] == 'manual'
+        active = ok(act(customer, purchase, 'declare'))
+        assert active['grant_status'] == 'granted' and active['payment_status'] == 'pending'
+        project = P + '/' + active['project_id']
+        balance_path = B + '/projects/' + active['project_id']
+        initial = ok(customer.get(balance_path))
+        assert initial['kind'] == 'paid' and initial['plan'] == 'pro' and initial['remaining_percent'] == 100
         counts = np.random.default_rng(9).poisson(3, (48,24))
         counts[:24,:8] += 6
         counts[24:,8:16] += 6
@@ -159,13 +170,19 @@ def test_customer_matrix_assigned_analyst_real_worker(tmp_path, monkeypatch):
         assert len(Document(io.BytesIO(word)).inline_shapes) == len(result['figures'])
         with database_connection() as db:
             model_calls = db.execute('SELECT count(*) AS n FROM model_calls').fetchone()['n']
+            credit = db.execute('SELECT granted_micro_usd,balance_micro_usd FROM billing_projects WHERE project_id=%s',
+                                (active['project_id'],)).fetchone()
         assert model_calls == 0
+        assert credit['granted_micro_usd'] == credit['balance_micro_usd'] == 15_000_000
+        assert ok(customer.get(balance_path)) == initial
         (output/'synthetic-single-cell.docx').write_bytes(word)
         summary = dict(project_id=project.rsplit('/',1)[1], import_task=job['task']['id'],
                        analysis_task=start['task']['id'],processed_version=version, shape=result['shape'],
                        figures=sorted(kinds), png_downloads=len(result['figures']), png_sha256=png_hashes, h5ad_sha256=h5ad['sha256'],
                        docx_sha256=hashlib.sha256(word).hexdigest(), image=runtime['image_digest'],
                        environment=runtime['environment_digest'], code=runtime['code_digest'],
-                       model_calls=model_calls, elapsed_seconds=round(time.monotonic()-started,2))
+                       model_calls=model_calls, plan=initial['plan'], remaining_percent=initial['remaining_percent'],
+                       charge_micro_usd=credit['granted_micro_usd']-credit['balance_micro_usd'],
+                       elapsed_seconds=round(time.monotonic()-started,2))
         (output/'queued-acceptance.json').write_text(json.dumps(summary,indent=2)+'\n',encoding='utf-8')
         print(json.dumps(summary))

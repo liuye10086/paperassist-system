@@ -77,6 +77,13 @@ def test_missing_plot_policy_rejects_new_work_but_existing_task_and_image_still_
 
 def test_config_has_only_safe_local_metadata(client, policy):
     response = client.get('/api/v1/ai/plot-config')
+    assert response.status_code == 200 and response.json()['configured'] is True
+    assert set(response.json()) == {'configured', 'model', 'message', 'message_code', 'message_params'}
+    assert 'price' not in response.text and 'micro_usd' not in response.text
+
+
+def test_plot_limit_is_only_available_to_admin(cost_admin, policy):
+    response = cost_admin.get('/api/v1/ai/plot-config')
     assert response.status_code == 200
     assert response.json()['configured'] is True
     assert set(response.json()) == {'configured', 'model', 'message', 'message_code', 'message_params', 'token_cost_limit_micro_usd'}
@@ -89,7 +96,7 @@ def test_config_has_only_safe_local_metadata(client, policy):
     assert 'price' not in response.text and 'synthetic-tool' not in response.text
 
 
-def test_plot_estimate_matches_admin_selection_without_any_reservation(client, policy, monkeypatch):
+def test_plot_estimate_matches_admin_selection_without_any_reservation(cost_admin, policy, monkeypatch):
     from app.domain.admin_configuration import model_consumption
     from app.domain.model_usage.contracts import ModelPolicy
     from app.domain.model_usage.pricing import reserve_micro_usd
@@ -97,11 +104,11 @@ def test_plot_estimate_matches_admin_selection_without_any_reservation(client, p
     models = dict(real_calls_enabled=True, plot=dict(execution=chosen))
     monkeypatch.setattr(model_consumption, 'resolve', lambda db: dict(bundle=dict(models=models)))
     baseline = persistence_counts()
-    response = client.get('/api/v1/ai/plot-config').json()
+    response = cost_admin.get('/api/v1/ai/plot-config').json()
     assert response['token_cost_limit_micro_usd'] == reserve_micro_usd(
         ModelPolicy.model_validate(chosen['policy']), chosen['input_token_allowance'])
     models['real_calls_enabled'] = False
-    disabled = client.get('/api/v1/ai/plot-config').json()
+    disabled = cost_admin.get('/api/v1/ai/plot-config').json()
     assert disabled['configured'] is False and disabled['message_code'] == 'model_configuration_disabled'
     assert persistence_counts() == baseline
 
@@ -366,8 +373,20 @@ def test_expired_retry_requires_definite_call_evidence(client, cloud, policy,
     assert client.post('/api/v1/tasks/' + task['id'] + '/retry',
         json={'expected_revision': failed['revision']}).status_code == 409
     assert post(client, url).json()['task']['id'] == task['id']
-    response = post(client, url, retry=True, expected_predecessor_id=task['id'],
-        expected_predecessor_revision=failed['revision'], idempotency_key='plot-definite-expired-retry')
+    def retry():
+        return post(client, url, retry=True, expected_predecessor_id=task['id'],
+            expected_predecessor_revision=failed['revision'], idempotency_key='plot-definite-expired-retry')
+
+    if call_error == 'plot_container_expired':
+        # A task error alone does not identify the failed network operation.
+        missing = retry()
+        assert missing.status_code == 200 and missing.json()['task']['id'] == task['id']
+        # The old gateway retained the container and the upload phase for a
+        # definitive 404/410, before it also persisted the numeric HTTP status.
+        with database_connection(write=True) as db:
+            db.execute("""UPDATE model_calls SET provider_state=jsonb_build_object(
+                'phase','file_uploading','container_id','cntr_legacy_expired') WHERE task_id=%s""", (task['id'],))
+    response = retry()
     assert response.status_code == (202 if replacement else 200), response.text
     assert (response.json()['task']['id'] != task['id']) == replacement
     assert post(client, url, retry=True).json()['task']['id'] == response.json()['task']['id']

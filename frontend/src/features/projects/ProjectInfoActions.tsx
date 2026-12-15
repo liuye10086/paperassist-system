@@ -4,17 +4,18 @@ import type { Project } from './projectTypes'
 import type { OverviewView } from './projectNavigation'
 import { WorkspaceIcon } from './WorkspaceShell'
 import ProjectSummary from './ProjectSummary'
+import { useCanViewModelUsage } from '../auth/AuthIdentityContext'
 import ProjectModelUsage from '../model-usage/ProjectModelUsage'
 import './projectOverview.css'
 
 type InfoView = Extract<OverviewView, 'settings' | 'activity' | 'usage'>
-const views = [
+const allViews = [
   { value: 'settings', label: '项目资料', icon: 'folder' },
   { value: 'activity', label: '进展记录', icon: 'files' },
   { value: 'usage', label: '项目用量', icon: 'chart' },
 ] as const
 
-export default function ProjectInfoActions({ project, active, view, onViewChange, children, error, onOpenJournals, onOpenManuscripts, analysisOnly = false, headerAction }: {
+export default function ProjectInfoActions({ project, active, view: requestedView, onViewChange, children, error, onOpenJournals, onOpenManuscripts, analysisOnly = false, headerAction }: {
   project: Project; active: boolean; error?: string
   view: OverviewView; onViewChange: (view: InfoView) => void; children: ReactNode
   onOpenJournals: () => void; onOpenManuscripts: () => void
@@ -23,6 +24,9 @@ export default function ProjectInfoActions({ project, active, view, onViewChange
 }) {
   const { t } = useI18n()
   const panelId = useId()
+  const allowUsage = useCanViewModelUsage()
+  const view = requestedView === 'usage' && !allowUsage ? 'settings' : requestedView
+  const views = allViews.filter(item => item.value !== 'usage' || allowUsage)
   const buttons = useRef<Partial<Record<InfoView, HTMLButtonElement | null>>>({})
   const [usageOpened, setUsageOpened] = useState(view === 'usage')
   if (view === 'usage' && !usageOpened) setUsageOpened(true)

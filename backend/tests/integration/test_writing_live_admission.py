@@ -17,9 +17,14 @@ def prepare(client,bundle,task,lease=None):
     if lease is None:
         lease=repository.claim(task['id'],task['revision'])
     assert lease is not None, task['id']
-    with repository.connection() as db: running=repository.require_lease(db,lease)
+    assert 'input_token_allowance' not in bundle and 'reserved_micro_usd' not in bundle
+    with repository.connection() as db:
+        running = repository.require_lease(db, lease)
+        frozen = db.execute("""SELECT bundle_json FROM manuscript_writing_bundles
+            WHERE id=%s AND user_id=%s AND project_id=%s AND bundle_sha256=%s""",
+            (bundle['id'], running['user_id'], running['project_id'], bundle['bundle_sha256'])).fetchone()['bundle_json']
     request=CallRequest(task_id=task['id'],expected_task_revision=running['revision'],call_key='manuscript-writing-v2',
-        input_digest=bundle['gateway_digest'],policy=policy(),input_token_allowance=bundle['input_token_allowance'])
+        input_digest=frozen['gateway_digest'],policy=policy(),input_token_allowance=frozen['input_token_allowance'])
     return ModelUsageService(task_owner(client)),request,lease
 
 def next_task(client,root,bundle,auth,index,logical='task-0'):
@@ -121,7 +126,11 @@ def test_large_actual_usage_does_not_block_other_confirmed_writing_calls(client)
     contenders=[next_task(client,root,bundle,auth,i) for i in (1,2)]
     assert concurrent_last_seat(client,bundle,contenders)==['reserved','reserved']
     view=client.get(path+'/'+auth['id']).json()
-    assert view['occupied_micro_usd']==charge and view['occupied_posts']==3
+    assert 'occupied_micro_usd' not in view and view['occupied_posts'] == 3
+    from app.domain.manuscript_writing.authorization import usage
+    with database_connection() as db:
+        _, occupied = usage(db, auth['id'])
+        assert sum(occupied.values()) == charge
 
 
 def test_model_call_composite_fk_blocks_cross_project_admission_rebinding(client):

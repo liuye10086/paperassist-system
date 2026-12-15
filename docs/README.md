@@ -107,6 +107,8 @@ docs/
 | 要了解什么 | 文档 |
 | --- | --- |
 | 如何启动、登录、管理本机账号 | [仓库README](../README.md) |
+| 如何购买和追加、核销订单、配置支付、迁移与回退 | [按项目付费操作手册](project-billing.md)、[支付宝与 Stripe 配置](payment-gateways.md) |
+| 如何核对项目消耗、平台承担费用和实际验证范围 | [项目计量与成本对账](billing-usage.md)、[付费系统验收记录](project-billing-acceptance.md) |
 | 前后端与独立任务服务的统一启停、真实队列测试 | [脚本说明](../script/README.md)、[Worker运行说明](../infra/worker/README.md) |
 | 代码分层、模块位置、清理范围及入口迁移 | [项目结构](项目结构.md)、[整理交付记录](开发记录/项目维护/项目结构整理交付记录.md) |
 | 前端启动、测试及组件入口 | [前端README](../frontend/README.md) |

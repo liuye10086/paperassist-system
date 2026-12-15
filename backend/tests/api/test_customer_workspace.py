@@ -22,8 +22,17 @@ from tests.api.test_excel import workbook_bytes
 from tests.auth.test_account_roles import login, PASSWORD, write_headers
 
 
+def workspace_account(email, role='customer', *, password=PASSWORD):
+    account = create_user(email, password, role=role)
+    if role == 'customer':
+        # These fixtures exercise workspaces independently of commercial checkout.
+        with database_connection(write=True) as db:
+            db.execute('INSERT INTO billing_exemptions(user_id) VALUES (%s)', (account['id'],))
+    return account
+
+
 def sign_in(client, email, role):
-    account = create_user(email, PASSWORD, role=role)
+    account = workspace_account(email, role)
     response = login(client, email)
     assert response.status_code == 200, response.text
     client.headers.update(write_headers(response))

@@ -55,6 +55,9 @@ def test_release_audit_does_not_attribute_historical_publications_to_a_new_assig
     settings.attributes['database_config'] = postgres_migration_config
     with migration_connection(write=True) as db:
         settings.attributes['connection'] = db.raw_connection
+        # A pre-billing publication fixture cannot carry a newer account exemption.
+        assert db.execute('DELETE FROM billing_exemptions WHERE user_id=%s RETURNING user_id',
+                          (owner,)).fetchone()['user_id'] == owner
         command.downgrade(settings, '0096_statistics_report_context')
         db.execute('''INSERT INTO customer_delivery_publications (snapshot_id,project_id,delivery_id,title)
                       VALUES (%s,%s,%s,'Historical delivery')''',

@@ -472,7 +472,8 @@ it.each(['research', 'thesis'] as const)('does not fetch SCI modules from a %s d
   render(<CustomerWorkspace />)
   await screen.findByRole('heading', { name: '项目资料', level: 1 })
   expect(screen.queryByRole('heading', { name: '期刊适配与 Word' })).toBeNull()
-  const expectedRequests = project_type === 'thesis' ? [base, base + '/thesis-requirements'] : [base]
+  const expectedRequests = [base, '/api/v1/billing/projects/' + project.id]
+  if (project_type === 'thesis') expectedRequests.push(base + '/thesis-requirements')
   await waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toEqual(expectedRequests))
 })
 

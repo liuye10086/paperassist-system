@@ -22,7 +22,6 @@
   color: var(--sidebar-foreground);
   background: var(--sidebar);
   border-inline-end: 1px solid var(--sidebar-border);
-  transition: width var(--motion-panel) var(--motion-ease);
 }
 .sidebar-header { flex: 0 0 auto; padding: 16px 14px 12px; }
 .sidebar-brand-row { display: flex; align-items: center; gap: 4px; }
@@ -125,7 +124,6 @@
   margin-inline-start: var(--sidebar-width);
   padding: 24px var(--page-gutter) 32px;
   min-width: 0;
-  transition: margin-inline-start var(--motion-panel) var(--motion-ease);
 }
 .workbench-content:focus, .project-workspace > section:focus { outline: none; }
 .workbench-content .project-workspace { max-width: 1440px; margin: 0 auto; min-width: 0; }
@@ -168,7 +166,13 @@
 .project-dialog .project-form-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
 
 @media (min-width: 1024px) {
-  .authenticated-app:has(.workbench-shell.is-collapsed), .workbench-shell.is-collapsed { --sidebar-width: 72px; }
+  /* Animate only the common ancestor. Independent offsets can lag behind the fixed
+     sidebar when the frame first appears, including when leaving the mobile menu. */
+  .authenticated-app, .workbench-shell:not(.authenticated-app *) {
+    transition: --sidebar-width var(--motion-panel) var(--motion-ease);
+  }
+  .authenticated-app:has(.workbench-shell.is-collapsed:not([hidden] *)),
+  .workbench-shell.is-collapsed:not(.authenticated-app *) { --sidebar-width: 72px; }
   .is-collapsed :is(.sidebar-header, .sidebar-navigation) { padding-inline: 12px; }
   .is-collapsed .sidebar-brand-row { flex-direction: column; gap: 6px; }
   .is-collapsed .sidebar-toggle { flex: 0 0 auto; }
