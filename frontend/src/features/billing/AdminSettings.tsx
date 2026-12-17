@@ -112,7 +112,10 @@ function SettingsForm({ original, onForbidden, registerLeaveGuard, saved, reload
     } })
   }}>
     {success && !draft && <p role="status">{t('收款设置已保存。')}</p>}
-    <p className="operations-note">{t('设置只对新订单生效。修改价格时请同时更换对应固定码或收款链接。收款环境由服务器控制，密钥仅在服务器配置。')}</p>
+    <p className="operations-note">{t('新价格仅适用于新订单。修改价格时请同时更换对应固定码或收款链接。收款环境由服务器控制，密钥仅在服务器配置。')}</p>
+    {base.channels.some(channel => channel.placeholder_products?.length) &&
+      <p className="billing-warning">{t('仅当商品未配置固定码和收款链接，且未启用自动支付时，新订单才可使用占位方式。客户确认后即可开通，不收款，不计入收入。')}
+        {' '}{t('保存设置后，不再符合条件且未确认的占位订单将过期。已开通项目的额度不变。')}</p>}
     <fieldset className="admin-billing-edit" disabled={busy || reading || stale || !original}>
       <legend className="visually-hidden">{t('支付渠道')}</legend>
       <div className="admin-billing-channels">{current.channels.map(channel => {
@@ -120,6 +123,9 @@ function SettingsForm({ original, onForbidden, registerLeaveGuard, saved, reload
         const configured = channel.test ? channel.test_configured : channel.live_configured
         return <div key={channel.code} className="admin-billing-item">
           <div className="billing-row"><h3>{label}</h3><span className="billing-chip">{t(channel.test ? '测试环境' : '正式环境')}</span></div>
+          {!!channel.placeholder_products?.length && <p>{t('当前占位商品为 {products}。', {
+            products: channel.placeholder_products.map(code => t(productNames[code])).join(' / '),
+          })}</p>}
           <label><input type="checkbox" checked={channel.enabled}
             onChange={event => changeChannel(channel.code, { enabled: event.target.checked })} />{t('启用 {channel}', { channel: label })}</label>
           <label>{t('{channel} 核对方式', { channel: label })}<select value={channel.mode}

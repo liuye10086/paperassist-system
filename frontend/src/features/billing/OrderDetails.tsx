@@ -3,7 +3,7 @@ import { useI18n } from '../../shared/i18n'
 import { customerProjectTypeNames } from '../projects/projectTypes'
 import { channelNames, modeNames, money, productNames, type Order, type Page } from './contracts'
 
-type Selection = Pick<Order, 'project_name' | 'project_type' | 'product' | 'channel' | 'mode' | 'currency' | 'amount_minor'>
+type Selection = Pick<Order, 'project_name' | 'project_type' | 'product' | 'channel' | 'mode' | 'currency' | 'amount_minor' | 'placeholder'>
 
 export function OrderSummary({ selection, children, existing = false }: { selection: Selection; children?: ReactNode; existing?: boolean }) {
   const { t } = useI18n()
@@ -15,13 +15,15 @@ export function OrderSummary({ selection, children, existing = false }: { select
       <div><dt>{t('项目类型')}</dt><dd>{t(customerProjectTypeNames[selection.project_type])}</dd></div>
       <div><dt>{t('商品')}</dt><dd>{t(productNames[selection.product])}</dd></div>
       <div><dt>{t('支付方式')}</dt><dd>{t(channelNames[selection.channel])} · {selection.currency}</dd></div>
-      <div><dt>{t('到账核对')}</dt><dd>{t(modeNames[selection.mode])}</dd></div>
+      <div><dt>{t(selection.placeholder ? '核销方式' : '到账核对')}</dt><dd>{t(modeNames[selection.mode])}</dd></div>
     </dl>
     <div className="billing-total">
-      <span>{t(existing ? '订单金额' : '应付金额')}</span>
+      <span>{t(selection.placeholder ? '参考金额' : existing ? '订单金额' : '应付金额')}</span>
       <strong data-testid="billing-total" translate="no">{money(selection.amount_minor, selection.currency)}</strong>
     </div>
-    <p className="muted">{t('按项目一次性收费，不会自动续费。')}</p>
+    {selection.placeholder
+      ? <p className="billing-warning">{t('占位订单，无需转账，操作不会扣款。')}</p>
+      : <p className="muted">{t('按项目一次性收费，不会自动续费。')}</p>}
     {children}
   </aside>
 }

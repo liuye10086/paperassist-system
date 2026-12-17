@@ -160,11 +160,14 @@ def _reference(db, order, transaction, actor):
 
 def _declare(db, order, actor, transaction):
     status = order['payment_status']
+    if order['environment'] == 'placeholder' and status in ('expired', 'cancelled'):
+        raise unavailable()
     if status not in ('unpaid', 'cancelled'):
         if status == 'pending' and order['grant_status'] == 'failed':
             fulfill(db, order, actor)
         return
-    if order['environment'] != ('live' if db.config.environment == 'production' else 'test'):
+    allowed = ('live', 'placeholder') if db.config.environment == 'production' else ('test',)
+    if order['environment'] not in allowed:
         raise unavailable()
     if order['environment'] == 'live' and not (
         order['qr_image'] if order['channel'] == 'alipay' else order['payment_url']
@@ -203,6 +206,12 @@ def manual_action(db, order, actor, action, body, *, admin):
         return audit(db, actor, action, order=order)
     if order['mode'] != 'manual':
         raise conflict('自动支付订单须由支付渠道核实。')
+    if order['environment'] == 'placeholder':
+        # There can be no external receipt for an unclaimed placeholder.
+        if not admin and (action == 'reference' or body.transaction_id):
+            raise conflict('占位订单无需提交渠道交易号。')
+        if action in ('reference', 'verify') and status in ('unpaid', 'cancelled', 'expired'):
+            raise conflict('该占位订单未申报，无法核销。')
     if admin:
         if action == 'verify' and status == 'verified' and body.transaction_id == order['transaction_id']:
             return verify(db, order, body.transaction_id, actor)

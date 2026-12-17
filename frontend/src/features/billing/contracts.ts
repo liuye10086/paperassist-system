@@ -32,7 +32,10 @@ export type ChannelCode = 'alipay' | 'stripe'
 export type Mode = 'manual' | 'automatic'
 export type Currency = 'CNY' | 'USD'
 export type Product = { code: ProductCode; usd_cents: number; cny_fen: number }
-export type Channel = { code: ChannelCode; enabled: boolean; mode: Mode; test: boolean; available: ProductCode[] }
+export type Channel = {
+  code: ChannelCode; enabled: boolean; mode: Mode; test: boolean; available: ProductCode[]
+  placeholder_products?: ProductCode[]
+}
 export type Catalog = { pending_count: number; limit: number; exempt: boolean; products: Product[]; channels: Channel[] }
 export type Order = {
   id: string
@@ -55,6 +58,7 @@ export type Order = {
   payment_url: string | null
   qr_image: string | null
   test: boolean
+  placeholder?: boolean
   can_pay: boolean
   verification_pending?: boolean
 }
@@ -90,6 +94,11 @@ export function verificationPending(order: Order) {
 }
 
 export function paymentName(order: Order) {
+  if (order.placeholder) {
+    if (order.payment_status === 'unpaid') return '待确认'
+    if (order.payment_status === 'verified') return '已核销'
+    if (order.payment_status === 'rejected') return '核销未通过'
+  }
   return verificationPending(order) ? '支付结果待查' : paymentNames[order.payment_status] ?? '未知'
 }
 
@@ -97,9 +106,9 @@ export function orderStatus(order: Order) {
   if (order.payment_status === 'processing') return paymentNames.processing
   if (order.project_frozen) return paymentName(order)
   if (orderFrozen(order)) return grantNames.frozen
-  if (order.payment_status === 'rejected') return paymentNames.rejected
-  if (order.grant_status === 'failed') return '开通失败，无需再次付款'
+  if (order.payment_status === 'rejected') return paymentName(order)
+  if (order.grant_status === 'failed') return order.placeholder ? '开通失败' : '开通失败，无需再次付款'
   if (order.payment_status === 'pending' && order.grant_status === 'granted') return '已开通，待核销'
-  if (order.payment_status === 'verified' && order.grant_status === 'waiting') return '已到账，正在开通'
+  if (order.payment_status === 'verified' && order.grant_status === 'waiting') return order.placeholder ? '已核销，正在开通' : '已到账，正在开通'
   return paymentName(order)
 }

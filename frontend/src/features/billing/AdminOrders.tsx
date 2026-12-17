@@ -9,9 +9,22 @@ import { channelNames, grantName, modeNames, money, paymentName, paymentNames, p
 import { adminPath, minorUnits, type AdminOrder, type AdminProps, type Audit } from './adminContracts'
 import { BillingPager, ReadResult } from './OrderDetails'
 
+const paymentFilters = {
+  ...paymentNames, unpaid: '待付款、确认或查单', verified: '已到账或已核销', rejected: '未付款或核销未通过',
+}
 const actions = { verify: '核实到账', reject: '确认未付款并冻结项目', unmatched: '暂未匹配', query: '主动查单',
   retry: '补发缺失权益', reference: '补记交易号', restore: '纠正误判并恢复待核销' } as const
+function isPlaceholder(order: AdminOrder) {
+  return order.placeholder || order.environment === 'placeholder'
+}
+const placeholderActions: Record<string, string> = {
+  verify: '核销占位订单', verified: '占位订单已核销', reference: '保存占位核销编号',
+  declare: '客户确认占位订单', reject: '驳回占位订单', unmatched: '暂缓核销', created: '创建占位订单',
+}
 function actionName(action: keyof typeof actions, order: AdminOrder) {
+  if (isPlaceholder(order) && Object.hasOwn(placeholderActions, action)) {
+    return action === 'reject' && order.project_id ? '驳回占位订单并冻结项目' : placeholderActions[action]
+  }
   if (action === 'reject' && !order.project_id) return '确认未付款'
   if (action === 'restore' && !order.granted_at) return '纠正误判并转人工核查'
   return actions[action]
@@ -45,6 +58,7 @@ const systemReasons: Record<string, string> = {
   failed: '支付渠道报告此次支付失败。',
   draft_paid: '同一草稿已有付款，关闭其他未付订单。',
   draft_review: '同一草稿的另一笔付款待核查，已关闭此未付订单。',
+  placeholder_closed: '占位收款已关闭，请重新选择支付方式。',
   billing_not_found: '找不到关联的订单、草稿或项目。',
   billing_order_conflict: '订单状态已变化，请刷新核对原订单。',
   billing_unavailable: '当前收款方式不可用，请检查渠道设置。',
@@ -67,13 +81,14 @@ export function AuditList({ items }: { items: Audit[] }) {
     {!items.length && <p className="muted">{t('暂无操作记录。')}</p>}
     {items.map((item, index) => <div className="billing-row" key={index}>
       <time>{new Date(item.created_at).toLocaleString(locale)}</time>
-      <strong>{Object.hasOwn(auditNames, item.action) ? t(auditNames[item.action]) : item.action}</strong>
+      <strong>{item.placeholder && Object.hasOwn(placeholderActions, item.action) ? t(placeholderActions[item.action])
+        : Object.hasOwn(auditNames, item.action) ? t(auditNames[item.action]) : item.action}</strong>
       <span>{t('操作者')} · {item.actor_id ?? t('系统')}</span>
       {item.user_id && <span>{t('客户标识')} · {item.user_id}</span>}
       {item.project_id && <span>{t('项目标识')} · {item.project_id}</span>}
       {item.order_id && <span>{t('关联订单')} · {item.order_id}</span>}
       {item.transaction_id && <span className="admin-audit-transaction" key={item.transaction_id}>
-        <CopyReference label="渠道交易号" value={item.transaction_id} />
+        <CopyReference label={item.placeholder ? '占位核销编号' : '渠道交易号'} value={item.transaction_id} />
         <code translate="no">{item.transaction_id}</code>
       </span>}
       {item.reason && <span><OrderReason value={item.reason} system={systemActions.has(item.action)} /></span>}
@@ -119,7 +134,7 @@ export default function AdminOrders({ active, onForbidden }: AdminProps) {
       <label>{t('支付渠道')}<select name="channel"><option value="">{t('全部')}</option>
         {Object.entries(channelNames).map(([code, label]) => <option key={code} value={code}>{t(label)}</option>)}</select></label>
       <label>{t('收款状态')}<select name="payment_status"><option value="">{t('全部')}</option>
-        {Object.entries(paymentNames).map(([code, label]) => <option key={code} value={code}>{t(code === 'unpaid' ? '待付款或待查' : label)}</option>)}</select></label>
+        {Object.entries(paymentFilters).map(([code, label]) => <option key={code} value={code}>{t(label)}</option>)}</select></label>
       <label>{t('起始日期（UTC）')}<input name="start" type="date" /></label>
       <label>{t('结束日期（UTC）')}<input name="end" type="date" /></label>
       <button type="submit" className="button-primary">{t('筛选订单')}</button>
@@ -155,7 +170,8 @@ export function OrderList({ active, onForbidden, filters, readOnly = false }: Pi
             <small>{order.project_id ?? (order.archived ? '—' : t('待建项'))}</small></div>
           <div><strong>{money(order.amount_minor, order.currency)} {order.currency}</strong>
             <small>{t(channelNames[order.channel])} · {t(modeNames[order.mode])}</small>
-            <small>{t(order.environment === 'test' ? '测试订单' : '正式订单')}</small></div>
+            <small className={isPlaceholder(order) ? 'billing-chip' : undefined}>{t(isPlaceholder(order)
+              ? '占位订单' : order.environment === 'test' ? '测试订单' : '正式订单')}</small></div>
           <div><strong>{t(paymentName(order))}</strong>
             {order.archived ? <small className="billing-chip">{t('只读归档')}</small>
               : transactionConflict(order) && <small className="billing-warning">{t('交易号冲突，须人工核查')}</small>}
@@ -186,11 +202,12 @@ function CheckOrder({ active, ...props }: ReviewProps & Pick<AdminProps, 'active
   const path = adminBase + '/orders/' + encodeURIComponent(order.id)
   const history = useOperationsRead<{ items: Audit[] }>(path + '/audit', onForbidden, active)
   return <div className="admin-billing-inset">
+    {isPlaceholder(order) && <p className="billing-warning">{t('占位订单不收款，不计入收入。')}</p>}
     <dl className="operations-facts">
       <div><dt>{t('客户标识')}</dt><dd>{order.user_id}</dd></div>
       <div><dt>{t('授予额度')}</dt><dd>{usd(order.grant_micro_usd)}</dd></div>
       <div><dt>{t('开通时间')}</dt><dd>{order.granted_at ? new Date(order.granted_at).toLocaleString(locale) : '—'}</dd></div>
-      <div><dt>{t('核实时间')}</dt><dd>{order.verified_at ? new Date(order.verified_at).toLocaleString(locale) : '—'}</dd></div>
+      <div><dt>{t(isPlaceholder(order) ? '核销时间' : '核实时间')}</dt><dd>{order.verified_at ? new Date(order.verified_at).toLocaleString(locale) : '—'}</dd></div>
     </dl>
     {order.archived ? <p className="muted">{t('账号已删除，订单及操作记录仅供查阅。')}</p>
       : <ReviewActions {...props} path={path} />}
@@ -209,12 +226,13 @@ function ReviewActions({ order, path, onForbidden, saved, reload }: ReviewProps 
   const [conflict, setConflict] = useState(false)
   const [transaction, setTransaction] = useState(order.transaction_id ?? '')
   const [reason, setReason] = useState('')
-  const { run, busy, error } = useBillingAction(onForbidden)
+  const { run, busy, error, setError } = useBillingAction(onForbidden)
   const manual = order.mode === 'manual'
+  const placeholder = isPlaceholder(order)
   const stale = manual && (conflict || expected.expected_payment_status !== order.payment_status
     || expected.expected_transaction_id !== (order.transaction_id ?? null))
   const declared = ['pending', 'review'].includes(order.payment_status)
-  const canVerify = declared || ['unpaid', 'cancelled', 'rejected'].includes(order.payment_status)
+  const canVerify = declared || order.payment_status === 'rejected' || !placeholder && ['unpaid', 'cancelled'].includes(order.payment_status)
   const canRetry = ['pending', 'verified'].includes(order.payment_status) && ['failed', 'waiting'].includes(order.grant_status)
   function submit(action: keyof typeof actions) {
     if (stale) return
@@ -229,6 +247,11 @@ function ReviewActions({ order, path, onForbidden, saved, reload }: ReviewProps 
       if (checkReceipt && cause instanceof IntakeError && cause.status === 409 && cause.code === 'billing_order_conflict') {
         setConflict(true)
       }
+      if (placeholder && cause instanceof IntakeError) {
+        if (cause.code === 'billing_transaction_claimed') setError('该占位核销编号已被使用，请更换编号。')
+        if (cause.code === 'billing_restore_limit') setError('已有两笔待核销订单，请先核销一笔或直接核销此占位订单。')
+        if (cause.code === 'billing_reference_required') setError('请填写占位核销编号。')
+      }
     } })
   }
   function button(action: keyof typeof actions, disabled = false, style = '') {
@@ -236,12 +259,13 @@ function ReviewActions({ order, path, onForbidden, saved, reload }: ReviewProps 
   }
   return <>
     {order.reason && <p className="billing-warning"><OrderReason value={order.reason} system={!manual || order.grant_status === 'failed'} /></p>}
+    {manual && placeholder && canVerify && <p className="muted">{t('核销时请填写唯一的占位核销编号。')}</p>}
     {manual && canVerify && <div className="admin-billing-form">
-      <label>{t('渠道交易号')}<input value={transaction} autoComplete="off" disabled={busy} readOnly={stale}
+      <label>{t(placeholder ? '占位核销编号' : '渠道交易号')}<input value={transaction} autoComplete="off" disabled={busy} readOnly={stale}
         maxLength={128} onChange={event => setTransaction(event.target.value)} /></label>
       {(declared || order.payment_status === 'rejected') && <label>{t('操作原因')}<input value={reason} disabled={busy} readOnly={stale} maxLength={500} onChange={event => setReason(event.target.value)} /></label>}
     </div>}
-    {manual && declared && <p className="muted">{t(order.project_id
+    {manual && declared && !placeholder && <p className="muted">{t(order.project_id
       ? '请对照收款记录核实交易号、金额和币种。暂未匹配时保留待核销状态。确认未付款会冻结关联项目，请填写原因。'
       : '请核实交易号、金额和币种。此订单尚未开通项目。确认未付款时请填写原因，客户可从草稿继续。')}</p>}
     {order.payment_status === 'processing' && !transactionConflict(order) && <p className="muted">{t('支付渠道已受理，等待到账')}</p>}
@@ -258,7 +282,7 @@ function ReviewActions({ order, path, onForbidden, saved, reload }: ReviewProps 
       {canRetry && button('retry')}
     </div>
     {stale ? <div className="error-panel billing-row" role="alert">
-      <span>{t('交易号或收款状态已更新，请重新加载订单后再核对。')}</span>
+      <span>{t(placeholder ? '占位核销编号或状态已更新，请重新加载订单后再核对。' : '交易号或收款状态已更新，请重新加载订单后再核对。')}</span>
       <button type="button" disabled={busy} onClick={reload}>{t('重新加载订单')}</button>
     </div> : error && <p className="error-panel" role="alert">{t(error)}</p>}
   </>

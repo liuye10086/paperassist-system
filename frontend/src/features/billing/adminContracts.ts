@@ -4,12 +4,13 @@ import type { Balance, Channel, ChannelCode, Currency, Order, Product } from './
 export type AdminProps = { active: boolean; onForbidden: () => void; registerLeaveGuard: RegisterLeaveGuard }
 export type AdminOrder = Order & {
   username: string | null; user_id: string; archived: boolean; grant_micro_usd: number; granted_at: string | null
-  reason: string | null; environment: 'test' | 'live'
+  reason: string | null; environment: 'test' | 'live' | 'placeholder'
 }
 export type Audit = {
   actor_id: string | null; action: string; reason: string | null; created_at: string
   order_id?: string | null; project_id?: string | null; user_id?: string | null
   transaction_id?: string | null
+  placeholder?: boolean
 }
 export type Settings = {
   revision: number

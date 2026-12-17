@@ -527,7 +527,7 @@ def test_adjustments_are_idempotent_and_require_a_reason_and_key():
     assert ok(a.get(f'{A}/projects', params={'q': pid}))['items'][0]['balance_micro_usd'] == 8_200_000
 
 
-def test_configuration_rejects_unusable_production_placeholders_and_reused_asset_prices(monkeypatch):
+def test_manual_placeholders_require_empty_materials_and_keep_real_asset_checks(monkeypatch):
     from app.domain.billing import catalog as pricing
     from types import SimpleNamespace
     from app.adapters import payment_gateways as gw
@@ -536,13 +536,14 @@ def test_configuration_rejects_unusable_production_placeholders_and_reused_asset
     for channel in ('stripe', 'alipay'):
         settings = dict(code=channel, mode='manual', test=False, enabled=True)
         empty = dict(payment_link=None, qr_image=None)
-        assert not pricing.available(fake, settings, empty)
-        assert not pricing.available(fake, settings | dict(test=True), empty)
-        assert not pricing.available(fake, settings | dict(enabled=False), empty)
+        resolve = pricing.checkout_environment
+        assert resolve(fake, settings, empty, automatic_enabled=False) == 'placeholder'
+        assert resolve(fake, settings, empty, automatic_enabled=True) is None
+        assert resolve(fake, settings | dict(test=True), empty, automatic_enabled=False) is None
+        assert resolve(fake, settings | dict(enabled=False), empty, automatic_enabled=False) is None
         if channel == 'stripe':
-            assert not pricing.available(
-                fake, settings, empty | dict(payment_link='https://invalid.example/fake')
-            )
+            invalid = empty | dict(payment_link='https://invalid.example/fake')
+            assert resolve(fake, settings, invalid, automatic_enabled=False) is None
     c, a = signed_in('customer'), signed_in('admin')
     config = ok(a.get(A + '/settings'))
     assert (

@@ -19,9 +19,13 @@ from sqlalchemy.dialects.postgresql import JSONB
 TIME = DateTime(timezone=True)
 PRODUCTS = ('basic', 'pro', 'topup')
 CHANNELS = ('alipay', 'stripe')
+ORDER_MODE_0099 = "mode IN ('manual','automatic') AND environment IN ('test','live')"
+ORDER_MODE = f"""({ORDER_MODE_0099}) OR (
+    mode='manual' AND environment='placeholder' AND qr_image IS NULL AND payment_url IS NULL
+    AND provider_order_id IS NULL AND checkout_expires_at IS NULL)"""
 
 
-def define_billing_tables(metadata):
+def define_billing_tables(metadata, *, order_mode=ORDER_MODE):
     def created():
         return Column('created_at', TIME, nullable=False, server_default=text('now()'))
 
@@ -141,9 +145,7 @@ def define_billing_tables(metadata):
         CheckConstraint(
             "grant_status IN ('waiting','granted','failed','frozen')", name='billing_grant_state'
         ),
-        CheckConstraint(
-            "mode IN ('manual','automatic') AND environment IN ('test','live')", name='billing_order_mode'
-        ),
+        CheckConstraint(order_mode, name='billing_order_mode'),
         CheckConstraint(
             "(channel='alipay' AND currency='CNY') OR (channel='stripe' AND currency='USD')",
             name='billing_order_currency',

@@ -76,8 +76,9 @@ function CheckoutForm({ id, catalog, name, type, topup, onOrder, back, refresh, 
   const locked = busy || !!choice.submission
   if (!plan || !channel) return <ReadResult error="当前商品暂无可用的支付方式。" retry={refresh} />
   const cny = channel.code === 'alipay'
+  const placeholder = channel.placeholder_products?.includes(product)
   const summary = { project_name: name, project_type: type, product, channel: channel.code, mode: channel.mode,
-    currency: cny ? 'CNY' as const : 'USD' as const, amount_minor: cny ? plan.cny_fen : plan.usd_cents }
+    currency: cny ? 'CNY' as const : 'USD' as const, amount_minor: cny ? plan.cny_fen : plan.usd_cents, placeholder }
 
   function submit() {
     if (!canUse(channel) && !choice.submission) return
@@ -133,12 +134,15 @@ function CheckoutForm({ id, catalog, name, type, topup, onOrder, back, refresh, 
               <input type="radio" name="channel" checked={item.code === channel.code} disabled={!canUse(item)}
                 aria-label={t(channelNames[item.code])} onChange={() => setChoice({ product, channel: item.code })} />
               <span><strong>{t(channelNames[item.code])} · {item.code === 'alipay' ? 'CNY' : 'USD'}</strong>
-                <small>{t(!item.enabled ? '已停用' : blocked ? '等待核销' : !canUse(item) ? '暂未配置' : modeNames[item.mode])}</small>
+                <small>{t(!item.enabled ? '已停用' : blocked ? '等待核销' : !canUse(item) ? '暂未配置'
+                  : item.placeholder_products?.includes(product) ? '占位 · 不扣款' : modeNames[item.mode])}</small>
               </span></label>
           })}</div>
         </fieldset>
         {full && <p className="billing-warning">{t('已有 {count} 笔待核销订单，核销后可再次使用人工支付。自动支付不受影响。', { count: catalog.pending_count })}</p>}
-        {!full && channel.mode === 'manual' && <p className="muted">{t('人工付款后点击“我已付款”即可开通。待核销名额已使用 {count}/{limit}，新购和追加合并计算。', { count: catalog.pending_count, limit: catalog.limit })}</p>}
+        {!full && channel.mode === 'manual' && <p className="muted">{t(placeholder
+          ? '新购和追加共用待核销名额，已使用 {count}/{limit}。'
+          : '人工付款后点击“我已付款”即可开通。待核销名额已使用 {count}/{limit}，新购和追加合并计算。', { count: catalog.pending_count, limit: catalog.limit })}</p>}
         {!topup && <p className="muted">{t('每个项目独立购买。引用本人的已有分析成果免费，新任务使用目标项目的额度。')}</p>}
       </div>
       <OrderSummary selection={summary}>

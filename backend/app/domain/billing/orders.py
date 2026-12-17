@@ -12,11 +12,11 @@ from app.domain.research_intake.service import request_key
 from .catalog import (
     LIMIT,
     audit,
-    available,
+    checkout_environment,
     conflict,
-    environment,
     is_exempt,
     missing,
+    payment_channels,
     pending_count,
     unavailable,
 )
@@ -175,9 +175,13 @@ def order_view(row, *, admin=False, pending=0, detail=True):
     visible = {k: row[k] for k in fields}
     if admin:
         visible['archived'] = archived(row)
+    elif row['environment'] == 'placeholder':
+        # The operator's internal reference is not a customer payment receipt.
+        visible['transaction_id'] = None
     return visible | dict(
         number=row['id'],
         test=row['environment'] == 'test',
+        placeholder=row['environment'] == 'placeholder',
         can_pay=can_pay,
         project_frozen=bool(row.get('project_frozen')),
         verification_pending=checking,
@@ -281,14 +285,15 @@ def new_order(db, owner, data, key):
         if project['frozen']:
             raise StorageError('billing_frozen', '项目已冻结，请联系管理员核实。', 409)
     product = db.execute('SELECT * FROM billing_products WHERE code=%s', (data.product,)).fetchone()
-    channel = db.execute('SELECT * FROM billing_channels WHERE code=%s', (data.channel,)).fetchone()
-    if not available(db, channel, product):
+    channels, automatic_enabled = payment_channels(db)
+    channel = channels[data.channel]
+    env = checkout_environment(db, channel, product, automatic_enabled=automatic_enabled)
+    if not env:
         raise unavailable()
     manual = channel['mode'] == 'manual'
     if manual and pending_count(db, owner) >= LIMIT:
         raise StorageError('billing_manual_limit', '已有两笔待核销订单，请等待核销或使用自动支付。', 409)
     identifier = ''.join(choice('23456789ABCDEFGHJKLMNPQRSTUVWXYZ') for _ in range(16))
-    env = environment(channel)
     stripe = data.channel == 'stripe'
     link = qr = None
     if manual and stripe and product['payment_link']:

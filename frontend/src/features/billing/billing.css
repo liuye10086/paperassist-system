@@ -102,6 +102,21 @@
   background: repeating-linear-gradient(135deg, var(--secondary) 0 10px, var(--card) 10px 20px);
 }
 .billing-placeholder span { padding: 8px; color: var(--warning); background: var(--card); font-size: 13px; font-weight: 600; text-align: center; }
+.billing-preview {
+  --preview-ink: #1163ad;
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  padding: clamp(16px, 3cqi, 32px) 12px;
+  text-align: center;
+  border: 1px dashed color-mix(in srgb, var(--preview-ink) 35%, var(--card));
+  border-radius: 12px;
+  background: linear-gradient(150deg, color-mix(in srgb, var(--preview-ink) 8%, var(--card)), var(--card));
+}
+.billing-preview[data-channel=stripe] { --preview-ink: #5842b9; }
+.billing-preview svg { color: var(--preview-ink); margin-block-end: 6px; }
+.billing-preview strong { color: var(--preview-ink); font-size: 16px; }
+.billing-preview span { font-size: 14px; }
 .billing-pay-link { justify-self: center; padding: 12px 18px; color: var(--primary); background: var(--accent-surface); border-radius: 8px; font-weight: 600; }
 .billing-record { padding-block: 16px; border-block-start: 1px solid var(--border); gap: 12px 24px; font-size: 13px; }
 .billing-record:last-child { padding-block-end: 0; }

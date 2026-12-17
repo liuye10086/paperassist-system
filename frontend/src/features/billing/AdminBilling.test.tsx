@@ -180,6 +180,9 @@ it('filters submitted payments and offers provider checks without manual verific
     if (path === '/orders/o1/query') return Response.json(processing)
   })
   expect(await screen.findByRole('option', { name: '支付处理中' })).toHaveProperty('value', 'processing')
+  expect(screen.getByRole('option', { name: '待付款、确认或查单' })).toHaveProperty('value', 'unpaid')
+  expect(screen.getByRole('option', { name: '已到账或已核销' })).toHaveProperty('value', 'verified')
+  expect(screen.getByRole('option', { name: '未付款或核销未通过' })).toHaveProperty('value', 'rejected')
   change('收款状态', 'processing')
   click('筛选订单')
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('payment_status=processing'))).toBe(true))
@@ -190,6 +193,9 @@ it('filters submitted payments and offers provider checks without manual verific
   expect(screen.queryByLabelText('渠道交易号')).toBeNull()
   act(() => setLocale('en'))
   expect(screen.getByText('Payment processing', { selector: 'strong' })).toBeTruthy()
+  expect(screen.getByRole('option', { name: 'Awaiting payment, confirmation or a status check' })).toHaveProperty('value', 'unpaid')
+  expect(screen.getByRole('option', { name: 'Payment received or order verified' })).toHaveProperty('value', 'verified')
+  expect(screen.getByRole('option', { name: 'Unpaid or verification declined' })).toHaveProperty('value', 'rejected')
   click('Check with provider')
   await waitFor(() => expect(sent(fetch, '/orders/o1/query')).toEqual({}))
 })
@@ -367,6 +373,72 @@ it('pages through project grants while preserving the selected project', async (
   expect(await screen.findByText('开通记录 2')).toBeTruthy()
 })
 
+it('requires a unique placeholder reference without treating verification or audit as a receipt', async () => {
+  const record = { ...order, environment: 'placeholder', test: false, placeholder: true }
+  const fetch = mount(path => {
+    if (path.startsWith('/orders?')) return Response.json({ items: [record], page: 1, page_size: 10, total: 1 })
+    if (path.endsWith('/verify')) return Response.json({ ...record, payment_status: 'verified' })
+    if (path.endsWith('/audit')) return Response.json({ items: [
+      { actor_id: 'staff', action: 'reference', created_at: created, placeholder: true, transaction_id: 'placeholder-123' },
+    ] })
+  })
+  fireEvent.click(await screen.findByRole('button', { name: '核对订单 ' + order.number }))
+  await screen.findByText('placeholder-123')
+  expect(screen.getByText('占位订单')).toBeTruthy()
+  expect(screen.getByText(/不收款.*不计入收入/)).toBeTruthy()
+  const verify = screen.getByRole('button', { name: '核销占位订单' })
+  expect(verify.closest('article')?.textContent).not.toMatch(/核实到账|渠道交易号|请对照收款记录|正式订单|补记交易号/)
+  expect(verify).toHaveProperty('disabled', true)
+  change('占位核销编号', '  placeholder-456  ')
+  act(() => setLocale('en'))
+  expect(screen.getByLabelText('Placeholder reference')).toBeTruthy()
+  expect(screen.getByText(/no payment.*revenue/i)).toBeTruthy()
+  expect(verify.closest('article')?.textContent?.replaceAll(order.project_name, '')).not.toMatch(/[\u3400-\u9fff]/)
+  fireEvent.click(verify)
+  await waitFor(() => expect(sent(fetch, '/orders/o1/verify')).toEqual({ transaction_id: 'placeholder-456',
+    expected_transaction_id: null, expected_payment_status: 'pending' }))
+})
+
+it.each(['unpaid', 'cancelled', 'expired', 'pending', 'review', 'rejected', 'verified'])(
+  'only allows placeholder verification after declaration and before verification (%s)', async payment_status => {
+    const record = { ...order, environment: 'placeholder', test: false, placeholder: true, payment_status }
+    mount(path => path.startsWith('/orders?') ? Response.json({ items: [record], page: 1, page_size: 10, total: 1 }) : undefined)
+    fireEvent.click(await screen.findByRole('button', { name: '核对订单 ' + order.number }))
+    const eligible = ['pending', 'review', 'rejected'].includes(payment_status)
+    expect(!!screen.queryByLabelText('占位核销编号')).toBe(eligible)
+    expect(!!screen.queryByRole('button', { name: '核销占位订单' })).toBe(eligible)
+    expect(!!screen.queryByRole('button', { name: '保存占位核销编号' })).toBe(eligible)
+    expect(!!screen.queryByText(/请填写唯一的占位核销编号/)).toBe(eligible)
+  })
+
+it('localizes the system reason for a placeholder that expired after a settings change', () => {
+  setLocale('en')
+  render(<AuditList items={[{ created_at: created, action: 'cancel', placeholder: true, actor_id: null, reason: 'placeholder_closed' }]} />)
+  expect(screen.getByText(/Placeholder checkout is no longer available/)).toBeTruthy()
+})
+
+it('distinguishes placeholder actions from receipts in mixed audit logs', () => {
+  const { container } = render(<AuditList items={['verify', 'verified', 'declare', 'reference'].map(action => ({
+    created_at: created, action, placeholder: true, actor_id: null, reason: null,
+  }))} />)
+  expect(container.textContent).not.toMatch(/到账|客户申报付款|补记交易号/)
+  expect(container.textContent).toMatch(/占位/)
+  act(() => setLocale('en'))
+  expect(container.textContent).not.toMatch(/[\u4e00-\u9fff]/)
+})
+
+it('explains duplicate placeholder references without referring to a payment provider', async () => {
+  mount(path => {
+    if (path.startsWith('/orders?')) return Response.json({ items: [{ ...order, placeholder: true, environment: 'placeholder', test: false }],
+      page: 1, page_size: 10, total: 1 })
+    if (path.endsWith('/verify')) return Response.json({ detail: { code: 'billing_transaction_claimed' } }, { status: 409 })
+  })
+  fireEvent.click(await screen.findByRole('button', { name: '核对订单 ' + order.number }))
+  change('占位核销编号', 'duplicate')
+  click('核销占位订单')
+  expect((await screen.findByRole('alert')).textContent).toMatch(/占位核销编号已被使用/)
+})
+
 it('opens the independent admin module, filters immutable minor-unit amounts and verifies one payment', async () => {
   const record = { ...order, number: 'WWWWVVVVNNNN8888' }
   const fetch = mount(path => {
@@ -527,6 +599,20 @@ it('keeps a rejected concurrent verification read-only until the operator reload
   await waitFor(() => expect(screen.getByLabelText('Provider transaction ID')).toHaveProperty('value', 'after-B'))
   expect(screen.getByRole('button', { name: 'Verify payment' })).toHaveProperty('disabled', false)
   expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+})
+
+it('shows current placeholder products without sending derived flags back to settings', async () => {
+  const fetch = mount(path => path === '/settings' ? Response.json({ products, revision: 1,
+    channels: channels.map(channel => ({ ...channel, test: false, placeholder_products: ['pro', 'topup'] })) }) : undefined)
+  click('套餐与收款设置')
+  await screen.findByLabelText('Basic 支付宝价格（元）')
+  expect(screen.getAllByText(/当前占位商品.*Pro.*追加额度/)).toHaveLength(2)
+  expect(screen.getByText(/固定码.*收款链接.*自动支付.*占位/)).toBeTruthy()
+  expect(screen.getByText(/未确认的占位订单.*过期.*已开通/)).toBeTruthy()
+  expect(screen.queryByText(/设置只对新订单生效/)).toBeNull()
+  change('Pro 项目额度（美元）', '15.1')
+  click('保存收款设置')
+  await waitFor(() => expect(sent(fetch, '/settings')?.channels).toEqual(channels.map(({ code, enabled, mode }) => ({ code, enabled, mode, test: false }))))
 })
 
 it('keeps channels independent, prevents a mismatched fixed QR price and sends exact amounts', async () => {
@@ -910,6 +996,7 @@ it('keeps sales by currency and explains the limits of gross estimates in both l
   await screen.findByText('¥228')
   expect(screen.getByText('$29')).toBeTruthy()
   expect(screen.getByText(/未扣除线下退款/)).toBeTruthy()
+  expect(screen.getByText(/占位订单.*不计入收入/)).toBeTruthy()
   expect(screen.getByText(/收款按核实时间，待核销和待人工核查按申报时间/)).toBeTruthy()
   expect(screen.getByText(/成本按原调用时间统计，后续对账会更新历史估算/)).toBeTruthy()
   expect(screen.getByText(/待核实费用的已知分项已计入，未知部分未计入/)).toBeTruthy()

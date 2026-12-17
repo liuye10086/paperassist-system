@@ -75,7 +75,7 @@ function OrderHistory({ navigate, onHome }: { navigate: Navigate; onHome: () => 
                 <h3>{order.project_name}</h3>
                 <p>{t(productNames[order.product])} · {t(channelNames[order.channel])} · {order.number}</p>
                 <p className="muted">{new Date(order.created_at).toLocaleString(locale)}
-                  {order.test && ' · ' + t('测试订单')}</p>
+                  {order.placeholder ? ' · ' + t('占位订单') : order.test && ' · ' + t('测试订单')}</p>
               </div>
               <div className="billing-record-price">
                 <strong translate="no">{money(order.amount_minor, order.currency)}</strong>

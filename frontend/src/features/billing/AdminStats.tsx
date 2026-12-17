@@ -38,7 +38,7 @@ export default function AdminStats({ active, onForbidden }: AdminProps) {
       <button type="submit" className="button-primary">{t('查询统计')}</button>
     </form>
     {!data ? <ReadResult error={error} retry={reload} /> : <>
-      <p className="operations-note">{t('收入只统计已核实的正式收款，未扣除线下退款。测试订单、赠送、额度调整、待核销和待人工核查款项均不计入收入。')}</p>
+      <p className="operations-note">{t('收入只统计已核实的正式收款，未扣除线下退款。占位订单、测试订单、赠送、额度调整、待核销和待人工核查款项均不计入收入。')}</p>
       <p className="muted">{t('统计时间均为 UTC。收款按核实时间，待核销和待人工核查按申报时间。')}</p>
       <div className="admin-billing-channels">
         {!data.sales.length && <p className="muted">{t('所选范围暂无收款。')}</p>}

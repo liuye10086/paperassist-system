@@ -401,8 +401,14 @@ delivery_artifact_sources = define_delivery_artifact_sources(metadata)
 from .statistics_legacy_export_schema import define_statistics_legacy_exports
 define_statistics_legacy_exports(metadata)
 
-from .billing_schema import define_billing_tables
-billing_tables = define_billing_tables(metadata)
+from .billing_schema import ORDER_MODE_0099, define_billing_tables
+define_billing_tables(metadata)
+
+# Revision 0099 imports billing_tables directly. Keep its original order constraint on fresh installs.
+_billing_0099 = MetaData()
+for _name in ('users', 'projects'):
+    metadata.tables[_name].to_metadata(_billing_0099)
+billing_tables = define_billing_tables(_billing_0099, order_mode=ORDER_MODE_0099)
 
 from .billing_usage_schema import define_billing_usage_tables
 define_billing_usage_tables(metadata)

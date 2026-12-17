@@ -71,6 +71,7 @@ class ChannelSettings(Input):
     test: bool
     live_configured: bool | None = None
     test_configured: bool | None = None
+    placeholder_products: list[Product] | None = None
 
 
 class Settings(Input):
@@ -223,10 +224,10 @@ def admin_orders(
 @admin.get('/orders/{identifier}/audit')
 def history(service: Admin, identifier: str):
     with database_connection() as db:
-        orders.lookup(db, identifier)
+        order = orders.lookup(db, identifier)
         return {
             'items': [
-                dict(r)
+                dict(r, placeholder=order['environment'] == 'placeholder')
                 for r in db.execute(
                     """SELECT actor_id,action,reason,transaction_id,created_at FROM billing_audit
             WHERE order_id=%s ORDER BY created_at DESC,id DESC""",
@@ -400,7 +401,9 @@ def audit_trail(
     with database_connection() as db:
         return orders.page_rows(
             db,
-            'actor_id,action,reason,transaction_id,order_id,project_id,user_id,created_at',
+            """actor_id,action,reason,transaction_id,order_id,project_id,user_id,created_at,
+            EXISTS(SELECT FROM billing_orders o WHERE o.id=billing_audit.order_id
+            AND o.environment='placeholder') AS placeholder""",
             source,
             tuple(params),
             'created_at DESC,id DESC',

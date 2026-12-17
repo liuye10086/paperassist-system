@@ -60,18 +60,31 @@ def environment(channel):
     return 'test' if channel['test'] else 'live'
 
 
-def available(db, channel, product):
+def payment_channels(db):
+    channels = {row['code']: dict(row) for row in db.execute('SELECT * FROM billing_channels ORDER BY code')}
+    automatic_enabled = any(ch['enabled'] and ch['mode'] == 'automatic' for ch in channels.values())
+    return channels, automatic_enabled
+
+
+def checkout_environment(db, channel, product, *, automatic_enabled):
+    """Resolve the same payment policy for the catalog and the immutable order snapshot."""
     if not channel['enabled'] or channel['test'] != (db.config.environment != 'production'):
-        return False
+        return None
+    env = environment(channel)
     if channel['mode'] == 'automatic':
-        return gateways.gateway_configured(channel['code'], environment(channel))
+        return env if gateways.gateway_configured(channel['code'], env) else None
+    # Never offer a free alternative to a configured checkout for this product.
+    if env == 'live' and not automatic_enabled and not product['qr_image'] and not product['payment_link']:
+        return 'placeholder'
     if channel['code'] == 'stripe' and product['payment_link']:
         try:
-            gateways.stripe_payment_link(product['payment_link'], 'check', environment(channel))
+            gateways.stripe_payment_link(product['payment_link'], 'check', env)
         except gateways.GatewayError:
-            return False
-        return True
-    return channel['test'] or (channel['code'] == 'alipay' and bool(product['qr_image']))
+            return None
+        return env
+    if channel['test'] or (channel['code'] == 'alipay' and product['qr_image']):
+        return env
+    return None
 
 
 def settings_revision(db):
@@ -82,13 +95,18 @@ def settings_revision(db):
 
 def catalog(db, owner=None):
     products = [dict(row) for row in db.execute('SELECT * FROM billing_products ORDER BY code')]
-    channels = [dict(row) for row in db.execute('SELECT * FROM billing_channels ORDER BY code')]
+    by_code, automatic_enabled = payment_channels(db)
+    channels = list(by_code.values())
     for ch in channels:
+        if ch['mode'] == 'automatic':
+            modes = dict.fromkeys(PRODUCTS, checkout_environment(db, ch, None, automatic_enabled=automatic_enabled))
+        else:
+            modes = {
+                p['code']: checkout_environment(db, ch, p, automatic_enabled=automatic_enabled) for p in products
+            }
+        ch['placeholder_products'] = [code for code, env in modes.items() if env == 'placeholder']
         if owner:
-            if ch['mode'] == 'automatic':
-                ch['available'] = list(PRODUCTS) if available(db, ch, None) else []
-            else:
-                ch['available'] = [p['code'] for p in products if available(db, ch, p)]
+            ch['available'] = [code for code, env in modes.items() if env]
         else:
             for env in ('test', 'live'):
                 ch[env + '_configured'] = gateways.gateway_configured(ch['code'], env)
@@ -190,4 +208,14 @@ def update_settings(db, actor, config):
             (ch.enabled, ch.mode, ch.test, ch.code),
         )
     audit(db, actor, 'settings')
-    return catalog(db)
+    updated = catalog(db)
+    for ch in updated['channels']:
+        # Keep drafts and granted credits. Old checkout windows must not bypass newly enabled collection.
+        for stale in db.execute(
+            """UPDATE billing_orders SET payment_status='expired'
+            WHERE environment='placeholder' AND payment_status='unpaid'
+            AND channel=%s AND NOT (product=ANY(%s::text[])) RETURNING id,project_id,user_id""",
+            (ch['code'], ch['placeholder_products']),
+        ):
+            audit(db, actor, 'cancel', order=stale, reason='placeholder_closed')
+    return updated
