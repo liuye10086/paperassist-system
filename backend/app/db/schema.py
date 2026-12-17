@@ -139,7 +139,9 @@ Index("projects_owner", projects.c.owner_id)
 users = Table("users", metadata,
     Column("id", Text, primary_key=True),
     Column("email", Text, nullable=False, unique=True),
-    Column("password_hash", Text, nullable=False),
+    Column("password_hash", Text),
+    Column("email_verified_at", DOUBLE_PRECISION),
+    Column("auth_version", BigInteger, nullable=False, server_default=text('1')),
     Column("role", Text),
     Column("active", Boolean, nullable=False),
     Column("review_status", Text, nullable=False, server_default="approved"),
@@ -163,6 +165,10 @@ sessions = Table("sessions", metadata,
     Column("csrf_token", Text, nullable=False),
     Column("created_at", DOUBLE_PRECISION, nullable=False),
     Column("last_seen_at", DOUBLE_PRECISION, nullable=False),
+    Column("activity_at", DOUBLE_PRECISION),
+    Column("password_at", DOUBLE_PRECISION),
+    Column("auth_method", Text),
+    Column("legacy_idle_seconds", Integer),
     Column("expires_at", DOUBLE_PRECISION, nullable=False))
 Index("sessions_user", sessions.c.user_id)
 auth_login_attempts = Table("auth_login_attempts", metadata,
@@ -412,3 +418,6 @@ billing_tables = define_billing_tables(_billing_0099, order_mode=ORDER_MODE_0099
 
 from .billing_usage_schema import define_billing_usage_tables
 define_billing_usage_tables(metadata)
+
+from .email_auth_schema import define_email_auth
+email_auth_tables = define_email_auth(metadata)

@@ -9,6 +9,7 @@ const other = { user: { id: 'synthetic-b', email: 'b@example.test', role: 'user'
 afterEach(() => { cleanup(); clearApiSession(); vi.useRealTimers(); vi.unstubAllGlobals() })
 function mount() { return render(<AuthBoundary><p>Private workspace</p></AuthBoundary>) }
 function login() {
+  fireEvent.click(screen.getByRole('button', { name: '密码登录' }))
   fireEvent.change(screen.getByLabelText('邮箱'), { target: { value: 'a@example.test' } })
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'synthetic-password' } })
   fireEvent.submit(screen.getByLabelText('密码').closest('form')!)
@@ -55,6 +56,8 @@ it.each(['request', 'body'] as const)('bounds login %s and reconciles a late coo
   await act(async () => { vi.advanceTimersByTime(STANDARD_REQUEST_TIMEOUT_MS) })
   expect(loginSignal.aborted).toBe(true)
   expect(screen.getByRole('alert').textContent).toContain('超时')
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/me'))).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button', { name: '密码登录' }))
   expect((screen.getByRole('button', { name: '登录' }) as HTMLButtonElement).disabled).toBe(false)
   cookie = other
   await act(async () => { finish(phase === 'request' ? Response.json(session) : session) })
@@ -131,4 +134,31 @@ it('aborts pending login after external account change and adopts only reconcile
   await act(async () => { finish(Response.json(session)) })
   expect(screen.getByText(other.user.email)).toBeTruthy()
   expect(screen.queryByText(session.user.email)).toBeNull()
+})
+
+it('sends throttled activity only for trusted foreground interaction and respects expiry', async () => {
+  const registered = vi.spyOn(document, 'addEventListener')
+  const activity = vi.fn().mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => url.endsWith('/me') ? Response.json(session) : activity(url, init)))
+  try {
+    mount()
+    await screen.findByText('Private workspace')
+    vi.useFakeTimers()
+    act(() => vi.advanceTimersByTime(60_000))
+    fireEvent.keyDown(document, { key: 'a' })
+    const handle = registered.mock.calls.find(([type]) => type === 'keydown')?.[1] as EventListener
+    const trusted = { isTrusted: true } as Event
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    handle(trusted)
+    expect(activity).not.toHaveBeenCalled()
+    visibility.mockReturnValue('visible')
+    await act(async () => { handle(trusted); handle(trusted) })
+    expect(activity).toHaveBeenCalledTimes(1)
+    expect(activity).toHaveBeenCalledWith('/api/v1/auth/activity', expect.objectContaining({ method: 'POST', body: '{}' }))
+    expect(new Headers(activity.mock.calls[0][1]?.headers).get('X-CSRF-Token')).toBe('synthetic-token')
+    await act(async () => { vi.advanceTimersByTime(60_000); handle(trusted) })
+    expect(screen.queryByText('Private workspace')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('会话已失效')
+  } finally { vi.restoreAllMocks() }
 })

@@ -49,7 +49,8 @@ def test_upgrade_preserves_legacy_accounts_project_session_and_audit(postgres_mi
 
         for row in db.execute('SELECT * FROM users'):
             expected = before[row['id']]
-            assert dict(row) == {**expected, 'role': 'admin' if row['id'] == 'admin' else 'analyst', 'review_status': 'approved'}
+            assert dict(row) == {**expected, 'role': 'admin' if row['id'] == 'admin' else 'analyst', 'review_status': 'approved',
+                                 'email_verified_at': None, 'auth_version': 1}
         assert db.execute("SELECT after_role FROM admin_audit_events WHERE id='old-audit'").fetchone()['after_role'] == 'user'
 
     with TestClient(app) as client:

@@ -1,0 +1,128 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { clearApiSession, setApiSession } from '../../shared/api/client'
+import { setLocale } from '../../shared/i18n'
+import AdminWorkspace from './AdminWorkspace'
+
+const base = '/api/v1/admin/mail'
+const template = { subject: 'Test title', body: 'Code {code}' }
+const stats = { accepted: 0, failed: 0, unknown: 0, pending: 0, acceptance_rate: null }
+const dashboard = {
+  revision: 2, otp_configured: true, smtp: { configured: true, sender_mask: 's***@e***', latest: null },
+  stats: { business: stats, test: { ...stats, accepted: 2, unknown: 1, acceptance_rate: 1 } },
+  settings: { sender_name: 'PaperAssist', policy: { ttl: 300 }, templates: { login: { en: template, 'zh-CN': template } } },
+  bounds: { ttl: [60, 900] }, versions: [], page_size: 20, total: 1,
+  records: [{ request_id: 'sample-id', recipient_mask: 'p***@d***', revision: 1, purpose: 'login',
+    language: 'en', is_test: true, created_at: '2026-12-17T00:00:00Z', status: 'unknown', duration_ms: 10, error_code: 'timeout' }],
+}
+let fetch: ReturnType<typeof vi.fn>
+const original = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
+beforeEach(() => {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true } })
+  setApiSession('csrf', 'admin')
+  fetch = vi.fn(async (url: string) => {
+    if (url === base) return Response.json(dashboard)
+    if (url === base + '/preview') return Response.json({ subject: 'Test title', body: 'Code SAMPLE' })
+    if (url === base + '/save' || url === base + '/rollback') return Response.json({ revision: 3 })
+    if (url === base + '/test') return Response.json({ status: 'accepted' })
+    if (url.startsWith('/api/v1/admin/users?')) {
+      const account = { id: 'a', email: 'person@example.test', email_verified: true, role: 'analyst', active: true,
+        review_status: 'approved', allowed_actions: ['email_change'], admin_revision: 5 }
+      return Response.json({ items: [account, { ...account, id: 'admin', email: 'admin@example.test' },
+        { ...account, id: 'disabled', email: 'other@example.test', active: false }], page: 1, total: 3, page_size: 10 })
+    }
+    return Response.json({}, { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetch)
+})
+afterEach(() => {
+  cleanup()
+  if (original) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', original)
+  else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+  clearApiSession()
+  vi.unstubAllGlobals()
+  setLocale('zh-CN')
+  window.history.replaceState(null, '', window.location.pathname)
+})
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const payload = (path: string) => JSON.parse(fetch.mock.calls.find(([url]) => url === path)![1].body)
+const mount = () => render(<AdminWorkspace active registerLeaveGuard={() => () => {}} onForbidden={vi.fn()} userId="admin" />)
+
+it('requires preview before saving a revision and separates business and test evidence', async () => {
+  mount()
+  click('运营工具')
+  click('邮件服务')
+  await screen.findByText('s***@e***')
+  expect(screen.getByText('p***@d***')).toBeTruthy()
+  expect(screen.getByText('100.00%')).toBeTruthy()
+  expect(screen.getByText('暂无数据')).toBeTruthy()
+  fill('发件人名称', 'PaperAssist Lab')
+  fill('验证码有效期（秒）', '360')
+  expect(screen.getByRole('button', { name: '保存邮件配置' })).toHaveProperty('disabled', true)
+  click('预览邮件')
+  await screen.findByText('Code SAMPLE')
+  fill('邮件主题', 'Title changed')
+  expect(screen.queryByText('Code SAMPLE')).toBeNull()
+  click('预览邮件')
+  await screen.findByText('Code SAMPLE')
+  click('保存邮件配置')
+  await waitFor(() => expect(payload(base + '/save')).toMatchObject({
+    expected_revision: 2, settings: { sender_name: 'PaperAssist Lab', policy: { ttl: 360 },
+      templates: { login: { 'zh-CN': { subject: 'Title changed' } } } },
+  }))
+})
+
+it('uses the active template to send only to the administrator and supports rollback in English', async () => {
+  setLocale('en')
+  window.history.replaceState(null, '', '#admin=mail')
+  mount()
+  await screen.findByText('s***@e***')
+  expect(screen.getByText('SMTP timeout')).toBeTruthy()
+  click('Send test email')
+  await waitFor(() => expect(payload(base + '/test')).toEqual({ expected_revision: 2, purpose: 'login', language: 'en' }))
+  await screen.findByText('SMTP accepted the test email. Check your inbox or spam folder.')
+  click('Restore previous version')
+  click('Confirm restore')
+  await waitFor(() => expect(payload(base + '/rollback')).toEqual({ expected_revision: 2 }))
+})
+
+it('retains a stale draft until discarded, hides raw SMTP errors and respects a retry delay', async () => {
+  window.history.replaceState(null, '', '#admin=mail')
+  mount()
+  await screen.findByText('s***@e***')
+  fill('发件人名称', 'Draft name')
+  fetch.mockResolvedValueOnce(Response.json({ detail: { code: 'configuration_revision_conflict', message: 'SENSITIVE' } }, { status: 409 }))
+  click('预览邮件')
+  await screen.findByText('邮件配置已更新，请刷新后核对。')
+  expect(screen.getByLabelText('发件人名称')).toHaveProperty('value', 'Draft name')
+  expect(screen.queryByText('SENSITIVE')).toBeNull()
+  click('放弃邮件修改')
+  fetch.mockResolvedValueOnce(Response.json({ detail: { code: 'mail_test_rate_limited', message: 'SENSITIVE' } },
+    { status: 429, headers: { 'Retry-After': '42' } }))
+  click('发送测试邮件')
+  expect(await screen.findByRole('button', { name: '42 秒后可重试' })).toHaveProperty('disabled', true)
+  expect(screen.queryByText('SENSITIVE')).toBeNull()
+})
+
+it('only initiates assisted changes for a different active account, with the correct captcha binding', async () => {
+  mount()
+  await screen.findByText('person@example.test')
+  expect(screen.getAllByText('邮箱已验证')).toHaveLength(3)
+  click('协助换绑')
+  fill('新邮箱', 'next@example.test')
+  fill('核验说明', '已通过线下身份核验')
+  fetch.mockResolvedValueOnce(Response.json({ detail: { code: 'captcha_required' } }, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ captcha_id: 'cap', image: 'data:image/png;base64,AAAA' }))
+    .mockResolvedValueOnce(Response.json({ request_id: 'assisted-ref', retry_after: 60 }, { status: 202 }))
+  click('向新邮箱发送确认邮件')
+  await screen.findByLabelText('图形验证码')
+  expect(payload('/api/v1/auth/captcha')).toEqual({ email: 'next@example.test', purpose: 'assisted' })
+  fill('图形验证码', '00345')
+  click('向新邮箱发送确认邮件')
+  await screen.findByText('assisted-ref')
+  expect(fetch.mock.calls.at(-1)![0]).toBe('/api/v1/admin/users/a/email-change')
+  expect(JSON.parse(fetch.mock.calls.at(-1)![1].body)).toEqual({ expected_revision: 5, reason: '已通过线下身份核验',
+    new_email: 'next@example.test', language: 'zh-CN', captcha_id: 'cap', captcha_answer: '00345' })
+  expect(screen.queryByLabelText('验证码')).toBeNull()
+})

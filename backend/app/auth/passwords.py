@@ -57,7 +57,7 @@ def _limited_error():
 
 
 def _update_password(db, user_id, hashed, timestamp, reason):
-    db.execute("UPDATE users SET password_hash = %s, updated_at = %s WHERE id = %s", (hashed, timestamp, user_id))
+    db.execute("UPDATE users SET password_hash = %s, updated_at = %s, auth_version=auth_version+1 WHERE id = %s", (hashed, timestamp, user_id))
     invalidate_recovery_codes(db, user_id, timestamp)
     revoke_sessions(db, user_id=user_id, reason=reason, source="web", revoked_at=timestamp)
 
@@ -70,7 +70,8 @@ def change_password(token, csrf_token, current_password, new_password, ip):
         timestamp = now()
         token_hash = digest(token)
         row = db.execute(
-            """SELECT users.id,users.active,users.password_hash,sessions.csrf_token,sessions.last_seen_at,sessions.expires_at
+            """SELECT users.id,users.active,users.password_hash,sessions.csrf_token,sessions.last_seen_at,sessions.expires_at,
+                sessions.activity_at,sessions.legacy_idle_seconds
             FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash = %s""", (token_hash,),
         ).fetchone()
         reason = session_expiry_reason(row, timestamp, settings().idle_seconds) if row else None
@@ -84,7 +85,7 @@ def change_password(token, csrf_token, current_password, new_password, ip):
             error = _limited_error()
         else:
             try:
-                valid = hasher.verify(row["password_hash"], current_password)
+                valid = row["password_hash"] is not None and hasher.verify(row["password_hash"], current_password)
             except (VerificationError, InvalidHashError):
                 valid = False
             if not valid:

@@ -364,6 +364,7 @@ for (const late of ['response', 'body']) {
     await user.click(screen.getByRole('button', { name: '退出登录' }))
     expect(patchCalls(mock)[0][1]!.signal!.aborted).toBe(true)
     await user.type(await screen.findByLabelText('邮箱'), otherSession.user.email)
+    await user.click(screen.getByRole('button', { name: '密码登录' }))
     await user.type(screen.getByLabelText('密码'), 'valid-password')
     await user.click(screen.getByRole('button', { name: /^登录$/ }))
     await user.click(await screen.findByRole('button', { name: '打开项目 乙用户项目' }))

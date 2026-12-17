@@ -28,6 +28,7 @@ async function openTab() {
 it.each([
   ['change-password', false], ['reset-password', false],
   ['change-password', true], ['reset-password', true],
+  ['password/reset-by-email', false], ['password/reset-by-email', true],
 ] as const)('removes both tab workspaces after %s cookie clearing (late=%s)', async (endpoint, late) => {
   const { App: FirstApp, api: firstApi } = await openTab()
   const { App: SecondApp, api: secondApi } = await openTab()
@@ -46,6 +47,9 @@ it.each([
   vi.stubGlobal('BroadcastChannel', Channel)
   const fetchMock = vi.fn(async (url: string, init?: RequestInit): Promise<Response> => {
     if (url.endsWith('/me')) return cookie ? Response.json(cookie) : new Response(null, { status: 401 })
+    if (url.endsWith('/email-code/request')) return Response.json({ request_id: 'ticket', retry_after: 60 }, { status: 202 })
+    if (url.endsWith('/profile')) return Response.json({ email: session.user.email, nickname: 'a', full_name: '', organization: '',
+      has_password: true, email_verified: true, requires_binding: false })
     if (url.endsWith(`/${endpoint}`)) {
       passwordSignal = init?.signal
       return new Promise(resolve => { finish = () => { cookie = null; resolve(new Response(null, { status: 204 })) } })
@@ -65,8 +69,16 @@ it.each([
   const changing = endpoint === 'change-password'
   if (changing) { await first.findByRole('button', { name: 'a-private' }); await second.findByRole('button', { name: 'a-private' }) }
   if (changing) fireEvent.click(await first.findByRole('button', { name: '账号' }))
-  fireEvent.click(await first.findByRole('button', { name: changing ? '修改密码' : '忘记密码' }))
-  fireEvent.change(first.getByLabelText(changing ? '当前密码' : '恢复码'), { target: { value: 'one-use-secret-123' } })
+  fireEvent.click(await first.findByRole('button', { name: changing ? '个人设置' : '密码登录' }))
+  if (!changing) fireEvent.click(first.getByRole('button', { name: '忘记密码' }))
+  if (endpoint === 'password/reset-by-email') {
+    fireEvent.change(first.getByLabelText('邮箱'), { target: { value: session.user.email } })
+    await act(async () => fireEvent.click(first.getByRole('button', { name: '获取验证码' })))
+    fireEvent.change(first.getByLabelText('验证码'), { target: { value: '001234' } })
+  } else {
+    fireEvent.click(await first.findByRole('button', { name: changing ? '修改密码' : '使用恢复码' }))
+    fireEvent.change(first.getByLabelText(changing ? '当前密码' : '恢复码'), { target: { value: 'one-use-secret-123' } })
+  }
   for (const label of ['新密码', '确认新密码']) fireEvent.change(first.getByLabelText(label), { target: { value: 'updated-password-123' } })
   fireEvent.submit(first.getByLabelText('新密码').closest('form')!)
   await waitFor(() => expect(finish).toBeTypeOf('function'))
@@ -143,6 +155,7 @@ for (const late of ['login', 'logout'] as const) {
     const secondTab = within(render(<SecondApp />).container)
     if (late === 'login') {
       fireEvent.change(await firstTab.findByLabelText('邮箱'), { target: { value: b.user.email } })
+      fireEvent.click(firstTab.getByRole('button', { name: '密码登录' }))
       fireEvent.change(firstTab.getByLabelText('密码'), { target: { value: 'valid-password' } })
       fireEvent.submit(firstTab.getByLabelText('密码').closest('form')!)
     } else {
@@ -154,6 +167,7 @@ for (const late of ['login', 'logout'] as const) {
     // Peer login completed first; both tabs restore its shared cookie.
     if (late === 'login') {
       fireEvent.change(await secondTab.findByLabelText('邮箱'), { target: { value: session.user.email } })
+      fireEvent.click(secondTab.getByRole('button', { name: '密码登录' }))
       fireEvent.change(secondTab.getByLabelText('密码'), { target: { value: 'valid-password' } })
       fireEvent.submit(secondTab.getByLabelText('密码').closest('form')!)
     } else {

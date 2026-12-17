@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { safeError, useI18n } from '../../shared/i18n'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
+import AssistedEmailDialog from './AssistedEmailDialog'
 import { DateValue, Filters, Pagination, ReadState, Table } from './OperationsCommon'
 import { accountRoleName, accountRoles, matchesAccountReceipt, OperationsError, operationsRequest, queryUrl, useOperationsRead, type Account, type Page } from './operationsApi'
 
@@ -28,6 +29,7 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState<{ id: string; deleted: boolean } | null>(null)
+  const [assisted, setAssisted] = useState<Account | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Account | null>(null)
   const [deleteError, setDeleteError] = useState('')
   const [cleanupPending, setCleanupPending] = useState(false)
@@ -188,12 +190,15 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
       {read.data?.items.map(item => {
         const editable = canEdit(item)
         const deletable = canDelete(item)
+        const canAssist = item.id !== userId && item.active && item.review_status === 'approved' && item.allowed_actions.includes('email_change')
         const draft = drafts.get(item.id)
         const role = draft?.role ?? item.role
         const enabled = draft?.enabled ?? item.active
         const emailId = `${id}-email-${item.id}`
         return <tr key={item.id} className={editable && draft ? 'admin-account-row-selected' : undefined}>
-          <td id={emailId}>{item.email}</td>
+          <td><span id={emailId}>{item.email}</span>
+            {item.email_verified !== undefined && <small>{t(item.email_verified ? '邮箱已验证' : '邮箱未验证')}</small>}
+          </td>
           <td>{editable && role !== null
             ? <select aria-label={t('账号角色')} aria-describedby={emailId} value={role} disabled={busy}
               onChange={event => updateDraft(item, { role: event.target.value })}>
@@ -209,12 +214,14 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
             </select>
             : <span className="status-badge account-activity" data-active={item.active}>{t(item.active ? '启用' : '停用')}</span>}</td>
           <td><DateValue value={item.updated_at} /></td>
-          <td>{editable || deletable ? <div className="admin-account-actions">
+          <td>{editable || deletable || canAssist ? <div className="admin-account-actions">
             {editable && <button type="button" className="button-primary" aria-label={t('保存账号变更')}
               aria-describedby={emailId} aria-busy={pendingId === item.id && !deleteTarget} disabled={busy || !draft}
               title={t('保存将撤销该账号已有会话，并追加不可修改的操作审计。')} onClick={() => save(item)}>
               {t('保存')}
             </button>}
+            {canAssist && <button type="button" aria-haspopup="dialog" aria-describedby={emailId} disabled={busy || !!draft}
+              onClick={() => setAssisted(item)}>{t('协助换绑')}</button>}
             {deletable && <button type="button" className="admin-account-delete-button" aria-haspopup="dialog" aria-describedby={emailId}
               disabled={busy} onClick={event => openDelete(item, event.currentTarget)}>{t('删除')}</button>}
           </div> : <span className="muted">{t('只读')}</span>}</td>
@@ -227,6 +234,8 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
     <div className="admin-account-pager">
       {read.data && <Pagination page={page} total={read.data.total} size={read.data.page_size} onChange={setPage} disabled={busy} />}
     </div>
+    {active && assisted && <AssistedEmailDialog account={assisted} onClose={() => setAssisted(null)}
+      onForbidden={onForbidden} registerLeaveGuard={registerLeaveGuard} />}
     {deleteTarget && <dialog ref={deleteDialog} className="admin-account-delete-dialog"
       aria-labelledby={`${id}-delete-title`} aria-describedby={`${id}-delete-scope`} aria-busy={busy}
       onCancel={event => { event.preventDefault(); if (!request.current) closeDelete() }}>

@@ -10,6 +10,32 @@ from app.core.exceptions import StorageError
 from app.auth.passwords import issue_recovery_code
 
 
+def assist_email_change(email, new_email, operator):
+    """The local operator attests identity. Only the recipient can finish the change."""
+    import asyncio
+    from fastapi import BackgroundTasks
+    from app.auth.email_models import AssistedRequest
+    from app.auth.email_routes import start_assisted, transaction
+    from app.auth.registration import find_account
+    from app.auth.service import normalize_email
+    if not operator or not operator.strip() or len(operator) > 128 or not operator.isprintable():
+        raise ValueError('请使用 --operator 记录核验人。')
+    address = normalize_email(email)
+    background = BackgroundTasks()
+    with transaction() as db:
+        row = find_account(db, email=address)
+        if not row or row['role'] != 'admin':
+            raise StorageError('permission_denied', '该命令仅限管理员账号恢复。', 403)
+        try:
+            body = AssistedRequest(new_email=new_email, expected_revision=row['admin_revision'],
+                                   reason='管理员邮箱不可用，已完成线下身份核验。')
+        except ValueError:
+            raise StorageError('invalid_request', '请输入有效的新邮箱地址。', 422) from None
+        result = start_assisted(db, background, row['id'], body, 'local-cli', operator=operator)
+    asyncio.run(background())
+    return result['request_id']
+
+
 def read_password():
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         raise ValueError("密码操作必须在交互式终端执行。")
@@ -24,7 +50,7 @@ def main():
     parser = argparse.ArgumentParser(description="PaperAssist 本机账号管理")
     parser.add_argument(
         "command",
-        choices=["bootstrap", "create", "reset-password", "issue-recovery", "disable", "enable"],
+        choices=["bootstrap", "create", "reset-password", "issue-recovery", "assist-email", "disable", "enable"],
     )
     parser.add_argument("--email", required=True)
     parser.add_argument("--role", choices=get_args(AccountRoleInput), default="analyst")
@@ -44,6 +70,15 @@ def main():
         elif args.command == "reset-password":
             reset_password(args.email, read_password(),operator=args.operator)
             print("密码已重置，旧会话已撤销。")
+        elif args.command == "assist-email":
+            if not all(stream.isatty() for stream in (sys.stdin, sys.stdout, sys.stderr)):
+                raise ValueError("换绑必须在交互式终端发起。")
+            new_email = input("请输入经核验的新邮箱地址：").strip()
+            if input("确认已线下核验管理员身份并发起换绑邮件？输入 YES 继续：").strip() != 'YES':
+                raise ValueError("未确认身份核验，未发起换绑。")
+            identifier = assist_email_change(args.email, new_email, args.operator)
+            print("请由账号本人在登录页填写新邮箱、验证码和申请编号。")
+            print(identifier)
         elif args.command == "issue-recovery":
             if not all(stream.isatty() for stream in (sys.stdin, sys.stdout, sys.stderr)):
                 raise ValueError("恢复码签发必须在交互式终端执行，不能重定向输出。")

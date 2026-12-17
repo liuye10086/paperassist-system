@@ -64,7 +64,14 @@ def test_upgrade_preserves_pending_plan_and_recovers_legacy_rows():
     assert function_security() == security
     with database_connection() as db:
         for table, rows in before.items():
-            assert db.execute(f'SELECT * FROM {table} ORDER BY 1').fetchall() == rows, table
+            current = db.execute(f'SELECT * FROM {table} ORDER BY 1').fetchall()
+            assert len(current) == len(rows)
+            for original, upgraded in zip(rows, current):
+                assert {key: upgraded[key] for key in original} == dict(original), table
+                if table == 'users':
+                    assert upgraded['auth_version'] == 1 and upgraded['email_verified_at'] is None
+                if table == 'sessions':
+                    assert upgraded['activity_at'] == upgraded['last_seen_at'] and upgraded['password_at'] is None
         assert db.execute('SELECT assets FROM account_deletions WHERE user_id=%s', (target['id'],)).fetchone()['assets'] == plan
         assert db.execute('SELECT version_num FROM alembic_version').fetchone()['version_num'] == SCHEMA_HEAD
     assert delete_account(operator['id'], target['id'], 1) == {'id': target['id'], 'deleted': True}

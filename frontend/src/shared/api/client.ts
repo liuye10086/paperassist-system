@@ -7,6 +7,19 @@ let csrfToken: string | null = null
 const listeners = new Set<() => void>()
 const cookieChangeListeners = new Set<() => void>()
 const sessionChangeListeners = new Set<() => void>()
+const publicAuth = new Set([
+  '/api/v1/auth/login', '/api/v1/auth/reset-password', '/api/v1/auth/email-code/login',
+  '/api/v1/auth/email-code/request', '/api/v1/auth/captcha', '/api/v1/auth/password/reset-by-email',
+  '/api/v1/auth/email/assisted',
+])
+const emailProofMutations = new Set([
+  '/api/v1/auth/email-code/login', '/api/v1/auth/password/reset-by-email', '/api/v1/auth/password/by-email',
+  '/api/v1/auth/email/change/confirm', '/api/v1/auth/email/assisted',
+])
+const sessionMutations = new Set([
+  '/api/v1/auth/login', '/api/v1/auth/logout', '/api/v1/auth/change-password', '/api/v1/auth/reset-password',
+  ...emailProofMutations,
+])
 
 export function onApiSessionChanged(listener: () => void) {
   sessionChangeListeners.add(listener)
@@ -50,8 +63,7 @@ export function onSessionExpired(listener: () => void) {
 export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
   const requestGeneration = generation
   const projectAccess = captureProjectAccess(input)
-  const changesCookie = ['/api/v1/auth/login', '/api/v1/auth/logout',
-    '/api/v1/auth/change-password', '/api/v1/auth/reset-password'].includes(input)
+  let changesCookie = sessionMutations.has(input)
   let cookieChangeReported = false
   const reportCookieChange = () => {
     if (!changesCookie || cookieChangeReported) return
@@ -73,8 +85,11 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
     if (csrfToken) headers.set('X-CSRF-Token', csrfToken)
   }
   const response = await fetch(input, { ...init, headers, credentials: 'same-origin' })
+  // Rejected email proofs never set a cookie. A stale rejection must not
+  // tear down another tab's newer workspace or interrupt unsaved input.
+  if (response.status >= 400 && response.status < 500 && emailProofMutations.has(input)) changesCookie = false
   check()
-  if (response.status === 401 && input !== '/api/v1/auth/login') {
+  if (response.status === 401 && !publicAuth.has(input)) {
     const wasAuthenticated = csrfToken !== null
     clearApiSession()
     if (wasAuthenticated) listeners.forEach(listener => listener())

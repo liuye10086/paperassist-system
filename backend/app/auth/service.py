@@ -121,7 +121,7 @@ def _change(email, field, value, reason, operator=None):
             guard_last_admin(db,row,row['role'],value)
         now = time.time()
         db.execute(
-            f"UPDATE users SET {field} = %s, updated_at = %s,admin_revision=admin_revision+1 WHERE id = %s",
+            f"UPDATE users SET {field} = %s, updated_at = %s,admin_revision=admin_revision+1,auth_version=auth_version+1 WHERE id = %s",
             (value, now, row["id"]),
         )
         audit_account(db,row,{**dict(row),'active':value if field=='active' else row['active'],'updated_at':now},
@@ -140,6 +140,26 @@ def set_user_active(email, active, operator=None):
 
 def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def password_matches(row, password):
+    stored = row['password_hash'] if row else None
+    try:
+        return hasher.verify(stored or _dummy_hash, password) and bool(stored)
+    except (VerificationError, InvalidHashError):
+        return False
+
+
+def issue_session(db, row, method):
+    now = time.time()
+    token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    db.execute(
+        """INSERT INTO sessions (token_hash,user_id,csrf_token,created_at,last_seen_at,expires_at,
+                activity_at,auth_method,password_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (digest(token), row['id'], csrf, now, now, now + settings().absolute_seconds,
+         now, method, now if method == 'password' else None),
+    )
+    return token, {"user": public_user(row), "csrf_token": csrf}
 
 
 def authenticate(email, password, ip):
@@ -166,44 +186,26 @@ def authenticate(email, password, ip):
             row = db.execute(
                 "SELECT * FROM users WHERE email = %s", (email,)
             ).fetchone()
-            try:
-                valid = hasher.verify(
-                    row["password_hash"] if row else _dummy_hash, password
-                )
-            except (VerificationError, InvalidHashError):
-                valid = False
-            if not row or not valid or not row['active']:
+            valid = password_matches(row, password)
+            if not row or not valid or not row['active'] or row['review_status'] != 'approved' or row['id'] == 'deleted-account':
                 db.execute(
                     "INSERT INTO auth_login_attempts (email,client_ip,attempted_at) VALUES (%s,%s,%s)",
                     (email, ip, now),
                 )
                 if row and valid:
                     if row['review_status'] == 'pending':
-                        blocked = StorageError('account_pending_review', '账号正在等待管理员审核。', 403)
+                        blocked = StorageError('account_pending_review', '请使用原申请邮箱的验证码激活账号。', 403)
                     elif row['review_status'] == 'rejected':
                         blocked = StorageError('account_review_rejected', '账号注册申请未通过审核。', 403)
                     else:
                         blocked = StorageError('account_disabled', '账号已停用。', 401)
             else:
-                config = settings()
-                token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-                db.execute(
-                    "INSERT INTO sessions (token_hash,user_id,csrf_token,created_at,last_seen_at,expires_at) VALUES (%s,%s,%s,%s,%s,%s)",
-                    (
-                        digest(token),
-                        row["id"],
-                        csrf,
-                        now,
-                        now,
-                        now + config.absolute_seconds,
-                    ),
-                )
                 if hasher.check_needs_rehash(row["password_hash"]):
                     db.execute(
                         "UPDATE users SET password_hash = %s WHERE id = %s",
                         (hasher.hash(password), row["id"]),
                     )
-                result = (token, {"user": public_user(row), "csrf_token": csrf})
+                result = issue_session(db, row, 'password')
     if limited:
         raise StorageError("login_rate_limited", "登录尝试过多，请稍后重试。", 429)
     if blocked is not None:
@@ -220,7 +222,7 @@ def resolve_session(token):
         ensure_schema_current(db)
         token_hash = digest(token)
         session = db.execute(
-            "SELECT user_id,csrf_token,last_seen_at,expires_at FROM sessions WHERE token_hash = %s FOR UPDATE",
+            "SELECT user_id,csrf_token,last_seen_at,expires_at,activity_at,legacy_idle_seconds FROM sessions WHERE token_hash = %s FOR UPDATE",
             (token_hash,),
         ).fetchone()
         if session is None:
@@ -263,7 +265,8 @@ def update_preferences(token, csrf_token, ui_language):
         # No key changes here. KEY SHARE taken by a concurrent revocation audit
         # must remain compatible while this transaction waits for the session.
         row = db.execute(
-            """SELECT users.id,users.active,sessions.csrf_token,sessions.last_seen_at,sessions.expires_at
+            """SELECT users.id,users.active,sessions.csrf_token,sessions.last_seen_at,sessions.expires_at,
+                sessions.activity_at,sessions.legacy_idle_seconds
             FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash = %s
             FOR NO KEY UPDATE OF users, sessions""", (token_hash,),
         ).fetchone()

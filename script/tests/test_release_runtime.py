@@ -12,6 +12,26 @@ spec=importlib.util.spec_from_file_location('runtime_release',ROOT/'script/relea
 r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
 
 class RuntimeTests(unittest.TestCase):
+ def test_email_configuration_is_optional_and_mounted_only_on_api(self):
+  services=yaml.safe_load((ROOT/'compose.release.yml').read_text(encoding='utf-8'))['services']
+  private='${RELEASE_DIRECTORY}/private/'
+  mount='/run/paperassist-email'
+  files={'PAPERASSIST_SMTP_PASSWORD_FILE':mount+'/smtp-password',
+         'PAPERASSIST_OTP_SECRET_FILE':mount+'/otp-secret'}
+  self.assertEqual(services['api'].get('env_file'),[{'path':private+'email.env','required':False}])
+  self.assertEqual(services['migration'].get('env_file'),[{'path':private+'session-migration.env','required':False}])
+  for name,service in services.items():
+   with self.subTest(service=name):
+    env=service.get('environment',{})
+    self.assertEqual({k:v for k,v in env.items() if k.startswith(('PAPERASSIST_SMTP_','PAPERASSIST_OTP_',
+                     'PAPERASSIST_EMAIL_','PAPERASSIST_AUTH_LEGACY_'))}, files if name=='api' else {})
+    self.assertEqual([v for v in service.get('volumes',[]) if private+'email' in str(v) or mount in str(v)],
+                     [private+'email:'+mount+':ro'] if name=='api' else [])
+    if name not in ('api','migration'):
+     for path in ('email.env','session-migration.env'):
+      self.assertNotIn(private+path,str(service.get('env_file',[])))
+  self.assertEqual(services['api']['secrets'],['database-url','broker-url'])
+  self.assertEqual(services['migration']['secrets'],['database-url','broker-url','migration-url'])
  def test_bio_receipts_are_optional_and_verified_before_composition(self):
   import hashlib
   with tempfile.TemporaryDirectory() as d:

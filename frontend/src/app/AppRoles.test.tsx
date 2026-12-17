@@ -29,7 +29,7 @@ afterEach(() => {
 })
 
 it.each([
-  ['admin', '审核管理'],
+  ['admin', '账号管理'],
   ['customer', '项目列表区域'],
   ['analyst', 'Existing analyst workspace'],
 ])('mounts only the workspace available to %s', async (role, visibleText) => {
@@ -47,7 +47,7 @@ it.each([
   // The empty customer list also offers “新建项目” beside the sidebar button (B05 task 9, wireframe 19).
   expect(screen.queryAllByRole('button', { name: '新建项目' }).length > 0).toBe(role === 'customer')
   expect(Boolean(screen.queryByText('Existing analyst workspace'))).toBe(role === 'analyst')
-  expect(fetch.mock.calls.some(([url]) => url.includes('/admin/registrations') && url.includes('review_status=pending'))).toBe(role === 'admin')
+  expect(fetch.mock.calls.some(([url]) => url.includes('/admin/users') && url.includes('review_status=approved'))).toBe(role === 'admin')
 })
 
 it('keeps a customer opening an analyst report hash in the customer workspace',async()=>{
@@ -111,10 +111,10 @@ it('allows a reconfirmed administrator to reopen the workspace after a forbidden
   }))
   render(<App />)
   const retry = await screen.findByRole('button', { name: '重新打开管理页面' })
-  expect(screen.queryByRole('button', { name: '审核管理' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '账号管理' })).toBeNull()
   denied = false
   fireEvent.click(retry)
-  await screen.findByRole('heading', { name: '审核管理' })
+  await screen.findByRole('heading', { name: '账号管理' })
   await screen.findByText('没有符合筛选条件的记录。')
 })
 
@@ -137,6 +137,7 @@ it('assigns, replaces, and revokes analysts in dialogs on the same permissions p
     }
     if (url.startsWith('/api/v1/admin/users?')) {
       const params = new URL(url, 'http://testserver').searchParams
+      if (params.get('review_status') === 'approved' && !params.has('role')) return page([])
       const analysts = showEnabledAnalysts ? [...candidates, disabledAnalyst] : [disabledAnalyst]
       return page(params.get('active') === 'true' ? analysts.filter(analyst => analyst.active) : analysts)
     }

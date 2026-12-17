@@ -30,7 +30,7 @@ from app.auth.service import authenticate, revoke_session, update_preferences
 from app.auth.config import settings
 from app.auth.middleware import COOKIE_NAME
 from app.auth.passwords import change_password, recover_password
-from app.auth.registration import RegisterInput, submit_registration
+from app.core.exceptions import StorageError
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"], route_class=AuthRoute)
 
@@ -60,6 +60,10 @@ def login(body: LoginInput, request: Request, response: Response):
     token, result = authenticate(
         body.email, body.password, request.client.host if request.client else "unknown"
     )
+    return login_response(response, token, result)
+
+
+def login_response(response, token, result):
     config = settings()
     response.set_cookie(
         COOKIE_NAME,
@@ -73,10 +77,9 @@ def login(body: LoginInput, request: Request, response: Response):
     return result
 
 
-@router.post('/register', status_code=202)
-def register(body: RegisterInput, request: Request):
-    submit_registration(body, request.client.host if request.client else 'unknown')
-    return {'status': 'submitted'}
+@router.post('/register', status_code=410)
+def register():
+    raise StorageError('registration_retired', '请刷新页面，使用邮箱验证码登录或注册。', 410)
 
 
 @router.get("/me")

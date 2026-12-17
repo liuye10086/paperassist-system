@@ -29,7 +29,7 @@ def test_development_session_survives_long_form_review(monkeypatch):
         seen = db.execute('SELECT last_seen_at FROM sessions WHERE token_hash = %s', (digest(token),)).fetchone()
         assert seen['last_seen_at'] >= time.time() - 60
         db.execute('UPDATE sessions SET last_seen_at = %s WHERE token_hash = %s',
-                   (time.time() - 8 * 3600, digest(token)))
+                   (time.time() - 24 * 3600, digest(token)))
     assert resolve_session(token) is None
     with database_connection() as db:
         reason = db.execute('SELECT reason FROM session_revocations WHERE token_hash = %s', (digest(token),)).fetchone()

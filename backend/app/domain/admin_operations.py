@@ -72,7 +72,7 @@ def literal_substring(value):
     return '%' + value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
 
 
-USER_FIELDS='id,email,role,active,review_status,admin_revision,updated_at'
+USER_FIELDS='id,email,role,active,review_status,admin_revision,updated_at,(email_verified_at IS NOT NULL) AS email_verified'
 HAS_REGISTRATION = 'EXISTS (SELECT 1 FROM account_registrations WHERE user_id=users.id)'
 TASK_FIELDS='t.id,t.user_id,u.email AS user_email,t.project_id,t.task_type,t.phase,t.status,t.revision,t.created_at,t.updated_at,t.current_attempt,t.error_code'
 TASK_DIAGNOSTICS='''a.started_at,a.finished_at,
@@ -104,8 +104,10 @@ class AdminOperations:
             pending = row.pop('deletion_pending')
             if not pending and row['id'] != self.user_id and row['review_status'] == 'approved':
                 actions.append('edit')
+                if row['active']:
+                    actions.append('email_change')
             if row.pop('has_registration') and not pending:
-                actions.append('review' if row['review_status'] == 'pending' else 'view_registration')
+                actions.append('view_registration')
             if row['role'] in DELETABLE_ROLES:
                 actions.append('delete')
             row['allowed_actions'] = actions
@@ -133,7 +135,7 @@ class AdminOperations:
         now = time.time()
         target = before['id']
         changed = db.execute('''UPDATE users SET role=%s,active=%s,review_status=%s,
-            admin_revision=admin_revision+1,updated_at=%s WHERE id=%s RETURNING ''' + USER_FIELDS,
+            admin_revision=admin_revision+1,auth_version=auth_version+1,updated_at=%s WHERE id=%s RETURNING ''' + USER_FIELDS,
             (role,active,review_status,now,target)).fetchone()
         audit_account(db,before,changed,reason,actor=self.user_id,request_id=request_id,source='web',
                       review=before['review_status'] != review_status)
@@ -181,26 +183,6 @@ class AdminOperations:
         if not record:
             raise StorageError('registration_not_found', '注册申请不存在。', 404)
         return dict(record)
-
-    def review_registration(self, target, request, request_id):
-        with database_connection(write=True) as db:
-            require_identity(db, self.user_id)
-            row = db.execute(f'SELECT {USER_FIELDS} FROM users WHERE id=%s AND {HAS_REGISTRATION}', (target,)).fetchone()
-            if not row:
-                raise StorageError('registration_not_found', '注册申请不存在。', 404)
-            if row['review_status'] != 'pending':
-                raise StorageError('registration_already_reviewed', '该注册申请已经审核，请查看最新结果。', 409)
-            if row['admin_revision'] != request.expected_revision:
-                raise StorageError('admin_revision_conflict', '账号版本已变化，请刷新后重试。', 409)
-            approved = request.decision == 'approve'
-            changed = self._save_account(
-                db, row, role=request.role, active=approved, review_status='approved' if approved else 'rejected',
-                reason=request.reason or '注册申请审核通过', request_id=request_id,
-            )
-            if approved:
-                from app.domain.storage_governance.service import initialize_policy
-                initialize_policy(db, 'user', target)
-            return changed
 
     def task_projection(self,row):
         value=dict(row)

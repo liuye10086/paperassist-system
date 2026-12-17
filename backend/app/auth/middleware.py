@@ -11,6 +11,10 @@ from app.auth.config import settings
 from app.auth.service import resolve_session
 
 COOKIE_NAME = "paperassist_session"
+PUBLIC_AUTH_POSTS = frozenset('/api/v1/auth/' + path for path in (
+    'login', 'register', 'reset-password', 'captcha', 'email-code/request', 'email-code/login',
+    'password/reset-by-email', 'email/assisted',
+))
 PAYMENT_NOTIFICATIONS = frozenset(
     f'/api/v1/billing/webhooks/{channel}/{environment}'
     for channel in ('stripe', 'alipay') for environment in ('test', 'live')
@@ -20,7 +24,8 @@ PAYMENT_NOTIFICATIONS = frozenset(
 def error_response(exc):
     headers = {"Cache-Control": "no-store"}
     if exc.status == 429:
-        headers["Retry-After"] = "900"
+        seconds = getattr(exc, 'params', {}).get('retry_after')
+        headers["Retry-After"] = str(seconds if type(seconds) is int and 1 <= seconds <= 86400 else 900)
     return public_error_response(exc.status, exc.code, exc.message, getattr(exc, 'params', None), headers)
 
 
@@ -45,8 +50,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 raise StorageError('authentication_configuration', '认证配置无效，请检查受信源和会话期限。') from None
             # Only these POST routes authenticate the raw body with a provider signature.
             notification = request.method == 'POST' and request.url.path in PAYMENT_NOTIFICATIONS
-            public = notification or request.url.path in ("/api/v1/health", "/api/v1/runtime/status", "/api/v1/auth/login",
-                                          "/api/v1/auth/register", "/api/v1/auth/reset-password")
+            public = (notification or request.url.path in ("/api/v1/health", "/api/v1/runtime/status")
+                      or request.method == 'POST' and path in PUBLIC_AUTH_POSTS)
             session = None
             if not public:
                 token = request.cookies.get(COOKIE_NAME)
@@ -81,6 +86,6 @@ class AuthMiddleware(BaseHTTPMiddleware):
         except Exception as exc:
             response = unexpected_error_response(exc)
         if response.status_code == 429:
-            response.headers["Retry-After"] = "900"
+            response.headers.setdefault("Retry-After", "900")
         response.headers["Cache-Control"] = "no-store"
         return response

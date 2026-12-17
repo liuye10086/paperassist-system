@@ -318,40 +318,14 @@ describe('permanent account deletion', () => {
   })
 })
 
-it('approves the role from the application row and shows the confirmed result in the same list', async () => {
-  const path = '/api/v1/admin/users/pending/registration/review'
-  let reviewed = false
-  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
-    if (url === path) {
-      reviewed = true
-      return Response.json({...account, id:pending.user_id, role:'analyst', admin_revision:4})
-    }
-    if (url.startsWith('/api/v1/admin/registrations?')) {
-      const item = reviewed ? {...pending, role:'analyst', review_status:'approved', admin_revision:4} : pending
-      return Response.json({items:[item], total:1, page:1, page_size:10})
-    }
-    return fixture(url, init)
-  })
+it('keeps registration history searchable and read-only', async () => {
   mount()
-  await admin('审核管理')
-  const row = (await screen.findByText(pending.email)).closest('tr')!
-  const approve = within(row).getByRole('button', {name: '通过并分配角色'})
-  const role = within(row).getByRole('combobox')
-  expect(role).toHaveProperty('value', 'customer')
-  expect(within(role).getAllByRole('option').map(option => option.textContent)).toEqual(['客户', '分析员', '管理员'])
-  expect(approve).toHaveProperty('disabled', false)
-  fireEvent.change(role, {target: {value:'analyst'}})
-  fireEvent.click(approve)
-  fireEvent.click(approve)
-  await waitFor(() => expect(within(screen.getByText(pending.email).closest('tr')!).getByText('审核通过')).toBeTruthy())
-  expect(screen.queryByText('申请已通过，账号已启用。')).toBeNull()
-  const confirmed = (await screen.findByText(pending.email)).closest('tr')!
-  expect(within(confirmed).getByText('分析员')).toBeTruthy()
-  expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/registration'))).toBe(false)
-  expect(fetchMock.mock.calls.some(([url]) => url.includes('review_status=pending') && url.includes('page_size=10'))).toBe(true)
-  const calls = fetchMock.mock.calls.filter(([url]) => url === path)
-  expect(calls).toHaveLength(1)
-  expect(JSON.parse(calls[0][1].body)).toEqual({decision:'approve', expected_revision:3, role:'analyst'})
+  await admin('申请历史')
+  const row = within((await screen.findByText(pending.email)).closest('tr')!)
+  expect(row.getByText('待审核')).toBeTruthy()
+  expect(row.queryByRole('combobox')).toBeNull()
+  expect(row.queryByRole('button', { name: '通过并分配角色' })).toBeNull()
+  expect(fetchMock.mock.calls.some(([url]) => url.includes('review_status=all') && url.includes('page_size=10'))).toBe(true)
 })
 
 it('translates empty and safe error states in English',async()=>{setLocale('en');let error=false;fetchMock.mockImplementation(async(url:string,init?:RequestInit)=>url.startsWith('/api/v1/admin/users?')?error?Response.json({detail:{code:'admin_query_invalid',message:'SECRET'}},{status:422}):Response.json({items:[],total:0,page:1,page_size:10}):fixture(url,init));mount();await admin('Accounts','en');await screen.findByText('No records match these filters.');error=true;fireEvent.click(screen.getByRole('button',{name:'Refresh'}));await screen.findByText('Operational filters are invalid. Check identifiers and the time range.');expect(screen.queryByText('SECRET')).toBeNull()})

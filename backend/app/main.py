@@ -18,6 +18,8 @@ from app.auth.middleware import AuthMiddleware
 from app.auth.permissions import bind_write_session, require_customer_permission
 from app.auth.project_access import bind_project_assignment
 from app.auth.routes import router as auth_router
+from app.auth.email_routes import router as email_auth_router
+from app.api.admin_mail import router as admin_mail_router
 from app.auth.config import settings as auth_settings
 from app.api.projects import router as projects_router
 from app.api import billing
@@ -88,6 +90,8 @@ app.add_middleware(UploadLimitMiddleware)
 app.add_middleware(AuthMiddleware)
 app.add_middleware(RequestIdMiddleware)
 app.include_router(auth_router)
+app.include_router(email_auth_router)
+app.include_router(admin_mail_router)
 from app.api.runtime_status import router as runtime_status_router
 app.include_router(runtime_status_router)
 app.include_router(excel_router)

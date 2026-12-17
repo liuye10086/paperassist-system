@@ -86,7 +86,7 @@ def test_accounts_cas_audit_and_session_revocation_are_atomic(admin, accounts):
         login(other,target)
         page = admin.get('/api/v1/admin/users',params={'q':'ordinary'}).json()
         assert page['total'] == 1
-        assert set(page['items'][0]) == {'id','email','role','active','review_status','admin_revision','updated_at','allowed_actions'}
+        assert set(page['items'][0]) == {'id','email','role','active','review_status','admin_revision','updated_at','allowed_actions','email_verified'}
         assert page['items'][0]['review_status'] == 'approved'
         body = dict(role='admin',active=True,expected_revision=1,reason='Approved admin promotion')
         changed = admin.patch('/api/v1/admin/users/'+target['id'],json=body)

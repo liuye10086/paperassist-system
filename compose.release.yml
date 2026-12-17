@@ -77,15 +77,22 @@ services:
   api:
     <<: *app
     command: [python, release_web.py]
+    # Only trusted operators may write these optional settings. Secrets are files.
+    env_file:
+      - path: ${RELEASE_DIRECTORY}/private/email.env
+        required: false
     environment:
       <<: *environment
       PAPERASSIST_RECOVERY_STATUS_FILE: /control/recovery-status.json
+      PAPERASSIST_SMTP_PASSWORD_FILE: /run/paperassist-email/smtp-password
+      PAPERASSIST_OTP_SECRET_FILE: /run/paperassist-email/otp-secret
     networks: [private, front]
     ports: ['127.0.0.1:${RELEASE_PORT}:8443']
     volumes:
       - ${RELEASE_DIRECTORY}/assets:/data
       - ${RELEASE_DIRECTORY}/control:/control:ro
       - ${RELEASE_DIRECTORY}/tls:/run/tls:ro
+      - ${RELEASE_DIRECTORY}/private/email:/run/paperassist-email:ro
     mem_limit: 1g
     cpus: 1
     pids_limit: 128
@@ -129,6 +136,10 @@ services:
   migration:
     <<: *app
     profiles: [operator]
+    # Only for the old session timeout at cutover. No SMTP or OTP secrets.
+    env_file:
+      - path: ${RELEASE_DIRECTORY}/private/session-migration.env
+        required: false
     secrets: [database-url, broker-url, migration-url]
     mem_limit: 512m
     cpus: 0.5

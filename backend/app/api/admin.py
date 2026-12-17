@@ -6,7 +6,7 @@ from fastapi import APIRouter,Depends,Query,Request
 from pydantic import AfterValidator,BaseModel,BeforeValidator,ConfigDict,Field,field_validator,model_validator
 
 from app.api.tasks import decimal_query_integer
-from app.auth.accounts import AccountRole, AccountRoleInput, ReviewStatus
+from app.auth.accounts import AccountRoleInput, ReviewStatus
 from app.db.database import database_connection
 from app.domain.admin_operations import AdminOperations,require_identity
 from app.domain.admin_usage import UsageReporting
@@ -127,22 +127,6 @@ class AccountDeletion(BaseModel):
     expected_revision: AccountRevision
 
 
-class RegistrationDecision(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True)
-    decision: Literal['approve', 'reject']
-    expected_revision: AccountRevision
-    role: AccountRole | None = None
-    reason: AccountReason | None = None
-
-    @model_validator(mode='after')
-    def validate_decision(self):
-        if self.decision == 'approve' and self.role is None:
-            raise ValueError('审核通过时请选择账号角色。')
-        if self.decision == 'reject' and (self.role is not None or self.reason is None):
-            raise ValueError('驳回时须填写原因。')
-        return self
-
-
 def admin_service(request:Request):
     user_id=request.state.user['id']
     with database_connection() as db:require_identity(db,user_id)
@@ -177,8 +161,9 @@ def registration_details(user_id: str, service: Admin):
 
 
 @router.post('/admin/users/{user_id}/registration/review')
-def review_registration(user_id: str, body: RegistrationDecision, request: Request, service: Admin):
-    return service.review_registration(user_id, body, request.state.request_id)
+def review_registration(user_id: str, service: Admin):
+    from app.core.exceptions import StorageError
+    raise StorageError('registration_retired', '历史注册申请仅供查询，请通过邮箱验证激活。', 410)
 
 
 @router.get('/admin/tasks')

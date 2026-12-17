@@ -74,7 +74,7 @@ def test_preference_write_rechecks_session_in_transaction(client, action):
             if action == 'expired':
                 db.execute('UPDATE sessions SET expires_at = 0')
             elif action == 'idle':
-                db.execute('UPDATE sessions SET last_seen_at = %s', (time.time() - 10_000,))
+                db.execute('UPDATE sessions SET last_seen_at = %s', (time.time() - 86_401,))
             else:
                 db.execute('UPDATE users SET active = false')
     with pytest.raises(StorageError) as rejected:

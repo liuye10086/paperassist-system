@@ -14,13 +14,17 @@ async function open(mode: 'change' | 'reset', mutation: (init: RequestInit) => P
   vi.stubGlobal('BroadcastChannel', Channel)
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/me')) return mode === 'change' ? Response.json(session) : new Response(null, { status: 401 })
+    if (url.endsWith('/profile')) return Response.json({ email: session.user.email, nickname: 'a', full_name: '', organization: '',
+      has_password: true, email_verified: true, requires_binding: false })
     if (url.endsWith('-password')) return mutation(init!)
     return new Response(null, { status: 204 })
   })
   vi.stubGlobal('fetch', fetchMock)
   render(<AuthBoundary><p>私有工作区</p></AuthBoundary>)
   if (mode === 'change') fireEvent.click(await screen.findByRole('button', { name: '账号' }))
-  fireEvent.click(await screen.findByRole('button', { name: mode === 'change' ? '修改密码' : '忘记密码' }))
+  fireEvent.click(await screen.findByRole('button', { name: mode === 'change' ? '个人设置' : '密码登录' }))
+  if (mode === 'reset') fireEvent.click(screen.getByRole('button', { name: '忘记密码' }))
+  fireEvent.click(await screen.findByRole('button', { name: mode === 'change' ? '修改密码' : '使用恢复码' }))
   return { fetchMock, send }
 }
 
@@ -46,6 +50,7 @@ it.each(['change', 'reset'] as const)('completes %s, clears workspace/hash/secre
   await screen.findByLabelText('邮箱')
   expect(screen.getByText('密码已更新，请重新登录。').getAttribute('role')).toBe('status')
   expect(screen.queryByText('私有工作区')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '密码登录' }))
   expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('')
   expect(window.location.hash).toBe('')
   const request = fetchMock.mock.calls.find(([url]) => url.endsWith('-password'))!
@@ -129,7 +134,8 @@ it('guards double submit and cancellation, wiping fields on reopening', async ()
   fireEvent.click(screen.getByRole('button', { name: '取消' }))
   expect(signal?.aborted).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: '账号' }))
-  fireEvent.click(screen.getByRole('button', { name: '修改密码' }))
+  fireEvent.click(screen.getByRole('button', { name: '个人设置' }))
+  fireEvent.click(await screen.findByRole('button', { name: '修改密码' }))
   expect((screen.getByLabelText('当前密码') as HTMLInputElement).value).toBe('')
   await act(async () => { finish(new Response(null, { status: 204 })) })
   await screen.findByText(session.user.email)
@@ -140,6 +146,7 @@ it('clears login password on entering recovery and returning', async () => {
   fill('reset'); fireEvent.click(screen.getByRole('button', { name: '返回登录' }))
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'login-secret' } })
   fireEvent.click(screen.getByRole('button', { name: '忘记密码' }))
+  fireEvent.click(screen.getByRole('button', { name: '使用恢复码' }))
   expect((screen.getByLabelText('恢复码') as HTMLInputElement).value).toBe('')
   fireEvent.click(screen.getByRole('button', { name: '返回登录' }))
   expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('')

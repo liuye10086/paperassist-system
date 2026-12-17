@@ -15,6 +15,7 @@ export type AccountReviewStatus = keyof typeof accountReviewNames
 export type Account = {
   id: string
   email: string
+  email_verified?: boolean
   role: AccountRole | null
   active: boolean
   review_status: AccountReviewStatus

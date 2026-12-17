@@ -39,7 +39,7 @@ def current_write_session() -> WriteSession | None:
 
 
 def require_write_session(db, session: WriteSession) -> None:
-    row = db.execute('''SELECT u.role,u.active,u.review_status,s.last_seen_at,s.expires_at
+    row = db.execute('''SELECT u.role,u.active,u.review_status,s.last_seen_at,s.expires_at,s.activity_at,s.legacy_idle_seconds
         FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=%s AND u.id=%s''',
         (session.token_hash, session.user_id)).fetchone()
     if (row is None or row['role'] != session.role or row['review_status'] != 'approved'
@@ -95,6 +95,14 @@ CUSTOMER_OPERATIONS = frozenset({
     ('GET', '/api/v1/auth/preferences'),
     ('POST', '/api/v1/auth/logout'),
     ('POST', '/api/v1/auth/change-password'),
+    ('GET', '/api/v1/auth/profile'),
+    ('PATCH', '/api/v1/auth/profile'),
+    ('POST', '/api/v1/auth/activity'),
+    ('POST', '/api/v1/auth/email-code/private'),
+    ('POST', '/api/v1/auth/email/verify'),
+    ('POST', '/api/v1/auth/password/by-email'),
+    ('POST', '/api/v1/auth/email/change/request'),
+    ('POST', '/api/v1/auth/email/change/confirm'),
     ('PATCH', '/api/v1/auth/preferences'),
     ('GET', '/api/v1/projects'),
     ('GET', '/api/v1/projects/thesis-length-suggestion'),

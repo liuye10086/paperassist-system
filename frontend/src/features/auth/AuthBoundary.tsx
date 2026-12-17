@@ -1,11 +1,14 @@
 import {STANDARD_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
 import { WorkspaceChromeContext } from '../../shared/components/WorkspaceChromeContext'
 import { AuthIdentityContext } from './AuthIdentityContext'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { apiFetch, clearApiSession, getApiUserId, onApiSessionChanged, onSessionCookieChanged, onSessionExpired, setApiSession } from '../../shared/api/client'
 import './auth.css'
-import PasswordForm from './PasswordForm'
-import RegistrationForm from './RegistrationForm'
+import AnonymousAccess from './AnonymousAccess'
+import AccountSettings from './AccountSettings'
+import { useSessionActivity } from './useSessionActivity'
+import { authFailure } from './authRequests'
+import type { LoginCredentials } from './VerificationForm'
 import LanguageControl from './LanguageControl'
 import { apiError, isLocale, message, setLocale, useI18n, type Locale } from '../../shared/i18n/auth'
 
@@ -34,16 +37,17 @@ async function errorMessage(response: Response, fallback: string) {
 }
 
 export default function AuthBoundary({ children }: { children: ReactNode }) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   const accountActionsId = useId()
   const [status, setStatus] = useState<Status>('restoring')
   const [session, setSession] = useState<Session | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [formMode, setFormMode] = useState<'change' | 'reset' | 'register' | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [accessEpoch, setAccessEpoch] = useState(0)
+  const loginFailure = useRef('')
+  useSessionActivity(session?.user.id)
   const [notice, setNotice] = useState('')
   const [accountOpen, setAccountOpen] = useState(false)
   const [navigationSlot, setNavigationSlot] = useState<HTMLDivElement | null>(null)
@@ -53,19 +57,16 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
   const channel = useRef<BroadcastChannel | null>(null)
   const activeRequest = useRef<AuthRequest | null>(null)
   const sessionCancellation = useRef<number | undefined>(undefined)
-  const emailInput = useRef<HTMLInputElement | null>(null)
-  const forgotButton = useRef<HTMLButtonElement | null>(null)
   const workspace = useRef<HTMLDivElement | null>(null)
-  const [focusTarget, setFocusTarget] = useState<'email' | 'forgot' | 'change' | 'workspace'>('email')
+  const [focusTarget, setFocusTarget] = useState<'account' | 'workspace'>('workspace')
 
   useLayoutEffect(() => {
-    if (formMode) return
-    if (status === 'anonymous') (focusTarget === 'forgot' ? forgotButton : emailInput).current?.focus()
+    if (settingsOpen) return
     if (status === 'authenticated') {
-      if (focusTarget === 'change') accountButton.current?.focus()
+      if (focusTarget === 'account') accountButton.current?.focus()
       else (workspace.current?.querySelector<HTMLElement>('main') ?? workspace.current?.querySelector<HTMLElement>('input:not(:disabled),button:not(:disabled),a[href],select:not(:disabled)') ?? workspace.current)?.focus()
     }
-  }, [status, formMode, focusTarget])
+  }, [status, settingsOpen, focusTarget])
 
   useEffect(() => {
     if (!accountOpen) return
@@ -94,7 +95,13 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
     if (current) { window.clearTimeout(current.timeout); current.controller.abort() }
   }
 
-  function beginRequest(kind: AuthRequest['kind']) {
+  function checkLoginResult(failure: string) {
+    loginFailure.current = failure
+    setStatus('restoring')
+    setAttempt(value => value + 1)
+  }
+
+  function beginRequest(kind: AuthRequest['kind'], timeout = STANDARD_REQUEST_TIMEOUT_MS) {
     if (activeRequest.current) return null
     const current: AuthRequest = { kind, controller: new AbortController(), timeout: 0 }
     activeRequest.current = current
@@ -102,9 +109,9 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
       if (activeRequest.current !== current) return
       cancelRequest(); setBusy(false)
       if (kind === 'restore') { setError('会话恢复超时，请检查连接后重试。'); setStatus('unavailable') }
-      else if (kind === 'login') { setPassword(''); setError('登录请求超时，尚未确认登录结果，请重试或刷新以核对会话。') }
+      else if (kind === 'login') checkLoginResult('登录请求超时，未检测到有效会话，请重新登录。')
       else setError('退出请求超时，服务端会话尚未确认撤销，请重试。')
-    }, STANDARD_REQUEST_TIMEOUT_MS)
+    }, timeout)
     return current
   }
 
@@ -118,15 +125,15 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
     window.clearTimeout(current.timeout); activeRequest.current = null; setBusy(false)
   }
 
-  const reset = () => {
+  const reset = (language: Locale = 'zh-CN') => {
     cancelRequest()
-    setFocusTarget('email')
+    loginFailure.current = ''
+    setNotice('')
     setAccountOpen(false)
-    setLocale('zh-CN')
+    setLocale(language)
     window.history.replaceState(null, '', window.location.pathname + window.location.search)
     setSession(null)
-    setPassword('')
-    setFormMode(null)
+    setSettingsOpen(false)
     setStatus('anonymous')
   }
 
@@ -143,7 +150,12 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
           cancelRequest(); setBusy(false); setStatus('unavailable')
           setError('无法恢复会话，请检查连接后重试。')
         }, 0)
-      } else { cancelRequest(); setBusy(false) }
+      } else {
+        cancelRequest()
+        setBusy(false)
+        setAccessEpoch(epoch => epoch + 1)
+        setSettingsOpen(false)
+      }
     })
     const restoreCookieSession = () => {
       clearApiSession()
@@ -197,6 +209,8 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
         if (!currentRequest(current)) return
         if (response.status === 401) {
           finishRequest(current)
+          setError(loginFailure.current)
+          loginFailure.current = ''
           setStatus('anonymous')
           return
         }
@@ -210,6 +224,10 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
         setLocale(isLocale(restored.user.ui_language) ? restored.user.ui_language : 'zh-CN')
         setSession(restored)
         setStatus('authenticated')
+        if (loginFailure.current) {
+          loginFailure.current = ''
+          channel.current?.postMessage('session_changed')
+        }
       } catch {
         if (currentRequest(current)) {
           finishRequest(current)
@@ -225,24 +243,27 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
     }
   }, [attempt])
 
-  async function login(event: FormEvent) {
-    event.preventDefault()
-    const current = beginRequest('login')
+  async function login(credentials: LoginCredentials) {
+    const byCode = 'code' in credentials
+    const current = beginRequest('login', byCode ? 15_000 : STANDARD_REQUEST_TIMEOUT_MS)
     if (!current) return
     setBusy(true)
     setError('')
     setNotice('')
     try {
-      const response = await apiFetch('/api/v1/auth/login', {
+      const response = await apiFetch(byCode ? '/api/v1/auth/email-code/login' : '/api/v1/auth/login', {
         method: 'POST',
         signal: current.controller.signal,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(byCode ? { ...credentials, language: locale } : credentials),
       })
       if (!response.ok) {
-        const error = await errorMessage(response, '登录失败，请稍后重试。')
-        if (currentRequest(current)) setError(error)
-        return
+        const failure = byCode
+          ? authFailure(response, await response.json().catch(() => null), '登录失败，请稍后重试。')
+          : { text: await errorMessage(response, '登录失败，请稍后重试。'), retry: 0 }
+        if (!currentRequest(current)) return
+        setError(failure.text)
+        return failure.retry
       }
       const restored: Session = await response.json()
       if (!currentRequest(current)) return
@@ -252,12 +273,11 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
       setApiSession(restored.csrf_token, restored.user.id)
       setLocale(isLocale(restored.user.ui_language) ? restored.user.ui_language : 'zh-CN')
       setSession(restored)
-      setPassword('')
       setStatus('authenticated')
       channel.current?.postMessage('session_changed')
     } catch (cause) {
       if (currentRequest(current) && !(cause instanceof DOMException && cause.name === 'AbortError')) {
-        setError('登录失败，请检查连接后重试。')
+        checkLoginResult('登录失败，请检查连接后重试。')
       }
     } finally {
       finishRequest(current)
@@ -290,19 +310,12 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
     }
   }
 
-  function passwordUpdated() {
+  function accountUpdated(action: 'password' | 'email') {
     clearApiSession()
-    reset()
+    reset(locale)
     setError('')
-    setNotice('密码已更新，请重新登录。')
+    setNotice(action === 'password' ? '密码已更新，请重新登录。' : '邮箱已更换，请使用新邮箱登录。')
     channel.current?.postMessage('session_changed')
-  }
-
-  function openAuthForm(mode: 'register' | 'reset') {
-    setPassword('')
-    setError('')
-    setNotice('')
-    setFormMode(mode)
   }
 
   const languageControl = <LanguageControl key={session?.user.id ?? status} userId={status === 'authenticated' ? session?.user.id : undefined} disabled={status === 'restoring'} />
@@ -339,7 +352,7 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
             <div className="auth-account-actions" id={accountActionsId} hidden={!accountOpen}>
               <p className="auth-account-email">{session?.user.email}</p>
               <div className="auth-workspace-actions" ref={setAccountMenuSlot}/>
-              <button disabled={busy || formMode !== null} onClick={() => { setAccountOpen(false); setError(''); setFormMode('change') }}>{t('修改密码')}</button>
+              <button disabled={busy || settingsOpen} onClick={() => { setAccountOpen(false); setError(''); setSettingsOpen(true) }}>{t('个人设置')}</button>
               <button disabled={busy} onClick={() => void logout()}>{busy ? t('正在退出……') : t('退出登录')}</button>
             </div>
           </div>
@@ -347,60 +360,11 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
         <div className="auth-project-navigation" ref={setNavigationSlot} />
       </header>
       {error && <p className="auth-session-error" role="alert">{t(error)}</p>}
-      {formMode === 'change' && <div className="auth-password-region"><PasswordForm mode="change"
-        onCancel={() => { setFocusTarget('change'); setFormMode(null) }} onSuccess={passwordUpdated} /></div>}
+      {settingsOpen && session && <AccountSettings email={session.user.email} onUpdated={accountUpdated}
+        onClose={() => { setFocusTarget('account'); setSettingsOpen(false) }} />}
       <div className="auth-workspace" ref={workspace} tabIndex={-1}><AuthIdentityContext.Provider value={session?.user ?? null}>{children}</AuthIdentityContext.Provider></div>
     </div></WorkspaceChromeContext.Provider>
   }
-  if (formMode === 'reset') return anonymousShell(<PasswordForm mode="reset" onCancel={() => { setFocusTarget('forgot'); setFormMode(null) }} onSuccess={passwordUpdated} />)
-  if (formMode === 'register') return anonymousShell(<RegistrationForm initialEmail={email}
-    onCancel={() => { setFocusTarget('email'); setFormMode(null) }}
-    onSubmitted={registeredEmail => {
-      setEmail(registeredEmail)
-      setFocusTarget('email')
-      setFormMode(null)
-      setNotice('申请已提交，请登录查看审核状态。')
-    }} />)
-  return anonymousShell(<section className="login-panel">
-    <h2>{t('登录')}</h2>
-    {notice && <p role="status">{t(notice)}</p>}
-    <form onSubmit={event => void login(event)} aria-busy={busy}>
-      <label>{t('邮箱')}<input ref={emailInput} name="email" type="email" autoComplete="username" required maxLength={254} value={email} disabled={busy}
-          onChange={event => setEmail(event.target.value)} /></label>
-      <LoginPasswordField value={password} disabled={busy} onChange={setPassword} />
-      {error && <p role="alert">{t(error)}</p>}
-      <button className="button-primary auth-login-submit" disabled={busy} type="submit">{busy ? t('正在登录……') : t('登录')}</button>
-      <div className="auth-secondary-actions">
-        <button className="button-quiet" disabled={busy} type="button" onClick={() => openAuthForm('register')}>{t('注册账号')}</button>
-        <button className="button-quiet" ref={forgotButton} disabled={busy} type="button" onClick={() => openAuthForm('reset')}>{t('忘记密码')}</button>
-      </div>
-    </form>
-  </section>)
-}
-
-function LoginPasswordField({ value, disabled, onChange }: {
-  value: string
-  disabled: boolean
-  onChange: (value: string) => void
-}) {
-  const { t } = useI18n()
-  const id = useId()
-  const [visible, setVisible] = useState(false)
-  const action = t(visible ? '隐藏密码' : '显示密码')
-
-  return <div className="auth-password-field">
-    <label htmlFor={id}>{t('密码')}</label>
-    <div className="auth-password-input">
-      <input id={id} name="password" type={visible ? 'text' : 'password'} autoComplete="current-password"
-        required maxLength={256} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} />
-      <button className="auth-password-toggle button-quiet" type="button" aria-label={action} title={action}
-        aria-controls={id} disabled={disabled} onClick={() => setVisible(value => !value)}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
-          <circle cx="12" cy="12" r="2.5" />
-          {visible && <path d="M4 4l16 16" />}
-        </svg>
-      </button>
-    </div>
-  </div>
+  return anonymousShell(<AnonymousAccess key={accessEpoch} busy={busy} error={error} notice={notice}
+    onClear={() => { setError(''); setNotice('') }} onLogin={login} onUpdated={accountUpdated} />)
 }

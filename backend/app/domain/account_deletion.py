@@ -38,6 +38,13 @@ def _target(db, user_id, expected_revision):
 
 
 def _erase_records(db, operator, target, revision, plan):
+    from app.auth.otp import erase
+    # Clear deliveries and reservations even when retrying an older deletion.
+    # Profiles and security events use database cascades on final erasure.
+    address = db.execute('SELECT email FROM users WHERE id=%s', (target,)).fetchone()
+    if address:
+        erase(db, target, address['email'])
+        db.execute('DELETE FROM account_profiles WHERE user_id=%s', (target,))
     result = db.execute('SELECT erase_account_records(%s,%s,%s,%s) AS error',
                         (operator, target, revision, Jsonb(plan) if plan is not None else None)).fetchone()
     if result['error']:

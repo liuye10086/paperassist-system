@@ -21,7 +21,8 @@ export default function RuntimeNotice({onProjects,loginTarget='#paperassist-logi
    event.preventDefault()
    const target=document.querySelector<HTMLElement>(loginTarget)
    target?.scrollIntoView?.({block:'start'})
-   target?.querySelector<HTMLElement>('input:not(:disabled),button:not(:disabled)')?.focus({preventScroll:true})
+   const field=target?.querySelector<HTMLElement>('input:not(:disabled)')??target?.querySelector<HTMLElement>('button:not(:disabled)')
+   field?.focus({preventScroll:true})
   }}>{t('登录后查看已有项目与成果')}</a>)}
  </details></aside>
 }

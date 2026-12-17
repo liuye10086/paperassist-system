@@ -27,6 +27,10 @@ def session_expiry_reason(row, timestamp, idle_seconds):
         return "account_disabled"
     if row["expires_at"] <= timestamp:
         return "absolute_expired"
-    if row["last_seen_at"] + idle_seconds <= timestamp:
+    # Request telemetry includes automatic polling. Only explicit activity moves
+    # the interaction clock. Rows from old sessions retain their shorter policy.
+    activity = row.get("activity_at")
+    last_active = row["last_seen_at"] if activity is None else min(row["last_seen_at"], activity)
+    if last_active + (row.get("legacy_idle_seconds") or idle_seconds) <= timestamp:
         return "idle_expired"
     return None

@@ -40,6 +40,7 @@ it('preserves the exact artifact deep link through login',async()=>{
   })
   render(<AuthBoundary><ExistingRoute/></AuthBoundary>);await flush()
   expect(window.location.hash).toBe(hash)
+  fireEvent.click(screen.getByRole('button',{name:'密码登录'}))
   fireEvent.change(screen.getByLabelText('邮箱'),{target:{value:'user@example.test'}})
   fireEvent.change(screen.getByLabelText('密码'),{target:{value:'test-password'}})
   fireEvent.click(screen.getByRole('button',{name:'登录'}));await flush()
@@ -162,6 +163,7 @@ it('public reads are session independent, legacy normal is unverified, and anony
  fireEvent.click(link)
  expect(document.activeElement).toBe(screen.getByLabelText('邮箱'))
  expect(scroll).toHaveBeenCalledOnce()
+ fireEvent.click(screen.getByRole('button',{name:'密码登录'}))
  expect(screen.getByRole('button',{name:'登录'})).toBeTruthy()
 })
 it('renders unknown, stale, failures and restart metadata in English without exposing server error prose',async()=>{

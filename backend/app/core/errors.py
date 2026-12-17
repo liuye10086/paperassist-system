@@ -6,6 +6,8 @@ from starlette.responses import JSONResponse
 
 
 PUBLIC_CODES = frozenset('''
+otp_invalid otp_rate_limited captcha_required mail_unavailable mail_test_rate_limited
+email_binding_required email_unavailable registration_retired
 billing_not_found billing_order_conflict billing_settings_changed billing_state_changed billing_unavailable billing_manual_limit billing_restore_limit billing_config_invalid
 billing_reference_required billing_transaction_claimed billing_reason_required billing_empty billing_busy billing_frozen billing_task_limit
 billing_price_invalid billing_project_missing account_billing_unsettled
@@ -128,6 +130,10 @@ def safe_params(code, params=None):
     if not isinstance(params, dict):
         return {}
     result = {}
+    if code in ('otp_rate_limited', 'mail_test_rate_limited'):
+        seconds = params.get('retry_after')
+        if type(seconds) is int and 1 <= seconds <= 86400:
+            result['retry_after'] = seconds
     if code == 'thesis_draft_materials_required':
         missing = params.get('missing')
         chapters = params.get('chapters')
@@ -228,7 +234,10 @@ def error_detail(code, message, params=None):
 
 def error_response(status, code, message, params=None, headers=None):
     response_headers = {**(headers or {}), 'Cache-Control': 'no-store'}
-    return JSONResponse(status_code=status, content={'detail': error_detail(code, message, params)},
+    detail = error_detail(code, message, params)
+    if status == 429 and 'retry_after' in detail['params']:
+        response_headers['Retry-After'] = str(detail['params']['retry_after'])
+    return JSONResponse(status_code=status, content={'detail': detail},
                         headers=response_headers)
 
 

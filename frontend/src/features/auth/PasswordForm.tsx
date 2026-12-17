@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { apiFetch, captureApiSession, onApiSessionChanged } from '../../shared/api/client'
+import { validatePassword, passwordRule } from './authRequests'
 import { apiError, message, useI18n } from '../../shared/i18n/auth'
 
 type Props = { mode: 'change' | 'reset'; onCancel: () => void; onSuccess: () => void }
-const passwordRule = '新密码须为12–128个字符。'
 
 async function passwordError(response: Response) {
   if (response.status === 429) {
@@ -50,9 +50,8 @@ export default function PasswordForm({ mode, onCancel, onSuccess }: Props) {
     event.preventDefault()
     if (active.current) return
     setError('')
-    const length = Array.from(password).length
-    if (length < 12 || length > 128) { setError(passwordRule); return }
-    if (password !== confirmation) { setError('两次输入的新密码不一致。'); return }
+    const invalid = validatePassword(password, confirmation)
+    if (invalid) { setError(invalid); return }
     if (!credential || (mode === 'reset' && !credential.trim())) {
       setError(mode === 'change' ? '请输入当前密码。' : '请输入恢复码。'); return
     }

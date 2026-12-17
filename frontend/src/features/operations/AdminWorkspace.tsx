@@ -6,6 +6,7 @@ import { WorkspaceFrame, WorkspaceIcon } from '../projects/WorkspaceShell'
 import type { RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import AccountsPanel from './AccountsPanel'
 import ConfigurationsPanel from './ConfigurationsPanel'
+import MailPanel from './MailPanel'
 import LogsPanel from './LogsPanel'
 import ProjectAssignmentsPanel from './ProjectAssignmentsPanel'
 import RegistrationQueuePanel from './RegistrationQueuePanel'
@@ -16,7 +17,8 @@ import UsagePanel from './UsagePanel'
 import AdminBilling from '../billing/AdminBilling'
 
 const pageNames = {
-  reviews: '审核管理',
+  reviews: '申请历史',
+  mail: '邮件服务',
   accounts: '账号管理',
   permissions: '权限管理',
   billing: '付费管理',
@@ -29,12 +31,12 @@ const pageNames = {
 } as const
 type Page = keyof typeof pageNames
 
-const primaryPages = [['reviews', 'file'], ['accounts', 'home'], ['permissions', 'files'], ['billing', 'receipt']] as const
-const toolPages = ['tasks', 'usage', 'logs', 'configurations', 'storage', 'runtime'] as const
+const primaryPages = [['accounts', 'home'], ['reviews', 'file'], ['permissions', 'files'], ['billing', 'receipt']] as const
+const toolPages = ['mail', 'tasks', 'usage', 'logs', 'configurations', 'storage', 'runtime'] as const
 
 function addressPage(): Page {
   const value = window.location.hash.slice('#admin='.length)
-  return window.location.hash.startsWith('#admin=') && Object.hasOwn(pageNames, value) ? value as Page : 'reviews'
+  return window.location.hash.startsWith('#admin=') && Object.hasOwn(pageNames, value) ? value as Page : 'accounts'
 }
 
 export default function AdminWorkspace({ userId, active, onForbidden, onProject, registerLeaveGuard }: {
@@ -48,7 +50,7 @@ export default function AdminWorkspace({ userId, active, onForbidden, onProject,
   const chrome = useContext(WorkspaceChromeContext)
   const toolsId = useId()
   const rememberAddress = !onProject
-  const [page, setPage] = useState<Page>(() => rememberAddress ? addressPage() : 'reviews')
+  const [page, setPage] = useState<Page>(() => rememberAddress ? addressPage() : 'accounts')
   const [visited, setVisited] = useState<Page[]>([page])
   const [toolsOpen, setToolsOpen] = useState(() => toolPages.some(value => value === page))
   const [logLink, setLogLink] = useState({ auditTarget: '', taskId: '', linkIntent: 0 })
@@ -108,13 +110,14 @@ export default function AdminWorkspace({ userId, active, onForbidden, onProject,
   const shared = { onForbidden, registerLeaveGuard }
   return <div hidden={!active}>
     {active && chrome?.navigation && createPortal(pageHeading, chrome.navigation)}
-    <WorkspaceFrame className="admin-workbench" homeLabel="返回审核管理" onHome={() => selectPage('reviews')} navigation={renderNavigation}>
+    <WorkspaceFrame className="admin-workbench" homeLabel="返回账号管理" onHome={() => selectPage('accounts')} navigation={renderNavigation}>
       <div className="operations-workspace">
         {!chrome?.navigation && pageHeading}
-        {visited.includes('reviews') && <div hidden={!shown('reviews')}><RegistrationQueuePanel {...shared} active={shown('reviews')} /></div>}
+        {visited.includes('reviews') && <div hidden={!shown('reviews')}><RegistrationQueuePanel onForbidden={onForbidden} active={shown('reviews')} /></div>}
         {visited.includes('accounts') && <div hidden={!shown('accounts')}><AccountsPanel {...shared} userId={userId} active={shown('accounts')} onAudit={id => openLogs(id, '')} /></div>}
         {visited.includes('permissions') && <div hidden={!shown('permissions')}><ProjectAssignmentsPanel {...shared} active={shown('permissions')} /></div>}
         {visited.includes('billing') && <div hidden={!shown('billing')}><AdminBilling {...shared} active={shown('billing')} /></div>}
+        {visited.includes('mail') && <div hidden={!shown('mail')}><MailPanel {...shared} active={shown('mail')} /></div>}
         {visited.includes('tasks') && <div hidden={!shown('tasks')}><TasksPanel {...shared} userId={userId} active={shown('tasks')} onProject={onProject} onLogs={id => openLogs('', id)} /></div>}
         {visited.includes('usage') && <div hidden={!shown('usage')}><UsagePanel {...shared} admin active={shown('usage')} /></div>}
         {visited.includes('logs') && <div hidden={!shown('logs')}><LogsPanel onForbidden={onForbidden} active={shown('logs')} {...logLink} /></div>}

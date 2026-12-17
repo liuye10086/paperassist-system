@@ -31,8 +31,9 @@ from app.core.config import local_config
 
 from app.db.statistics_report_context_schema import TABLE_NAMES as STATISTICS_CONTEXT_TABLES
 
-SCHEMA_HEAD = "0101_placeholder_orders"
+SCHEMA_HEAD = "0102_email_auth"
 _APPEND_ONLY_TABLES = frozenset({
+    'auth_security_events', 'mail_config_versions',
     'billing_activation', 'billing_ledger', 'billing_audit', 'billing_model_prices', 'billing_usage_events', 'billing_closed_costs',
     'account_deletions', 'reader_report_narrative_requests',
     'customer_material_submissions', 'customer_material_submission_files', 'customer_delivery_publications',

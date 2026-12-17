@@ -106,7 +106,9 @@ class UploadLimitMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
         path = scope.get("path", "").rstrip("/")
-        is_auth_json = path in {'/api/v1/auth/register', '/api/v1/auth/login', '/api/v1/auth/reset-password'}
+        mail_settings = path.startswith('/api/v1/admin/mail')
+        is_auth_json = (path.startswith('/api/v1/auth/') or mail_settings
+                        or bool(re.fullmatch(r'/api/v1/admin/users/[^/]+/email-change', path)))
         is_customer_feedback = bool(re.fullmatch(r"/api/v1/projects/[^/]+/customer-workspace/feedback", path))
         is_research_json = bool(re.fullmatch(r"/api/v1/projects/[^/]+/(requirements|research-designs|design-table-preview|design-table-previews|deliveries)",path))
         is_import_create = bool(re.fullmatch(r"/api/v1/projects/[^/]+/bio-imports", path))
@@ -116,13 +118,14 @@ class UploadLimitMiddleware:
         is_upload = (path == "/api/v1/excel/preview" or re.fullmatch(r"/api/v1/projects/[^/]+/files", path)
                      or re.fullmatch(r"/api/v1/projects/[^/]+/manuscripts/[^/]+/writing-requests/[^/]+/draft-feedback", path)
                      or re.fullmatch(r"/api/v1/projects/[^/]+/file-batches/[^/]+/items/[^/]+", path))
-        if scope["type"] != "http" or scope["method"] != "POST" or not (is_upload or is_research_json or is_bio_json or is_auth_json or is_customer_feedback):
+        if (scope["type"] != "http" or not (scope["method"] == "POST" or is_auth_json and scope["method"] in ("PATCH", "PUT"))
+                or not (is_upload or is_research_json or is_bio_json or is_auth_json or is_customer_feedback)):
             return await self.app(scope, receive, send)
 
         # Small fixed allowance for the multipart boundary and file headers.
         small_bio_json_bytes = 64 * 1024
         if is_auth_json:
-            max_upload_bytes = 32 * 1024
+            max_upload_bytes = (128 if mail_settings else 32) * 1024
             error_code = 'auth_content_too_large'
         elif is_customer_feedback:
             max_upload_bytes = 64 * 1024

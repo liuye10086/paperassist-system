@@ -15,7 +15,7 @@ it('keeps workspace hidden for anonymous visitors and shows labelled login', asy
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 401 })))
   render(<App />)
   expect(await screen.findByLabelText('邮箱')).toBeTruthy()
-  expect(screen.getByLabelText('密码')).toBeTruthy()
+  expect(screen.getByLabelText('验证码')).toBeTruthy()
   expect(screen.queryByText('创建项目')).toBeNull()
 })
 it('offers retry when session restoration fails without pretending anonymous', async () => {
@@ -59,6 +59,7 @@ it('shows busy login, generic credentials error and Retry-After without storing 
   vi.stubGlobal('fetch', mock)
   render(<App />)
   fireEvent.change(await screen.findByLabelText('邮箱'), { target: { value: 'admin@paperassist.local' } })
+  fireEvent.click(screen.getByRole('button', { name: '密码登录' }))
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'valid-password-123' } })
   fireEvent.submit(screen.getByLabelText('密码').closest('form')!)
   expect((screen.getByRole('button', { name: '正在登录……' }) as HTMLButtonElement).disabled).toBe(true)
@@ -87,6 +88,7 @@ it('unmounts private workspace on expiry and mounts fresh state after a new logi
   expect(screen.queryByRole('heading', { name: '我的项目' })).toBeNull()
   expect(window.location.hash).toBe('')
   fireEvent.change(screen.getByLabelText('邮箱'), { target: { value: session.user.email } })
+  fireEvent.click(screen.getByRole('button', { name: '密码登录' }))
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'valid-password-123' } })
   fireEvent.submit(screen.getByLabelText('密码').closest('form')!)
   expect(await screen.findByText('还没有项目。新建一个项目，开始数据分析或论文写作。')).toBeTruthy()
@@ -136,11 +138,12 @@ it('broadcasts only a non-secret session change after login and confirmed logout
   }))
   render(<App />)
   fireEvent.change(await screen.findByLabelText('邮箱'), { target: { value: session.user.email } })
+  fireEvent.click(screen.getByRole('button', { name: '密码登录' }))
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'valid-password-123' } })
   fireEvent.submit(screen.getByLabelText('密码').closest('form')!)
   fireEvent.click(await screen.findByRole('button', { name: '账号' }))
   fireEvent.click(screen.getByRole('button', { name: '退出登录' }))
-  await screen.findByLabelText('密码')
+  await screen.findByLabelText('验证码')
   expect(send.mock.calls).toEqual([['session_changed'], ['session_changed']])
 })
 
@@ -155,13 +158,13 @@ it('dismisses account actions when pressing non-focusable content outside the me
   expect(screen.queryByRole('button', { name: '退出登录' })).toBeNull()
   expect(account.getAttribute('aria-expanded')).toBe('false')
   await user.click(account)
-  expect(screen.getByRole('button', { name: '修改密码' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '个人设置' })).toBeTruthy()
   await user.click(account)
   expect(account.getAttribute('aria-expanded')).toBe('false')
 })
 
 it('dismisses account actions only after keyboard focus leaves the account controls', async () => {
-  const actions = ['项目工作区', '本人用量', '修改密码', '退出登录']
+  const actions = ['项目工作区', '本人用量', '个人设置', '退出登录']
   const user = userEvent.setup()
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/me')
     ? Response.json({ ...session, user: { ...session.user, role: 'analyst' } }) : empty(url)))
