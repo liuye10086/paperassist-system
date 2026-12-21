@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import PagedList from '../../shared/components/PagedList'
 import {isTabularRaw} from './tabularContracts'
 import type {BioConfirmationRequest} from './spatialContracts'
@@ -37,7 +38,7 @@ export default function BioAnalysisReview({projectId,runId,onNavigate,registerLe
  const {writer,key,disabled}=useCandidateDecision(projectId,'confirmation',current,read.reload,openResult,registerLeaveGuard)
  return <section className="bio-workspace bio-module-workspace">
   <header className="bio-workspace-header"><h2>{t(tabular?'定量分析运行与 QC 确认':singleCell?'单细胞分析运行':'空间分析运行与 QC 确认')}</h2><button type="button" disabled={writer.busy} onClick={read.reload}>{t('重新读取')}</button></header>
-  {read.error&&<p role="alert">{t(read.error)}</p>}{!data&&!read.error&&<p role="status">{t('正在读取固定版本……')}</p>}
+  {read.error&&<p role="alert">{t(read.error)}</p>}{!data&&!read.error&&<DelayedStatus>{t('正在读取固定版本……')}</DelayedStatus>}
   {data&&(data.id!==runId||!isRawBioSource(data.raw_source,projectId))&&<p role="alert">{t('固定来源身份不匹配，请重新打开。')}</p>}
   {data&&current&&<>
    <div className="bio-workspace-status"><p role="status">{t(runStatus(data))}</p><a href={`#project=${encodeURIComponent(projectId)}&section=tasks&task=${encodeURIComponent(data.task.id)}`}>{t('查看项目任务')}</a></div>

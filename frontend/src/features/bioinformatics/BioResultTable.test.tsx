@@ -1,9 +1,36 @@
 import {afterEach,expect,it,vi} from 'vitest'
-import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {apiFetch} from '../../shared/api/client'
 import BioResultTable from './BioResultTable'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:()=>()=>{}}))
 afterEach(()=>{cleanup();vi.clearAllMocks()})
+it('keeps the current table through filters and pages, never across dataset versions',async()=>{
+ let resolve!:(response:Response)=>void
+ vi.mocked(apiFetch).mockImplementation(async()=>new Promise<Response>(done=>{resolve=done}))
+ const props={projectId:'p1',processedId:'v1',tableKey:'observations'}
+ const view=render(<BioResultTable {...props}/>)
+ const data={key:'observations',columns:['barcode'],items:[{barcode:'first'}],total:51,page:1,page_size:50}
+ await act(async()=>resolve(Response.json(data)))
+ const toolbar=screen.getByLabelText('排序列')
+ fireEvent.click(screen.getByRole('button',{name:'下一页'}))
+ expect(screen.getByRole('button',{name:'下一页'})).toHaveProperty('disabled',true)
+ expect(screen.getByText('first')).toBeTruthy()
+ expect(screen.getByText('1–50，共 51 条')).toBeTruthy()
+ await act(async()=>resolve(Response.json({...data,page:2,items:[{barcode:'second'}]})))
+ expect(screen.getByRole('button',{name:'上一页'})).toHaveProperty('disabled',false)
+ fireEvent.change(screen.getByLabelText('查找条码或样本'),{target:{value:'new'}})
+ fireEvent.click(screen.getByText('筛选结果表'))
+ expect(screen.getByText('second')).toBeTruthy()
+ expect(screen.getByRole('button',{name:'上一页'})).toHaveProperty('disabled',true)
+ expect(screen.getByRole('spinbutton',{name:'跳转到页码'})).toHaveProperty('disabled',true)
+ expect(screen.getByText('51–51，共 51 条')).toBeTruthy()
+ expect(screen.getByLabelText('排序列')).toBe(toolbar)
+ expect(screen.queryByText('正在读取固定版本……')).toBeNull()
+ view.rerender(<BioResultTable {...props} processedId="v2"/>)
+ expect(screen.queryByText('second')).toBeNull()
+ await act(async()=>resolve(Response.json({...data,items:[],total:0})))
+ expect(screen.getByText('此筛选条件下暂无结果')).toBeTruthy()
+})
 it('presents QC values without technical fields, preserving original names and numeric zero',async()=>{
  const sample='TC_01'
  const row={raw_index:2,barcode:sample,donor:'unknown',detected_genes:0,zero_fraction:'0.0010',exclusion_reasons:'min_genes;explicit_exclusion',

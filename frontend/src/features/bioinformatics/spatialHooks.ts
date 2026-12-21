@@ -1,7 +1,15 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {apiFetch,onApiSessionChanged} from '../../shared/api/client'
+import {useListResult} from '../../shared/hooks/useListResult'
 import {safeError} from '../../shared/i18n'
 import {bioRequest} from './api'
+// Only display the previous page. Actions still read the response for the current URL.
+export function useBioList<T>(url:string,scope:string,poll?:(v:T)=>boolean){
+ const read=useBioRead<T>(url,poll)
+ const displayed=useListResult({data:read.value,valid:read.valid,error:read.error},!!url,scope)
+ return {...read,displayed,refreshing:!!displayed&&!read.value}
+}
+
 export function useBioRead<T>(url:string,poll?:(v:T)=>boolean){
  const [state,setState]=useState<{url:string;value:T|null;error:string}>({url:'',value:null,error:''})
  const [valid,setValid]=useState(true)

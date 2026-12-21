@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import ProjectTasks from './ProjectTasks'
 import { legacyTaskFixture, legacyWorkspaceFixture, pageFixture, preparationSourceFixture, preparationTaskFixture, sourceFixture, taskFixture } from './taskFixtures'
 import { clearApiSession } from '../../shared/api/client'
+import { STATUS_DELAY_MS } from '../../shared/components/DelayedStatus'
 import { setLocale } from '../../shared/i18n'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); setLocale('zh-CN') })
@@ -100,6 +101,37 @@ it('filters on the server and resets pagination without creating tasks', async (
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('status=failed&task_type=explanation'))).toBe(true))
   expect(fetch.mock.calls.every(([, init]) => !init?.method)).toBe(true)
 })
+it.each([false, true])('retains analyst rows and the displayed page during switching (resultsOnly=%s)', async resultsOnly => {
+  vi.useFakeTimers()
+  let respond!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async () => new Promise<Response>(resolve => { respond = resolve })))
+  render(<ProjectTasks {...props} assigned resultsOnly={resultsOnly} />)
+  expect(screen.queryByText('正在读取项目任务……')).toBeNull()
+  act(() => { vi.advanceTimersByTime(STATUS_DELAY_MS) })
+  expect(screen.getByText('正在读取项目任务……')).toBeTruthy()
+  await act(async () => respond(Response.json({ ...pageFixture, total: 11 })))
+  const file = screen.getByText('实验.xlsx')
+  const region = screen.getByRole('table', { name: resultsOnly ? '表格分析结果' : '项目任务列表' }).parentElement!
+  const view = screen.getByText('查看')
+  expect(view).toHaveProperty('disabled', false)
+  region.scrollTop = 100
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  expect(view).toHaveProperty('disabled', true)
+  expect(screen.getByText(/第 1 \/ 2 页/)).toBeTruthy()
+  expect(screen.queryByText('正在读取项目任务……')).toBeNull()
+  expect(region.scrollTop).toBe(100)
+  await act(async () => respond(Response.json({ ...pageFixture, total: 11, page: 2 })))
+  expect(region.scrollTop).toBe(0)
+  expect(view).toHaveProperty('disabled', false)
+  fireEvent.change(screen.getByLabelText(resultsOnly ? '成果类型' : '任务类型'), { target: { value: 'boxplot' } })
+  expect(view).toHaveProperty('disabled', true)
+  expect(screen.getByText('实验.xlsx')).toBe(file)
+  expect(screen.getByText(/第 2 \/ 2 页/)).toBeTruthy()
+  expect(screen.queryByText('正在读取项目任务……')).toBeNull()
+  await act(async () => respond(Response.json({}, { status: 403 })))
+  expect(screen.queryByText('实验.xlsx')).toBeNull()
+  expect(screen.getByRole('alert')).toBeTruthy()
+})
 it('does not fetch hidden tasks and clears private content on session change', async () => {
   const fetch = vi.fn(async () => Response.json(pageFixture)); vi.stubGlobal('fetch', fetch)
   const view = render(<ProjectTasks {...props} active={false} />)
@@ -146,19 +178,58 @@ it.each([['zh-CN',true],['zh-CN',false],['en',true],['en',false]] as const)('sho
  expect(screen.queryByText('assistance-list1')).toBeNull()
 })
 
-it('gives analysts only analysis task filters and customer-readable setup wording', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json(pageFixture)))
-  render(<ProjectTasks {...props} assigned />)
+it('keeps analyst filters with refresh and opens each task from the last column', async () => {
+  const fetcher = vi.fn(async (_url: string) => Response.json(pageFixture))
+  vi.stubGlobal('fetch', fetcher)
+  const open = vi.fn()
+  render(<ProjectTasks {...props} assigned onSelectTask={open} />)
   await screen.findByText('实验.xlsx')
-  expect(screen.getByText('已保存的分析配置')).toBeTruthy()
+  expect(screen.getByText('当前分析配置')).toBeTruthy()
+  expect(screen.queryByText('已保存的分析配置')).toBeNull()
   expect(screen.queryByText('分析配置 v1')).toBeNull()
   expect(screen.queryByText('这里展示统一任务及历史绘图、解释任务。')).toBeNull()
   expect(screen.queryByRole('heading', { level: 2, name: '项目任务' })).toBeNull()
+  const button = screen.getByRole('button', { name: '查看图表生成任务' })
+  expect(button.textContent).toBe('查看')
+  expect(button.closest('td')).toBe(button.closest('tr')?.lastElementChild)
+  expect(screen.getAllByRole('columnheader').at(-1)?.textContent).toBe('操作')
+  expect(screen.queryByRole('button', { name: '下一页' })).toBeNull()
+  fireEvent.click(button)
+  expect(open).toHaveBeenCalledWith(taskFixture.id)
   const options = Array.from((screen.getByLabelText('任务类型') as HTMLSelectElement).options).map(option => option.value)
   expect(options).toContain('')
   expect(options).toContain('statistics_compute')
   expect(options).toContain('bio_analysis')
   expect(options.filter(value => /^(manuscript_|journal_|review_(revision|document_export|round_plan)|school_|literature_)/.test(value))).toEqual([])
+  fireEvent.change(screen.getByLabelText('任务类型'), { target: { value: 'boxplot' } })
+  fireEvent.change(screen.getByLabelText('任务状态'), { target: { value: 'waiting_confirmation' } })
+  await screen.findByText('实验.xlsx')
+  const refresh = screen.getByRole('button', { name: '刷新任务列表' })
+  expect(refresh.textContent).toBe('刷新')
+  expect(refresh.parentElement?.querySelectorAll('select')).toHaveLength(2)
+  const reads = fetcher.mock.calls.length
+  fireEvent.click(refresh)
+  await waitFor(() => expect(fetcher.mock.calls.length).toBeGreaterThan(reads))
+  expect(fetcher.mock.calls.at(-1)?.[0]).toContain('status=waiting_confirmation&task_type=boxplot')
+})
+it('shows only the matching configuration and a single view action for completed results', async () => {
+  const open = vi.fn()
+  const fetcher = vi.fn(async (_url: string) => Response.json({
+    ...pageFixture, items: [{ task: legacyTaskFixture, source: legacyWorkspaceFixture.source }],
+  }))
+  vi.stubGlobal('fetch', fetcher)
+  render(<ProjectTasks {...props} assigned resultsOnly onSelectTask={open} />)
+  fireEvent.change(screen.getByLabelText('成果类型'), { target: { value: 'boxplot' } })
+  await screen.findByText('历史分析配置')
+  expect(fetcher.mock.calls.at(-1)?.[0]).toContain('status=succeeded&task_type=boxplot')
+  expect(screen.queryByRole('columnheader', { name: '状态与阶段' })).toBeNull()
+  expect(screen.queryByLabelText('任务状态')).toBeNull()
+  expect(screen.queryByText(/分析配置 v|已保存的分析配置/)).toBeNull()
+  const button = screen.getByRole('button', { name: '查看图表生成成果' })
+  expect(button.textContent).toBe('查看')
+  expect(button.closest('td')).toBe(button.closest('tr')?.lastElementChild)
+  fireEvent.click(button)
+  expect(open).toHaveBeenCalledWith(legacyTaskFixture.id)
 })
 it('keeps the full staff task page unchanged when not assigned', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json(pageFixture)))

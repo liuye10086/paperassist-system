@@ -1,4 +1,5 @@
 export const materialViewsMessages: Record<string, string> = {
+  '返回客户资料': 'Back to customer materials',
   '选择已上传材料，检查数据并查看已有结果，再进入第 3 步选择分析需求。': 'Check uploaded data and existing results before choosing analysis requirements in step 3.',
   '组学与生信数据': 'Omics and bioinformatics data',
   '核对导入数据、确认质控设置，或查看已有质控结果。': 'Review imported data, confirm QC settings, or view existing QC results.',

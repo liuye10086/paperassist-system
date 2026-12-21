@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {useEffect,useRef,useState} from 'react'
 import {safeError,useI18n} from '../../shared/i18n'
 import {manuscriptBase} from '../manuscripts/manuscriptTypes'
@@ -44,6 +45,6 @@ export default function ThesisChapterContinuation({projectId, manuscriptId, requ
       <p>{t('沿用上次完成的 {count} 步',{count:prefix.completed_steps})}</p>
     </WritingNotice>
     <button type="button" onClick={()=>void submit(bundle)} disabled={busy}>{t('继续写作')}</button>
-    {error&&<p role="alert">{t(error)}</p>}
+    {error&&<ActionToast tone="error">{t(error)}</ActionToast>}
   </section>
 }

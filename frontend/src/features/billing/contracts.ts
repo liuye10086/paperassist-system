@@ -102,13 +102,18 @@ export function paymentName(order: Order) {
   return verificationPending(order) ? '支付结果待查' : paymentNames[order.payment_status] ?? '未知'
 }
 
+export function customerPaymentName(order: Order) {
+  if (order.payment_status === 'pending') return order.placeholder ? '待确认' : '付款核对中'
+  return paymentName(order)
+}
+
 export function orderStatus(order: Order) {
   if (order.payment_status === 'processing') return paymentNames.processing
-  if (order.project_frozen) return paymentName(order)
+  if (order.project_frozen) return customerPaymentName(order)
   if (orderFrozen(order)) return grantNames.frozen
   if (order.payment_status === 'rejected') return paymentName(order)
   if (order.grant_status === 'failed') return order.placeholder ? '开通失败' : '开通失败，无需再次付款'
-  if (order.payment_status === 'pending' && order.grant_status === 'granted') return '已开通，待核销'
+  if (order.payment_status === 'pending' && order.grant_status === 'granted') return order.placeholder ? '项目已可用，无需付款' : '项目已可用，付款核对中'
   if (order.payment_status === 'verified' && order.grant_status === 'waiting') return order.placeholder ? '已核销，正在开通' : '已到账，正在开通'
-  return paymentName(order)
+  return customerPaymentName(order)
 }

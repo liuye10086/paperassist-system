@@ -63,17 +63,25 @@ def dashboard(actor: Admin, page: int = Query(1, ge=1, le=100000)):
     with database_connection() as db:
         require_identity(db, actor)
         config = mail.current(db)
-        versions = db.execute("""SELECT revision,operation,actor_user_id,created_at FROM mail_config_versions
+        versions = db.execute("""SELECT revision,operation,actor_user_id,created_at,
+            (SELECT email FROM users WHERE id=actor_user_id) AS actor_email FROM mail_config_versions
             ORDER BY revision DESC LIMIT 20""").fetchall()
         stats, total = statistics(db)
         records = db.execute(f"""SELECT request_id,recipient_mask,revision,purpose,language,is_test,
-            created_at,{_OUTCOME} AS status,duration_ms,error_code,actor_user_id {_WINDOW}
+            created_at,{_OUTCOME} AS status,duration_ms,error_code,actor_user_id,
+            (SELECT email FROM users WHERE id=actor_user_id) AS actor_email {_WINDOW}
             ORDER BY created_at DESC,request_id LIMIT %s OFFSET %s""", (PAGE_SIZE, (page-1)*PAGE_SIZE)).fetchall()
         latest = db.execute(f"""SELECT created_at,{_OUTCOME} AS status,error_code {_WINDOW}
             AND ({_OUTCOME}) <> 'pending' ORDER BY created_at DESC LIMIT 1""").fetchone()
+    def masked_actor(row):
+        data = dict(row)
+        email = data.pop('actor_email')
+        return dict(data, actor_mask=mail.mask(email) if email else None)
+
     return {**config, 'smtp': {**mail.server_status(), 'latest': latest}, 'otp_configured': otp.configured(),
             'bounds': {name: [low, high] for name, (_, low, high) in mail.LIMITS.items()},
-            'versions': versions, 'stats': stats, 'records': records, 'total': total, 'page_size': PAGE_SIZE}
+            'versions': [masked_actor(v) for v in versions], 'stats': stats,
+            'records': [masked_actor(r) for r in records], 'total': total, 'page_size': PAGE_SIZE}
 
 
 @router.post('/preview')

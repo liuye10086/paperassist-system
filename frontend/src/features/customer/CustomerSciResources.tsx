@@ -1,3 +1,5 @@
+import ActionToast from '../../shared/components/ActionToast'
+import {useReadPreview} from '../../shared/hooks/useReadPreview'
 import {useEffect, useRef, useState, type Ref} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError, useI18n} from '../../shared/i18n'
@@ -25,9 +27,9 @@ function samePlacements(left: SciPlacement[], right: SciPlacement[]) {
     item.caption === right[index].caption && (item.title ?? '') === (right[index].title ?? ''))
 }
 
-type Props = {projectId: string; registerLeaveGuard: RegisterLeaveGuard; onFigures: () => void} & (
-  {projectType?: 'sci'; headingRef?: Ref<HTMLHeadingElement>; onTemplate: () => void; onContinue: () => void}
-  | {projectType: 'thesis'; headingRef?: never; onTemplate?: never; onContinue?: never; chapterRevision?: number; onSaved?: () => void}
+type Props = {projectId: string; registerLeaveGuard: RegisterLeaveGuard; onFigures: () => void; onTemplate: () => void} & (
+  {projectType?: 'sci'; headingRef?: Ref<HTMLHeadingElement>; onContinue: () => void}
+  | {projectType: 'thesis'; headingRef?: never; onContinue?: never; chapterRevision?: number; onSaved?: () => void}
 )
 
 export default function CustomerSciResources(props: Props) {
@@ -56,7 +58,10 @@ export default function CustomerSciResources(props: Props) {
   }, [])
 
   const receipt = initial.data
-  const current = initial.valid ? (snapshot && snapshot.revision >= (receipt?.revision ?? -1) ? snapshot : receipt) : null
+  const verified = snapshot && snapshot.revision >= (receipt?.revision ?? -1) ? snapshot : receipt
+  const last = useReadPreview(url, verified, initial.valid && !initial.error)
+  const populated = last?.template_id && (last.figures.length || last.placements.length) ? last : null
+  const current = initial.valid ? verified ?? populated : null
   const chapters = current?.chapters ?? []
   const figures = current?.figures ?? []
   const planned = current?.placements ?? []
@@ -71,7 +76,7 @@ export default function CustomerSciResources(props: Props) {
   const preview = figureById.get(previewId)
   const invalid = chosen.some(item => !chapterById.has(item.chapter_id) || !figureById.has(item.figure_id))
   const dirty = !samePlacements(chosen, planned)
-  const locked = !!busy || !initial.valid || thesis && initial.loading
+  const locked = !!busy || !initial.valid || !verified || thesis && initial.loading
   const saveDisabled = locked || !current?.template_id || invalid || conflict
   const {listRef, sorting, row:dragRow, handle:dragHandle} = useSciListDrag({
     items: chosen,
@@ -144,17 +149,17 @@ export default function CustomerSciResources(props: Props) {
     }
   }
 
-  if (thesis && current && !figures.length && !planned.length && !dirty) return <div className="sci-inline-controls">
+  if (thesis && current?.template_id && !figures.length && !planned.length && !dirty) return <div className="sci-inline-controls">
     <p>{t('暂无可配置的正图。')}</p>
     <button type="button" className="button-accent" disabled={locked} onClick={onFigures}>{t('前往图件拼版')}</button>
   </div>
 
   return <section className={thesis ? 'thesis-figure-resources sci-resources' : 'customer-section sci-resources'}>
-    {!thesis && <h1 ref={headingRef} tabIndex={-1} className="visually-hidden">{t('模板设定和资源配置')}</h1>}
+    {!thesis && <h1 ref={headingRef} tabIndex={-1} className="visually-hidden">{t('论文模板与配图')}</h1>}
     <div className="sci-resources-heading">
       <div className="sci-inline-controls">
         <h2>{t('资源配置')}</h2>
-        {!thesis && <button type="button" className="button-accent" disabled={locked} onClick={onTemplate}>{t('返回模板设定')}</button>}
+        {!thesis && <button type="button" className="button-accent" disabled={!!busy || !initial.valid} onClick={onTemplate}>{t('返回模板设定')}</button>}
       </div>
       {current?.template_id && <button type="button" className="button-accent" disabled={locked || conflict}
         onClick={() => void operate('refresh')}>{t('刷新资源')}</button>}
@@ -163,15 +168,15 @@ export default function CustomerSciResources(props: Props) {
       : !current ? <p role="status" className="visually-hidden">{t('正在读取资源配置……')}</p>
       : !current.template_id ? <div className="sci-inline-controls">
         <p>{t(thesis ? '请先采用学校模板。' : '请先核对并使用 SCI 模板。')}</p>
-        {thesis && <button type="button" className="button-accent" disabled={locked} onClick={onFigures}>{t('前往图件拼版')}</button>}
+        {thesis && <button type="button" className="button-accent" disabled={locked} onClick={onTemplate}>{t('前往学校模板')}</button>}
       </div>
       : <>
         {!rowIds.length && !thesis && <p>{t('当前没有可选图件。可以保存空配置并继续。')} <button type="button" className="button-quiet" disabled={locked} onClick={onFigures}>{t('前往图件拼版')}</button></p>}
         {busy && <p role="status" className="visually-hidden">{t(busy === 'refresh' ? '正在读取资源配置……' : '正在保存……')}</p>}
-        {error && <p role="alert" className="error-panel">{t(error)}{' '}
-          {conflict && <button type="button" disabled={locked} onClick={() => void operate('refresh')}>{t('重新读取并核对')}</button>}
-        </p>}
-        {notice && <p role="status">{t(notice)}</p>}
+        {error && (conflict ? <p role="alert" className="error-panel">{t(error)}{' '}
+          <button type="button" disabled={locked} onClick={() => void operate('refresh')}>{t('重新读取并核对')}</button>
+        </p> : <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>)}
+        {notice && <ActionToast tone="info" onDismiss={() => setNotice('')}>{t(notice)}</ActionToast>}
         {reviewLatest && <div className="sci-resources-current">
           <h3>{t('最新已保存配置')}</h3>
           {planned.length > 0 ? <ul>{planned.map(item => <li key={item.figure_id}>
@@ -199,7 +204,7 @@ export default function CustomerSciResources(props: Props) {
               const later = next?.chapter_id === placement.chapter_id ? next : undefined
               const canSort = placement.chapter_id && !unavailableChapter && (earlier || later)
               const previewButton = figure?.preview_url.startsWith(base + '/') &&
-                <button type="button" className="button-quiet" aria-pressed={previewId === id}
+                <button type="button" className="button-quiet" aria-pressed={previewId === id} disabled={!verified}
                   aria-label={t('预览 {name}', {name})} onClick={() => setPreviewId(previewId === id ? '' : id)}>{t('预览')}</button>
               const grip = canSort && <button type="button" className="button-quiet sci-resource-grip"
                 aria-label={t('拖动 {heading}', {heading:name})} title={t('拖动排序，或按方向键 ↑/↓')}

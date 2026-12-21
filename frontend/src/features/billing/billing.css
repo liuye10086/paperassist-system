@@ -1,7 +1,5 @@
 .billing-page {
-  width: min(1100px, 100%);
   min-width: 0;
-  margin-inline: auto;
   overflow-wrap: anywhere;
   container: billing / inline-size;
 }
@@ -125,14 +123,36 @@
 .billing-record-price strong { font-size: 17px; font-variant-numeric: tabular-nums; }
 .billing-pager { justify-content: center; margin-block-start: 12px; }
 .billing-empty { margin-block-start: 16px; }
-.billing-balance { flex: 0 0 auto; margin-block-end: 12px; gap: 8px 14px; font-size: 13px; }
+.customer-workbench .sidebar-navigation { display: flex; flex-direction: column; gap: 20px; }
+.customer-workbench .sidebar-navigation > nav { flex: none; }
+.billing-balance, .billing-balance-compact { flex: none; margin-block-start: auto; }
+.billing-balance {
+  padding: 16px 6px 0;
+  border-top: 1px solid var(--sidebar-border);
+  gap: 10px;
+  font-size: 13px;
+}
+.billing-balance-info {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 4px 8px;
+  width: 100%;
+}
+.billing-balance-info .billing-meter { display: contents; }
+.billing-balance-info .billing-meter span { justify-self: end; }
+.billing-balance-info .billing-meter meter { grid-column: 1 / -1; width: 100%; }
 .billing-balance button { min-height: 34px; padding: 6px 10px; }
-.billing-balance .billing-warning { padding-block: 6px; }
+.billing-balance > button { width: 100%; }
+.billing-balance .billing-row { justify-content: space-between; gap: 4px; color: var(--muted-foreground); }
+.billing-balance .billing-row button { min-height: 28px; padding: 2px 0; color: var(--primary); }
+.billing-balance .billing-warning { padding: 8px 10px; margin: 0; }
+.billing-balance-compact { padding-inline: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
 .billing-meter { display: inline-flex; align-items: center; gap: 10px; color: var(--primary); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
 .billing-meter[data-empty=true] { color: var(--warning); }
 .billing-meter meter { width: 96px; height: 12px; }
 .billing-meter meter::-webkit-meter-optimum-value { background-color: var(--primary); }
-.research-project-card > :is(.billing-chip, .billing-meter) { margin-inline-start: 8px; font-size: 12px; }
+.project-card-labels > :is(.billing-chip, .billing-meter) { font-size: 12px; }
 .research-project-card .billing-meter meter { display: none; }
 @container billing (max-width: 800px) {
   .billing-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }

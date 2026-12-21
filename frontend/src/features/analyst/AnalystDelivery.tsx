@@ -1,6 +1,7 @@
 import type {ReportDelivery} from './reportDelivery'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useI18n } from '../../shared/i18n'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { projectBase } from '../research-intake/api'
 import type { Intake } from '../research-intake/contracts'
 import type { DeliverySnapshot } from '../research-intake/deliveryPackageContracts'
@@ -25,8 +26,8 @@ function PublishSnapshot({ projectId, assignmentRevision, snapshot, workspace }:
     if (published && title) setTitle('')
   }, [published, setTitle, title])
   if (published) return <div className="analyst-delivery-published">
-    <p role="status">{t('此快照已发布给客户。')}</p>
-    {publication && <p className="analyst-delivery-hint">{t('发布时间')} <time dateTime={publication.published_at}>{new Date(publication.published_at).toLocaleString(locale)}</time></p>}
+    <span className="status-badge" role="status">{t('已发布给客户')}</span>
+    {publication && <time dateTime={publication.published_at}>{new Date(publication.published_at).toLocaleString(locale)}</time>}
   </div>
   if (!workspace.value) return null
   if (workspace.value.requirement?.id !== snapshot.requirement_version_id) return <p>{t('请关联客户最新提交的需求，重新确认交付内容后再发布。')}</p>
@@ -45,10 +46,10 @@ function PublishSnapshot({ projectId, assignmentRevision, snapshot, workspace }:
   </form>
 }
 
-export default function AnalystDelivery({ projectId, active, snapshotId, deliveryId, reportDelivery, onSelect, registerLeaveGuard, workspace, onBackToResults, headerAction }: {
+export default function AnalystDelivery({ projectId, active, snapshotId, deliveryId, reportDelivery, onSelect, registerLeaveGuard, workspace, headerAction }: {
   projectId: string; active: boolean; deliveryId?: string; snapshotId?: string; reportDelivery?:ReportDelivery
   onSelect: (delivery: string, snapshot: string) => void; registerLeaveGuard?: RegisterLeaveGuard
-  workspace?: AnalystWorkspace; onBackToResults: () => void; headerAction: ReactNode
+  workspace?: AnalystWorkspace; headerAction: ReactNode
 }) {
   const { t } = useI18n()
   const intake = useResearchRead<Intake>(`${projectBase(projectId)}/research-intake`, active)
@@ -59,13 +60,10 @@ export default function AnalystDelivery({ projectId, active, snapshotId, deliver
   return <div hidden={!active} className="analyst-delivery">
     <header className="analyst-project-details-heading">
       <h1>{t('分析交付')}</h1>
-      <div className="analyst-delivery-actions">
-        <button type="button" className="button-quiet" onClick={onBackToResults}>{t('返回成果列表')}</button>
-        {headerAction}
-      </div>
+      {headerAction}
     </header>
     {intake.error && <p role="alert">{t(intake.error)} <button type="button" onClick={intake.refresh}>{t('重新读取')}</button></p>}
-    {!intake.error && !intake.data && <p role="status">{t('正在读取分析交付……')}</p>}
+    {!intake.error && !intake.data && <DelayedStatus>{t('正在读取分析交付……')}</DelayedStatus>}
     {intake.data && !delivery && <p>{t('暂无分析交付登记。')}</p>}
     {delivery && <DeliveryPackagePanel projectId={projectId} deliveryId={delivery.id} analysisOnly
       active={active} snapshotId={deliveryId === delivery.id ? snapshotId : undefined} onSelect={snapshot => onSelect(delivery.id, snapshot)}
@@ -77,7 +75,7 @@ export default function AnalystDelivery({ projectId, active, snapshotId, deliver
       publicationHistory={workspace && <>
         <AnalystWorkspaceStatus workspace={workspace} showRefresh={false}/>
         {workspace.value && <AnalystPublications publications={workspace.value.publications} headerAction={
-          <button type="button" onClick={workspace.refresh} disabled={workspace.busy}>{t('刷新进度与反馈')}</button>
+          <button type="button" aria-label={t('刷新进度与反馈')} onClick={workspace.refresh} disabled={workspace.busy}>{t('刷新')}</button>
         }/>}
       </>}
       renderSnapshotActions={workspace && assignmentRevision !== undefined

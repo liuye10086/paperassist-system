@@ -1,10 +1,12 @@
+import ActionToast from '../../shared/components/ActionToast'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {STANDARD_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
 import ResearchIntake from '../research-intake/ResearchIntake'
 import type { DeliveryKind } from '../research-intake/contracts'
 import {deliveryLabels} from '../research-intake/contracts'
 import {ReportDeliveryContext} from '../analyst/reportDelivery'
 import {AnalysisWritingProvider} from '../manuscripts/AnalysisWritingContext'
-import { AnalystDelivery, ProjectLiterature, ProjectResources, ResearchWorkspace } from './projectPanels'
+import { AnalystDelivery, loadProjectResources, ProjectLiterature, ProjectResources, ResearchWorkspace } from './projectPanels'
 import { apiFetch } from '../../shared/api/client'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
@@ -26,7 +28,7 @@ import {bulkRoute} from '../bio-insights/bulkWorkflow'
 import { PROJECT_PAGE_SIZE, isProject, isProjectPage, typeNames, type Project } from './projectTypes'
 import { apiError, safeError, useI18n } from '../../shared/i18n'
 import AssignedProjectList from '../analyst/AssignedProjectList'
-import AnalystProgress, { AnalystMaterialsRequest } from '../analyst/AnalystProgress'
+import AnalystProgress, { AnalystMaterialsRequest, AnalystWorkspaceFeedback } from '../analyst/AnalystProgress'
 import SubmittedRequirement from '../analyst/SubmittedRequirement'
 import useAnalystWorkspace from '../analyst/useAnalystWorkspace'
 import BioAnalysisRuns from '../bioinformatics/BioAnalysisRuns'
@@ -108,6 +110,9 @@ export default function ProjectWorkspace({ analysisOnly = false }: { analysisOnl
   const analystInfoHeader = analysisOnly && !!project && showingProjectInfo
   const showingSubmittedRequirement = assigned && section === 'overview' && overviewView === 'requirements'
   const showingAssignedDesign = assigned && section === 'overview' && overviewView === 'design'
+  useEffect(() => {
+    if (showingSubmittedRequirement || showingAssignedDesign) void loadProjectResources().catch(() => {})
+  }, [showingSubmittedRequirement, showingAssignedDesign])
   const showingAnalystExecution = analysisOnly && !!project && (section === 'files' || section === 'analysis' && !showingResult)
   const showingAnalystResults = analysisOnly && !!project && showingResult
   const showingAnalystDelivery = analysisOnly && !!project && section === 'overview' && overviewView === 'deliveries'
@@ -318,6 +323,7 @@ export default function ProjectWorkspace({ analysisOnly = false }: { analysisOnl
     showingAnalystExecution && 'analyst-execution-card',
     showingAnalystResults && 'analyst-results-card',
     showingAnalystDelivery && 'analyst-delivery-card',
+    showingAnalystTasks && !selection.taskId && 'analyst-task-card',
   ].filter(Boolean).join(' ')
   function openRequirements(panel?:'materials') {
     if(!project||!selection.instance)return
@@ -337,14 +343,14 @@ export default function ProjectWorkspace({ analysisOnly = false }: { analysisOnl
     <div ref={workspaceRegion} className="project-workspace">
     <section ref={listRegion} tabIndex={-1} hidden={view === 'project'} aria-labelledby="projects-title"
       className={view === 'assigned' ? 'project-list-panel' : undefined}>
-    <div className="workspace-page-heading project-list-title"><h1 id="projects-title">{t(analysisOnly ? '分配给我的项目' : view === 'home' ? '工作台' : '我的项目')}</h1></div>
+    <div className={analysisOnly ? 'visually-hidden' : 'workspace-page-heading project-list-title'}><h1 id="projects-title">{t(analysisOnly ? '分配给我的项目' : view === 'home' ? '工作台' : '我的项目')}</h1></div>
     {recentProject && <section className="continue-research" aria-label={t('最近更新的研究')}>
       <div className="continue-research-icon" aria-hidden="true"><WorkspaceIcon name="file" /></div>
       <div className="continue-research-copy"><span className="workspace-eyebrow">{t('最近更新的研究')}</span><h2>{recentProject.name}</h2>
         <p>{recentProject.research_topic}</p><span className="muted">{t('最近更新 {date}', { date: new Date(recentProject.updated_at).toLocaleDateString(locale) })}</span></div>
       <button type="button" onClick={() => openProject(recentProject.id)}>{t('继续研究')}<WorkspaceIcon name="arrow" /></button>
     </section>}
-    {analysisOnly ? view === 'assigned' && <AssignedProjectList query={assignedQuery} searchDraft={assignedSearchDraft}
+    {analysisOnly ? <AssignedProjectList key={selection.unavailableId} active={view === 'assigned'} query={assignedQuery} searchDraft={assignedSearchDraft}
       onQueryChange={setAssignedQuery} onSearchDraftChange={setAssignedSearchDraft} onOpen={openProject}/> : <ProjectList items={projects} total={total} query={query} searchDraft={searchDraft} loading={loading} error={loadError}
       onSearchDraftChange={setSearchDraft} onQueryChange={changeQuery} onOpen={openProject} onRetry={refresh}
       presentation={view === 'home' ? 'cards' : 'table'} />}
@@ -362,7 +368,7 @@ export default function ProjectWorkspace({ analysisOnly = false }: { analysisOnl
       {projectType==='research'&&<fieldset className="create-service-options" disabled={creating||createUnknown}><legend>{t('所需服务')}</legend>{(Object.keys(deliveryLabels) as DeliveryKind[]).map(kind=><label key={kind}><input type="checkbox" checked={deliveryKinds.includes(kind)} onChange={e=>setDeliveryKinds(e.target.checked?[...deliveryKinds,kind]:deliveryKinds.filter(k=>k!==kind))}/>{t(deliveryLabels[kind])}</label>)}<p>{t('可以多选，也可以先做分析，之后再添加论文写作。')}</p></fieldset>}
       <label>{t("研究主题")}<textarea value={topic} onChange={event => setTopic(event.target.value)} required maxLength={500} rows={3} disabled={creating||createUnknown} /></label>
 
-      {createError && <p className="error-panel" role="alert">{t(createError)}</p>}
+      {createError && <ActionToast tone="error" onDismiss={() => setCreateError('')}>{t(createError)}</ActionToast>}
       <div className="project-form-actions"><button type="submit" className="button-primary" disabled={creating}>{creating ? t("正在创建……") : t(createUnknown?'核对创建结果':'创建项目')}</button>
         <button type="button" disabled={creating} onClick={() => setShowCreate(false)}>{t('取消创建')}</button></div>
     </form>
@@ -374,11 +380,12 @@ export default function ProjectWorkspace({ analysisOnly = false }: { analysisOnl
     </div>}
     {selection.instance && <section ref={selectedRegion} hidden={view !== 'project'} tabIndex={-1} className="selected-project" aria-label={t("当前项目工作区")}>
       {!analystInfoHeader && !showingSubmittedRequirement && !showingAssignedDesign && !analystStepTitle && (analysisOnly || !['files','analysis','artifacts','tasks'].includes(section) && !(section === 'overview' && ['requirements','design','settings','activity','usage'].includes(overviewView))) && returnToListButton}
-      {selection.loading && <p role="status">{t("正在读取项目详情……")}</p>}
+      {selection.loading && <DelayedStatus>{t("正在读取项目详情……")}</DelayedStatus>}
       {selection.error && <div className="error-panel" role="alert">{t(selection.error)}{' '}
         <button type="button" onClick={selection.refresh}>{t("重试项目详情")}</button>
       </div>}
       {project && (!assigned || view === 'project') && <ProjectWritingScope key={`${selection.instance.key}:${project.assignment_revision ?? ''}`} analysisOnly={analysisOnly} project={project} onOpenWriting={()=>selection.selectManuscriptView('materials')}>
+        {assigned && <AnalystWorkspaceFeedback workspace={analyst}/>}
         <ReportDeliveryContext.Provider value={assigned && analyst.value?.requirement &&
           (section!=='analysis' || !selection.analysisNavigation.entry || selection.analysisNavigation.entry.requirementVersionId===analyst.value.requirement.id)
           ? {project:project.id, requirement:analyst.value.requirement.id} : null}>
@@ -399,8 +406,8 @@ export default function ProjectWorkspace({ analysisOnly = false }: { analysisOnl
           <h1>{t('项目任务')}</h1>
           {returnToListButton}
         </header>}
-        {section === 'artifacts' && <ProjectResultNavigation analysisOnly={analysisOnly} navigation={selection.artifactNavigation} nextActive={resultNext} onNext={()=>analysisOnly ? selection.changeOverviewView('deliveries') : setResultPanel({route:resultRoute,next:true})} onNavigate={next=>{setResultPanel({route:resultRoute,next:false});selection.selectArtifact(next)}}/> }
-        {flowNotice&&<p role="status" className="warning-panel">{t(flowNotice)}</p>}
+        {section === 'artifacts' && <ProjectResultNavigation analysisOnly={analysisOnly} navigation={selection.artifactNavigation} nextActive={resultNext} onNext={analysisOnly ? undefined : ()=>setResultPanel({route:resultRoute,next:true})} onNavigate={next=>{setResultPanel({route:resultRoute,next:false});selection.selectArtifact(next)}}/> }
+        {flowNotice&&<ActionToast tone="info" onDismiss={() => setFlowNotice('')}>{t(flowNotice)}</ActionToast>}
         <div hidden={section !== 'overview'}>
           <ProjectInfoActions key={project.id} project={project} view={overviewView} onViewChange={selection.changeOverviewView} analysisOnly={analysisOnly}
             active={showingProjectInfo} headerAction={analystInfoHeader ? returnToListButton : undefined}
@@ -411,13 +418,14 @@ export default function ProjectWorkspace({ analysisOnly = false }: { analysisOnl
                 <div><dt>{t('项目类型')}</dt><dd>{t(typeNames[project.project_type])}</dd></div>
                 <div><dt>{t('文件数')}</dt><dd>{project.file_count}</dd></div>
               </dl>
-              {showingProjectInfo && overviewView === 'settings' && <AnalystProgress projectId={project.id} workspace={analyst}/>}
+              {showingProjectInfo && overviewView === 'settings' && <AnalystProgress projectId={project.id} workspace={analyst}
+                onViewDelivery={selection.selectDelivery}/>}
             </> : <ProjectDetails project={project} onUpdated={updated} showHeading={false} registerLeaveGuard={selection.registerLeaveGuard}
               renderHeader={analysisOnly ? undefined : language => <header className="project-info-header">
                 <div className="project-info-heading-row"><div className="project-info-label"><WorkspaceIcon name="folder"/><h2>{t('项目资料')}</h2></div>{language}</div>
               </header>}/>}
           </ProjectInfoActions>
-          {showingSubmittedRequirement && <SubmittedRequirement projectId={project.id} workspace={analyst}
+          {assigned && <SubmittedRequirement active={showingSubmittedRequirement} projectId={project.id} workspace={analyst}
             onDesign={()=>selection.changeOverviewView('design')}/>}
           {!analysisOnly&&overviewView==='deliveries'&&<button type="button" onClick={openResults}>{t('返回成果列表')}</button>}
         </div>
@@ -426,7 +434,7 @@ export default function ProjectWorkspace({ analysisOnly = false }: { analysisOnl
               <BioAnalysisRuns projectId={project.id} active={assignedResultsActive} resultsOnly title="生信分析结果与 Word"
                 onNavigate={openAnalysisResult} headerAction={assignedResultsActive && <button type="button" className="button-quiet"
                   onClick={() => selection.selectAnalysis({ view: 'bio-insight-runs', fileId: '' })}>{t('查看洞察分析结果')}</button>}/>
-              <ProjectTasks projectId={project.id} active={assignedResultsActive} resultsOnly selectedTaskId="" onSelectTask={openResultTask}/>
+              <ProjectTasks assigned projectId={project.id} active={assignedResultsActive} resultsOnly selectedTaskId="" onSelectTask={openResultTask}/>
             </>
             : <ProjectSummary onAnalysisNavigate={selection.selectAnalysis} showArtifactNavigation={false} artifactNavigation={selection.artifactNavigation} onArtifactNavigate={selection.selectArtifact} key={project.id} projectId={project.id} projectType={project.project_type} view={section === 'artifacts' ? 'artifacts' : 'overview'}
               active={view === 'project' && section === 'artifacts'&&!resultNext&&!selection.artifactNavigation.view.startsWith('research-')} onOpenJournals={analysisOnly?undefined:()=>changeSection('journals')} onOpenManuscripts={analysisOnly?undefined:()=>changeSection('manuscripts')} />}
@@ -453,7 +461,7 @@ export default function ProjectWorkspace({ analysisOnly = false }: { analysisOnl
         {analysisOnly && <AnalystDelivery projectId={project.id} active={view==='project'&&showingAnalystDelivery}
           deliveryId={selection.deliveryId} snapshotId={selection.deliverySnapshotId} reportDelivery={selection.reportDelivery} onSelect={selection.selectDelivery}
           registerLeaveGuard={selection.registerLeaveGuard} workspace={assigned?analyst:undefined}
-          onBackToResults={openResults} headerAction={returnToListButton}/>}
+          headerAction={returnToListButton}/>}
         {(!assigned || bulkDesign || overviewView==='design') && <ResearchIntake analysisOnly={analysisOnly} designOnly={assigned} guidedDesign={showingAssignedDesign}
           materialRequest={showingAssignedDesign && analyst.value?.requirement && analyst.value.status !== 'delivered'
             ? <AnalystMaterialsRequest projectId={project.id} workspace={analyst} sampleSheet/> : undefined}

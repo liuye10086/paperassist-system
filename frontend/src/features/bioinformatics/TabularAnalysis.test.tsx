@@ -1,8 +1,9 @@
 import {afterEach,expect,it,vi} from 'vitest'
-import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {apiFetch} from '../../shared/api/client'
 import BioNewAnalysis from './BioNewAnalysis'
 import BioAnalysisSetup from './BioAnalysisSetup'
+import {DesignVersionPicker} from './TabularAnalysisSetup'
 import BioAnalysisResult from './BioAnalysisResult'
 import BioDatasetDetail from './BioDatasetDetail'
 import BioFigureDetail from './BioFigureDetail'
@@ -12,6 +13,21 @@ import type {TabularCapabilities,TabularProcessed,TabularSetup} from './tabularC
 
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:()=>()=>{},captureApiSession:()=>()=>{}}))
 afterEach(()=>{cleanup();vi.clearAllMocks();sessionStorage.clear()})
+
+it('keeps the displayed design options disabled until the next page arrives',async()=>{
+ let resolve!:(response:Response)=>void
+ vi.mocked(apiFetch).mockImplementation(async()=>new Promise<Response>(done=>{resolve=done}))
+ render(<DesignVersionPicker projectId="p1" value="" onChange={vi.fn()} disabled={false}/>)
+ const page=(n:number)=>Response.json({items:[{id:'option'+n,operation:'confirm',created_at:'2026-01-01'}],page:n,total:6})
+ await act(async()=>resolve(page(1)))
+ fireEvent.click(screen.getByText('下一页'))
+ const select=screen.getByLabelText('关联实验设计') as HTMLSelectElement
+ expect(select.options[1].value).toBe('option1')
+ expect(select.disabled).toBe(true)
+ await act(async()=>resolve(page(2)))
+ expect(select.options[1].value).toBe('option2')
+ expect(select.disabled).toBe(false)
+})
 
 it('labels figure downloads by plot and format and searches all pages without exposing keys',()=>{
  const files=['qc_missing','correlation_heatmap','distance_heatmap','expression_distribution','sample_clustering']

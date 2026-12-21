@@ -44,6 +44,10 @@ it('tells the customer who is working while waiting, without a main action', asy
   expect(screen.getByText('需求已提交，等待分配分析员。你可以离开此页，稍后回到项目查看。')).toBeTruthy()
   expect(screen.queryByRole('button', { name: '补交资料' })).toBeNull()
   expect(screen.queryByRole('button', { name: '去选择需求' })).toBeNull()
+  expect(screen.getByRole('heading', { name: '项目留言' })).toBeTruthy()
+  expect(screen.getByRole('textbox', { name: '留言内容' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '发送留言' })).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: '本次交付反馈' })).toBeNull()
 })
 
 it('quotes the analyst request when materials are needed', async () => {
@@ -67,10 +71,12 @@ it('shows the submitted materials and waits for the analyst to check them', asyn
   }))
   expect(await screen.findByText('已补交，等待核对')).toBeTruthy()
   const date = new Date(later).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-  expect(screen.getByText(`已补交 2 个文件 · ${date}，等待分析员核对`)).toBeTruthy()
+  expect(screen.getByText('已补交 2 个文件，无需再次提交。')).toBeTruthy()
+  expect(screen.queryByText('请补充分组表。')).toBeNull()
   expect(screen.queryByRole('button', { name: '补交资料' })).toBeNull()
   const records = screen.getByRole('list', { name: '补交记录' })
   expect(within(records).getAllByRole('listitem')).toHaveLength(2)
+  expect(within(records).getByText(`${date} · 2 个文件`)).toBeTruthy()
   expect(within(records).getByText('第 4 例样本编号已更正。')).toBeTruthy()
   expect(within(records).getByRole('link', { name: '下载 对照组分组表.xlsx' }).getAttribute('href'))
     .toBe(`/api/v1/projects/${projectId}/files/file-1/download`)
@@ -96,6 +102,6 @@ it.each([1, 2])('names the submitted state and file count in English (count = %i
   expect(await screen.findByText('Materials resubmitted, awaiting review')).toBeTruthy()
   const countLabel = count === 1 ? '1 file' : '2 files'
   const date = new Date(later).toLocaleString('en', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-  expect(screen.getByText(`${countLabel} submitted · ${date}, awaiting analyst review`)).toBeTruthy()
+  expect(screen.getByText(`${countLabel} submitted. No need to submit again.`)).toBeTruthy()
   expect(screen.getByText(`${date} · ${countLabel}`)).toBeTruthy()
 })

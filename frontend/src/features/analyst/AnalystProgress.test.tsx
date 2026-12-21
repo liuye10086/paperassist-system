@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { clearApiSession, setApiSession } from '../../shared/api/client'
-import AnalystProgress from './AnalystProgress'
+import AnalystProgress, { AnalystWorkspaceFeedback } from './AnalystProgress'
 import useAnalystWorkspace from './useAnalystWorkspace'
 
 const url = '/api/v1/projects/p1/analyst-workspace'
@@ -36,7 +36,8 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); clearApiSession() })
 
 function Harness() {
   const workspace = useAnalystWorkspace('p1', 2)
-  return <AnalystProgress projectId="p1" workspace={workspace}/>
+  return <><AnalystWorkspaceFeedback workspace={workspace}/>
+    <AnalystProgress projectId="p1" workspace={workspace} onViewDelivery={vi.fn()}/></>
 }
 const writes = () => fetchMock.mock.calls.filter(([input, init]) => input === url + '/progress' && init?.method === 'PATCH')
   .map(([, init]) => JSON.parse(String(init?.body)))
@@ -70,7 +71,7 @@ it('uses the saved workspace immediately and sends no duplicate progress update'
     feedback: [], publications: [], submissions: [submission],
   }))
   fireEvent.click(resume)
-  await screen.findByText('进度已保存。')
+  expect((await screen.findByText('进度已保存。')).getAttribute('popover')).toBe('manual')
   expect(fetchMock.mock.calls.map(([input]) => input)).toEqual([url, url + '/progress'])
   expect(screen.getByText('分析中', { selector: 'strong' })).toBeTruthy()
   const button = screen.getByRole('button', { name: '保存进度' })

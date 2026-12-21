@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {getApiUserId,onApiSessionChanged} from '../../shared/api/client'
+import {useListResult} from '../../shared/hooks/useListResult'
 import {safeError} from '../../shared/i18n'
 import {useDocumentVisible} from '../tasks/useDocumentVisible'
 import {insightRequest,IntakeError,jsonRequest,projectBase} from './api'
@@ -33,6 +34,12 @@ export function useInsightRead<T>(url:string,active=true,fullSource=false,poll?:
   return()=>{live=false;c.abort();window.clearTimeout(timer)}
  },[url,active,visible,valid,attempt,fullSource])
  return{data:valid&&data?.url===url?data.value:null,error,loading,valid,refresh:()=>setAttempt(v=>v+1)}
+}
+export function useInsightList<T>(url:string,active=true,fullSource=false,poll?:(data:T)=>boolean){
+ const read=useInsightRead<T>(url,active,fullSource,poll)
+ // Only the page and search terms change within a result table.
+ const data=useListResult(read,active&&!!url,url.split('?')[0])
+ return {...read,data,loading:read.loading&&!data,refreshing:!!data&&!read.data}
 }
 export function useInsightIntent<T>(project:string,kind:'plan'|'run'|'resource'|'evidence',scope:string){
  const storage=`${prefix}request:${getApiUserId()??'anonymous'}:${project}:${kind}:${scope}`

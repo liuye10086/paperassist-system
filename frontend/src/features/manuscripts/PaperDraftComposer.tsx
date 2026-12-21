@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {useEffect, useRef, useState} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError, useI18n} from '../../shared/i18n'
@@ -144,7 +145,7 @@ export default function PaperDraftComposer({projectId, active, school, candidate
     <div className="paper-draft-submit">
       {!ticket && missing && <p>{t(missing)}</p>}
       <WritingNotice action="draft" estimate={candidates.writing_call_estimate_micro_usd} split={school}/>
-      {error && <p role="alert" className="error-panel">{t(error)}</p>}
+      {error && <ActionToast tone="error">{t(error)}</ActionToast>}
       {stage && <p role="status">{t(stage)}</p>}
       <div className="manuscript-actions"><button type="button" className="button-primary" disabled={!!stage || awaitingReceipt || (!ticket && !!missing)} onClick={() => void run()}>{t(ticket ? '用原请求继续' : '生成正文初稿')}</button>
         {ticket?.preparedId && <button type="button" disabled={!!stage} onClick={() => void run(true)}>{t('查看提交结果')}</button>}

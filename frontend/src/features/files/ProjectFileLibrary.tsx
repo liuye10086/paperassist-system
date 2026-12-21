@@ -1,8 +1,10 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiError, safeError, useI18n } from '../../shared/i18n'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
 import FileDetails from './FileDetails'
-import { fileRequest, mergeFileMetadata, parseStatusLabels, purposeLabels } from './fileLibraryApi'
+import { fileRequest, fileTypeLabel, mergeFileMetadata, parseStatusLabels, purposeLabels } from './fileLibraryApi'
+import { formatFileSize } from './fileSize'
 import type { FilePage, LibraryFile } from './fileLibraryApi'
 import type { SavedPreviewState } from './ExcelPreview'
 import './fileLibrary.css'
@@ -17,7 +19,8 @@ export default function ProjectFileLibrary({ projectId, active, uploadVersion, b
 }) {
   const { t, locale } = useI18n()
   const [page, setPage] = useState(1)
-  const [result, setResult] = useState<FilePage | null>(null)
+  const [loaded, setResult] = useState<(FilePage & {projectId: string}) | null>(null)
+  const result = loaded?.projectId === projectId ? loaded : null
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -59,7 +62,7 @@ export default function ProjectFileLibrary({ projectId, active, uploadVersion, b
         if (current && !controller.signal.aborted) {
           const lastPage = Math.max(1, Math.ceil(data.total / 5))
           if (page > lastPage) setPage(lastPage)
-          else setResult({ ...data, items: data.items.map(file => {
+          else setResult({ ...data, projectId, items: data.items.map(file => {
             const merged = mergeFileMetadata(file, confirmedMetadata.current.get(file.id))
             confirmedMetadata.current.set(file.id, merged)
             return merged
@@ -67,7 +70,9 @@ export default function ProjectFileLibrary({ projectId, active, uploadVersion, b
         }
       })
       .catch(cause => {
-        if (current) setError(controller.signal.aborted ? '文件列表读取超时，请重试。'
+        if (!current) return
+        setResult(null)
+        setError(controller.signal.aborted ? '文件列表读取超时，请重试。'
           : safeError(cause, '文件列表读取失败，请确认后端服务正常后重试。'))
       })
       .finally(() => { window.clearTimeout(timeout); if (current) setLoading(false) })
@@ -76,34 +81,35 @@ export default function ProjectFileLibrary({ projectId, active, uploadVersion, b
 
   return <>
     {!resourceNavigation && navigation.view === 'detail' && <button onClick={() => setLocalNavigation({ view: 'list', fileId: '' })}>{t('返回文件列表')}</button>}
-    <section hidden={navigation.view !== 'list'} className="file-history" aria-labelledby="files-title">
-      <div className="preview-heading"><div><h2 id="files-title">{t('项目文件')}</h2>
-        </div>
-        <button type="button" disabled={loading || busy} onClick={() => { setAttempt(value => value + 1); onReloadMaterials?.() }}>{t('刷新文件列表')}</button></div>
-      {loading && <p role="status">{t('正在读取文件列表……')}</p>}
+    <section hidden={navigation.view !== 'list'} className="file-history" aria-labelledby="files-title" aria-busy={loading}>
+      <div className="preview-heading"><h2 id="files-title">{t('项目文件')}</h2>
+        <button type="button" aria-label={t('刷新文件列表')} disabled={loading || busy} onClick={() => { setAttempt(value => value + 1); onReloadMaterials?.() }}>{t('刷新')}</button></div>
+      {loading && !result && <DelayedStatus>{t('正在读取文件列表……')}</DelayedStatus>}
       {error && <p className="error-panel" role="alert">{t(error)}</p>}
-      {!loading && !error && result?.total === 0 && <p>{t('此项目还没有文件。')}</p>}
-      {!loading && !error && result && <>
-        <ul className="file-list file-card-list">{result.items.map(file => <li key={file.id}
+      {!error && result?.total === 0 && <p>{t('此项目还没有文件。')}</p>}
+      {!error && result && <>
+        <ul className="file-list file-card-list" inert={loading}>{result.items.map(file => <li key={file.id}
           aria-current={previewState?.id === file.id && previewState.status === 'ready' ? 'true' : undefined}>
-          <div className="file-summary"><strong>{file.filename}</strong> · <span>{file.file_type?.toUpperCase()}</span>{' '}<span className={file.parse_status === 'failed' ? 'file-failed' : 'file-parsed'}>
-            {t(file.file_type === 'tiff' && file.parse_status === 'stored' ? '已上传' : parseStatusLabels[file.parse_status])}</span>
-            <p className="muted">{t('{bytes} 字节 · {date}', { bytes: file.size_bytes.toLocaleString(locale), date: new Date(file.uploaded_at).toLocaleString(locale) })}</p>
-            <p className="muted file-upload-source">{file.upload_batch ? t('上传批次：{date} · 本批登记 {count} 项 · 第 {position} 项', {
+          <div className="file-summary"><strong>{file.filename}</strong>
+            <p className="muted">{t(fileTypeLabel(file.file_type))} · {formatFileSize(file.size_bytes, locale, t)} · {new Date(file.uploaded_at).toLocaleString(locale)}</p>
+            {file.upload_batch && <p className="muted file-upload-source">{t('上传批次：{date} · 本批登记 {count} 项 · 第 {position} 项', {
               date: new Date(file.upload_batch.created_at).toLocaleString(locale), count: file.upload_batch.item_count,
               position: file.upload_batch.item_position,
-            }) : t('未记录上传批次')}</p>
-            <p className="muted">{file.purposes?.length ? file.purposes.map(purpose => t(purposeLabels[purpose])).join(' · ') : t('未指定用途')}</p>
+            })}</p>}
+            {!!file.purposes?.length && <p className="muted">{file.purposes.map(purpose => t(purposeLabels[purpose])).join(' · ')}</p>}
             {file.error && <p className="file-failed">{t(apiError(file.error, '文件解析失败，请重新上传有效的工作簿。'))}</p>}
             {previewState?.id === file.id && <p className="file-preview-status" role="status">{t(previewState.status === 'loading'
               ? '正在读取预览……' : previewState.status === 'ready' ? '当前预览' : '读取预览失败。')}</p>}
-          </div><div className="file-actions">
+          </div>
+          <span className="file-status" data-status={file.parse_status}>
+            {t(file.file_type === 'tiff' && file.parse_status === 'stored' ? '已上传' : parseStatusLabels[file.parse_status])}
+          </span>
+          <div className="file-actions">
             <button type="button" aria-label={t('文件详情 {name}', { name: file.filename })} onClick={() => openDetails(file.id)}>{t('文件详情')}</button>
-            {(file.parse_status === 'parsed' || file.file_type === 'tiff') && <button type="button" disabled={busy} aria-label={t('预览 {name}', { name: file.filename })}
+            {((file.parse_status === 'parsed' && ['xlsx', 'docx', 'pdf', 'png', 'jpeg'].includes(file.file_type)) || file.file_type === 'tiff') && <button type="button" disabled={busy} aria-label={t('预览 {name}', { name: file.filename })}
               onClick={() => {
                 if (file.file_type === 'xlsx') onPreview(file.id)
-                else if (file.file_type === 'tiff') openDetails(file.id)
-                else if (['docx', 'pdf', 'png', 'jpeg'].includes(file.file_type)) openDetails(file.id, true)
+                else openDetails(file.id, file.file_type !== 'tiff')
               }}>{t('预览')}</button>}
             <ProjectDownloadLink href={`/api/v1/projects/${projectId}/files/${file.id}/download`} filename={file.filename}
               ariaLabel={t('下载 {name}', { name: file.filename })}>{t('下载原文件')}</ProjectDownloadLink>
@@ -112,7 +118,7 @@ export default function ProjectFileLibrary({ projectId, active, uploadVersion, b
       </>}
       {result && result.total > 5 && <nav className="file-pagination" aria-label={t('文件分页')}>
           <button type="button" disabled={loading || page === 1} onClick={() => setPage(value => value - 1)}>{t('上一页')}</button>
-          <span role="status">{t('第 {page} / {pages} 页 · 共 {count} 个文件', { page, pages: Math.max(1, Math.ceil(result.total / 5)), count: result.total })}</span>
+          <span role="status">{t('第 {page} / {pages} 页 · 共 {count} 个文件', { page: result.page, pages: Math.max(1, Math.ceil(result.total / 5)), count: result.total })}</span>
           <button type="button" disabled={loading || page >= Math.ceil(result.total / 5) || page >= 1_000_000} onClick={() => setPage(value => value + 1)}>{t('下一页')}</button>
         </nav>}
     </section>

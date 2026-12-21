@@ -1,10 +1,24 @@
 import {afterEach,expect,it,vi} from 'vitest'
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import BioUpload from './BioUpload'
 import {apiFetch} from '../../shared/api/client'
 import {setLocale} from '../../shared/i18n'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:()=>()=>{}}))
 afterEach(()=>{cleanup();setLocale('zh-CN');vi.clearAllMocks();sessionStorage.clear()})
+
+it('keeps the current upload batch page visible without allowing a stale batch to be restored',async()=>{
+ let resolve!:(response:Response)=>void
+ vi.mocked(apiFetch).mockImplementation(async()=>new Promise<Response>(done=>{resolve=done}))
+ render(<BioUpload projectId="p1" onChanged={vi.fn()}/>)
+ const page=(n:number)=>Response.json({items:[{id:'b'+n,items:[{filename:'file'+n+'.csv'}]}],total:6,page:n})
+ await act(async()=>resolve(page(1)))
+ fireEvent.click(screen.getByText('下一页'))
+ expect(screen.getByText('1 / 2')).toBeTruthy()
+ expect(screen.getByRole('button',{name:'file1.csv'})).toHaveProperty('disabled',true)
+ await act(async()=>resolve(page(2)))
+ expect(screen.getByText('2 / 2')).toBeTruthy()
+ expect(screen.getByRole('button',{name:'file2.csv'})).toHaveProperty('disabled',false)
+})
 
 it('offers .h5ad and .h5 in the customer picker and omits standalone .hdf5',()=>{
  render(<BioUpload customerView embedded active={false} projectId="p1" onChanged={vi.fn()}/>)

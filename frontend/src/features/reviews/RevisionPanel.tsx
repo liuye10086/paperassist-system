@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import {systemCheckText} from '../../shared/i18n/systemChecks'
 import {protocolLabel,severities,unexecutedStates} from '../../shared/i18n/protocolLabels'
 import {useReviewDraftGuard} from './reviewActivityContext'
@@ -76,7 +78,7 @@ function Panel({selectedItemId,onSelectItem,view,onSelectRun,onSelectDocument,pr
     customerSci={round.project_type==='sci'} customerThesis={round.project_type==='thesis'} revisedResult/>
   </section>}
  <div hidden={!editing}><p>{t('本批使用固定材料和具体改文；未完成实验、文献与分析继续待补。任务成功和下载不会改变投稿或评审进展。')}</p>
- {disabled&&<p className="warning-panel">{t('请先保存本轮计划和重要决定，再执行本批修改。')}</p>}{stale&&<p className="warning-panel">{t('计划已有新版本；本地改文已保留，请先核对原基线。')}</p>}{awaitingPlan&&<p role="status">{t('正在读取本轮意见……')}</p>}{(error||readError)&&<p role="alert" className="error-panel">{t(error||readError)}</p>}
+ {disabled&&<p className="warning-panel">{t('请先保存本轮计划和重要决定，再执行本批修改。')}</p>}{stale&&<p className="warning-panel">{t('计划已有新版本；本地改文已保留，请先核对原基线。')}</p>}{awaitingPlan&&<DelayedStatus>{t('正在读取本轮意见……')}</DelayedStatus>}{(error||readError)&&(error ? <ActionToast tone="error">{t(error||readError)}</ActionToast> : <p role="alert" className="error-panel">{t(error||readError)}</p>)}
  <button disabled={busy} type="button" onClick={()=>setRefresh(n=>n+1)}>{t('刷新本批成果')}</button><button type="button" disabled={busy} onClick={()=>{dirty.current=false;setPreview(null);setStale(false);setRefresh(n=>n+1)}}>{t('保留操作并更新核对基线')}</button>
  {context&&<><p>{customer?t('改文以本轮选定的原稿为依据，采用后另存修订稿。'):t('固定父稿：版本 {base}；当前最新版本 {current}。本批仍以固定父稿另存新稿。',{base:context.manuscript.revision,current:context.expected_current_revision})}</p>
  <GroundedPlans context={context} round={round} label={label} customer={customer} evidenceNames={evidenceNames}/>

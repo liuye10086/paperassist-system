@@ -23,14 +23,15 @@ const channels = ['alipay', 'stripe'].map(code => ({ code, enabled: true, mode: 
   live_configured: false, test_configured: true }))
 const usage = { cost_micro_usd: 1100000, charged_micro_usd: 1000000, platform_micro_usd: 100000,
   pending_count: 1, estimated_count: 1, actual_count: 0, call_count: 2 }
-const call = { call_id: 'c1', user_id: 'u1', project_id: 'p1', task_id: 't1', task_type: 'writing', actor_id: 'a1',
+const call = { call_id: 'c1', user_id: 'u1', project_id: 'p1', task_id: 't1', task_type: 'manuscript_writing', actor_id: 'a1',
+  user_email: 'buyer@example.test', actor_email: 'analyst@example.test', project_name: '原项目',
   model: 'test-model', status: 'completed', task_status: 'succeeded', created_at: created, provider_object_id: 'test-receipt',
   tool_object_id: null, expected_revision: 3, input_tokens: 208, cached_input_tokens: 12, output_tokens: 32,
   price_snapshot: { version: 'test-v1' }, tool_micro_usd: null, estimated_cost_micro_usd: 1100000,
   actual_token_micro_usd: null, actual_tool_micro_usd: null, ...usage, cost_status: 'estimated', reason: 'overrun',
   provider_provenance: 'synthetic_fixture' }
 
-function mount(reply?: (path: string, init?: RequestInit) => Response | undefined, role = 'admin') {
+function mount(reply?: (path: string, init?: RequestInit) => Response | Promise<Response> | undefined, role = 'admin') {
   window.history.replaceState(null, '', '/#admin=billing')
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.replace(base, '')
@@ -43,7 +44,7 @@ function mount(reply?: (path: string, init?: RequestInit) => Response | undefine
     if (path === '/prices') return Response.json({ items: [] })
     if (path.startsWith('/audit?')) return Response.json({ items: [], page: 1, page_size: 10, total: 0 })
     if (path.startsWith('/users?')) return Response.json({ items: [{ user_id: 'u1', username: 'test-user', exempt: false }] })
-    if (path.startsWith('/projects?')) return Response.json({ items: [project] })
+    if (path.startsWith('/projects?') || path.startsWith('/projects/search?')) return Response.json({ items: [project], total: 1, page: 1, page_size: 10 })
     if (path.startsWith('/projects/p1/ledger?')) return Response.json({ page: 1, total: 1, page_size: 10,
       items: [{ order_id: 'o1', actor_id: null, reason: '开通记录', delta_micro_usd: 15000000, created_at: created }] })
     if (path.startsWith('/usage?')) return Response.json({ items: [call], usage, total: 1, page: 1, page_size: 10 })
@@ -97,17 +98,19 @@ it.each(['zh-CN', 'en'] as const)('labels all payment audit actions and linked r
   const codes = ['created','verified','granted','grant_failed','channel_cancelled','channel_expired','channel_error','channel_processing','additional_receipt',
     'review','revoke','settings','exempt','freeze','unfreeze','declare','unmatched','reject','restore','adjust','reference','cancel']
   const { container } = render(<AuditList items={[...codes, 'future-event'].map(action => ({
+    actor_email: 'actor@example.test', user_email: 'buyer@example.test', project_name: 'Original study',
     created_at: created, action, actor_id: 'operator', order_id: 'order-77', project_id: 'project-88', user_id: 'buyer-66',
     reason: action === 'cancel' ? 'draft_paid' : action === 'future-event' ? 'future-reason' : null,
   }))} />)
   const labels = Array.from(container.querySelectorAll('strong'), item => item.textContent)
-  expect(labels).toContain('future-event')
+  expect(labels).not.toContain('future-event')
   expect(container.textContent).toContain('future-reason')
   expect(container.textContent).not.toContain('draft_paid')
   expect(container.textContent).toContain(locale === 'en' ? 'The original plan is unchanged' : '原套餐不变')
   expect(container.textContent).toContain(locale === 'en' ? 'Another order for this draft was paid' : '同一草稿已有付款')
   for (const code of codes) expect(labels).not.toContain(code)
-  for (const id of ['order-77', 'project-88', 'buyer-66']) expect(container.textContent).toContain(id)
+  for (const label of ['order-77', 'actor@example.test', 'buyer@example.test', 'Original study']) expect(container.textContent).toContain(label)
+  expect(container.textContent).not.toMatch(/project-88|buyer-66/)
   if (locale === 'en') expect(container.textContent).not.toMatch(/[\u4e00-\u9fff]/)
 })
 
@@ -184,7 +187,7 @@ it('filters submitted payments and offers provider checks without manual verific
   expect(screen.getByRole('option', { name: '已到账或已核销' })).toHaveProperty('value', 'verified')
   expect(screen.getByRole('option', { name: '未付款或核销未通过' })).toHaveProperty('value', 'rejected')
   change('收款状态', 'processing')
-  click('筛选订单')
+  click('搜索')
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('payment_status=processing'))).toBe(true))
   fireEvent.click(await screen.findByRole('button', { name: '核对订单 PTEST' }))
   await screen.findByText('等待流水')
@@ -237,7 +240,7 @@ it('finds conflicting payments in the processing filter and checks only the orig
   })
   change('核对编号或用户', transaction)
   change('收款状态', 'processing')
-  click('筛选订单')
+  click('搜索')
   await screen.findByText('交易号冲突，须人工核查')
   click('核对订单 PTEST')
   const activity = within((await screen.findByText('支付渠道异常')).closest('.billing-row') as HTMLElement)
@@ -448,9 +451,10 @@ it('opens the independent admin module, filters immutable minor-unit amounts and
   const reference = await screen.findByText(record.number, { selector: 'strong' })
   expect(reference.getAttribute('translate')).toBe('no')
   expect(reference.closest('.admin-order-identity')).toBeTruthy()
+  click('更多筛选')
   change('金额', '249.00')
   change('核对编号或用户', 'test-user')
-  click('筛选订单')
+  click('搜索')
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('amount_minor=24900'))).toBe(true))
   expect(checkSearch(fetch, '/orders', 'test-user')[0].get('amount_minor')).toBe('24900')
   fireEvent.click(await screen.findByRole('button', { name: '核对订单 ' + record.number }))
@@ -510,6 +514,70 @@ it('keeps retrying missing grants independent of manual payment edits', async ()
   fireEvent.click(await screen.findByRole('button', { name: '核对订单 PTEST' }))
   click('补发缺失权益')
   await waitFor(() => expect(sent(fetch, '/orders/o1/retry')).toEqual({}))
+})
+
+it('retains the review after a failed refresh but locks actions until the receipt is checked again', async () => {
+  let fail = false
+  mount(path => {
+    if (fail && path.startsWith('/orders?')) return Response.json({}, { status: 503 })
+  })
+  fireEvent.click(await screen.findByRole('button', {name:'核对订单 PTEST'}))
+  change('渠道交易号', 'typed-C')
+  change('操作原因', '待审核')
+  const refresh = within(screen.getByRole('form', { name: '筛选订单' })).getByRole('button', { name: '刷新' })
+  fail = true
+  fireEvent.click(refresh)
+  expect((await screen.findByRole('alert')).classList.contains('action-toast')).toBe(true)
+  expect(screen.getByLabelText('渠道交易号').closest('[inert]')).toBeTruthy()
+  expect(screen.getByRole('button', {name:'核实到账'})).toHaveProperty('disabled', true)
+  fail = false
+  fireEvent.click(refresh)
+  await waitFor(() => expect(screen.getByRole('button', {name:'核实到账'})).toHaveProperty('disabled', false))
+  expect(screen.getByLabelText('渠道交易号')).toHaveProperty('value', 'typed-C')
+  expect(screen.getByLabelText('操作原因')).toHaveProperty('value', '待审核')
+})
+
+it('preserves a review when switching tabs interrupts a refresh of the same order', async () => {
+  let slow = false
+  mount((path, init) => {
+    if (slow && path.startsWith('/orders?')) return new Promise<Response>(resolve => {
+      init?.signal?.addEventListener('abort', () => resolve(Response.json({})))
+    })
+  })
+  fireEvent.click(await screen.findByRole('button', {name: '核对订单 PTEST'}))
+  change('操作原因', '原始核对理由')
+  slow = true
+  fireEvent.click(within(screen.getByRole('form', {name: '筛选订单'})).getByRole('button', {name: '刷新'}))
+  click('经营统计')
+  slow = false
+  click('订单与核销')
+  await waitFor(() => expect(screen.getByLabelText('操作原因').closest('[inert]')).toBeNull())
+  expect(screen.getByLabelText('操作原因')).toHaveProperty('value', '原始核对理由')
+})
+
+it('never presents an old receipt after a different order search fails', async () => {
+  mount(path => {
+    if (path.startsWith('/orders/search?')) return Response.json({}, {status: 503})
+  })
+  fireEvent.click(await screen.findByRole('button', {name: '核对订单 PTEST'}))
+  change('核对编号或用户', 'other-order')
+  click('搜索')
+  await screen.findByRole('button', {name:'重试'})
+  expect(screen.queryByText('PTEST')).toBeNull()
+  expect(screen.queryByLabelText('渠道交易号')).toBeNull()
+})
+
+it('keeps order review inputs when refreshing an unchanged receipt', async () => {
+  mount()
+  fireEvent.click(await screen.findByRole('button',{name:'核对订单 PTEST'}))
+  change('渠道交易号', 'typed-C')
+  change('操作原因', '待审核')
+  const refresh=within(screen.getByRole('form',{name:'筛选订单'})).getByRole('button',{name:'刷新'})
+  fireEvent.click(refresh)
+  expect(screen.getByLabelText('操作原因').closest('[inert]')).toBeTruthy()
+  await waitFor(() => expect(refresh).toHaveProperty('disabled',false))
+  expect(screen.getByLabelText('渠道交易号')).toHaveProperty('value','typed-C')
+  expect(screen.getByLabelText('操作原因')).toHaveProperty('value','待审核')
 })
 
 it.each(['transaction', 'status'])('requires a fresh review when a background read changes the %s', async field => {
@@ -752,9 +820,13 @@ it('will not edit unversioned settings and accepts version zero after a retry', 
 })
 
 it('stores a new version of model and tool prices, keeping unspecified optional prices null', async () => {
-  const fetch = mount()
+  const fetch = mount(path => {
+    if (path === '/prices') return Response.json({ items: [{ model: 'test-model', version: 'private-version-123' }] })
+  })
   click('套餐与收款设置')
   await screen.findByLabelText('模型名称')
+  await screen.findByText('test-model')
+  expect(screen.queryByText(/private-version/)).toBeNull()
   change('模型名称', 'test-model')
   change('输入单价', '2000000')
   change('缓存输入单价', '1000000')
@@ -776,30 +848,36 @@ it('keeps buyer and project searches out of URLs across pagination, active-tab r
   })
   click('用户与项目')
   await screen.findByRole('button', { name: '管理用户 test-user' })
+  const users = within(screen.getByRole('form', { name: '查询用户' }))
+  const projects = within(screen.getByRole('form', { name: '查询项目' }))
   change('用户账号', '  ' + account + '  ')
-  click('查询用户')
+  fireEvent.click(users.getByRole('button', { name: '搜索' }))
   await screen.findByRole('button', { name: '管理用户 found-1' })
   fireEvent.click(within(screen.getByRole('navigation', { name: '用户分页' })).getByRole('button', { name: '下一页' }))
   fireEvent.click(await screen.findByRole('button', { name: '管理用户 found-2' }))
-  change('项目名称或标识', term)
-  click('查询项目')
+  fireEvent.change(projects.getByLabelText('项目名称或邮箱'), { target: { value: term } })
+  fireEvent.click(projects.getByRole('button', { name: '搜索' }))
   await screen.findByRole('button', { name: '管理项目 matched-1' })
   fireEvent.click(within(screen.getByRole('navigation', { name: '项目分页' })).getByRole('button', { name: '下一页' }))
+  await screen.findByRole('button', { name: '管理项目 matched-2' })
+  fireEvent.click(users.getByRole('button', { name: '刷新' }))
+  await screen.findByRole('button', { name: '管理用户 found-2' })
+  fireEvent.click(projects.getByRole('button', { name: '刷新' }))
   await screen.findByRole('button', { name: '管理项目 matched-2' })
   click('经营统计')
   click('用户与项目')
   await act(async () => {})
   for (const [path, q] of [['/users', account], ['/projects', term]]) {
     const searches = checkSearch(fetch, path, q)
-    expect(searches.map(query => query.get('page'))).toEqual(['1', '2', '2'])
+    expect(searches.map(query => query.get('page'))).toEqual(['1', '2', '2', '2'])
     expect(searches.every(query => query.get('page_size') === '10')).toBe(true)
     if (path === '/projects') expect(searches.every(query => query.get('user_id') === 'buyer-2')).toBe(true)
   }
-  change('项目名称或标识', ' ')
-  click('查询项目')
+  fireEvent.change(projects.getByLabelText('项目名称或邮箱'), { target: { value: ' ' } })
+  fireEvent.click(projects.getByRole('button', { name: '搜索' }))
   await screen.findByRole('button', { name: '管理项目 原项目' })
   change('用户账号', '')
-  click('查询用户')
+  fireEvent.click(users.getByRole('button', { name: '搜索' }))
   await screen.findByRole('button', { name: '管理用户 test-user' })
   for (const path of ['/users', '/projects']) {
     const request = fetch.mock.calls.filter(([url]) => url.startsWith(base + path)).at(-1)
@@ -807,6 +885,77 @@ it('keeps buyer and project searches out of URLs across pagination, active-tab r
     expect(request?.[1]?.method ?? 'GET').toBe('GET')
     expect(request?.[1]?.body).toBeUndefined()
   }
+})
+
+it('does not reuse project rows from a different buyer while their projects load', async () => {
+  let finish!: (response: Response) => void
+  mount(path => {
+    if (path.startsWith('/projects?') && path.includes('user_id=u1')) {
+      return new Promise<Response>(resolve => { finish = resolve })
+    }
+  })
+  click('用户与项目')
+  await screen.findByRole('button', { name: '管理项目 原项目' })
+  click('管理用户 test-user')
+  expect(screen.queryByRole('button', { name: '管理项目 原项目' })).toBeNull()
+  await act(async () => finish(Response.json({ items: [], total: 0, page: 1, page_size: 10 })))
+  expect(screen.getByText('没有匹配的项目。')).toBeTruthy()
+})
+
+it('keeps buyer payment history read-only and scoped to the selected user on refresh', async () => {
+  const fetch = mount()
+  click('用户与项目')
+  fireEvent.click(await screen.findByRole('button', { name: '管理用户 test-user' }))
+  const heading = await screen.findByRole('heading', { name: '用户付款记录' })
+  const history = within(heading.parentElement!)
+  await history.findByText('PTEST')
+  expect(history.queryByRole('form', { name: '筛选订单' })).toBeNull()
+  expect(history.queryByRole('button', { name: '核对订单 PTEST' })).toBeNull()
+  fireEvent.click(history.getByRole('button', { name: '刷新订单' }))
+  await history.findByText('PTEST')
+  const orders = fetch.mock.calls.filter(([url]) => url.startsWith(base + '/orders?'))
+  expect(orders.slice(-2).map(([url]) => new URL(url, 'http://test').searchParams.get('user_id'))).toEqual(['u1', 'u1'])
+})
+
+it('reveals invalid order dates after collapsing more filters and clears the error on reset', async () => {
+  const fetch = mount()
+  await screen.findByText('PTEST')
+  const more = screen.getByRole('button', { name: '更多筛选', expanded: false })
+  expect(screen.queryByRole('button', { name: '清除筛选' })).toBeNull()
+  fireEvent.click(more)
+  expect(screen.getByRole('button', { name: '清除筛选' })).toBeTruthy()
+  change('起始日期（UTC）', '2026-12-16')
+  change('结束日期（UTC）', '2026-12-15')
+  fireEvent.click(more)
+  click('搜索')
+  expect(screen.getByRole('alert').textContent).toContain('结束日期不能早于起始日期。')
+  expect(more.getAttribute('aria-expanded')).toBe('true')
+  expect(fetch.mock.calls.filter(([url]) => url.startsWith(base + '/orders'))).toHaveLength(1)
+  click('清除筛选')
+  expect(screen.queryByRole('alert')).toBeNull()
+  if (more.getAttribute('aria-expanded') === 'false') fireEvent.click(more)
+  expect(screen.getByLabelText('起始日期（UTC）')).toHaveProperty('value', '')
+  expect(screen.getByLabelText('结束日期（UTC）')).toHaveProperty('value', '')
+})
+
+it('keeps order rows visible but unavailable for review until the newest search completes', async () => {
+  const pending: ((response: Response) => void)[] = []
+  mount(path => {
+    if (path.startsWith('/orders/search?')) return new Promise<Response>(resolve => pending.push(resolve))
+  })
+  const row = await screen.findByText('PTEST')
+  for (const term of ['first', 'latest']) {
+    change('核对编号或用户', term)
+    click('搜索')
+    expect(screen.getByText('PTEST')).toBe(row)
+    expect(row.closest('[inert]')).toBeTruthy()
+    expect(screen.queryByText('正在读取……')).toBeNull()
+  }
+  const data = (number: string) => Response.json({ items: [{ ...order, number }], page: 1, page_size: 10, total: 1 })
+  await act(async () => pending[1](data('LATEST')))
+  await act(async () => pending[0](data('FIRST')))
+  expect(screen.getByRole('button', { name: '核对订单 LATEST' }).closest('[inert]')).toBeNull()
+  expect(screen.queryByText('FIRST')).toBeNull()
 })
 
 it('uses JSON for order searches on every page and returns to GET after clearing the filter', async () => {
@@ -819,17 +968,19 @@ it('uses JSON for order searches on every page and returns to GET after clearing
   await screen.findByText('PTEST')
   change('核对编号或用户', query)
   change('支付渠道', 'alipay')
-  click('筛选订单')
+  click('搜索')
   await screen.findByText('P-1')
   expect(screen.getByText('已冻结')).toBeTruthy()
   fireEvent.click(within(screen.getByRole('navigation', { name: '订单分页' })).getByRole('button', { name: '下一页' }))
   await screen.findByText('P-2')
-  click('刷新订单')
+  click('刷新')
   await screen.findByText('P-2')
   const searches = checkSearch(fetch, '/orders', query)
   expect(searches.map(params => Object.fromEntries(params))).toEqual(['1', '2', '2'].map(page => ({ page, page_size: '10', channel: 'alipay' })))
   click('清除筛选')
   await screen.findByText('PTEST')
+  expect(screen.getByLabelText('核对编号或用户')).toHaveProperty('value', '')
+  expect(screen.getByLabelText('支付渠道')).toHaveProperty('value', '')
   const last = fetch.mock.calls.filter(([url]) => url.startsWith(base + '/orders')).at(-1)
   expect(last?.[0]).toBe(base + '/orders?page=1&page_size=10')
   expect(last?.[1]?.method ?? 'GET').toBe('GET')
@@ -842,7 +993,20 @@ const stateChanges = [
   { buyer: false, initial: false, open: '管理项目 原项目', label: '项目操作原因', before: '冻结项目', after: '解冻项目' },
   { buyer: false, initial: true, open: '管理项目 原项目', label: '项目操作原因', before: '解冻项目', after: '冻结项目' },
 ]
-it.each(stateChanges.flatMap(row => ['background', 'conflict'].map(trigger => ({ ...row, trigger }))))(
+it.each(stateChanges.filter(row => !row.initial))('keeps a draft $label across a refresh of the same record', async ({buyer,open,label,before}) => {
+  mount()
+  click('用户与项目')
+  fireEvent.click(await screen.findByRole('button',{name:open}))
+  change(label,'待核对的原因')
+  const refresh=within(screen.getByRole('form',{name:buyer ? '查询用户' : '查询项目'})).getByRole('button',{name:'刷新'})
+  fireEvent.click(refresh)
+  expect(screen.getByLabelText(label).closest('[inert]')).toBeTruthy()
+  await waitFor(() => expect(refresh).toHaveProperty('disabled',false))
+  expect(screen.getByLabelText(label)).toHaveProperty('value','待核对的原因')
+  expect(screen.getByRole('button',{name:before}).closest('[inert]')).toBeNull()
+})
+
+it.each(stateChanges.flatMap(row => ['background', 'conflict', 'refresh'].map(trigger => ({ ...row, trigger }))))(
   'retains the intended $before action and blocks stale reasons on $trigger', async ({ buyer, initial, open, label, before, after, trigger }) => {
     let value = initial
     const writes: unknown[] = []
@@ -864,7 +1028,10 @@ it.each(stateChanges.flatMap(row => ['background', 'conflict'].map(trigger => ({
     click('用户与项目')
     fireEvent.click(await screen.findByRole('button', { name: open }))
     change(label, '请核对原因 A')
-    if (trigger === 'background') {
+    if (trigger === 'refresh') {
+      value = !initial
+      fireEvent.click(within(screen.getByRole('form',{name:buyer ? '查询用户' : '查询项目'})).getByRole('button',{name:'刷新'}))
+    } else if (trigger === 'background') {
       click('经营统计')
       value = !initial
       click('用户与项目')
@@ -878,7 +1045,7 @@ it.each(stateChanges.flatMap(row => ['background', 'conflict'].map(trigger => ({
     expect(screen.getByLabelText(label)).toHaveProperty('readOnly', true)
     expect(screen.getByLabelText(label)).toHaveProperty('value', '请核对原因 A')
     click(before)
-    const first = trigger === 'background' ? [] : [expected(initial, '请核对原因 A')]
+    const first = trigger === 'conflict' ? [expected(initial, '请核对原因 A')] : []
     expect(writes).toEqual(first)
     act(() => setLocale('en'))
     expect(screen.getByText('The exemption or project freeze status changed. Reload and check it before continuing.')).toBeTruthy()
@@ -949,8 +1116,12 @@ it('reads per-call evidence and reconciles a bill using the saved revision and t
   const fetch = mount()
   click('用户与项目')
   fireEvent.click(await screen.findByRole('button', { name: '管理项目 原项目' }))
-  await screen.findByText('test-model')
-  click('核对费用 c1')
+  const details = (await screen.findByText('test-model')).closest('article')!
+  expect(details.textContent).toContain('完整稿件写作 · 已完成')
+  expect(details.textContent).toContain('analyst@example.test')
+  expect(details.textContent).toContain('原项目')
+  expect(details.textContent).not.toMatch(/manuscript_writing|synthetic_fixture|test-v1|\b(c1|p1|a1|t1)\b/)
+  click('核对费用')
   change('实际费用（美元）', '0.100001')
   change('凭证引用', 'local-test')
   change('凭证 SHA-256', 'a'.repeat(64))
@@ -971,7 +1142,7 @@ it('distinguishes pending cost from a verified zero and sends the saved tool rec
   const row = within((await screen.findByText('test-model')).closest('article')!)
   expect(row.getByText('待核实，以下仅列已知费用。')).toBeTruthy()
   expect(row.getByText('模型成本').nextElementSibling?.textContent).toBe('待核实')
-  click('核对费用 c1')
+  click('核对费用')
   change('实际费用（美元）', '0')
   change('凭证引用', 'test-reference')
   change('凭证 SHA-256', 'A'.repeat(64))
@@ -986,8 +1157,9 @@ it('prevents reconciling an active call and displays a future reason safely', as
     ? Response.json({ items: [{ ...call, status: 'submitted', reason: 'future-status' }], usage, total: 1, page: 1, page_size: 10 }) : undefined)
   click('用户与项目')
   fireEvent.click(await screen.findByRole('button', { name: '管理项目 原项目' }))
-  expect(await screen.findByText('future-status')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: '核对费用 c1' })).toBeNull()
+  await screen.findByText('test-model')
+  expect(screen.queryByText('future-status')).toBeNull()
+  expect(screen.queryByRole('button', { name: '核对费用' })).toBeNull()
 })
 
 it('keeps sales by currency and explains the limits of gross estimates in both languages', async () => {
@@ -1001,8 +1173,25 @@ it('keeps sales by currency and explains the limits of gross estimates in both l
   expect(screen.getByText(/成本按原调用时间统计，后续对账会更新历史估算/)).toBeTruthy()
   expect(screen.getByText(/待核实费用的已知分项已计入，未知部分未计入/)).toBeTruthy()
   expect(screen.getByText(/不跨币种/)).toBeTruthy()
-  change('统计周期', 'month')
+  const period = within(screen.getByRole('group', { name: '统计周期' }))
+  expect(period.getByRole('button', { name: '累计', pressed: true })).toBeTruthy()
+  expect(screen.queryByLabelText('统计日期（UTC）')).toBeNull()
+  fireEvent.click(period.getByRole('button', { name: '按月' }))
+  expect(screen.queryByText('¥228')).toBeNull()
+  expect(screen.getAllByText('已确认收款').every(node => node.nextElementSibling?.textContent === '—')).toBe(true)
+  expect(screen.getByText('模型成本').nextElementSibling?.textContent).toBe('—')
+  const stats = within(screen.getByRole('form', { name: '查询统计' }).parentElement!)
+  expect(stats.queryByText('正在读取……')).toBeNull()
+  expect(await screen.findByText('¥228')).toBeTruthy()
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('period=month'))).toBe(true))
+  change('统计日期（UTC）', '2026-12-15')
+  fireEvent.click(period.getByRole('button', { name: '按日' }))
+  change('项目名称或邮箱', '原项目')
+  fireEvent.submit(screen.getByLabelText('项目名称或邮箱').closest('form')!)
+  await waitFor(() => {
+    const url = fetch.mock.calls.filter(([url]) => url.startsWith(base + '/stats?')).at(-1)![0]
+    expect(Object.fromEntries(new URLSearchParams(url.split('?')[1]))).toMatchObject({ period: 'day', date: '2026-12-15', project_id: 'p1' })
+  })
   act(() => setLocale('en'))
   expect(await screen.findByText(/Revenue includes verified live payments before offline refunds/i)).toBeTruthy()
   expect(screen.getByText(/verification time for receipts and declaration time for payments awaiting verification or manual review/i)).toBeTruthy()
@@ -1037,7 +1226,7 @@ it('keeps the management tabs, filters and cost reconciliation fully translated'
   translated()
   click('Users and projects')
   fireEvent.click(await screen.findByRole('button', { name: 'Manage project 原项目' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Reconcile cost c1' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Reconcile cost' }))
   translated()
   click('Business metrics')
   await screen.findByText('¥228')
@@ -1053,4 +1242,20 @@ it('clears administrative data on session change and keeps other roles out', asy
   const fetch = mount(undefined, 'analyst')
   expect(screen.queryByRole('button', { name: '付费管理' })).toBeNull()
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('requires a particular project before showing metrics when a name matches several projects', async () => {
+  const fetch = mount(path => path.startsWith('/projects/search?') ? Response.json({
+    items: [{...project, username:'one@test.local'}, {...project, project_id:'p2', username:'two@test.local'}],
+    total: 2, page: 1, page_size: 10,
+  }) : undefined)
+  click('经营统计')
+  await screen.findByText('¥228')
+  change('项目名称或邮箱', '原项目')
+  click('搜索')
+  fireEvent.click(await screen.findByRole('button', {name:'原项目 · two@test.local'}))
+  await screen.findByText('¥228')
+  const urls = fetch.mock.calls.map(([url]) => url)
+  expect(urls.some(url => url.includes('/stats?') && url.includes('project_id=p2'))).toBe(true)
+  expect(urls.join(' ')).not.toContain('原项目')
 })

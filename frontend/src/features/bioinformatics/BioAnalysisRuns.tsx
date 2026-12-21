@@ -3,7 +3,7 @@ import {useState,type ReactNode} from 'react'
 import type {AnalysisNavigation,BioResultTab} from '../projects/analysisViews'
 import {projectBase} from './api'
 import {isRawBioSource,sameRawBioSource,type BioRun} from './spatialContracts'
-import {useBioRead} from './spatialHooks'
+import {useBioList} from './spatialHooks'
 import {taskDisplayName} from '../tasks/taskTypes'
 type Props={
  projectId:string;active:boolean;onNavigate:(n:AnalysisNavigation)=>void
@@ -19,11 +19,12 @@ function matchesRun(run:BioRun,project:string){
 
 export default function BioAnalysisRuns({projectId,active,onNavigate,resultsOnly=false,singleCellOnly=false,title,resultTab='qc',headerAction}:Props){
  const {t,locale}=useI18n(),[page,setPage]=useState(1)
- const read=useBioRead<{items:BioRun[];total:number;page:number;page_size:number}>(active?`${projectBase(projectId)}/bio-analysis-runs?page=${page}&page_size=50`:'',
+ const read=useBioList<{items:BioRun[];total:number;page:number;page_size:number}>(active?`${projectBase(projectId)}/bio-analysis-runs?page=${page}&page_size=50`:'',projectId,
   value=>value.items.some(run=>matchesRun(run,projectId)&&(!singleCellOnly||singleCellRun(run))&&['queued','running'].includes(run.task.status)))
- const fixed=read.value?.items.filter(run=>matchesRun(run,projectId))??[]
+ const data=read.displayed
+ const fixed=data?.items.filter(run=>matchesRun(run,projectId))??[]
  const items=fixed.filter(run=>(!singleCellOnly||singleCellRun(run))&&(!resultsOnly||run.task.status==='succeeded'&&!!run.result_source))
- return <section className="bio-workspace bio-run-history">
+ return <section className="bio-workspace bio-run-history" aria-busy={read.refreshing}>
   <header className="analysis-section-heading"><h3>{t(title??(singleCellOnly?'单细胞分析运行历史':'生信分析运行历史'))}</h3>
    {headerAction ? <div className="bio-run-actions">
     {headerAction}
@@ -31,9 +32,9 @@ export default function BioAnalysisRuns({projectId,active,onNavigate,resultsOnly
    </div> : <button type="button" onClick={read.reload}>{t('刷新运行记录')}</button>}
   </header>
   {read.error&&<p role="alert">{t(read.error)}</p>}
-  {read.value&&fixed.length!==read.value.items.length&&<p role="alert">{t('固定来源身份不匹配，请重新打开。')}</p>}
-  {read.value&&<>
-   {items.length > 0 && <ul className={resultsOnly?'bio-completed-runs':undefined}>{items.map(run=>{
+  {data&&fixed.length!==data.items.length&&<p role="alert">{t('固定来源身份不匹配，请重新打开。')}</p>}
+  {data&&<>
+   {items.length > 0 && <ul inert={read.refreshing} className={resultsOnly?'bio-completed-runs':undefined}>{items.map(run=>{
     const singleCell=singleCellRun(run),tabular=run.raw_source.parser_version==='tabular_assay_import_v1'
     const review=<button type="button" onClick={()=>onNavigate({view:'bio-analysis',fileId:'',runId:run.id})}>
      {t(singleCell?'查看单细胞分析运行与 QC 确认':tabular?'查看定量分析运行与 QC 确认':'查看空间分析运行与 QC 确认')}
@@ -52,10 +53,10 @@ export default function BioAnalysisRuns({projectId,active,onNavigate,resultsOnly
     </>}</li>
    })}</ul>}
    {!items.length&&<p>{t(singleCellOnly?'本页暂无单细胞分析运行。':resultsOnly?'本页暂无已完成的生信分析结果。':'暂无生信分析运行')}</p>}
-   <div className="analysis-pagination" hidden={read.value.total<=50}>
-    <button type="button" disabled={page===1} onClick={()=>setPage(p=>p-1)}>{t('上一页')}</button>
-    {resultsOnly && <span>{t('第 {page} / {pages} 页', { page, pages: Math.max(1, Math.ceil(read.value.total / 50)) })}</span>}
-    <button type="button" disabled={page*50>=read.value.total} onClick={()=>setPage(p=>p+1)}>{t('下一页')}</button>
+   <div className="analysis-pagination" hidden={data.total<=50}>
+    <button type="button" disabled={read.refreshing||page===1} onClick={()=>setPage(p=>p-1)}>{t('上一页')}</button>
+    {resultsOnly && <span>{t('第 {page} / {pages} 页', { page:data.page, pages: Math.max(1, Math.ceil(data.total / 50)) })}</span>}
+    <button type="button" disabled={read.refreshing||page*50>=data.total} onClick={()=>setPage(p=>p+1)}>{t('下一页')}</button>
    </div>
   </>}
  </section>

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -11,6 +11,25 @@ function Harness() {
   const [project, setProject] = useState(initial)
   return <ProjectDetails project={project} onUpdated={setProject}/>
 }
+
+test('repeats a validation error without discarding the edited project name', () => {
+  vi.useFakeTimers()
+  try {
+    render(<ProjectDetails customer project={initial} onUpdated={vi.fn()} />)
+    const input = screen.getByLabelText('修改项目名称')
+    fireEvent.change(input, { target: { value: '  ' } })
+    const save = screen.getByRole('button', { name: '保存修改：项目名称' })
+    fireEvent.click(save)
+    expect(screen.getByRole('alert').textContent).toBe('请填写项目名称和研究目标。')
+    act(() => { vi.advanceTimersByTime(4500) })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(input).toHaveProperty('value', '  ')
+    fireEvent.click(save)
+    expect(screen.getByRole('alert').textContent).toBe('请填写项目名称和研究目标。')
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 test('separates project drafts and cancels the previous project save on replacement', async () => {
   let resolve!: (response: Response) => void

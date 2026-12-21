@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { onApiSessionChanged } from '../../shared/api/client'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { safeError, useI18n } from '../../shared/i18n'
 import { taskRequest, TaskRequestError } from '../tasks/taskApi'
 import { useDocumentVisible } from '../tasks/useDocumentVisible'
@@ -51,7 +52,7 @@ function Usage({ taskId, active = true, layered = false, refreshKey = 0 }: Props
   return <section className="model-usage-panel task-model-usage" aria-label={t('本次任务用量')} hidden={!active} aria-busy={loading}>
     <div className="usage-heading"><div><h3>{t('本次任务用量')}</h3><p>{t('内部估算，不是供应商账单。')}</p></div>
       <button type="button" disabled={loading || !sessionValid} onClick={() => { setLoading(true); setError(''); setAttempt(value => value + 1) }}>{t('刷新任务用量')}</button></div>
-    {loading && <p role="status">{t('正在读取模型用量……')}</p>}
+    {loading && !data && <DelayedStatus>{t('正在读取模型用量……')}</DelayedStatus>}
     {error && <p role="alert" className="error-panel">{t(error)}</p>}
     {!sessionValid && <p role="alert">{t('会话已失效，请重新登录。')}</p>}
     {layered && <UsageViewTabs label="任务用量工作视图" items={[['summary','综合汇总'],['reconciliation','费用核对'],['calls','逐次调用']]} selected={view} onChange={setView}/>}
@@ -77,9 +78,9 @@ function Usage({ taskId, active = true, layered = false, refreshKey = 0 }: Props
             </>}</td>
             <td><time dateTime={call.created_at}>{new Date(call.created_at).toLocaleString(locale)}</time></td></tr>)}</tbody></table></div>
         <nav className="usage-pagination" aria-label={t('任务用量分页')}>
-          <span>{t('共 {total} 项 · 第 {page} / {pages} 页', { total: data.total, page, pages: Math.max(1, Math.ceil(data.total / 10)) })}</span>
-          <button type="button" disabled={loading || page <= 1} onClick={() => { setLoading(true); setError(''); setPage(value => value - 1) }}>{t('上一页')}</button>
-          <button type="button" disabled={loading || page >= Math.ceil(data.total / 10)} onClick={() => { setLoading(true); setError(''); setPage(value => value + 1) }}>{t('下一页')}</button>
+          <span>{t('共 {total} 项 · 第 {page} / {pages} 页', { total: data.total, page: data.page, pages: Math.max(1, Math.ceil(data.total / 10)) })}</span>
+          <button type="button" disabled={loading || data.page <= 1} onClick={() => { setLoading(true); setError(''); setPage(data.page - 1) }}>{t('上一页')}</button>
+          <button type="button" disabled={loading || data.page >= Math.ceil(data.total / 10)} onClick={() => { setLoading(true); setError(''); setPage(data.page + 1) }}>{t('下一页')}</button>
         </nav></>}
       </div>
     </>}

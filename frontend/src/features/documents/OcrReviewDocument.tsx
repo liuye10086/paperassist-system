@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { useEffect, useState } from 'react'
 import { onApiSessionChanged } from '../../shared/api/client'
 import { safeError, useI18n } from '../../shared/i18n'
@@ -37,7 +38,7 @@ export default function OcrReviewDocument({projectId,source,edits,disabled,readO
  },[base,fileId,parseId,parseVersion,parserVersion,selectedPages,refreshKey,attempt,sessionValid,onUnavailable])
  if(!sessionValid)return null
  if(error)return <><p role="alert" className="error-panel">{t(error)}</p><button onClick={()=>{setError('');setAttempt(n=>n+1)}}>{t('重新读取核对原图和文字')}</button></>
- if(!document)return <p role="status">{t('正在读取核对原图和文字……')}</p>
+ if(!document)return <DelayedStatus>{t('正在读取核对原图和文字……')}</DelayedStatus>
  const shown=document.pages[page],decisions=new Map(edits.map(e=>[e.block_id,e]))
  if(edits.some(e=>!document.pages.some(p=>p.text_blocks.some(b=>b.id===e.block_id))))return <p role="alert" className="error-panel">{t('核对内容读取失败，请重试。')}</p>
  const reviewed=shown.text_blocks.filter(b=>decisions.has(b.id)).length

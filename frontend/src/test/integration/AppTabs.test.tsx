@@ -67,7 +67,7 @@ it.each([
   const first = within(render(<FirstApp />).container)
   const second = within(render(<SecondApp />).container)
   const changing = endpoint === 'change-password'
-  if (changing) { await first.findByRole('button', { name: 'a-private' }); await second.findByRole('button', { name: 'a-private' }) }
+  if (changing) { await first.findByRole('button', { name: '打开项目 a-private' }); await second.findByRole('button', { name: '打开项目 a-private' }) }
   if (changing) fireEvent.click(await first.findByRole('button', { name: '账号' }))
   fireEvent.click(await first.findByRole('button', { name: changing ? '个人设置' : '密码登录' }))
   if (!changing) fireEvent.click(first.getByRole('button', { name: '忘记密码' }))
@@ -88,8 +88,8 @@ it.each([
       cookie = nextSession
       const source = new Channel(); source.postMessage('session_changed'); source.close()
     })
-    await first.findByRole('button', { name: 'b-private' })
-    await second.findByRole('button', { name: 'b-private' })
+    await first.findByRole('button', { name: '打开项目 b-private' })
+    await second.findByRole('button', { name: '打开项目 b-private' })
     expect(passwordSignal?.aborted).toBe(true)
     expect(first.queryByLabelText('新密码')).toBeNull()
   }
@@ -159,7 +159,7 @@ for (const late of ['login', 'logout'] as const) {
       fireEvent.change(firstTab.getByLabelText('密码'), { target: { value: 'valid-password' } })
       fireEvent.submit(firstTab.getByLabelText('密码').closest('form')!)
     } else {
-      await firstTab.findByRole('button', { name: 'a-private' })
+      await firstTab.findByRole('button', { name: '打开项目 a-private' })
       fireEvent.click(firstTab.getByRole('button', { name: '账号' }))
       fireEvent.click(firstTab.getByRole('button', { name: '退出登录' }))
     }
@@ -173,13 +173,13 @@ for (const late of ['login', 'logout'] as const) {
     } else {
       act(() => { cookie = session; channels[1].postMessage('session_changed') })
     }
-    await firstTab.findByRole('button', { name: 'a-private' })
-    await secondTab.findByRole('button', { name: 'a-private' })
+    await firstTab.findByRole('button', { name: '打开项目 a-private' })
+    await secondTab.findByRole('button', { name: '打开项目 a-private' })
     await act(async () => { finish() })
     for (const tab of [firstTab, secondTab]) {
       if (late === 'login') {
         await tab.findByText(b.user.email)
-        await tab.findByRole('button', { name: 'b-private' })
+        await tab.findByRole('button', { name: '打开项目 b-private' })
       } else {
         await tab.findByLabelText('邮箱')
         expect(tab.queryByRole('heading', { name: '我的项目' })).toBeNull()

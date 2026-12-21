@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError,useI18n,message} from '../../shared/i18n'
@@ -123,7 +124,7 @@ function JournalPanel({projectId,active,onOpenTask,view,onViewChange,initialAdap
     <p>{t('尚未核对该期刊的适用指南和规则，可先下载通用 Word。')}</p>}
  </section>}
  {taskLayout&&currentView==='overview'&&<section className="journal-panel journal-overview"><p>{t(customer?'登记期刊资料与研究条件后生成建议，选定指南和固定稿件版本后做格式检查。':'先登记来源与研究条件，再查看建议；指南、固定目标、检查、适配和实际投稿分别处理。')}</p></section>}
- {error&&<p role="alert" className="error-panel">{t(error)}</p>}{blocked?<p role="alert">{t('会话或项目访问已变化，请重新打开项目。')}</p>:<>{!ready&&!error&&<p role="status">{t('正在读取期刊资料……')}</p>}{materialError&&<p role="alert">{t(materialError)}</p>}
+ {error&&(ready ? <ActionToast tone="error">{t(error)}</ActionToast> : <p role="alert" className="error-panel">{t(error)}</p>)}{blocked?<p role="alert">{t('会话或项目访问已变化，请重新打开项目。')}</p>:<>{!ready&&!error&&<p role="status">{t('正在读取期刊资料……')}</p>}{materialError&&<p role="alert">{t(materialError)}</p>}
  {formatError&&<p role="alert">{t(formatError)}</p>}
  {(!taskLayout||visited.current.has('guidelines'))&&<div hidden={taskLayout&&currentView!=='guidelines'}><JournalFormatPanel customerSci={customer} projectId={projectId} recommendations={history} profiles={profiles} guides={guides} targets={targets} checks={checks} manuscripts={manuscripts} materials={materials} busy={busy||!ready||!formatReady} onSaveGuide={saveGuide} onConfirm={confirmTarget} onCheck={checkManuscript} onRetry={c=>void retryCheck(c)} onOpenTask={onOpenTask} onUnavailable={stop} taskLayout={taskLayout} registerLeaveGuard={registerLeaveGuard}/></div>}
  {adaptationError&&<p role="alert">{t(adaptationError)}</p>}

@@ -53,6 +53,9 @@ def postgres_schema(request, monkeypatch, tmp_path):
     monkeypatch.setenv('PAPERASSIST_ENV', 'test')
     monkeypatch.setenv('PAPERASSIST_DB_SCHEMA', schema)
     monkeypatch.setenv('PAPERASSIST_DATA_DIR', str(tmp_path / 'data'))
+    # Runtime receipts are bound to a database schema. Tests can opt into their own control fixture.
+    monkeypatch.setenv('PAPERASSIST_RUNTIME_CONTROL_DIR', '')
+    monkeypatch.setenv('PAPERASSIST_RUNTIME_NAMESPACE', '')
     # Report workers must never use a developer's configured staging directory.
     monkeypatch.setenv('PAPERASSIST_RESEARCH_STAGING_DIR', str(tmp_path / 'research-staging'))
     assert get_database_config() == config

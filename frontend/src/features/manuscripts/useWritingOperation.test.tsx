@@ -40,7 +40,7 @@ it('blocks leaving only while sending, then allows explicit discard of an unknow
  render(<ManuscriptDraftProvider register={register}><Mutation/></ManuscriptDraftProvider>)
  expect([...registrations.values()].some(dirty=>dirty())).toBe(false)
  fireEvent.click(screen.getByText('Send'))
- expect([...registrations.keys()][0]()).toBe(false);expect(window.alert).toHaveBeenCalledTimes(1)
+ expect([...registrations.keys()][0]()).toBe(false);expect(window.alert).not.toHaveBeenCalled()
  await act(async()=>reject(Error('Unknown')))
  expect([...registrations.values()].some(dirty=>dirty())).toBe(true)
  expect([...registrations.keys()][0]()).toBe(true);expect(window.confirm).toHaveBeenCalledTimes(1)

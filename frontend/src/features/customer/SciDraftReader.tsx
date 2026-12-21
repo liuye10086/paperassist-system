@@ -1,4 +1,5 @@
 import { Fragment, useId, useState } from 'react'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { useI18n } from '../../shared/i18n'
 import { taskStatusLabel } from '../../shared/i18n/protocolLabels'
 import { readingScopeLabels } from '../manuscripts/readingScopeLabels'
@@ -106,9 +107,9 @@ export function SciDraftProgress({projectId, requestId, read, reply = false, sec
   if (error) return <p role="alert" className={reply ? 'sci-revision-reply' : 'error-panel'}>
     {t(error)} {!reply && <button onClick={refresh}>{t('重试')}</button>}
   </p>
-  if (!detail) return <p role="status" className={reply ? 'sci-revision-reply' : undefined}>
-    {t(reply ? '正在读取修改进度……' : '正在读取初稿……')}
-  </p>
+  if (!detail) return <DelayedStatus>
+    {t(reply ? '正在读取修改进度……' : '正在读取稿件资料……')}
+  </DelayedStatus>
   const status = detail.draft_advice
     ? detail.status === 'queued' ? '建议请求已排队。' : '正在整理修改建议……'
     : detail.previous_request_id
@@ -145,21 +146,21 @@ function AdoptedWord({projectId, manuscriptId, revision}: Omit<DraftRequest, 're
   </CustomerDownloadLink>
 }
 
-export function SciDraftWordDownload({read, thesis, workingDraft, revisionRound}: {read: DraftRead; thesis?: boolean; workingDraft?: boolean; revisionRound?: number}) {
+export function SciDraftWordDownload({read, thesis, originalOnly, revisionRound}: {read: DraftRead; thesis?: boolean; originalOnly?: boolean; revisionRound?: number}) {
   const { t } = useI18n()
   const detail = read.data
   if (detail?.status !== 'succeeded' || !detail.draft) return null
   const title = detail.draft.title.slice(0, 80).replace(/[\\/]/g, '-').trimEnd()
-  const work = workingDraft || !!detail.draft.thesis_work_draft
+  const work = !!detail.draft.thesis_work_draft
   const revision = !thesis && detail.previous_request_id
     ? ' - ' + (revisionRound ? t('第 {number} 次修订', {number: revisionRound}) : t('修订稿')) : ''
   const adopted = thesis && detail.published_revision === detail.revision + 1
   const Download = adopted ? ProjectDownloadLink : CustomerDownloadLink
-  const suffix = work ? ' - ' + t('工作稿') : adopted ? ' - ' + t('初稿') : revision
+  const suffix = thesis ? ' - ' + t(work ? '工作稿' : '初稿') : revision
   return <>
-    {adopted && !workingDraft && <AdoptedWord projectId={detail.project_id} manuscriptId={detail.manuscript_id} revision={detail.revision + 1}/>}
+    {adopted && !originalOnly && <AdoptedWord projectId={detail.project_id} manuscriptId={detail.manuscript_id} revision={detail.revision + 1}/>}
     <Download href={`${read.base}/word?revision=${detail.revision}`} filename={title + suffix + '.docx'} timeoutMs={RESEARCH_TIMEOUT_MS}>
-      {t(thesis && work ? '下载工作稿 Word' : adopted ? '下载初稿 Word' : thesis ? '按学校模板下载 Word' : '下载 Word')}
+      {t(thesis ? work ? '下载工作稿 Word' : '下载初稿 Word' : '下载 Word')}
     </Download>
   </>
 }
@@ -202,7 +203,7 @@ export function SciDraftView({ projectId, manuscriptId, revision, requestId, the
   return <section className="sci-draft-reader">
     {!bodyOnly && <div className="sci-draft-actions">
       <SciDraftWordDownload read={read} thesis={thesis}/>
-      {detail.can_revise && onRevise && <button type="button" onClick={onRevise}>{t('修改初稿')}</button>}
+      {detail.can_revise && onRevise && <button type="button" onClick={onRevise}>{t(work ? '修改工作稿' : '修改初稿')}</button>}
     </div>}
     {thesis && !bodyOnly && detail.previous_request_id && <details className="sci-draft-changes">
       <summary>{t('查看修改处')}</summary>

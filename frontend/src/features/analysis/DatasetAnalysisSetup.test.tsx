@@ -607,7 +607,7 @@ test.each([false,true])('parent setup stays mounted after published plan (initia
    expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({operation:'approve',run_after_publish:true})
    await waitFor(()=>expect(screen.getByRole('button',{name:'统计结果'}).getAttribute('aria-current')).toBe('step'))
    expect(screen.queryByRole('button',{name:'载入已发布分析计划'})).toBeNull()
-   expect(screen.getByRole('status').textContent).toContain('正在载入工作表和已保存配置')
+   expect((await screen.findByRole('status')).textContent).toContain('正在载入工作表和已保存配置')
    expect(screen.queryByRole('table',{name:'描述统计结果'})).toBeNull()
    expect(screen.queryByRole('button',{name:'整理常规统计研究发现与报告'})).toBeNull()
    expect(screen.queryByRole('button',{name:'执行描述统计'})).toBeNull()

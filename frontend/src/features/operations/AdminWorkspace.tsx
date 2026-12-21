@@ -20,7 +20,7 @@ const pageNames = {
   reviews: '申请历史',
   mail: '邮件服务',
   accounts: '账号管理',
-  permissions: '权限管理',
+  permissions: '项目分配',
   billing: '付费管理',
   tasks: '系统任务',
   usage: '用量统计',
@@ -53,7 +53,7 @@ export default function AdminWorkspace({ userId, active, onForbidden, onProject,
   const [page, setPage] = useState<Page>(() => rememberAddress ? addressPage() : 'accounts')
   const [visited, setVisited] = useState<Page[]>([page])
   const [toolsOpen, setToolsOpen] = useState(() => toolPages.some(value => value === page))
-  const [logLink, setLogLink] = useState({ auditTarget: '', taskId: '', linkIntent: 0 })
+  const [logLink, setLogLink] = useState({ auditTarget: '', taskId: '', linkLabel: '', linkIntent: 0 })
 
   const showPage = useCallback((next: Page) => {
     setPage(next)
@@ -77,8 +77,8 @@ export default function AdminWorkspace({ userId, active, onForbidden, onProject,
     if (rememberAddress && page !== next) window.history.pushState(null, '', `#admin=${next}`)
   }
 
-  function openLogs(auditTarget: string, taskId: string) {
-    setLogLink(link => ({ auditTarget, taskId, linkIntent: link.linkIntent + 1 }))
+  function openLogs(auditTarget: string, taskId: string, linkLabel: string) {
+    setLogLink(link => ({ auditTarget, taskId, linkLabel, linkIntent: link.linkIntent + 1 }))
     selectPage('logs')
   }
 
@@ -106,7 +106,7 @@ export default function AdminWorkspace({ userId, active, onForbidden, onProject,
   }
 
   const shown = (name: Page) => active && page === name
-  const pageHeading = <h1 className="admin-page-title">{t(pageNames[page])}</h1>
+  const pageHeading = <h1 className="admin-page-title visually-hidden">{t(pageNames[page])}</h1>
   const shared = { onForbidden, registerLeaveGuard }
   return <div hidden={!active}>
     {active && chrome?.navigation && createPortal(pageHeading, chrome.navigation)}
@@ -114,11 +114,11 @@ export default function AdminWorkspace({ userId, active, onForbidden, onProject,
       <div className="operations-workspace">
         {!chrome?.navigation && pageHeading}
         {visited.includes('reviews') && <div hidden={!shown('reviews')}><RegistrationQueuePanel onForbidden={onForbidden} active={shown('reviews')} /></div>}
-        {visited.includes('accounts') && <div hidden={!shown('accounts')}><AccountsPanel {...shared} userId={userId} active={shown('accounts')} onAudit={id => openLogs(id, '')} /></div>}
+        {visited.includes('accounts') && <div hidden={!shown('accounts')}><AccountsPanel {...shared} userId={userId} active={shown('accounts')} onAudit={(id, email) => openLogs(id, '', email)} /></div>}
         {visited.includes('permissions') && <div hidden={!shown('permissions')}><ProjectAssignmentsPanel {...shared} active={shown('permissions')} /></div>}
         {visited.includes('billing') && <div hidden={!shown('billing')}><AdminBilling {...shared} active={shown('billing')} /></div>}
         {visited.includes('mail') && <div hidden={!shown('mail')}><MailPanel {...shared} active={shown('mail')} /></div>}
-        {visited.includes('tasks') && <div hidden={!shown('tasks')}><TasksPanel {...shared} userId={userId} active={shown('tasks')} onProject={onProject} onLogs={id => openLogs('', id)} /></div>}
+        {visited.includes('tasks') && <div hidden={!shown('tasks')}><TasksPanel {...shared} userId={userId} active={shown('tasks')} onProject={onProject} onLogs={(id, label) => openLogs('', id, label)} /></div>}
         {visited.includes('usage') && <div hidden={!shown('usage')}><UsagePanel {...shared} admin active={shown('usage')} /></div>}
         {visited.includes('logs') && <div hidden={!shown('logs')}><LogsPanel onForbidden={onForbidden} active={shown('logs')} {...logLink} /></div>}
         {visited.includes('configurations') && <div hidden={!shown('configurations')}><ConfigurationsPanel {...shared} active={shown('configurations')} /></div>}

@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import LiteratureChecks from './LiteratureChecks'
 import EvidenceWorkspace from './EvidenceWorkspace'
 import CitationWorkspace from './CitationWorkspace'
@@ -167,7 +168,7 @@ function Literature({projectId,researchTopic,outputLanguage,onOpenTask,initialSe
  <p className="muted">{t('PubMed 主要覆盖生物医学，全文可得性以实际取得为准。')}</p>
  <button type="submit" className="button-primary">{t(busy?'正在保存检索……':'保存检索并创建任务')}</button>
  </fieldset></form>
- {error&&<p role="alert" className="error-panel">{t(error)}</p>}{saved&&<div><p role="status">{t('检索任务已保存。')}</p>
+ {error&&<ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}{saved&&<div><ActionToast>{t('检索任务已保存。')}</ActionToast>
    <div className="literature-actions"><button type="button" onClick={()=>chooseSearch(saved.id)}>{t('查看本次检索')}</button>
      <TaskEntry customerSci={customerSci} projectId={projectId} taskId={saved.id} onOpenTask={onOpenTask}/></div>
  </div>}
@@ -253,7 +254,7 @@ function CandidateDetail({projectId,referenceId,searchId,onClose,onChanged,onSav
  }
  const item=detail.data,r=item?.record
  return <section className="literature-panel literature-detail" aria-label={t('候选文献详情')}><div className="literature-actions"><h3>{t('候选文献详情')}</h3><button type="button" onClick={onClose}>{t('关闭详情')}</button><button type="button" disabled={busy} onClick={()=>setRevision(v=>v+1)}>{t('重新读取候选详情')}</button></div>
- {detail.loading&&<p role="status">{t('正在读取候选文献……')}</p>}{detail.error&&<p role="alert">{t(detail.error)}</p>}{error&&<p role="alert" className="warning-panel">{t(error)}</p>}{dirty&&<p className="muted">{t('候选筛选有未保存修改，切换视图会保留。')}</p>}{(dirty||uncertain)&&<button type="button" disabled={busy} onClick={()=>{dirtyRef.current=false;setDirty(false);setUncertain(false);setRevision(r=>r+1)}}>{t('载入服务器筛选（替换本地编辑）')}</button>}
+ {detail.loading&&<p role="status">{t('正在读取候选文献……')}</p>}{detail.error&&<p role="alert">{t(detail.error)}</p>}{error&&<ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}{dirty&&<p className="muted">{t('候选筛选有未保存修改，切换视图会保留。')}</p>}{(dirty||uncertain)&&<button type="button" disabled={busy} onClick={()=>{dirtyRef.current=false;setDirty(false);setUncertain(false);setRevision(r=>r+1)}}>{t('载入服务器筛选（替换本地编辑）')}</button>}
  {item&&r&&<><h4 className="literature-original">{r.title||t('题名未提供')}</h4><p>{r.authors.length?r.authors.join('; '):t('作者未提供')} · {r.year??t('年份未提供')} · {r.journal||t('期刊未提供')}</p>
  <nav className="literature-view-switcher" aria-label={t('候选详情视图')}>{([['overview','摘要概览'],['selection','人工筛选'],['sources','来源记录'],['checks','三项核验']] as const).map(([value,label])=><button key={value} type="button" aria-pressed={detailView===value} onClick={()=>{setDetailView(value);if(value==='checks')setChecksOpen(true)}}>{t(label)}</button>)}</nav>
  <div hidden={detailView!=='overview'}>

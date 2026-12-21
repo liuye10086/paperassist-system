@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { onApiSessionChanged } from '../../shared/api/client'
+import { ReadPreviews } from '../../shared/hooks/useReadPreview'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { watchProjectAccess } from '../../shared/api/projectAccess'
+import ActionToast from '../../shared/components/ActionToast'
 import ModuleViews, { ModuleView } from '../../shared/components/ModuleViews'
+import { useListResult } from '../../shared/hooks/useListResult'
 import { useI18n } from '../../shared/i18n'
 import ProjectDetails from '../projects/ProjectDetails'
 import ProjectList, { type ProjectListQuery } from '../projects/ProjectList'
@@ -19,7 +24,7 @@ import { billingAddress, billingRoute, paymentReturn, type BillingRoute } from '
 import type { Balance, BillingDraft, Order } from '../billing/contracts'
 import CustomerDeliveries from './CustomerDeliveries'
 import CustomerLegacyTask from './CustomerLegacyTask'
-import CustomerMaterials, { ThesisMaterialOrganizer } from './CustomerMaterials'
+import CustomerMaterials, { ThesisMaterialOrganizer, UploadPreview } from './CustomerMaterials'
 import CustomerProgress from './CustomerProgress'
 import CustomerProjectCreate from './CustomerProjectCreate'
 import CustomerRequirements from './CustomerRequirements'
@@ -29,11 +34,11 @@ import CustomerSciSettings from './CustomerSciSettings'
 import CustomerSciTemplate from './CustomerSciTemplate'
 import CustomerThesisRequirements, { ThesisTemplateOrganizer } from './CustomerThesisRequirements'
 import CustomerWritingMaterials from './CustomerWritingMaterials'
+import { customerBase, type Progress } from './customerWorkspaceApi'
 import { schoolTemplateViews } from '../projects/manuscriptViews'
-import { CustomerSciWorkflow, SchoolTemplates } from '../projects/projectPanels'
+import { CustomerSciWorkflow, loadCustomerSciWorkflow, SchoolTemplates } from '../projects/projectPanels'
 import { readLegacyCustomerRoute } from './customerLegacyNavigation'
 import { readCustomerReviewNavigation, validCustomerRouteId } from './customerReviewNavigation'
-import { readSummary, summaryRoute } from './customerWorkspaceApi'
 import { buildReturn, readReturn } from './returnToken'
 import './customerWorkspace.css'
 
@@ -49,10 +54,10 @@ const paperSteps = [
   ['materials', '上传资料'],
   ['manuscripts', '文献与初稿'],
 ] as const
-const thesisSteps = [paperSteps[0], paperSteps[1], ['thesis-figures', '图件拼版'], ['school', '模板与资料整理'], paperSteps[2]] as const
-const sciSteps = [paperSteps[0], paperSteps[1], ['sci-figures', '图件拼版'], ['sci-template', '模板设定和资源配置'], paperSteps[2]] as const
+const thesisSteps = [paperSteps[0], paperSteps[1], ['thesis-figures', '图件拼版（可选）'], ['school', '模板与资料整理'], paperSteps[2]] as const
+const sciSteps = [paperSteps[0], paperSteps[1], ['sci-figures', '图件拼版（可选）'], ['sci-template', '论文模板与配图'], paperSteps[2]] as const
 type Step = typeof analysisSteps[number][0] | typeof sciSteps[number][0] | typeof thesisSteps[number][0] | 'word' | 'reviews' | 'citations' | 'tasks' | 'journals'
-type Route = { projectId: string; step: Step; params?: URLSearchParams; billing?: never }
+type Route = { projectId: string; step: Step; params?: URLSearchParams; billing?: never; fromList?: boolean }
   | { billing: BillingRoute; projectId?: never; step?: never; params?: never } | null
 type RouteOptions = { confirmed?: boolean; replace?: boolean }
 const allowedSteps = new Set<string>([...analysisSteps, ...sciSteps, ...thesisSteps].map(([key]) => key))
@@ -93,6 +98,26 @@ function address(route: Route) {
   return '#' + params.toString()
 }
 
+function ProjectSteps({ children }: { children: ReactNode }) {
+  const [previews] = useState(() => new Map<string, unknown>())
+  useLayoutEffect(() => onApiSessionChanged(() => previews.clear()), [previews])
+  return <ReadPreviews.Provider value={previews}>
+    <div className="customer-step-content">{children}</div>
+  </ReadPreviews.Provider>
+}
+
+function AnalysisNextStep({ projectId, onUpload, onSupplement }: {
+  projectId: string; onUpload: () => void; onSupplement: () => void
+}) {
+  const { t } = useI18n()
+  const progress = useResearchRead<Progress>(customerBase(projectId) + '/progress', true)
+  if (!progress.data && !progress.error) return null
+  const requested = progress.data?.status === 'needs_materials' && progress.data.requirement_version != null
+  return <button type="button" className="button-primary" onClick={requested ? onSupplement : onUpload}>
+    {t(requested ? '补交资料' : '下一步 上传资料')}
+  </button>
+}
+
 export default function CustomerWorkspace() {
   const { t } = useI18n()
   const [route, setRoute] = useState(readRoute)
@@ -100,14 +125,13 @@ export default function CustomerWorkspace() {
   const navigationIndex = useRef(0)
   const restoringEntry = useRef(false)
   const [unavailable, setUnavailable] = useState('')
+  const [submitted, setSubmitted] = useState(false)
   const [creating, setCreating] = useState<true | BillingDraft | false>(false)
   const [checkoutRevision, setCheckoutRevision] = useState(0)
   const [query, setQuery] = useState<ProjectListQuery>({ page: 1, q: '', type: '' })
   const [search, setSearch] = useState('')
   const [chapterRevision, setChapterRevision] = useState(0)
   const [figureConfigRevision, setFigureConfigRevision] = useState(0)
-  // Summary landing for “打开项目” only (接口设计第一节 2); `failed` keeps the retry on project details.
-  const [landing, setLanding] = useState<{ projectId: string; attempt: number; failed: boolean } | null>(null)
   const projectListHeading = useRef<HTMLHeadingElement | null>(null)
   const heading = useRef<HTMLHeadingElement | null>(null)
   // The writing heading can mount after the route's layout effect.
@@ -138,10 +162,18 @@ export default function CustomerWorkspace() {
   if (query.q) params.set('q', query.q)
   if (query.type) params.set('type', query.type)
   const list = useResearchRead<ProjectPage>(`/api/v1/projects?${params}`, !route)
-  const ids = list.data?.items?.map(item => encodeURIComponent(item.id)).join(',') ?? ''
-  const balances = useBillingRead<{items: Balance[]}>('/projects?ids=' + ids, !route && !!ids)
+  const lastPage = Math.max(1, Math.ceil((list.data?.total ?? 0) / customerPageSize))
+  const correcting = !route && !!list.data && query.page > lastPage
+  if (correcting) setQuery({ ...query, page: lastPage })
   const details = useResearchRead<Project>(projectId ? projectBase(projectId) : '', !!projectId && !projectUnavailable)
   const project = !details.error && !projectUnavailable && details.data?.id === projectId ? details.data : null
+  const waitingForProject = !!projectId && !projectUnavailable && !details.error && !project
+  const openingCard = waitingForProject && !!route && !route.billing && !!route.fromList && !!list.data
+  const showList = !route || openingCard
+  const page = useListResult({ ...list, data: correcting ? null : list.data }, showList)
+  const ids = page?.items?.map(item => encodeURIComponent(item.id)).join(',') ?? ''
+  const balances = useBillingRead<{items: Balance[]}>('/projects?ids=' + ids, !route && !!ids)
+  const displayedBalances = useListResult(balances, showList && !!ids)
   const isAnalysis = project?.project_type === 'research'
   const isSci = project?.project_type === 'sci'
   const isThesis = project?.project_type === 'thesis'
@@ -159,6 +191,10 @@ export default function CustomerWorkspace() {
     isSci && (requestedStep === 'journals' || requestedStep === 'tasks'))
   const legacySchool = isThesis && requestedStep === 'details' && routeParams.has('schoolView')
   const activeStep = legacySchool ? 'school' : oldPaperPage ? 'manuscripts' : requestedStep && allowedStep(requestedStep) ? requestedStep : 'details'
+  useEffect(() => {
+    // Warm the next screen's code only. The panel handles any load error on entry.
+    if (activeStep === 'sci-template' || activeStep === 'school') void loadCustomerSciWorkflow().catch(() => {})
+  }, [activeStep])
   const templateId = routeParams.get('template')
   const templateView = schoolTemplateViews.find(view => view === (routeParams.get('schoolView') ?? routeParams.get('view')))
   const schoolPanel = activeStep === 'school' && (!!templateView || !!templateId)
@@ -174,12 +210,9 @@ export default function CustomerWorkspace() {
       manuscriptParams.set('view', 'feedback')
     }
   }
-  // Wireframe 02: the supplement page is reached from progress with a token back to it, or directly from the summary.
   const supplementing = isAnalysis && activeStep === 'upload' && routeParams.get('mode') === 'supplement'
 
   const navigate = useCallback((next: Route, { confirmed = false, replace = false }: RouteOptions = {}) => {
-    // Any navigation by the customer supersedes a summary landing that has not arrived yet.
-    setLanding(null)
     if (address(next) === address(currentRoute.current) || (!confirmed && !canLeave(next))) return
     setCreating(false)
     currentRoute.current = next
@@ -224,7 +257,6 @@ export default function CustomerWorkspace() {
       }
       navigationIndex.current = nextIndex
       currentRoute.current = next
-      setLanding(null)
       setCreating(false)
       setRoute(next)
     }
@@ -250,43 +282,18 @@ export default function CustomerWorkspace() {
     if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' })
   }, [projectId, activeStep, project?.id, schoolPanel, sciResources, supplementing])
 
-  // Read only here: refresh, Back/Forward and deep links restore from the address instead.
-  const pendingLanding = landing && !landing.failed ? landing : null
-  useEffect(() => {
-    if (!pendingLanding) return
-    const { projectId: id } = pendingLanding
-    const opened = address({ projectId: id, step: 'details' })
-    const controller = new AbortController()
-    readSummary(id, controller.signal).then(value => {
-      if (controller.signal.aborted || address(currentRoute.current) !== opened) return
-      setLanding(null)
-      const next = summaryRoute(value, id)
-      if (next && allowedSteps.has(next.step)) navigate({ projectId: id, step: next.step as Step, params: next.params }, { replace: true })
-    }, () => {
-      if (controller.signal.aborted || address(currentRoute.current) !== opened) return
-      setLanding(current => current === pendingLanding ? { ...current, failed: true } : current)
-    })
-    return () => controller.abort()
-  }, [pendingLanding, navigate])
-
   function openProject(id: string) {
     if (unavailable === id) setUnavailable('')
-    navigate({ projectId: id, step: 'details' })
-    if (address(currentRoute.current) === address({ projectId: id, step: 'details' })) {
-      setLanding(current => ({ projectId: id, attempt: (current?.attempt ?? 0) + 1, failed: false }))
-    }
-  }
-
-  function retryLanding() {
-    if (landing?.failed && landing.projectId === projectId) setLanding({ ...landing, attempt: landing.attempt + 1, failed: false })
+    navigate({ projectId: id, step: 'details', fromList: !route })
   }
 
   const returnTarget = project ? readReturn(routeParams, project.id) : null
   function openSupplement() {
     const current = currentRoute.current
     if (!project || !current) return
+    const origin = current.step === 'progress' ? current : { projectId: project.id, step: 'progress' as const }
     navigate({ projectId: project.id, step: 'upload', params: new URLSearchParams({
-      mode: 'supplement', ...buildReturn(new URLSearchParams(address(current).slice(1)), 'progress'),
+      mode: 'supplement', ...buildReturn(new URLSearchParams(address(origin).slice(1)), 'progress'),
     }) })
   }
   function followReturn(href: string, confirmed = false, fallback: Step = 'progress') {
@@ -314,8 +321,9 @@ export default function CustomerWorkspace() {
     else chooseStep('progress', true)
   }
 
-  // Choosing a step leaves the target page, so it deliberately drops any return token.
+  // Re-selecting the upload step must not turn a supplement into an ordinary upload.
   function chooseStep(step: Step, confirmed = false, view?: string) {
+    if (step === 'upload' && supplementing) return
     if (project && allowedStep(step)) {
       navigate({ projectId: project.id, step, params: view ? new URLSearchParams({ view }) : undefined }, { confirmed })
     }
@@ -344,11 +352,13 @@ export default function CustomerWorkspace() {
 
   const orders = () => navigate({ billing: { kind: 'orders' } })
   return <WorkspaceFrame className="customer-workbench" homeLabel="返回我的项目" onHome={() => navigate(null)}
-    location={route ? undefined : '我的项目'}
     sidebarAction={closeMenu => <button type="button" className="sidebar-create"
       aria-label={t('新建项目')} title={t('新建项目')} onClick={() => { if (canLeave()) setCreating(true); closeMenu() }}>
       <WorkspaceIcon name="plus" /><span className="sidebar-text">{t('新建项目')}</span>
     </button>}
+    sidebarFooter={(closeMenu, expandSidebar) => project && <ProjectBalance key={project.id} projectId={project.id}
+      onExpand={expandSidebar} onOrders={() => { orders(); closeMenu() }}
+      onTopup={() => { navigate({ billing: { kind: 'topup', id: project.id } }); closeMenu() }} />}
     navigation={closeMenu => <nav aria-label={t('主要导航')}>
       <button type="button" className="workspace-nav-item" aria-current={!route ? 'page' : undefined}
         aria-label={t('我的项目')} title={t('我的项目')} onClick={() => { navigate(null); closeMenu() }}>
@@ -367,21 +377,22 @@ export default function CustomerWorkspace() {
         </button>
       </div>}
     </nav>}>
-    {route?.billing ? <CustomerBilling key={address(route) + ':' + checkoutRevision} route={route.billing}
+    {submitted && <ActionToast active={activeStep === 'progress'} onDismiss={() => setSubmitted(false)}>{t('需求已提交。')}</ActionToast>}
+    {route?.billing ? <CustomerBilling key={checkoutRevision} route={route.billing}
       navigate={(billing, replace) => navigate({ billing }, { replace })}
       onEdit={setCreating} onHome={() => navigate(null)} onProject={openProject}
       onGranted={order => { if (order.project_id) enterProject(order.project_id, order.project_type, order) }} />
-      : <div className={route ? 'customer-workspace' : 'customer-workspace project-list-panel'}>
-      {!route && <>
-        <div className="customer-section-heading">
-          <h1 ref={projectListHeading} tabIndex={-1}>{t('我的项目')}</h1>
-        </div>
-        <ProjectList items={list.error ? [] : list.data?.items ?? []} total={list.data?.total ?? 0} pageSize={customerPageSize}
-          query={query} searchDraft={search} loading={list.loading || (!list.data && !list.error)} error={list.error}
-          onSearchDraftChange={setSearch} onQueryChange={setQuery} onOpen={openProject} onRetry={list.refresh}
-          presentation="cards" typeLabels={customerProjectTypeNames}
+      : <div className={showList ? 'customer-workspace project-list-panel' : 'customer-workspace'}>
+      {showList && <>
+        <h1 ref={projectListHeading} tabIndex={-1} className="visually-hidden">{t('我的项目')}</h1>
+        <ProjectList items={page?.items ?? []} total={page?.total ?? 0} pageSize={customerPageSize}
+          query={{ ...query, page: page?.page ?? query.page }} searchDraft={search} error={list.error}
+          loading={!page && !list.error} refreshing={!!page && (openingCard || list.loading || !list.data || correcting)}
+          inert={openingCard}
+          onSearchDraftChange={setSearch} onQueryChange={setQuery} onOpen={openProject} onRetry={() => { list.refresh(); balances.refresh() }}
+          presentation="customer" typeLabels={customerProjectTypeNames}
           cardStatus={item => {
-            const value = balances.data?.items?.find(balance => balance.project_id === item.id)
+            const value = displayedBalances?.items?.find(balance => balance.project_id === item.id)
             return value && (value.frozen ? <span className="billing-chip">{t('已冻结')}</span> : <BalanceLabel balance={value} />)
           }}
           emptyMessage="还没有项目。新建一个项目，开始数据分析或论文写作。" onCreate={() => { if (canLeave()) setCreating(true) }} />
@@ -394,25 +405,20 @@ export default function CustomerWorkspace() {
         <p role="alert">{t(details.error)}</p>
         <button type="button" onClick={details.refresh}>{t('重新读取项目')}</button>
       </div>}
-      {route && !projectUnavailable && !details.error && !project && <div className="customer-section">
-        <p role="status">{t('正在读取项目……')}</p>
-      </div>}
+      {waitingForProject && (openingCard
+        ? <DelayedStatus>{t('正在读取项目……')}</DelayedStatus>
+        : <div className="customer-section"><DelayedStatus>{t('正在读取项目……')}</DelayedStatus></div>)}
       {route && project && <>
-        <ProjectBalance key={'balance-' + project.id} projectId={project.id} onOrders={orders}
-          onTopup={() => navigate({ billing: { kind: 'topup', id: project.id } })} />
         <WorkspaceSteps current={projectSteps.findIndex(([key]) => key === activeStep)} steps={projectSteps.map(([key, title]) => ({
-          title, action: () => chooseStep(key),
+          title: supplementing && key === 'upload' ? '补交资料' : title, action: () => chooseStep(key),
         }))} />
-        <div key={project.id} className="customer-step-content">
+        <ProjectSteps key={project.id}>
+          {activeStep === 'details' && project.file_count > 0 && <UploadPreview projectId={project.id} writing={!isAnalysis} />}
           {activeStep === 'details' && <div className="customer-section customer-project-details project-details-card">
             <h1 ref={heading} tabIndex={-1} className="visually-hidden">{t('项目资料')}</h1>
             <div className="customer-project-details-fields">
-              {landing?.failed && landing.projectId === project.id && <div className="customer-landing-error">
-                <p role="alert" className="error-panel">{t('暂时无法读取项目进度。')}</p>
-                <button type="button" onClick={retryLanding}>{t('重新读取')}</button>
-              </div>}
-              <ProjectDetails project={project} showHeading={false} showLanguage={!isThesis} onUpdated={details.refresh} registerLeaveGuard={registerLeaveGuard} />
-              {isThesis && hasAnalysisHistory && <button type="button" className="button-quiet" onClick={() => chooseStep('deliveries')}>{t('历史分析交付')}</button>}
+              <ProjectDetails customer project={project} showHeading={false} showLanguage={!isThesis} onUpdated={details.refresh} registerLeaveGuard={registerLeaveGuard} />
+              {(isSci || isThesis) && hasAnalysisHistory && <button type="button" className="button-quiet" onClick={() => chooseStep('deliveries')}>{t('历史分析交付')}</button>}
               {project.project_type === 'sci' && <CustomerSciSettings projectId={project.id} registerLeaveGuard={registerLeaveGuard}
                 onContinue={() => chooseStep('materials', true)} />}
               {isThesis && <CustomerThesisRequirements projectId={project.id}
@@ -420,7 +426,8 @@ export default function CustomerWorkspace() {
             </div>
             <footer className="customer-step-actions">
               {isThesis && <button type="button" className="button-accent" onClick={() => chooseStep('manuscripts', false, 'select')}>{t('去生成工作稿')}</button>}
-              <button type="button" className="button-primary" onClick={() => chooseStep(isAnalysis ? 'upload' : 'materials')}>{t('下一步 上传资料')}</button>
+              {isAnalysis ? <AnalysisNextStep projectId={project.id} onUpload={() => chooseStep('upload')} onSupplement={openSupplement} />
+                : <button type="button" className="button-primary" onClick={() => chooseStep('materials')}>{t('下一步 上传资料')}</button>}
             </footer>
           </div>}
           {isThesis && activeStep === 'school' && <section className="customer-section thesis-organizer">
@@ -432,7 +439,8 @@ export default function CustomerWorkspace() {
               : <SchoolTemplates projectId={project.id} active customerView registerLeaveGuard={registerLeaveGuard}
                   navigation={{view:templateView ?? 'detail', templateId:templateId ?? ''}}
                   onNavigate={({view, templateId}) => updatePaperRoute({schoolView:view, view:undefined, template:templateId || undefined}, true)}
-                  onAdopted={() => chooseStep('school', true)}/>) : <ModuleViews label={t('模板与资料整理')} lazy>
+                  onAdopted={() => chooseStep('school', true)}/>) : <ModuleViews label={t('模板与资料整理')} lazy
+                value={routeParams.get('view') ?? 'template'} onChange={view => updatePaperRoute({view:view === 'template' ? undefined : view}, true, true)}>
               <ModuleView id="template" title={t('学校模板')}>
                 <ThesisTemplateOrganizer projectId={project.id} registerLeaveGuard={registerLeaveGuard}
                   figureConfigRevision={figureConfigRevision}
@@ -446,7 +454,7 @@ export default function CustomerWorkspace() {
               <ModuleView id="figures" title={t('图件配置')}>
                 <CustomerSciResources projectType="thesis" projectId={project.id} registerLeaveGuard={registerLeaveGuard}
                   chapterRevision={chapterRevision} onSaved={() => setFigureConfigRevision(value => value + 1)}
-                  onFigures={() => chooseStep('thesis-figures')} />
+                  onTemplate={() => updatePaperRoute({view:undefined}, true, true)} onFigures={() => chooseStep('thesis-figures')} />
               </ModuleView>
             </ModuleViews>}
             {!schoolPanel && <footer className="customer-step-actions">
@@ -459,7 +467,7 @@ export default function CustomerWorkspace() {
               returnTarget, onReturn: href => followReturn(href), onSubmitted: finishSupplement, onProgress: () => chooseStep('progress'),
             } : undefined} />}
           {activeStep === 'requirements' && <CustomerRequirements projectId={project.id} headingRef={heading}
-            onSubmitted={() => chooseStep('progress', true)} registerLeaveGuard={registerLeaveGuard} />}
+            onSubmitted={() => { chooseStep('progress', true); setSubmitted(true) }} registerLeaveGuard={registerLeaveGuard} />}
           {activeStep === 'progress' && <CustomerProgress projectId={project.id} headingRef={heading} onRequirements={() => chooseStep('requirements')}
             onUpload={openSupplement} onDeliveries={() => chooseStep('deliveries')} registerLeaveGuard={registerLeaveGuard} />}
           {activeStep === 'deliveries' && <CustomerDeliveries projectId={project.id} headingRef={heading} showHeading={!isAnalysis}
@@ -493,9 +501,9 @@ export default function CustomerWorkspace() {
             <CustomerSciWorkflow key={project.id} project={project} headingRef={focusWritingHeading} params={manuscriptParams} onUpdateRoute={updatePaperRoute}
               legacyTaskId={isSci && requestedStep === 'tasks' ? routeParams.get('task') ?? undefined : undefined}
               onDetails={() => chooseStep('details')} onMaterials={() => chooseStep('materials')} onOrganizer={() => chooseStep(isSci ? 'sci-template' : 'school')}
-              onResources={isSci ? () => chooseStep('sci-template', false, 'resources') : undefined}
+              onResources={() => isSci ? chooseStep('sci-template', false, 'resources') : chooseStep('school', false, 'figures')}
               openSearch={oldLiterature || requestedStep === 'citations'} />}
-        </div>
+        </ProjectSteps>
       </>}
     </div>}
     {creating && <CustomerProjectCreate restored={creating === true ? undefined : creating}

@@ -1,6 +1,9 @@
+import ActionToast from '../../shared/components/ActionToast'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useEffect, useId, useRef, useState, type ReactNode, type Ref} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
+import {useListResult} from '../../shared/hooks/useListResult'
 import {apiError, safeError, useI18n} from '../../shared/i18n'
 import ManuscriptImage from '../manuscripts/ManuscriptImage'
 import {WorkspaceIcon} from '../projects/WorkspaceShell'
@@ -10,6 +13,7 @@ import {RESEARCH_TIMEOUT_MS, useResearchRead} from '../research-results/api'
 import type {Figure} from '../research-results/contracts'
 import {statusNames, type TaskStatus} from '../tasks/taskTypes'
 import type {PaperFile} from './paperMaterials'
+import {useStepRead} from './useStepRead'
 import './sciFigures.css'
 
 const pageSize = 20
@@ -111,25 +115,30 @@ export default function CustomerSciFigures({projectId, projectType = 'sci', head
   const lookup = useResearchRead<Figure>(saved ? `${url}/${encodeURIComponent(saved.id)}` : '', !!saved, pending)
   const receipt = lookup.valid ? lookup.data ?? saved : null
   const savedFinished = !!receipt && !pending(receipt)
-  const figures = useResearchRead<Page<SavedFigure>>(`${url}?page=${figurePage}&page_size=${pageSize}`, view === 'saved',
+  const figures = useStepRead<Page<SavedFigure>>(`${url}?page=${figurePage}&page_size=${pageSize}`, view === 'saved',
     result => result.items.some(pending), Number(savedFinished))
-  const listed = figures.data?.items ?? []
+  const figureList = useListResult(figures, view === 'saved', url) ?? (!saved ? figures.preview : null)
+  const listed = figures.error ? [] : figures.data?.items ?? []
   const listedReceipt = listed.find(row => row.root_id === receipt?.root_id)
-  const optimistic = receipt && figurePage === 1 && preferReceipt(receipt, listedReceipt) ? receipt : null
+  const optimistic = !figures.error && receipt && figurePage === 1 && preferReceipt(receipt, listedReceipt) ? receipt : null
   const available: SavedFigure[] = !optimistic ? listed : listedReceipt
     ? listed.map(row => row === listedReceipt ? optimistic : row)
     : [optimistic, ...listed]
+  const visibleRows = !figures.data && figureList ? figureList.items : available
   const figure = available.find(row => row.root_id === openRoot)
   const openReceipt = receipt?.root_id === openRoot ? receipt : null
   const waitingForNewFigure = !!openReceipt && pending(figure ?? openReceipt)
   const failedReplacement = figure?.task.status === 'succeeded' && openReceipt && openReceipt.id !== figure.id &&
     openReceipt.revision >= (figure.latest_revision ?? figure.revision) && failed(openReceipt)
-  const library = useResearchRead<AssemblyLibrary>(`${url}/assembly?page=${originalPage}&group_page=${groupPage}&page_size=${pageSize}`,
+  const library = useStepRead<AssemblyLibrary>(`${url}/assembly?page=${originalPage}&group_page=${groupPage}&page_size=${pageSize}`,
     true, result => result.has_pending, Number(savedFinished))
-  const unusedOriginals = library.data?.available
-  const groups = library.data?.groups
-  const savedGroup = groups?.items.find(group => group.root_id === openRoot)
   const busy = saving || !!cancelingRoot
+  // A mutation invalidates the old catalogue, whereas paging should keep both panes in place.
+  const lastLibrary = useListResult(library, !busy && view === 'compose', url)
+  const catalogue = library.error ? null : library.data ?? lastLibrary ?? library.preview
+  const unusedOriginals = catalogue?.available
+  const groups = catalogue?.groups
+  const savedGroup = library.data?.groups.items.find(group => group.root_id === openRoot)
   const canChoose = library.valid && !!library.data && !library.loading && !library.error && !busy
   const choices = layouts.filter(item => item.min <= selected.length && selected.length <= item.max)
   const columns = columnsFor(layout, selected.length)
@@ -325,18 +334,17 @@ export default function CustomerSciFigures({projectId, projectType = 'sci', head
       <div className="sci-assembly-sidebar">
         <FigurePane title={t('待拼原图')}>
           {library.error ? <p role="alert" className="error-panel">{t(library.error)} <button type="button" onClick={library.refresh}>{t('重试')}</button></p>
-            : !unusedOriginals ? <p role="status">{t('正在读取文件列表……')}</p>
+            : !unusedOriginals ? <DelayedStatus>{t('正在读取拼版列表……')}</DelayedStatus>
             : <>
               {unusedOriginals.items.length ? <ul className="sci-figure-choices">
                 {unusedOriginals.items.map((file, index) => <li key={file.id}>{originalChoice(file, originalName(file, index))}</li>)}
               </ul> : <p>{t(unusedOriginals.total || groups?.total ? '暂无待拼原图。' : '请在上传资料中添加 PNG、JPEG 或 TIFF 原图。')}</p>}
-              <FigurePager page={originalPage} total={unusedOriginals.total} busy={!canChoose} label="原图分页" onPage={setOriginalPage} />
+              <FigurePager page={unusedOriginals.page} total={unusedOriginals.total} busy={!canChoose} label="原图分页" onPage={setOriginalPage} />
             </>}
         </FigurePane>
         <FigurePane title={t('已拼图')}>
           {cancelError && !groups?.items.some(group => group.root_id === cancelError.rootId) &&
-            <p role="alert" className="error-panel">{t(cancelError.message)}</p>}
-          {!groups && !library.error && <p role="status">{t('正在读取拼版列表……')}</p>}
+            <ActionToast tone="error" onDismiss={() => setCancelError(null)}>{t(cancelError.message)}</ActionToast>}
           {groups && <>
             {groups.items.length ? <ul className="sci-assembly-groups">
               {groups.items.map(group => {
@@ -357,7 +365,7 @@ export default function CustomerSciFigures({projectId, projectType = 'sci', head
                         onClick={() => void cancelAssembly(group)}>{t(cancelingRoot === group.root_id ? '正在取消拼版……' : '取消拼版')}</button>
                     </div>}
                   </div>
-                  {cancelError?.rootId === group.root_id && <p role="alert" className="error-panel">{t(cancelError.message)}</p>}
+                  {cancelError?.rootId === group.root_id && <ActionToast tone="error" onDismiss={() => setCancelError(null)}>{t(cancelError.message)}</ActionToast>}
                   {current && <ul className="sci-assembly-originals">
                     {current.originals.map((file, index) => <li key={file.id}>{editingGroup
                       ? originalChoice(file, originalName(file, index)) : originalName(file, index)}</li>)}
@@ -367,11 +375,12 @@ export default function CustomerSciFigures({projectId, projectType = 'sci', head
                 </li>
               })}
             </ul> : <p className="muted">{t('暂无已拼图件。')}</p>}
-            <FigurePager page={groupPage} total={groups.total} busy={!canChoose} label="已拼图分页" onPage={setGroupPage} />
+            <FigurePager page={groups.page} total={groups.total} busy={!canChoose} label="已拼图分页" onPage={setGroupPage} />
           </>}
         </FigurePane>
       </div>
       <FigurePane title={t('拼版预览')}>
+        {!selected.length && <p className="muted">{t('需要在论文中配图时，选择一张或多张原图，保存为正图。无需配图可直接下一步。')}</p>}
         {selected.length > 0 && <>
           <div className="sci-figure-options">
             <label>{t('正图名称')}<input value={title} maxLength={200} disabled={busy} onChange={event => setTitle(event.target.value)} /></label>
@@ -419,26 +428,26 @@ export default function CustomerSciFigures({projectId, projectType = 'sci', head
             })}
           </ol>
         </>}
-        {error && <p role="alert" className="error-panel">{t(error)}</p>}
+        {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
       </FigurePane>
     </div> : <div className="sci-figure-columns">
       <FigurePane title={t('已保存正图')}>
         {figures.error && <p role="alert" className="error-panel">{t(figures.error)} <button type="button" onClick={figures.refresh}>{t('重试')}</button></p>}
-        {!figures.data && !figures.error && !available.length && <p role="status">{t('正在读取正图……')}</p>}
-        {figures.data && !available.length && <p>{t('此项目还没有保存正图。')}</p>}
-        {!!available.length && <ul className="sci-formal-figures">{available.map(row => <li key={row.root_id}>
-          <button type="button" className="button-quiet" aria-pressed={openRoot === row.root_id} onClick={() => setOpenRoot(row.root_id)}>
+        {!figureList && !figures.error && !available.length && !openRoot && <DelayedStatus>{t('正在读取正图……')}</DelayedStatus>}
+        {figureList && !visibleRows.length && <p>{t('此项目还没有保存正图。')}</p>}
+        {!!visibleRows.length && <ul className="sci-formal-figures" aria-busy={!!figureList && !figures.data}>{visibleRows.map(row => <li key={row.root_id}>
+          <button type="button" className="button-quiet" disabled={!!figureList && !figures.data} aria-pressed={openRoot === row.root_id} onClick={() => setOpenRoot(row.root_id)}>
             <strong>{row.config.title}</strong>
             <small>{t(statusNames[row.task.status as TaskStatus] ?? '待核对')}</small>
           </button>
         </li>)}</ul>}
-        {figures.data && <FigurePager page={figurePage} total={figures.data.total} busy={figures.loading} label="正图分页" onPage={page => {
+        {figureList && <FigurePager page={figureList.page} total={figureList.total} busy={figures.loading || !figures.data} label="正图分页" onPage={page => {
           setFigurePage(page); setOpenRoot('')
         }} />}
       </FigurePane>
       <FigurePane title={figure?.config.title ?? t('正图预览')}>
         {openReceipt && lookup.error && <p role="alert" className="error-panel">{t(lookup.error)} <button type="button" onClick={lookup.refresh}>{t('重试')}</button></p>}
-        {!figure && openRoot && figures.loading && <p role="status">{t('正在读取正图……')}</p>}
+        {!figure && openRoot && figures.loading && <DelayedStatus>{t('正在读取正图……')}</DelayedStatus>}
         {figure && pending(figure) && <p role="status">{t('正图正在生成，完成后可在资源配置中选用。')}</p>}
         {failedReplacement && <p role="alert" className="error-panel">{t(figureFailureMessage(openReceipt, '正图更新失败。仍可使用上一次生成的正图。'))}</p>}
         {figure && failed(figure) && <p role="alert" className="error-panel">{t(figureFailureMessage(figure, '正图生成未完成。可检查原图后重新保存。'))}</p>}
@@ -471,7 +480,7 @@ export default function CustomerSciFigures({projectId, projectType = 'sci', head
       {view === 'compose' && !!selected.length && <button type="button" className="button-primary" disabled={!canChoose || !title.trim() || !dirty}
         onClick={() => void save()}>{t(saving ? '正在保存……' : editing ? '保存修改' : '保存为正图')}</button>}
       <button type="button" className={view === 'compose' && selected.length ? 'button-quiet' : 'button-primary'} disabled={busy || waitingForNewFigure}
-        onClick={onContinue}>{t(projectType === 'thesis' ? '下一步 模板与资料整理' : '下一步 模板设定和资源配置')}</button>
+        onClick={onContinue}>{t(projectType === 'thesis' ? '下一步 模板与资料整理' : '下一步 论文模板与配图')}</button>
     </footer>
   </section>
 }

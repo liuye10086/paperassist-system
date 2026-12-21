@@ -12,7 +12,7 @@ it.each(['zh-CN','en'] as const)('shows the installed renderer4 and explanation5
  render(<InstalledConfigurationCapabilities catalog={{...testCatalog,installed:{...testCatalog.installed,templates}}}/>)
  expect(screen.getByText(locale==='en'?'Figure workbench templates (v1 to v4)':'图表工作台模板（v1至v4）')).toBeTruthy()
  expect(screen.getByText(locale==='en'?'Figure explanation templates (v1 to v5)':'图表解释模板（v1至v5）')).toBeTruthy()
- for(const template of templates)expect(screen.getByText(template)).toBeTruthy()
+ for(const template of templates)expect(screen.queryByText(template)).toBeNull()
 })
 
 it.each(['zh-CN','en'] as const)('retains labels for historical installed range identifiers (%s)',locale=>{
@@ -21,5 +21,5 @@ it.each(['zh-CN','en'] as const)('retains labels for historical installed range 
  render(<InstalledConfigurationCapabilities catalog={{...testCatalog,installed:{...testCatalog.installed,templates}}}/>)
  expect(screen.getByText(locale==='en'?'Figure workbench templates (v1 to v3)':'图表工作台模板（v1至v3）')).toBeTruthy()
  expect(screen.getByText(locale==='en'?'Figure explanation templates (v1 to v4)':'图表解释模板（v1至v4）')).toBeTruthy()
- for(const template of templates)expect(screen.getByText(template)).toBeTruthy()
+ for(const template of templates)expect(screen.queryByText(template)).toBeNull()
 })

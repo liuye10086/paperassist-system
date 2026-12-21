@@ -1,10 +1,25 @@
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import {apiFetch} from '../../shared/api/client'
 import BioImports from './BioImports'
 import {canLeaveDrafts,type LeaveGuard,type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner',onApiSessionChanged:()=>()=>{}}))
 afterEach(()=>{cleanup();sessionStorage.clear();vi.restoreAllMocks();vi.clearAllMocks()})
+
+it('keeps the dataset list visible while the next page is pending',async()=>{
+ let resolve!:(response:Response)=>void
+ vi.mocked(apiFetch).mockImplementation(async url=>url.endsWith('/files')?Response.json([]):new Promise<Response>(done=>{resolve=done}))
+ render(<BioImports projectId="p1" active analysisOnly sectioned navigation={{view:'bio-datasets',fileId:''}} onNavigate={vi.fn()}/>)
+ const data=(name:string)=>Response.json({items:[{id:name,name,current_version_id:'v1'}],total:6})
+ await act(async()=>resolve(data('example A')))
+ fireEvent.click(screen.getByRole('button',{name:'下一页'}))
+ expect(screen.getByRole('listitem').textContent).toContain('example A')
+ expect(screen.getByRole('listitem').closest('ul')?.hasAttribute('inert')).toBe(true)
+ expect(screen.queryByText('正在读取导入材料……')).toBeNull()
+ await act(async()=>resolve(data('example B')))
+ expect(screen.getByRole('listitem').textContent).toContain('example B')
+ expect(screen.getByRole('listitem').closest('ul')?.hasAttribute('inert')).toBe(false)
+})
 
 function singleCellEntry(count=2) {
  const files=['matrix.mtx','features.tsv','barcodes.tsv'].map((filename,i)=>({id:'f'+i,filename,file_type:'bio_component'}))
@@ -86,7 +101,7 @@ it('blocks navigation during a pending import even when the analyst accepts disc
  fireEvent.click(screen.getByRole('button',{name:'开始结构导入'}))
  await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.some(([,init])=>init?.method==='POST')).toBe(true))
  expect(leave()).toBe(false)
- expect(alert).toHaveBeenCalledOnce()
+ expect(alert).not.toHaveBeenCalled()
  expect(confirm).not.toHaveBeenCalled()
 })
 it('switches quality modules without stacking them or losing an import draft',async()=>{

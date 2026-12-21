@@ -1,3 +1,5 @@
+import ActionToast from '../../shared/components/ActionToast'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import '../research-results/researchLayout.css'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
 import PagedList from '../../shared/components/PagedList'
@@ -5,7 +7,7 @@ import {deliveryMemberContainsPdf as retiredCandidate} from '../../shared/pdfDel
 import ReadableDetails from '../../shared/components/ReadableDetails'
 import ReviewedRelease from '../analyst/ReviewedRelease'
 import {reportFiles,type ReportDelivery,type ReviewedPublication} from '../analyst/reportDelivery'
-import {useEffect,useId,useRef,useState,type ReactNode} from 'react'
+import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError,useI18n} from '../../shared/i18n'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
@@ -61,8 +63,10 @@ function Panel({reportDelivery,publishedSnapshotId,publishReviewed,publishing=fa
  const [view,setDeliveryView]=useState('')
  if(route!==destination){
   setRoute(destination);setReadId(snapshotId);setDeliveryView('')
+ }else if(analysisOnly&&!active&&snapshotId&&view){
+  // Reopening a link to the same delivery should show its record, even after browsing other tabs.
+  setDeliveryView('')
  }
- const publishHintId=useId()
  const child=useEmbeddedDraftGuard(registerLeaveGuard)
  const [savedDraft,setDraft]=useResearchDraft(projectId,`delivery:${deliveryId}`,emptyDraft)
  const [checked,setChecked]=useState<{signature:string;catalog:DeliveryCandidates;snapshot:DeliveryPreview}|null>(null)
@@ -76,18 +80,19 @@ function Panel({reportDelivery,publishedSnapshotId,publishReviewed,publishing=fa
  const freeze=useDeliveryOperation<DeliverySnapshot>(projectId,deliveryId,'freeze',result=>showSaved(result.id))
  useEffect(()=>onApiSessionChanged(()=>{previewController.current?.abort();setValid(false);setChecked(null)}),[])
  const enabled=active&&valid&&freeze.valid
- const catalog=useDeliveryRead(enabled?JSON.stringify([base,reload]):null,async signal=>{
+ const retain=valid&&freeze.valid&&(analysisOnly||active)
+ const catalog=useDeliveryRead(retain?JSON.stringify([base,reload]):null,async signal=>{
   const [candidates,snapshots]=await Promise.all([
    intakeRequest<DeliveryCandidates>(base+'/candidates',{signal}),
    intakeRequest<{items:DeliverySnapshot[]}>(base+'/snapshots',{signal}),
   ])
   return {candidates,history:snapshots.items}
- },'交付来源读取失败，请重试。')
- const detail=useDeliveryRead(enabled&&readId?JSON.stringify([base,reload,readId]):null,async signal=>{
+ },'交付来源读取失败，请重试。',undefined,active)
+ const detail=useDeliveryRead(retain&&readId?JSON.stringify([base,reload,readId]):null,async signal=>{
   const value=await intakeRequest<DeliverySnapshot>(base+'/snapshots/'+encodeURIComponent(readId),{signal})
   if(value.id!==readId)throw Error('Snapshot identity mismatch')
   return value
- },'固定快照读取失败，请重新核对。')
+ },'固定快照读取失败，请重新核对。',undefined,active)
  const history=catalog.data?.history??[],latest=history[0],candidates=catalog.data?.candidates
  const selected=candidates&&detail.data?.id===readId?detail.data:null
  const hasDraft=JSON.stringify(savedDraft)!==JSON.stringify(emptyDraft())
@@ -105,7 +110,7 @@ function Panel({reportDelivery,publishedSnapshotId,publishReviewed,publishing=fa
   ...(first ? {requirement_version_id:first,opinion_round:'分析交付'} : {}),
   ...(linked ? {members:linked.members,change_note:t('首次交付 {name}',{name:linked.name})} : {})}
  const signature=JSON.stringify([draft,requiredVersionId,readId])
- const initial=useDeliveryRead(enabled&&first&&linked&&!freeze.unknown?JSON.stringify([base,signature,reload]):null,
+ const initial=useDeliveryRead(enabled&&!catalog.loading&&first&&linked&&!freeze.unknown?JSON.stringify([base,signature,reload]):null,
   signal=>intakeRequest<DeliveryPreview>(base+'/snapshots/preview',{...jsonRequest(draft),signal}),
   '核对失败，草稿已保留。')
  const preview=checked?.signature===signature&&checked.catalog===candidates?checked.snapshot:initial.data
@@ -134,7 +139,7 @@ function Panel({reportDelivery,publishedSnapshotId,publishReviewed,publishing=fa
    return {containsPdf:result.members.some(retiredCandidate)}
   },'固定交付快照读取失败，请重试。')
  const freezeCheck=retryCheck.data
- const error=catalog.error||detail.error||retryCheck.error||checkError||(!preview&&initial.error)||publicationError
+ const error=catalog.error||detail.error||retryCheck.error||checkError||(!preview&&initial.error)
  const ready=!retiredPdf&&!pdfRequired&&!!draft.requirement_version_id&&(requiredVersionId===undefined||draft.requirement_version_id===requiredVersionId)&&!!draft.change_note.trim()&&!!draft.opinion_round.trim()&&!!draft.members.length&&(!draft.opinion_round_id||!!draft.opinion_round_event_id)&&(!analysisOnly||!draft.members.some(member=>member.kind==='manuscript_export'))
  async function check(){
   if(blocked||!ready||!candidates||previewController.current)return
@@ -153,8 +158,9 @@ function Panel({reportDelivery,publishedSnapshotId,publishReviewed,publishing=fa
  }
  const round=candidates?.opinion_rounds?.find(r=>r.id===draft.opinion_round_id)
  if(!valid||!freeze.valid)return <p role="alert">{t('会话已改变，请重新打开项目。')}</p>
- const refresh=<button type="button" disabled={busy} onClick={()=>{if(!child.canReplace())return;setChecked(null);setCheckError('');setReload(r=>r+1)}}>{t(analysisOnly?'刷新交付记录':'读取服务器历史并保留草稿')}</button>
- const count=<span>{t('已选择成员数')} <output aria-label={t('已选择成员数')}>{draft.members.length}</output></span>
+ const refresh=<button type="button" disabled={busy} aria-label={analysisOnly?t('刷新交付记录'):undefined} onClick={()=>{if(!child.canReplace())return;setChecked(null);setCheckError('');setReload(r=>r+1)}}>{t(analysisOnly?'刷新':'读取服务器历史并保留草稿')}</button>
+ const countLabel=t(analysisOnly?'已选文件':'已选择成员数')
+ const count=<span>{countLabel} <output aria-label={countLabel}>{draft.members.length}</output></span>
  const snapshotLabel=(s:DeliverySnapshot)=>[t(stageName(s.stage)),!analysisOnly&&`${t('版本')} ${s.revision}`,new Date(s.created_at).toLocaleString(locale)].filter(Boolean).join(' · ')
  const openSnapshot=(id:string)=>{
   if(busy||!child.canReplace())return false
@@ -220,7 +226,7 @@ function Panel({reportDelivery,publishedSnapshotId,publishReviewed,publishing=fa
   preview.requirement_version_id===requiredVersionId && preview.members.length===draft.members.length &&
   draft.members.every(m=>preview.members.some(p=>selectionKey(m)===selectionKey(p.selection))) &&
   preview.preview_sha256?.match(/^[a-f0-9]{64}$/)?.[0]
- const checkButton=<button type="button" className={analysisOnly&&!canFreeze?'button-primary':undefined} disabled={blocked||!ready} onClick={()=>void check()}>{t('核对所选成员与缺口')}</button>
+ const checkButton=<button type="button" className={analysisOnly&&!canFreeze?'button-primary':undefined} disabled={blocked||!ready} onClick={()=>void check()}>{t(analysisOnly?'核对文件':'核对所选成员与缺口')}</button>
  const freezeButton=canFreeze&&<button type="button" className={analysisOnly&&!releaseHash?'button-primary':undefined} disabled={blocked} onClick={()=>{if(child.canReplace())void freeze.submit('freeze',base+'/snapshots',draft,base+'/snapshots/requests/{key}')}}>{t(releaseHash?'仅保存交付版本':analysisOnly?'确认交付内容':'冻结本次交付快照')}</button>
  const operationStatus=<>{freeze.unknown&&(retiredFreeze||freezeCheck?.containsPdf)&&<p>{t('此历史交付包含 PDF，仅保留状态与原请求查询。')}</p>}<OperationStatus operation={{...freeze,retryable:freeze.retryable&&!retiredFreeze&&!loading&&!!candidates&&!!freezeCheck&&!freezeCheck.containsPdf}}/></>
 
@@ -228,18 +234,18 @@ function Panel({reportDelivery,publishedSnapshotId,publishReviewed,publishing=fa
   const canEdit=!!candidates&&(!latest||hasDraft||editing||!!revision)
   const waitForRequirement=requiredVersionId===''
   const moveToPublication=<button type="button" onClick={()=>setDeliveryView('snapshot')}>{t('查看已确认的交付内容')}</button>
-  return <section hidden={!active} className="analyst-delivery-panel" aria-busy={loading||freeze.busy}>
-   {error&&<p role="alert" className="error-panel">{t(error)}</p>}
+  return <section hidden={!active} className="analyst-delivery-panel admin-selects" aria-busy={loading||freeze.busy} inert={!!(catalog.stale||detail.stale)}>
+   {error&&(error === checkError ? <ActionToast tone="error">{t(error)}</ActionToast> : <p role="alert" className="error-panel">{t(error)}</p>)}
    {revision&&deliveryView==='candidates'&&<p className="analyst-delivery-hint">{t(latest.requirement_version_id!==requiredVersionId
     ?'已关联客户最新需求，未沿用旧需求的文件和说明。':'正在准备修订交付，已发布的文件保持不变。')}</p>}
    {reportDelivery && candidates && !linked && !view && <p className="analyst-delivery-hint">{t(hasDraft
      ? '已保留交付草稿，请手动选择要追加的文件。' : latest&&!revision ? '已有交付版本，请核对后准备修订交付。'
-     : '需求或报告已变化，请从交付候选中重新选择。')}</p>}
-   {initial.loading && <p role="status">{t('正在核对交付内容……')}</p>}
+     : '需求或报告已变化，请重新选择文件。')}</p>}
+   {initial.loading && <DelayedStatus>{t('正在核对交付内容……')}</DelayedStatus>}
    <ModuleViews label={t('交付流程')} value={deliveryView} onChange={setDeliveryView}>
-    <ModuleView id="candidates" title={t('交付候选')}>
-     <div className="analyst-delivery-bar"><p>{t('勾选本次要交付的文件。')}</p>{refresh}</div>
-     {!candidates&&loading&&<p role="status">{t('正在读取交付候选……')}</p>}
+    <ModuleView id="candidates" title={t('选择文件')}>
+     <div className="analyst-delivery-bar">{count}{refresh}</div>
+     {!candidates&&loading&&<DelayedStatus>{t('正在读取交付文件……')}</DelayedStatus>}
      {candidates&&!available.length&&<p className="analyst-delivery-hint">{t('暂无可选的交付文件。')}</p>}
      {candidates&&(available.length>0||missing.length>0)&&<fieldset className="analyst-delivery-candidates" disabled={blocked||!canEdit||waitForRequirement}>
       {(['succeeded','existing_upload'] as const).map(status=>{
@@ -252,7 +258,7 @@ function Panel({reportDelivery,publishedSnapshotId,publishReviewed,publishing=fa
       {missing}
      </fieldset>}
      {waitForRequirement?<p className="analyst-delivery-hint">{t('客户尚未提交需求。')}</p>:candidates&&
-      <div className="analyst-delivery-bar analyst-delivery-footer">{count}{canEdit
+      <div className="analyst-delivery-bar analyst-delivery-footer">{canEdit
        ?<button type="button" className="button-primary" disabled={blocked||!draft.members.length} onClick={()=>setDeliveryView('draft')}>{t('下一步：核对交付内容')}</button>
        :moveToPublication}</div>}
     </ModuleView>
@@ -263,10 +269,8 @@ function Panel({reportDelivery,publishedSnapshotId,publishReviewed,publishing=fa
        {canFreeze&&<SnapshotFacts snapshot={preview} candidates={available}/>}
       </div>
       <div className="analyst-delivery-bar">
-       <span>{count}{!ready&&<small> · {t('请先选定成员并填写本次修改说明。')}</small>}</span>
-       <div className="analyst-delivery-actions">{!canFreeze&&checkButton}{freezeButton}{!releaseHash&&renderSnapshotActions&&<>
-        <span className="analyst-delivery-hint" id={publishHintId}>{t('先确认交付内容')}</span>
-        <button type="button" disabled aria-describedby={publishHintId}>{t('发布给客户')}</button></>}</div>
+       <span>{count}{!ready&&<small> · {t('请选择文件并填写修改说明。')}</small>}</span>
+       <div className="analyst-delivery-actions">{!canFreeze&&checkButton}{freezeButton}</div>
       </div>
       {releaseHash && preview && <ReviewedRelease key={releaseHash} disabled={blocked} unresolved={unresolved}
        name={linked?.name || singleDeliveryTitle(preview.members) || t('分析交付（{count} 个文件）',{count:preview.members.length})}
@@ -282,14 +286,14 @@ function Panel({reportDelivery,publishedSnapshotId,publishReviewed,publishing=fa
     <ModuleView id="snapshot" title={t('发布交付')}>
      <div className="analyst-delivery-module">
       {history.length>0?<div className="analyst-delivery-row">
-       <label>{t('已确认的交付内容')}<select value={readId} onChange={e=>openSnapshot(e.target.value)} disabled={blocked}>
+       <label>{t('交付版本')}<select value={readId} onChange={e=>openSnapshot(e.target.value)} disabled={blocked}>
         <option value="" disabled>{t('请选择交付内容')}</option>
         {history.map(s=><option key={s.id} value={s.id}>{snapshotLabel(s)}</option>)}
        </select></label>
        {startRevision}
       </div>:candidates&&<div className="analyst-delivery-bar"><p>{t('请先确认交付内容。')}</p>
        <button type="button" onClick={()=>setDeliveryView('draft')}>{t('去核对交付内容')}</button></div>}
-      {readId&&!visibleSnapshot&&!error&&<p role="status">{t('正在读取交付记录……')}</p>}
+      {readId&&!visibleSnapshot&&!error&&<DelayedStatus>{t('正在读取交付记录……')}</DelayedStatus>}
       {visibleSnapshot&&<>
        {renderSnapshotActions?.(visibleSnapshot)}
        {olderSnapshot}
@@ -297,7 +301,7 @@ function Panel({reportDelivery,publishedSnapshotId,publishReviewed,publishing=fa
         <AnalystZip key={visibleSnapshot.id+':'+visibleSnapshot.sha256} projectId={projectId}
          deliveryId={deliveryId} snapshot={visibleSnapshot} active={active&&valid&&deliveryView==='snapshot'}
          registerLeaveGuard={child.register}/>
-        <a href={deliveryHref(projectId,deliveryId,visibleSnapshot.id)}>{t('此快照的固定链接')}</a>
+        <a href={deliveryHref(projectId,deliveryId,visibleSnapshot.id)}>{t('交付链接')}</a>
        </div>
        <SnapshotFacts snapshot={visibleSnapshot} candidates={available}/>
       </>}
@@ -330,7 +334,7 @@ function Panel({reportDelivery,publishedSnapshotId,publishReviewed,publishing=fa
  </section>
 }
 function SnapshotFacts({snapshot:s,candidates}:{snapshot:DeliverySnapshot;candidates?:Candidate[]}){
- const{t,locale}=useI18n()
+ const{t}=useI18n()
  const memberLabel=(member:DeliverySnapshot['members'][number])=>member.display_name??candidates?.find(c=>selectionKey(c.selection)===selectionKey(member.selection))?.label??(candidates?t('交付文件'):member.name)
  function displayNotice(text:string){
   if(s.manual_quality_items?.includes(text))return text
@@ -348,18 +352,20 @@ function SnapshotFacts({snapshot:s,candidates}:{snapshot:DeliverySnapshot;candid
  </>
  if(candidates)return <section aria-label={t('交付内容与缺口核对')} className="analyst-delivery-review">
   <div className="analyst-delivery-bar">
-   <h3>{t(s.sha256?'已确认的交付内容':'交付内容尚未确认')}</h3>
+   <h3>{t(s.sha256?'交付文件':'交付内容尚未确认')} · {s.members.length}</h3>
    <span className={`status-badge analyst-delivery-completeness${s.completeness==='complete'?' is-complete':''}`}>{t(completenessLabels[s.completeness])}</span>
   </div>
-  <p className="analyst-delivery-hint">{t(stageName(s.stage))}{s.created_at&&` · ${new Date(s.created_at).toLocaleString(locale)}`} · {t('已选择成员数')} {s.members.length}</p>
   <PagedList items={s.members} pageSize={8}>{rows=><ul className="analyst-delivery-members">{rows.map(m=><li key={m.id}>
    <strong>{memberLabel(m)}</strong><span>{t(formatName(m.format))}</span>
    {m.download_url&&!retiredCandidate(m)&&<ProjectDownloadLink href={m.download_url} filename={memberLabel(m)} ariaLabel={`${t('下载已有成员')} ${memberLabel(m)}`}>{t('下载')}</ProjectDownloadLink>}
   </li>)}</ul>}</PagedList>
   {review}
-  {s.sha256&&<ModuleViews label={t('快照资料')} lazy>
+  {s.sha256&&<ModuleViews label={t('交付详情')} lazy>
    <ModuleView id="changes" title={t('本次调整')}>
-    <p>{s.change_note}</p><p>{t('新增')} {s.changes.added.length} · {t('移除')} {s.changes.removed.length} · {t('替换')} {s.changes.replaced.length}</p>
+    <p>{s.change_note}</p>
+    {s.stage!=='first'&&<p>{[s.changes.added.length&&`${t('新增')} ${s.changes.added.length}`,
+      s.changes.removed.length&&`${t('移除')} ${s.changes.removed.length}`,
+      s.changes.replaced.length&&`${t('替换')} ${s.changes.replaced.length}`].filter(Boolean).join(' · ')}</p>}
    </ModuleView>
    <ModuleView id="source" title={t('质量与限制')}>
     <p>{t('本次必需格式')} {s.required_formats.map(format=>t(formatName(format))).join('、')||t('未指定')}</p>

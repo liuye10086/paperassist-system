@@ -1,6 +1,5 @@
 export const fileLibraryMessages: Record<string, string> = {
   '上传批次：{date} · 本批登记 {count} 项 · 第 {position} 项': 'Upload batch: {date} · {count} registered items · Item {position}',
-  '未记录上传批次': 'Upload batch not recorded',
   '文件详情': 'File details',
   '文件详情 {name}': 'File details {name}',
   '文件分页': 'File pagination',
@@ -25,9 +24,7 @@ export const fileLibraryMessages: Record<string, string> = {
   '已记录上传者': 'Uploader recorded',
   '未记录上传者': 'Uploader not recorded',
   '既有预览：前 {count} 行': 'Existing preview: first {count} rows',
-  '此文件没有可用的既有预览。': 'This file has no available preview.',
   '历史 Excel 读取链未记录精确解析版本。预览不代表完整数据。': 'The historical Excel reader did not record an exact parser version. The preview does not represent the complete data.',
-  '用途用于整理资料，不会更改分析配置或已有成果。': 'Purposes organize materials without changing analysis setups or existing results.',
   '保存用途': 'Save purposes',
   '正在保存用途……': 'Saving purposes…',
   '文件用途已保存。': 'File purposes saved.',

@@ -108,12 +108,19 @@ def test_fresh_collector_receipt_stale_malformed_wrong_environment_and_db_unavai
         assert client.get(PUBLIC).json()['status'] == 'service_unavailable'
 
 
+def test_default_runtime_does_not_read_development_observations():
+    from app.domain import runtime_status as runtime
+    assert runtime.control_directory() is None
+    assert runtime.public_status()['reason'] == 'runtime_control_not_configured'
+
+
 def test_control_unset_preserves_business_behavior_and_unknown_control_fails_closed(admin, control, monkeypatch):
     control('maintenance.json', mode='normal', updated_at='invalid', retry_after_seconds=30)
     response = admin.post('/api/v1/projects', json=dict(name='blocked',research_topic='blocked',project_type='sci'))
     assert response.status_code == 503
     assert response.json()['detail']['code'] == 'service_unavailable'
-    monkeypatch.delenv('PAPERASSIST_RUNTIME_CONTROL_DIR')
+    # An empty override keeps a developer's .env from supplying a different control directory.
+    monkeypatch.setenv('PAPERASSIST_RUNTIME_CONTROL_DIR', '')
     assert admin.get(PUBLIC).json()['status'] == 'normal'
     assert admin.post('/api/v1/projects', json=dict(name='normal',research_topic='normal',project_type='sci')).status_code == 201
 

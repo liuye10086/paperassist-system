@@ -9,6 +9,21 @@ import pytest
 ROOT='/api/v1/admin/usage/summaries'
 
 
+def test_admin_group_labels_stay_outside_frozen_usage_and_do_not_expose_research(admin, accounts):
+    owner = accounts[2]['id']
+    project, task = seed_task(owner)
+    seed_call(owner, project, task)
+    endpoint = '/api/v1/admin/usage'
+    users = admin.get(endpoint, params={'group_by': 'user'}).json()
+    assert users['group_labels'][owner]['label'] == accounts[2]['email']
+    saved = admin.post(ROOT, json={'group_by': 'task'}).json()
+    result = admin.get(ROOT + '/' + saved['id'])
+    assert result.json()['group_labels'][task]['label'] == 'boxplot'
+    assert 'PRIVATE' not in result.text
+    assert result.json()['result'] == saved['result']
+    assert admin.post(ROOT + '/' + saved['id'] + '/verify', json={}).json()['verified']
+
+
 def test_tool_configuration_is_distinct_from_actual_evidence(admin,accounts):
     owner=accounts[2]['id'];project,task=seed_task(owner);seed_call(owner,project,task,tool=True)
     result=admin.get('/api/v1/admin/usage',params={'user_id':owner}).json()['summary']

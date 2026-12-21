@@ -1,13 +1,83 @@
-.configuration-layered { padding:24px; border-radius:16px; background:var(--surface,#fff); }
-.configuration-layered .configuration-view-intro { margin:0 0 20px; color:var(--configuration-muted); font-size:14px; }
-.configuration-layered .configuration-view-nav { display:flex; flex-wrap:wrap; gap:8px; padding-bottom:18px; border-bottom:1px solid var(--configuration-border); }
-.configuration-layered .configuration-view-nav button { padding:9px 14px; font-size:13px; }
-.configuration-layered .configuration-view { margin:24px 0 0; min-width:0; }
-.configuration-layered .configuration-view[hidden],.configuration-layered fieldset[hidden] { display:none; }
-.configuration-layered .configuration-view>h3:first-child { margin-top:0; }
-.configuration-layered .configuration-history { padding:16px 0; }
-.configuration-layered .configuration-history button { margin-left:auto; }
-.configuration-layered .configuration-switch { padding:20px; border:1px solid var(--configuration-border); border-radius:12px; background:#F8FAF6; }
-.configuration-layered .configuration-domain-nav { gap:8px; }
-.configuration-layered .configuration-domain-nav button { font-size:13px; padding:8px 11px; }
-@media(max-width:767px){.configuration-layered{padding:16px;}.configuration-layered .configuration-view-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}.configuration-layered .configuration-switch{padding:14px;}.configuration-layered .configuration-history button{margin-left:0;}}
+.configuration-layered .admin-account-toolbar { align-items: center; }
+.configuration-layered .configuration-view[hidden], .configuration-layered fieldset[hidden] { display: none; }
+.configuration-panel .configuration-summary,
+.configuration-summary > div,
+.configuration-actions,
+.configuration-domain-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.configuration-summary {
+  justify-content: space-between;
+  padding: 14px 16px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.configuration-summary time, .configuration-summary strong { font-size: 15px; font-weight: 600; }
+.configuration-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.configuration-status[data-current=true] { background: var(--success-soft); color: var(--success); }
+.configuration-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.configuration-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0 0;
+}
+.configuration-metrics > div { padding: 16px; border: 1px solid var(--border); border-radius: 10px; }
+.configuration-metrics dt, .configuration-panel small, .configuration-switch p { font-size: 13px; color: var(--muted-foreground); }
+.configuration-metrics dd { margin: 6px 0 0; font-size: 20px; font-weight: 600; color: var(--primary); }
+.configuration-list .admin-account-toolbar { margin-bottom: 12px; }
+.configuration-list .operations-table-scroll table { min-width: 0; }
+.configuration-list .usage-action button { white-space: nowrap; min-height: 32px; padding: 5px 10px; font-size: 13px; }
+.configuration-panel .operations-table-scroll td { white-space: pre-wrap; }
+.configuration-panel .configuration-diff th:last-child { width: auto; }
+.configuration-diff th[scope=row] { text-align: start; }
+.configuration-placeholder { display: grid; justify-items: center; padding: 24px 12px; color: var(--muted-foreground); }
+.configuration-actions, .configuration-domain-nav { margin: 14px 0; gap: 8px; }
+.configuration-domain-nav button { font-size: 13px; padding: 7px 11px; }
+.configuration-domain-nav button[aria-pressed=true] { color: var(--primary); background: var(--accent-surface); border-color: var(--primary); }
+.configuration-view fieldset { margin: 0 0 12px; padding: 16px; min-width: 0; border-radius: 10px; border: 1px solid var(--border); }
+.configuration-view fieldset section > :first-child { margin-top: 0; }
+.configuration-view fieldset label, .configuration-switch label { margin: 12px 0; }
+.configuration-view fieldset :is(input:not([type=checkbox]), select, textarea), .configuration-switch textarea { width: 100%; }
+.configuration-view textarea { resize: vertical; min-height: 100px; }
+.configuration-view .configuration-check small { flex-basis: 100%; }
+.configuration-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px 24px; align-items: start; }
+.configuration-view .configuration-fields > label { margin: 0; }
+.configuration-category { padding: 14px 0; border-bottom: 1px solid var(--border); }
+.configuration-switch { max-width: 840px; margin: 18px 0 0; }
+.configuration-validation, .configuration-view [role=status] { margin-top: 16px; }
+.configuration-validation > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); }
+.configuration-validation > div:first-child { background: var(--secondary); border-radius: 8px; border: 0; }
+.configuration-validation [role=alert] { color: var(--destructive); }
+@container adminReport (max-width: 760px) {
+  .configuration-fields { grid-template-columns: minmax(0, 1fr); }
+  .configuration-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .configuration-metrics > div { padding: 12px; }
+  .configuration-metrics dd { font-size: 17px; }
+  .configuration-diff th[scope=row], .configuration-list .usage-action { grid-column: 1 / -1; }
+  .configuration-panel .configuration-diff th[scope=row] { padding: 0; text-align: start; }
+  .configuration-list .usage-action::before { display: none !important; }
+  .configuration-domain-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container adminReport (max-width: 510px) {
+  .configuration-panel .usage-navigation .usage-view-tabs button:last-child { grid-column: 1 / -1; }
+  .configuration-list .admin-account-toolbar { gap: 8px; }
+  .configuration-panel .admin-search-fields button { flex: 1; }
+  .configuration-summary button { width: 100%; }
+  .configuration-view fieldset { padding: 12px; }
+}

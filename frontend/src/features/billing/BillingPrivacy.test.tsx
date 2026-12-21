@@ -119,7 +119,8 @@ it('keeps personal storage available without requesting model usage for an analy
   render(<AuthIdentityContext.Provider value={{ id: 'u1', email: 'analyst@example.test', role: 'analyst' }}>
     <OperationsWorkspace><p>项目工作区内容</p></OperationsWorkspace>
   </AuthIdentityContext.Provider>)
-  fireEvent.click(screen.getByRole('button', { name: '本人用量' }))
-  await screen.findByRole('heading', { name: '本人存储' })
+  fireEvent.click(screen.getByRole('button', { name: '我的存储' }))
+  await screen.findByRole('heading', { name: '我的存储' })
+  expect(fetch.mock.calls.some(([url]) => url === '/api/v1/me/storage')).toBe(true)
   expect(fetch.mock.calls.some(args => String(args[0]).includes('/me/usage'))).toBe(false)
 })

@@ -7,3 +7,108 @@
 .storage-panel small { display:block; }
 .storage-summary { display:grid; grid-template-columns:max-content 1fr; gap:.5rem 1rem; }.storage-summary dd {margin:0;}
 .storage-deletion {border-top:1px solid #d8ded7;margin-top:1.5rem;padding-top:.5rem;}.storage-deletion fieldset {border:0;padding:0;}.storage-panel [hidden] {display:none;}
+
+.analyst-storage header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.operations-workspace .analyst-storage h1 { margin: 0; font-size: 20px; }
+.usage-dashboard.analyst-storage .usage-highlights {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: var(--card);
+}
+@container usageDashboard (max-width: 560px) {
+  .usage-dashboard.analyst-storage .usage-highlights { grid-template-columns: 1fr; gap: 16px; }
+  .analyst-storage .usage-highlights > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; border: 0; }
+  .analyst-storage .usage-highlights dd { margin: 0; }
+}
+
+/* Administrator reports share the usage navigation and responsive table rules. */
+.storage-governance .storage-inline,
+.storage-governance .usage-breakdowns header,
+.storage-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.storage-governance > .usage-navigation > .storage-inline,
+.storage-overview .storage-inline .detail-trigger { margin-inline-start: auto; }
+.storage-governance .usage-breakdowns header { justify-content: space-between; }
+.storage-overview .usage-breakdowns dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.storage-overview .usage-breakdowns section > small:last-child { margin-top: auto; }
+.storage-overview progress { width: 100%; height: 9px; accent-color: var(--primary); }
+.storage-empty { padding: 36px 12px; color: var(--muted-foreground); text-align: center; }
+.storage-status:is([data-state=normal], [data-state=sufficient], [data-state=current],
+  [data-state=complete], [data-state=available], [data-state=passed]) {
+  --status-ink: var(--success);
+  --status-surface: var(--success-soft);
+}
+.storage-status:is([data-state=warning], [data-state=unknown], [data-state=unresolved], [data-state=unavailable]) {
+  --status-ink: var(--warning);
+  --status-surface: var(--warning-soft);
+}
+.storage-status:is([data-state=insufficient], [data-state=exceeded], [data-state=failed]) {
+  --status-ink: var(--destructive);
+  --status-surface: var(--destructive-soft);
+}
+.storage-status[data-state=enforced] { --status-ink: var(--info); --status-surface: var(--info-soft); }
+.storage-governance .storage-resume { justify-content: end; margin-bottom: 12px; }
+.storage-records .admin-account-toolbar { align-items: center; margin-bottom: 12px; }
+.storage-records .admin-account-toolbar :is(input, select, button) { font-size: 13px; }
+.storage-governance .storage-records .admin-filter-options select { min-width: 96px; }
+.storage-governance .error-panel { margin-block: 12px; }
+.storage-scope { display: inline-flex; flex-wrap: nowrap; gap: 6px; max-width: 100%; overflow-wrap: anywhere; }
+.storage-scope > span { min-width: 0; }
+.storage-scope .copy-reference { flex: none; }
+.storage-scope small { display: block; color: var(--muted-foreground); }
+.storage-governance .storage-records table { min-width: 750px; }
+.storage-records:not(.storage-audit) th:first-child { width: 30%; }
+.storage-records:not(.storage-audit) th:nth-child(3) { width: 20%; }
+.storage-records:not(.storage-audit) th:nth-child(4) { width: 20%; }
+.storage-audit th:nth-child(2) { width: 24%; }
+.storage-audit .operations-reason { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.storage-audit .storage-status { margin-top: 4px; }
+.storage-audit-dialog .detail-body > .copy-reference { margin-top: 12px; }
+dialog.storage-quota-dialog, dialog.storage-audit-dialog { width: min(560px, 94vw); }
+.storage-governance .storage-quota-dialog h2 { margin: 0; font-size: 19px; }
+.storage-quota-dialog .detail-close { font-size: 22px; }
+.storage-quota-dialog fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 16px;
+  min-width: 0;
+  border: 0;
+  margin: 16px 0 8px;
+  padding: 0;
+}
+.admin-workbench .operations-workspace .storage-quota-dialog fieldset label:has(> :is(input, textarea, select)) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  align-content: end;
+}
+.storage-quota-dialog label:last-child { grid-column: 1 / -1; }
+.storage-quota-dialog :is(input, textarea, select) { width: 100%; }
+.storage-quota-dialog select { position: relative; padding-inline-end: 26px; text-align: start; }
+.storage-quota-dialog .detail-body > div:last-child { justify-content: end; margin-top: 16px; }
+@container usageDashboard (min-width: 721px) {
+  .storage-inventory .usage-highlights { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@container usageDashboard (max-width: 720px) {
+  .storage-inventory .usage-highlights > div:nth-child(5) { border: 0; }
+}
+@container adminReport (max-width: 760px) {
+  .storage-governance .storage-records .operations-table-scroll { max-block-size: none; }
+  .storage-governance .storage-records .operations-table-scroll table { min-width: 0; }
+  .storage-audit td:nth-child(5) { align-self: center; }
+  .storage-records .admin-account-toolbar { gap: 8px; }
+  .storage-records .admin-search-fields { width: 100%; }
+  .storage-records .admin-search-fields label { flex: 1; }
+  .storage-records .admin-search-fields input[type=search] { flex: 1; width: 0; }
+}
+@container adminReport (max-width: 510px) {
+  .storage-quota-dialog fieldset { grid-template-columns: minmax(0, 1fr); }
+  .storage-records .admin-search-fields label { flex-basis: 100%; }
+  .storage-records .admin-search-fields button { flex: 1; }
+  .storage-governance .usage-navigation > .storage-inline { margin-top: 4px; }
+  .storage-governance .usage-navigation .usage-view-tabs button:last-child { grid-column: 1 / -1; }
+}

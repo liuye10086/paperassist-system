@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import DetailDialog from '../../shared/components/DetailDialog'
 import PagedList from '../../shared/components/PagedList'
 import {protocolLabel,sheetStates} from '../../shared/i18n/protocolLabels'
@@ -241,8 +243,8 @@ function Panel({ projectId, fileId, filename, active, onUnavailable, registerLea
      })})
     }}
   />}
-  {submission.error&&<p role="alert" className="error-panel">{t(submission.error)}</p>}
-  {error && <p className="error-panel" role="alert">{t(error)}</p>}{notice && <p role="status">{t(notice)}</p>}{!valid && <p role="alert">{t('结构来源不可用，请重新选择文件。')}</p>}
+  {submission.error&&<ActionToast tone="error">{t(submission.error)}</ActionToast>}
+  {error && <p className="error-panel" role="alert">{t(error)}</p>}{notice && <ActionToast onDismiss={() => setNotice('')}>{t(notice)}</ActionToast>}{!valid && <p role="alert">{t('结构来源不可用，请重新选择文件。')}</p>}
   {list && valid && <><ul className="structure-version-list">{list.items.map(v => <li key={v.id}><button aria-pressed={selected?.id === v.id} onClick={() => choose(v)}>{readerView?t('结构解析'):t('结构版本 {version}',{version:v.version})} · {t(statusNames[v.task.status])}</button><time dateTime={v.created_at}>{new Date(v.created_at).toLocaleString(locale)}</time>{v.task.error_code && <span>{t(apiError({ code: v.task.error_code }, '结构提取失败。'))}</span>}</li>)}</ul>
    {!list.total && <p>{t('尚未生成结构版本。')}</p>}<div className="structure-pagination"><button disabled={page === 1 || loading} onClick={() => setPage(n => n - 1)}>{t('上一页版本')}</button><span>{t('版本页 {page}', { page })}</span><button disabled={page * 5 >= list.total || loading} onClick={() => setPage(n => n + 1)}>{t('下一页版本')}</button></div></>}
   {selected && valid && <><h4>{readerView?t('结构解析')+' · '+new Date(selected.created_at).toLocaleString(locale):t('结构版本 {version}',{version:selected.version})}</h4><p>{t(statusNames[selected.task.status])}</p>
@@ -255,7 +257,7 @@ function Panel({ projectId, fileId, filename, active, onUnavailable, registerLea
      </>}
      <button title={t('整理数据并读取建议字段')} disabled={sourceUnavailable} onClick={() => prepare(dataset)}>{t('整理数据')}</button>
      <DatasetFacts dataset={dataset}/>{!sourceUnavailable && <ProjectDownloadLink href={`${base}/dataset-versions/${encodeURIComponent(dataset.id)}/download`} filename={readerView?t('表格结构')+' - '+dataset.sheet_name.replace(/[\\/]/g,'-')+'.json':`structure-v${dataset.version}-sheet${dataset.sheet_index+1}.json`} onHttpError={downloadRejected}>{t('下载完整 JSON')}</ProjectDownloadLink>}
-     {rowError && <p role="alert">{t(rowError)}</p>}{!rows && !rowError && <p role="status">{t('正在读取原始行……')}</p>}
+     {rowError && <p role="alert">{t(rowError)}</p>}{!rows && !rowError && <DelayedStatus>{t('正在读取原始行……')}</DelayedStatus>}
      {visibleRows && <><div className="structure-table-scroll"><table><caption>{filename} · {dataset.sheet_name}{!readerView&&" · "+t("原始数据版本 {version}",{version:dataset.version})}</caption><thead><tr><th>{t('原始行')}</th>{Array.from({ length: dataset.column_count }, (_, i) => <th key={i}>{letter(i + 1)}</th>)}</tr></thead><tbody>{visibleRows.rows.map(r => <tr key={r.row}><th scope="row">{r.row}</th>{Array.from({ length: dataset.column_count }, (_, i) => { const c = r.cells.find(v => v.column === i + 1); return <td key={i}><button aria-label={t('查看单元格 {coordinate} 来源', { coordinate: `${letter(i + 1)}${r.row}` })} onClick={() => setCell(c ?? { row: r.row, column: i + 1, coordinate: `${letter(i + 1)}${r.row}`, kind: 'blank', value: null, raw_type: null, raw_value: null, number_format: '', formula: null })}>{c?.value === null || c?.value === undefined ? t('空值') : String(c.value) === '' ? t('空字符串') : String(c.value)}</button></td>; })}</tr>)}</tbody></table></div><div className="structure-pagination"><button disabled={start === 1} onClick={() => { setCell(null); setStart(n => Math.max(1, n - 20)); }}>{t('上一页原始行')}</button><span>{t('原始行 {start}–{end} / {total}', { start: dataset.row_count ? start : 0, end: Math.min(start + 19, dataset.row_count), total: dataset.row_count })}</span><button disabled={!visibleRows.has_more} onClick={() => { setCell(null); setStart(n => n + 20); }}>{t('下一页原始行')}</button></div></>}
      {cell && <CellDetails cell={cell} dataset={dataset} filename={filename} stored={!!rows?.rows.find(r => r.row === cell.row)?.cells.some(c => c.column === cell.column)} onClose={() => setCell(null)}/>}</>}
    </>}

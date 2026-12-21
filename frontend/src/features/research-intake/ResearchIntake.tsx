@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {STANDARD_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
 import MaterialReferences,{type MaterialSource} from './MaterialReferences'
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
@@ -141,7 +142,7 @@ function IntakeScope({projectId,active,view,onDesignSaved,panelRequest,onViewCha
  </nav>}
  <div className="intake-workspace-heading"><h2>{t(view==='deliveries'?'交付登记':editing?(view==='design'?(basic?'实验设计':'实验设计与材料'):'选择需求'):panel==='materials'?'材料关联':panel==='gaps'?'缺口检查':'历史记录')}</h2>
  {view!=='deliveries'&&root&&<><div className="intake-version-banner">{historicalShown?t('历史记录只读'):current?t(current.operation==='confirm'?'已确认':'已保存'):t('尚未保存')} {historicalShown&&<><button type="button" onClick={()=>setHistorical(null)}>{t('返回当前草稿')}</button></>}</div>{!editing&&<span className="intake-context">{t(kind==='design'?'当前：实验设计':'当前：研究需求')}</span>}</>}</div>
- {error&&<p role="alert" className="error-panel">{t(error)}</p>}{notice&&<p role="status">{t(notice)}</p>}{!valid&&<p role="alert">{t('项目不存在或无权访问。')}</p>}{valid&&!root&&<button type="button" onClick={()=>setAttempt(v=>v+1)}>{t('重新读取')}</button>}
+ {error&&(root ? <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast> : <p role="alert" className="error-panel">{t(error)}</p>)}{notice&&<ActionToast tone={notice === '本次请求尚未登记，可保持原请求身份再次核对。' ? 'info' : 'success'} onDismiss={() => setNotice('')}>{t(notice)}</ActionToast>}{!valid&&<p role="alert">{t('项目不存在或无权访问。')}</p>}{valid&&!root&&<button type="button" onClick={()=>setAttempt(v=>v+1)}>{t('重新读取')}</button>}
  {valid&&root&&(view==='deliveries'?<DeliveryRegistry projectId={projectId} active={active} selectedId={deliveryId} snapshotId={snapshotId} onSelect={onDeliverySelect} registerLeaveGuard={registerLeaveGuard} items={root.deliveries} capabilities={root.capabilities}/>:<><div className="intake-main-body">
  {!designOnly&&<div className="intake-editor-host" hidden={panel!=='edit'||kind!=='requirements'}><RequirementForm analysisOnly={analysisOnly} step={formStep} onStepChange={setFormStep} files={files} value={historicalShown?.content??requirement} disabled={busy||!!historicalShown||!!unknown} onChange={changedRequirement}/></div>}<div className="intake-editor-host" hidden={!editing||kind!=='design'}>{basic && !historicalShown
   ? <AssignedDesignGuide value={editableDesign} requirement={root.current_requirement} excelOnly={excelOnly} onChange={changedDesign} disabled={busy||!!unknown} materialRequest={materialRequest}

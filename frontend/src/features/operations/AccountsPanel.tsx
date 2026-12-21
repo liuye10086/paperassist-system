@@ -1,9 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import ActionToast from '../../shared/components/ActionToast'
 import { safeError, useI18n } from '../../shared/i18n'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import AssistedEmailDialog from './AssistedEmailDialog'
 import { DateValue, Filters, Pagination, ReadState, Table } from './OperationsCommon'
-import { accountRoleName, accountRoles, matchesAccountReceipt, OperationsError, operationsRequest, queryUrl, useOperationsRead, type Account, type Page } from './operationsApi'
+import { accountRoleName, accountRoles, matchesAccountReceipt, OperationsError, operationsRequest, queryUrl, useOperationsPage, type Account, type Page } from './operationsApi'
 
 const headers = ['邮箱', '角色', '账号状态', '更新时间', '操作']
 
@@ -19,7 +20,7 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
   registerLeaveGuard?: RegisterLeaveGuard
   userId: string
   onForbidden: () => void
-  onAudit: (id: string) => void
+  onAudit: (id: string, email: string) => void
 }) {
   const { t } = useI18n()
   const id = useId()
@@ -28,7 +29,7 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
   const [drafts, setDrafts] = useState(() => new Map<string, EditDraft>())
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [error, setError] = useState('')
-  const [success, setSuccess] = useState<{ id: string; deleted: boolean } | null>(null)
+  const [success, setSuccess] = useState<'saved' | 'deleted' | null>(null)
   const [assisted, setAssisted] = useState<Account | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Account | null>(null)
   const [deleteError, setDeleteError] = useState('')
@@ -40,7 +41,7 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
   const deleteHeading = useRef<HTMLHeadingElement>(null)
   const cancelDelete = useRef<HTMLButtonElement>(null)
   const busy = pendingId !== null
-  const read = useOperationsRead<Page<Account>>(queryUrl('/api/v1/admin/users', filters, page, { review_status: 'approved' }), onForbidden, active)
+  const read = useOperationsPage<Page<Account>>(queryUrl('/api/v1/admin/users', filters, page, { review_status: 'approved' }), onForbidden, active, page, setPage)
   const currentDeleteTarget = deleteTarget && read.data?.items.find(item => item.id === deleteTarget.id)
   // Cleanup can disable the account and move it out of the current filters.
   const canConfirmDelete = !read.loading && (currentDeleteTarget
@@ -102,6 +103,7 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
   function openDelete(account: Account, trigger: HTMLButtonElement) {
     if (!canDelete(account) || request.current) return
     deleteTrigger.current = trigger
+    setSuccess(null)
     setDeleteError('')
     setCleanupPending(false)
     setDeleteTarget(account)
@@ -144,7 +146,7 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
         throw new Error('账号保存结果暂无法确认，请刷新后核对。')
       }
       clearDraft(account.id)
-      setSuccess({ id: account.id, deleted: deleting })
+      setSuccess(deleting ? 'deleted' : 'saved')
       read.reload()
     } catch (cause) {
       if (controller.signal.aborted) return
@@ -173,20 +175,19 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
   }
 
   return <section className="admin-account-panel admin-account-list" aria-label={t('账号管理')} ref={panel} tabIndex={-1}>
-    <div className="admin-account-toolbar">
-      <div className="admin-account-filters">
-        <Filters disabled={busy} fields={[
-          { key: 'q', label: '账号搜索', maxLength: 254 },
-          { key: 'role', label: '角色', options: [{ value: '', label: '全部' }, ...accountRoles] },
-          { key: 'active', label: '账号状态', options: [{ value: '', label: '全部' }, { value: 'true', label: '启用' }, { value: 'false', label: '停用' }] },
-        ]} onApply={value => { setFilters(value); setPage(1) }} />
-        <button type="button" onClick={read.reload} disabled={read.loading || busy}>{t('刷新')}</button>
-      </div>
-      {success && !success.deleted && <button type="button" className="button-quiet" onClick={() => onAudit(success.id)}>{t('查看操作审计')}</button>}
+    <div className="admin-account-toolbar admin-account-filters">
+      <Filters applyLabel="搜索" disabled={busy} fields={[
+        { key: 'q', label: '账号搜索', maxLength: 254 },
+        { key: 'role', label: '角色', options: [{ value: '', label: '全部' }, ...accountRoles] },
+        { key: 'active', label: '账号状态', options: [{ value: '', label: '全部' }, { value: 'true', label: '启用' }, { value: 'false', label: '停用' }] },
+      ]} onApply={value => { setFilters(value); setPage(1) }} />
+      <button type="button" className="admin-account-refresh" onClick={read.reload} disabled={read.loading || busy}>{t('刷新')}</button>
     </div>
-    {error && <p className="error-panel" role="alert">{t(error)}</p>}
-    {success && <div className="admin-account-notice" role="status"><p>{t(success.deleted ? '账号已永久删除。' : '账号已保存，该账号需重新登录。')}</p></div>}
-    <Table headers={headers}>
+    {error && <ActionToast active={active} tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
+    {success && <ActionToast active={active} onDismiss={() => setSuccess(null)}>
+      {t(success === 'deleted' ? '删除成功' : '账号已保存，该账号需重新登录。')}
+    </ActionToast>}
+    <Table headers={headers} refreshing={read.loading && !!read.data}>
       {read.data?.items.map(item => {
         const editable = canEdit(item)
         const deletable = canDelete(item)
@@ -214,17 +215,20 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
             </select>
             : <span className="status-badge account-activity" data-active={item.active}>{t(item.active ? '启用' : '停用')}</span>}</td>
           <td><DateValue value={item.updated_at} /></td>
-          <td>{editable || deletable || canAssist ? <div className="admin-account-actions">
+          <td><div className="admin-account-actions">
+            {!editable && !deletable && !canAssist && <span className="muted">{t('只读')}</span>}
             {editable && <button type="button" className="button-primary" aria-label={t('保存账号变更')}
               aria-describedby={emailId} aria-busy={pendingId === item.id && !deleteTarget} disabled={busy || !draft}
               title={t('保存将撤销该账号已有会话，并追加不可修改的操作审计。')} onClick={() => save(item)}>
               {t('保存')}
             </button>}
-            {canAssist && <button type="button" aria-haspopup="dialog" aria-describedby={emailId} disabled={busy || !!draft}
+            {canAssist && <button type="button" className="admin-account-assist-button" aria-haspopup="dialog" aria-describedby={emailId} disabled={busy || !!draft}
               onClick={() => setAssisted(item)}>{t('协助换绑')}</button>}
+            <button type="button" className="admin-account-audit-button" aria-label={t('查看操作审计')}
+              aria-describedby={emailId} disabled={busy} onClick={() => onAudit(item.id, item.email)}>{t('审计')}</button>
             {deletable && <button type="button" className="admin-account-delete-button" aria-haspopup="dialog" aria-describedby={emailId}
               disabled={busy} onClick={event => openDelete(item, event.currentTarget)}>{t('删除')}</button>}
-          </div> : <span className="muted">{t('只读')}</span>}</td>
+          </div></td>
         </tr>
       })}
       {!read.data?.items.length && <tr><td colSpan={headers.length}>
@@ -232,7 +236,7 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
       </td></tr>}
     </Table>
     <div className="admin-account-pager">
-      {read.data && <Pagination page={page} total={read.data.total} size={read.data.page_size} onChange={setPage} disabled={busy} />}
+      {read.data && <Pagination page={read.data.page ?? page} total={read.data.total} size={read.data.page_size} onChange={setPage} disabled={busy || read.loading} />}
     </div>
     {active && assisted && <AssistedEmailDialog account={assisted} onClose={() => setAssisted(null)}
       onForbidden={onForbidden} registerLeaveGuard={registerLeaveGuard} />}
@@ -244,7 +248,7 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
         <p><strong>{deleteTarget.email}</strong></p>
         <p>{t('此操作将永久删除该账号、其拥有的本机项目和文件，以及关联的本机记录。')}</p>
       </div>
-      {deleteError && <p className="error-panel" role="alert">{t(deleteError)}</p>}
+      {deleteError && <ActionToast active={active} tone="error" onDismiss={() => setDeleteError('')}>{t(deleteError)}</ActionToast>}
       <div className="admin-account-delete-actions">
         <button type="button" ref={cancelDelete} disabled={busy} onClick={() => closeDelete()}>{t('取消')}</button>
         <button type="button" className="button-destructive" disabled={busy || !canConfirmDelete}

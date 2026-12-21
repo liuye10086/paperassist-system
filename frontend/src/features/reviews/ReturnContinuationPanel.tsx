@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import {systemCheckText} from '../../shared/i18n/systemChecks'
 import {protocolLabel,severities} from '../../shared/i18n/protocolLabels'
 import {useReviewDraftGuard} from './reviewActivityContext'
@@ -115,12 +117,12 @@ function Panel({expanded,projectId,projectType,round,documents,recentFileIds=noF
    <ol className="review-return-steps" aria-label={t('返回稿步骤')}>{customerSteps.map((label,index)=><li key={label} aria-current={index===step?'step':undefined}>{t(label)}</li>)}</ol></>
    :<button type="button" onClick={()=>setOpen(v=>!v)} aria-expanded={expanded||open}>{t('回传与下一轮')}</button>}
   {(expanded||open)&&<>
-  {!customer&&<p>{t('先选定公共父稿，再登记清洁 DOCX；逐章核对差异后另存新稿，公共稿件任务成功后才可开始下一轮。')}</p>}{round.synthetic&&<p className="warning-panel">{t('本轮和回传使用合成材料。')}</p>}{error&&<p role="alert" className="error-panel">{t(error)}</p>}
+  {!customer&&<p>{t('先选定公共父稿，再登记清洁 DOCX；逐章核对差异后另存新稿，公共稿件任务成功后才可开始下一轮。')}</p>}{round.synthetic&&<p className="warning-panel">{t('本轮和回传使用合成材料。')}</p>}{error&&<ActionToast tone="error">{t(error)}</ActionToast>}
   {customer?(onOpenRound&&(round.continuation||!!round.next_round_ids?.length))&&<div className="review-inline-actions">
     {round.continuation&&<button type="button" onClick={()=>onOpenRound(round.continuation!.previous_round_id)}>{t('查看上一轮')}</button>}
     {round.next_round_ids?.map(id=><button key={id} type="button" onClick={()=>onOpenRound(id)}>{t('查看下一轮')}</button>)}</div>
    :<><a href={reviewHash(projectId,round.id)}>{t('当前固定意见轮次')}</a>{round.continuation&&<a href={reviewHash(projectId,round.continuation.previous_round_id)}>{t('查看上一轮原稿、系统修改与回复')}</a>}{round.next_round_ids?.map(id=><a key={id} href={reviewHash(projectId,id)}>{t('查看关联下一轮')}</a>)}</>}
-  {customer&&!context ? !error&&<p role="status">{t('正在读取送审稿和返回的 Word……')}</p>
+  {customer&&!context ? !error&&<DelayedStatus>{t('正在读取送审稿和返回的 Word……')}</DelayedStatus>
    :customer?<fieldset disabled={busy}><legend>{t('送审稿与返回的 Word')}</legend>
    {input&&!changing.version&&choice.version===undefined
     ? <p className="review-carried"><strong>{t('送审稿')}</strong> · <VersionLabel revision={input.revision} savedAt={input.saved_at??''}/>{t('（已带入）')}

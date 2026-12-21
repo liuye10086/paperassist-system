@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {RESEARCH_TIMEOUT_MS} from '../research-results/api'
 import SendCollectionReportToWriting from '../manuscripts/SendCollectionReportToWriting'
 import useDraftLeaveGuard, {type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
@@ -116,7 +117,7 @@ function Collections({projectId,fileId,source,language,currentRunId,refreshKey=0
  function chooseCurrent(){setDraftDirty(true);setSelected(currentSelection());if(!title.trim())setTitle(defaultTitle);setPreview(null)}
  function edit(collection:Collection,version:CollectionVersion){if(!mayReplaceDraft())return;setTaskView('edit');setDraftDirty(false);setEditing(collection);setTitle(version.title);setAutomatic(version.automatic);setSelected(version.items);setPreview(null)}
  return <section className="report-collections" aria-label={t('多图报告集合')} aria-busy={busy}><h3>{t('多图报告集合')}</h3><p>{t('同一整理版本、工作表和语言可选多个已确认结果。按顺序冻结图号，各结果样本数分别保留。')}</p><p className="muted">{t('保存并启用后，图与六节解释齐备时自动在本地生成详细报告和复现资料。')}</p>
- {error&&<p className="error-panel" role="alert">{t(error)}</p>}<button type="button" disabled={busy||!session} onClick={()=>setAttempt(x=>x+1)}>{t('重新读取集合与成果')}</button>{!loaded&&!error&&<p role="status">{t('正在读取集合……')}</p>}
+ {error&&<p className="error-panel" role="alert">{t(error)}</p>}<button type="button" disabled={busy||!session} onClick={()=>setAttempt(x=>x+1)}>{t('重新读取集合与成果')}</button>{!loaded&&!error&&<DelayedStatus>{t('正在读取集合……')}</DelayedStatus>}
  {loaded&&session&&<>
  {taskLayout&&<div className="output-task-toolbar">{taskView!=='list'&&<button type="button" onClick={()=>setTaskView('list')}>{t('返回集合列表')}</button>}<button type="button" disabled={busy||disabled} onClick={newCollection}>{t('新建报告集合')}</button><button type="button" onClick={()=>setTaskView('edit')}>{t('继续编辑集合草稿')}</button></div>}
  {taskLayout&&taskView==='list'&&<div className="output-result-list">{collections.length===0&&<p>{t('暂无报告集合，先选择同源图表创建集合。')}</p>}{collections.map(collection=><button type="button" className="output-result-row" key={collection.id} aria-label={`${t('打开报告集合')} ${collection.title}`} onClick={()=>{collectionVersions.current[collection.id]??=(collection.versions.find(v=>v.id===collection.current_version_id&&v.items.every(inScope))??collection.versions.filter(v=>v.items.every(inScope)).reduce((a,b)=>a.revision>b.revision?a:b)).id;setSelectedVersion({collectionId:collection.id,versionId:collectionVersions.current[collection.id]});setTaskView('detail')}}><strong>{collection.title}</strong><span>{t('多图报告集合')}</span></button>)}</div>}
@@ -153,7 +154,7 @@ function Collections({projectId,fileId,source,language,currentRunId,refreshKey=0
   </section>)}
  </article>)}
  {taskLayout&&selectedVersion&&!collections.some(c=>c.id===selectedVersion.collectionId)&&!['list','edit'].includes(taskView)&&<p role="alert">{t('所选集合版本当前不可用，请重新读取；不会自动替换为最新版本。')}</p>}
- {taskLayout&&taskView==='preview'&&!preview&&busy&&<p role="status">{t('正在读取报告内容……')}</p>}
+ {taskLayout&&taskView==='preview'&&!preview&&busy&&<DelayedStatus>{t('正在读取报告内容……')}</DelayedStatus>}
  {preview&&<div hidden={taskLayout&&taskView!=='preview'}>{taskLayout&&<button type="button" onClick={()=>setTaskView('detail')}>{t('返回集合详情')}</button>}<ReportPreview sections={preview.sections} ready={preview.ready} projectId={projectId} source={source}/></div>}
  </>}
  </section>

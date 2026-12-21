@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import {useAnalysisLeaveGuard} from '../analysis/analysisActivityContext'
 import AnalysisSelectionSummary from './AnalysisSelectionSummary'
 import RequirementSelection from './RequirementSelection'
@@ -107,8 +109,8 @@ function Review({ fields, onStart, projectId, taskId, expectedSource, expectedIn
   return <section className="preparation-panel" aria-label={t('分析计划审核')} aria-busy={busy}>
     <h4>{t('分析计划审核')}</h4><button type="button" disabled={busy || !sessionValid} onClick={() => { setError(''); setRefresh(n => n + 1) }}>{t('重新读取分析计划')}</button>
     {!sessionValid && <p role="alert">{t('会话已失效，请重新登录。')}</p>}
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
-    {!review && !error && sessionValid && <p role="status">{t('正在读取分析计划……')}</p>}
+    {error && (review ? <ActionToast tone="error">{t(error)}</ActionToast> : <p role="alert" className="error-panel">{t(error)}</p>)}
+    {!review && !error && sessionValid && <DelayedStatus>{t('正在读取分析计划……')}</DelayedStatus>}
     {review && <><SourceSummary source={review.source} /><p role="status">{t(statusNames[review.task.status])}</p>
       {review.source.schema_version >= 2 && <><p>{t(independentPlanMessage)}</p><QualityProvenance projectId={projectId} source={review.source} /></>}
       {review.research_request && !(waitingInput || editing) && <ResearchRequestSummary selection={review.selection} value={review.research_request} />}

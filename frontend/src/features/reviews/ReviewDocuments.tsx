@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import PagedList from '../../shared/components/PagedList'
 import {useReviewDraftGuard} from './reviewActivityContext'
 import type {ReviewView} from '../projects/reviewViews'
@@ -76,7 +77,7 @@ function Documents({selectedItemId,onSelectItem,view,onSelectDocument,projectId,
   : comparisonOnly?'对照稿汇总原意见、修改前后内容及待处理事项。':null
  const reply=current?.kind==='reply'
  const editDisabled=busy||current?.version!==current?.latest_version
- return <section className="manuscript-panel" aria-label={t(heading)}><h3>{t(heading)}</h3>{description&&<p>{t(description)}</p>}{error&&<p role="alert" className="error-panel">{t(error)}</p>}
+ return <section className="manuscript-panel" aria-label={t(heading)}><h3>{t(heading)}</h3>{description&&<p>{t(description)}</p>}{error&&<ActionToast tone="error">{t(error)}</ActionToast>}
  <p>{documentDefaults?t('本轮默认文档语言：{language}',{language:t(documentDefaults.language==='en'?'英语':'简体中文')}):t('本轮默认文档语言依据未记录。')}</p><label>{t(kind==='comparison'||projectType!=='sci'?'对照语言':'回复语言')}<select value={language} onChange={e=>setLanguage(e.target.value as ''|'zh-CN'|'en')}><option value="">{t('使用本轮默认')}</option><option value="zh-CN">{t('简体中文')}</option><option value="en">{t('英语')}</option></select></label><button hidden={kind==='reply'} type="button" disabled={busy} onClick={()=>void create('comparison')}>{t(customer?'生成对照稿':'生成独立逐条对照')}</button>{projectType==='sci'&&kind!=='comparison'&&<><button type="button" disabled={busy} onClick={()=>void create('reply')}>{t(customer?'起草逐条回复':'生成独立回复草稿')}</button></>}
  <button type="button" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>{t(customer?'刷新成果':'刷新独立成果')}</button>
  {!!shownDocuments.length&&<label>{t(customer?'查看已保存文档':'选择固定成果版本')}<select disabled={busy} value={current?.id??''} onChange={e=>{const d=documents.find(d=>d.id===e.target.value);if(d)select(d)}}>{shownDocuments.map(d=><option key={d.id} value={d.id}>{t(d.kind==='reply'?'逐条回复':'逐条对照')} · {customer?t(d.language==='en'?'英语':'简体中文'):d.language} · {customer?new Date(d.created_at).toLocaleString(locale):t('版本 {number}',{number:d.version})}</option>)}</select></label>}

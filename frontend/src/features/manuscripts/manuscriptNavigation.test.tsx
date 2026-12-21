@@ -121,7 +121,7 @@ it('does not ask to discard persisted material edits but still guards an unconfi
  expect(dirty()).toBe(false);expect(guard(false)).toBe(true);expect(window.confirm).not.toHaveBeenCalled()
  fireEvent.click(screen.getByRole('button',{name:'保存并创建事实稿'}))
  await waitFor(()=>expect(dirty()).toBe(true))
- expect(guard(true)).toBe(false);expect(window.alert).toHaveBeenCalled()
+ expect(guard(true)).toBe(false);expect(window.alert).not.toHaveBeenCalled()
  await act(async()=>finish(Response.json({...manuscriptFixture,current_revision:2})))
 })
 it('keeps a restored draft and says the manuscript has changed when the server moved on',async()=>{

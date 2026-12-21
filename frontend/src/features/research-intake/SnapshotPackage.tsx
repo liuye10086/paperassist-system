@@ -54,24 +54,26 @@ function ZipControls({ zip, analyst }: { zip: ReturnType<typeof useSnapshotZip>;
     : `${t('分析交付')} - ${t(stageName(snapshot.stage))} - ${time.toLocaleDateString('sv-SE')} ${time.toLocaleTimeString('sv-SE').replaceAll(':','-')}.zip`
   return <>
     {task ? <>
-      <p role="status">{t(task.status === 'succeeded' ? '已完成' : task.status === 'failed' ? '执行失败'
-        : task.status === 'queued' ? '待执行' : '运行中')} · {t(progress?.stage ? zipStageLabels[progress.stage] ?? '阶段信息待核对' : '尚无阶段记录')}
+      <p role="status">{analyst && task.status === 'succeeded' ? t('ZIP 已生成') : <>
+        {t(task.status === 'succeeded' ? '已完成' : task.status === 'failed' ? '执行失败'
+          : task.status === 'queued' ? '待执行' : '运行中')} · {t(progress?.stage ? zipStageLabels[progress.stage] ?? '阶段信息待核对' : '尚无阶段记录')}
         {progress?.stage === 'source_verification' && typeof progress.total_members === 'number' &&
           <span> {progress.completed_members ?? '—'} / {progress.total_members} {t('所选成员')}</span>}
+      </>}
       </p>
-      {typeof progress?.stage_elapsed_seconds === 'number' && (!analyst || task.status !== 'succeeded') &&
+      {!analyst && typeof progress?.stage_elapsed_seconds === 'number' &&
         <p>{t('此阶段已记录耗时')} {progress.stage_elapsed_seconds.toFixed(1)} {t('秒')} · {t('第几次尝试')} {progress.attempt_no ?? '—'}</p>}
       {!analyst && progress?.stages && <section aria-label={t('已记录阶段与耗时')}><ol>{progress.stages.map((p, i) =>
         <li key={i}>{t(zipStageLabels[p.stage] ?? '阶段信息待核对')} · {p.started_at} → {p.ended_at ?? t('尚未结束')} · {p.elapsed_seconds.toFixed(1)} {t('秒')}</li>)}</ol></section>}
       <a href={`#project=${encodeURIComponent(projectId)}&section=tasks&task=${encodeURIComponent(task.id)}`}>
-        {t(task.status === 'failed' && !containsPdf ? '查看任务并恢复原任务' : '查看原封包任务')}
+        {t(task.status === 'failed' && !containsPdf ? '查看任务并恢复原任务' : analyst ? '查看打包任务' : '查看原封包任务')}
       </a>
     </> : !containsPdf && <button type="button" disabled={!pack || operation.busy || operation.unknown || !reading}
       onClick={() => void operation.submit('package', base + '/package', {}, base + '/package')}>
-      {t('创建此快照的统一 ZIP')}
+      {t(analyst ? '生成 ZIP' : '创建此快照的统一 ZIP')}
     </button>}
     {task?.status === 'succeeded' && pack?.download_url === base + '/download' && !containsPdf &&
-      <ProjectDownloadLink href={pack.download_url} filename={filename}>{t('下载此固定交付 ZIP')}</ProjectDownloadLink>}
+      <ProjectDownloadLink href={pack.download_url} filename={filename}>{t(analyst ? '下载 ZIP' : '下载此固定交付 ZIP')}</ProjectDownloadLink>}
     <OperationStatus operation={{ ...operation, retryable: operation.retryable && !containsPdf }}/>
   </>
 }

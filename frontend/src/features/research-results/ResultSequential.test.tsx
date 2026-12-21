@@ -1,4 +1,4 @@
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {clearApiSession,setApiSession} from '../../shared/api/client'
 import ResearchFigureComposer from './ResearchFigureComposer'
@@ -15,6 +15,24 @@ it.each(['figure','report'])('opens %s history without presenting a creation for
  expect(screen.getByRole('button',{name:kind==='figure'?'2. 图注与排版':'2. 材料与生成'})).toHaveProperty('disabled',true)
  expect(screen.queryByRole('button',{name:kind==='figure'?'生成固定研究图版本':'生成固定报告与成果包'})).toBeNull()
  expect(fetch.mock.calls.every(call=>!call[1]||(call[1] as RequestInit).method!=='POST')).toBe(true)
+})
+it.each(['figure','report'])('keeps the last %s page visible and inert while the next page loads',async kind=>{
+ const page=(n:number)=>Response.json({page:n,total:21,page_size:20,items:[{
+  id:'row-'+n,task:{status:'succeeded'},config:{title:'版本 '+n},content:{title:'版本 '+n},revision:n,
+ }]})
+ let release!:(value:Response)=>void
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('page=2')?new Promise<Response>(resolve=>{release=resolve}):page(1)))
+ const Panel=kind==='figure'?ResearchFigureComposer:ResearchReport
+ render(<Panel projectId="p1" active selectedId="" onSelect={vi.fn()}/>)
+ const row=await screen.findByRole('button',{name:/版本 1/})
+ fireEvent.click(screen.getByRole('button',{name:'下一页'}))
+ expect(screen.getByRole('button',{name:/版本 1/})).toBe(row)
+ expect(row.closest('[inert]')).toBeTruthy()
+ expect(screen.queryByRole('status')).toBeNull()
+ expect(screen.getByLabelText('跳转到页码')).toHaveProperty('value','1')
+ await act(async()=>release(page(2)))
+ expect(screen.getByRole('button',{name:/版本 2/}).closest('[inert]')).toBeNull()
+ expect(screen.getByLabelText('跳转到页码')).toHaveProperty('value','2')
 })
 it.each(['figure','report'])('automatically restores an interrupted %s request and keeps its editor mounted',async kind=>{
  const key=`paperassist.research-request.v1:owner:p1:${kind}:new`

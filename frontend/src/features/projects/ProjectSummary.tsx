@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {STANDARD_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
 import ArtifactLibrary from './ArtifactLibrary'
 import BioAnalysisRuns from '../bioinformatics/BioAnalysisRuns'
@@ -142,7 +143,7 @@ function Summary({ projectId, projectType, view = 'all', active = true, onOpenMa
   return <section className="project-summary project-summary-panel" aria-label={t(title)} aria-busy={loading}>
     <div className="summary-panel-heading"><h3>{t(title)}</h3>
       <button type="button" disabled={loading || sessionChanged} onClick={() => refresh()}>{t(view === 'artifacts' ? '刷新成果' : '刷新项目摘要')}</button></div>
-    {loading && <p className="summary-empty" role="status">{t("正在读取项目摘要……")}</p>}
+    {active && loading && <DelayedStatus>{t("正在读取项目摘要……")}</DelayedStatus>}
     {error && <><p role="alert" className="error-panel">{t(error)}</p><button type="button" onClick={() => refresh()}>{t("重试项目摘要")}</button></>}
     {active && !sessionChanged && view==='artifacts' && navigation.view==='list' && onAnalysisNavigate && <BioAnalysisRuns projectId={projectId} active resultsOnly title="生信分析结果与 Word" onNavigate={onAnalysisNavigate}/>}
     {data && <>

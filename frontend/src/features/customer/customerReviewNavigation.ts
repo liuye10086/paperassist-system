@@ -56,15 +56,3 @@ export function readCustomerReviewNavigation(params: URLSearchParams): CustomerR
   const analysis = analysisResults ? { analysisResults, analysisProject, analysisSnapshot } : {}
   return { view, roundId, itemId, manuscriptId, revision, previousRoundId, returnId, runId, documentId, taskId, taskView, ...analysis }
 }
-
-export function customerReviewParams(route: CustomerReviewNavigation) {
-  const params = new URLSearchParams({ view: route.analysisResults ? 'analysis-results' : route.view })
-  const analysis = route.analysisResults ? { analysisProject: route.analysisProject, analysisSnapshot: route.analysisSnapshot } : {}
-  const entries = {
-    round: route.roundId, item: route.itemId, reviewManuscript: route.manuscriptId, reviewRevision: route.revision,
-    reviewPreviousRound: route.previousRoundId, reviewReturn: route.returnId, reviewRun: route.runId,
-    reviewDocument: route.documentId, reviewTask: route.taskId, taskView: route.taskView, ...analysis,
-  }
-  for (const [key, value] of Object.entries(entries)) if (value) params.set(key, String(value))
-  return params
-}

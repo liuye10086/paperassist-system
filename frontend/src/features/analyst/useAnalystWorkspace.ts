@@ -143,6 +143,8 @@ export default function useAnalystWorkspace(projectId: string, revision: number 
     value: current?.value ?? null, busy: current?.busy ?? !!url, error: current?.error ?? '', notice: current?.notice ?? '',
     published: published?.key === key ? published.ids : [],
     assignmentRevision: url ? revision : undefined,
+    dismissFeedback: () => setState(previous => previous && previous === current && previous.value
+      ? { ...previous, notice: '', error: '' } : previous),
     refresh: () => { void run() },
     saveProgress: (requirement: string, status: ProgressStatus, note: string) => { void run({ kind: 'progress', requirement, status, note }) },
     publishReviewed: (reviewed:ReviewedPublication,onPublished:(id:string)=>void) => { void run({kind:'publish',reviewed,onPublished}) },

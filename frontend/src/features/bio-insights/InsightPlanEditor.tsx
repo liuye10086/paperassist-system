@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import type {AnalysisEntryContext,AnalysisEntryIntent} from '../projects/analysisViews'
 import {useEffect,useEffectEvent,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {savedContent} from '../../shared/savedContent'
@@ -287,7 +288,7 @@ export default function InsightPlanEditor({projectId,kind,active,initial,initial
    run.cancel()
    setBusy(false)
   }}/>}
-  {error&&<p role="alert">{t(error)}</p>}
+  {error&&<ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
   <IntentState operation={operation} showProgress={!busy}/>
   <IntentState operation={run} showProgress={!busy}/>
   </div>

@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {useState} from 'react'
 import {useI18n} from '../../shared/i18n'
 
@@ -14,6 +15,6 @@ export default function CopyJournalValue({label, value}: {label:string; value:st
  }
  return <>
   <button type="button" onClick={()=>void copy()}>{label}</button>
-  {status && <span role="status">{t(status)}</span>}
+  {status && <ActionToast tone={status === '已复制' ? 'success' : 'error'} onDismiss={() => setStatus('')}>{t(status)}</ActionToast>}
  </>
 }

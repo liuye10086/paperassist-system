@@ -98,6 +98,8 @@ def test_accounts_cas_audit_and_session_revocation_are_atomic(admin, accounts):
     assert len(audits) == 2  # creation via CLI and the web mutation
     event = next(row for row in audits if row['source']=='web')
     assert event['actor_user_id'] == accounts[0]['id']
+    assert event['actor_email'] == accounts[0]['email']
+    assert event['target_email'] == target['email']
     assert event['before_role']=='analyst' and event['after_role']=='admin'
     assert event['request_id']==changed.headers['X-Request-ID']
     with pytest.raises(Exception):
@@ -117,6 +119,7 @@ def test_account_guards_and_cli_audit(admin, accounts):
     set_user_active(accounts[2]['email'],False)
     audit=admin.get('/api/v1/admin/audit',params={'target_user_id':accounts[2]['id']}).json()['items'][0]
     assert audit['source']=='cli' and audit['actor_user_id'] is None
+    assert audit['actor_email'] is None and audit['target_email'] == accounts[2]['email']
 
 
 def test_task_projection_hides_content_and_owner_routes_remain_owner_scoped(admin, accounts):

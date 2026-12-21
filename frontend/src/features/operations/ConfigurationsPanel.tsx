@@ -1,8 +1,8 @@
+import ActionToast from '../../shared/components/ActionToast'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useCallback,useEffect,useRef,useState} from 'react'
-import CopyReference from './CopyReference'
-import DetailDialog from '../../shared/components/DetailDialog'
-import PagedList from '../../shared/components/PagedList'
-import ReadableDetails from '../../shared/components/ReadableDetails'
+import {WorkspaceIcon} from '../projects/WorkspaceShell'
+import ConfigurationHistory from './ConfigurationHistory'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError,useI18n} from '../../shared/i18n'
 import {OperationsError} from './operationsApi'
@@ -10,12 +10,14 @@ import {DateValue} from './OperationsCommon'
 import {configurationRequest,readConfigurationHeader,readConfigurationVersion} from './configurationApi'
 import {configurationDomains,domainNames,object,reviewCategories,validationMatches,type ConfigBundle,type ConfigCatalog,type ConfigDiff,type ConfigDomain,type ConfigurationCurrent,type ConfigurationEvent,type ConfigurationValidation,type ConfigurationVersion,type VersionSummary} from './configurationTypes'
 import ConfigurationDomainForms from './ConfigurationDomainForms'
-import {BindingEvidence,DiffEvidence,ValidationEvidence,VersionEvidence} from './ConfigurationEvidence'
+import {BindingEvidence,DiffEvidence,ValidationEvidence} from './ConfigurationEvidence'
 import useDraftLeaveGuard,{type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
+import './usageViews.css'
 import './configurationViews.css'
 type SwitchIntent={id:string;operation:'activate'|'rollback';body:{expected_revision:number;reason:string;request_key:string}}
 const panes=[['overview','配置概览'],['versions','版本列表'],['selected','所选版本'],['verification','对比与验证'],['switch','启用与回退'],['events','操作事件'],['bindings','运行绑定']] as const
 type Pane=typeof panes[number][0]
+const paneIcons={overview:'chart',versions:'files',selected:'file',verification:'receipt',switch:'arrow',events:'receipt',bindings:'folder'} as const
 export default function ConfigurationsPanel({onForbidden,active=true,registerLeaveGuard}:{onForbidden:()=>void;active?:boolean;registerLeaveGuard?:RegisterLeaveGuard}){
  const{t}=useI18n(),[available,setAvailable]=useState(true),[current,setCurrent]=useState<ConfigurationCurrent|null>(null),[catalog,setCatalog]=useState<ConfigCatalog|null>(null),[versions,setVersions]=useState<VersionSummary[]>([]),[events,setEvents]=useState<ConfigurationEvent[]>([]),[selected,setSelected]=useState<ConfigurationVersion|null>(null),[draft,setDraft]=useState<ConfigBundle|null>(null),[domain,setDomain]=useState<ConfigDomain>('models'),[validation,setValidation]=useState<ConfigurationValidation>(),[diff,setDiff]=useState<ConfigDiff|null>(null),[against,setAgainst]=useState('current'),[reason,setReason]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[pending,setPending]=useState<SwitchIntent|null>(null)
  const[draftUncertain,setDraftUncertain]=useState(false),[pane,setPane]=useState<Pane>('overview'),[reading,setReading]=useState(false)
@@ -47,24 +49,93 @@ export default function ConfigurationsPanel({onForbidden,active=true,registerLea
  const valid=!!selected&&!!catalog&&validationMatches(validation,selected,catalog)&&!dirty
  const canSwitch=valid&&selected?.sha256!==current?.version?.sha256
  const wasActive=events.some(e=>e.after_version_id===selected?.id)
- return <section className="configuration-panel configuration-layered" aria-label={t('配置治理')}><h2>{t('配置治理')}</h2>{loading&&<p role="status">{t('正在读取运营信息……')}</p>}{error&&<p role="alert">{t(error)}</p>}{notice&&<p role="status">{t(notice)}</p>}
- {(<><p className="configuration-view-intro">{t('按当前配置、版本与验证依据逐步核对变更。')}</p><nav className="configuration-view-nav" aria-label={t('配置治理视图')}>{panes.map(([key,label])=><button type="button" key={key} aria-pressed={pane===key} onClick={()=>setPane(key)}>{t(label)}</button>)}</nav></>)}
- <section hidden={(pane!=='overview')} className="configuration-view"><h3>{t('当前有效配置')}</h3>{current?.version?<><p>{t('当前有效')} · <DateValue value={current.version.created_at}/></p><VersionEvidence version={current.version} revision={current.revision}/></>:!loading&&<p>{t('尚无有效配置')}</p>}<button disabled={reading||busy||loading} onClick={()=>void refresh().then(ok=>{if(ok)setDraftUncertain(false)})}>{t('读取当前配置与事件')}</button>{!current?.version&&catalog&&<button disabled={reading||busy||draftUncertain} onClick={()=>void run(async signal=>adopt(await writeVersion('/baseline',signal,{}),'草稿已建立。'))}>{t('从已安装设置创建基线草稿')}</button>}</section>
- {(!selected)&&['selected','verification','switch'].includes(pane)&&!loading&&<section className="configuration-view"><p>{t('先从版本列表选择修订，或从当前配置建立草稿。')}</p><button onClick={()=>setPane('versions')}>{t('查看版本列表')}</button></section>}
- {selected&&catalog&&draft&&<><div hidden={(pane!=='selected')} className="configuration-view"><div className="configuration-actions"><h3>{t(current?.version?.id===selected.id?'当前有效':wasActive?'已生效':'已保存修订')} · <DateValue value={selected.created_at}/></h3><button disabled={reading||busy||dirty||!!pending||draftUncertain} onClick={()=>void run(async signal=>adopt(await writeVersion('/'+encodeURIComponent(selected.id)+'/copy',signal,{}),'草稿已建立。'))}>{t('复制为草稿')}</button></div><VersionEvidence version={selected}/>
- {dirty&&<div role="status"><p>{t('有未保存的修改')}</p><button disabled={reading||busy} onClick={()=>{setDraft(structuredClone(selected.bundle));setError('')}}>{t('放弃本地修改')}</button></div>}
- <nav className="configuration-domain-nav" aria-label={t('配置分区')}>{configurationDomains.map(key=><button key={key} disabled={reading||busy||!!pending} aria-pressed={domain===key} onClick={()=>setDomain(key)}>{t(domainNames[key])}</button>)}</nav>
- <form ref={form} onSubmit={e=>{e.preventDefault();save()}}>{((configurationDomains)).map(key=><fieldset key={(key)} hidden={(domain!==key)} disabled={reading||busy||!!pending||selected.id===current?.version?.id||((domain!==key))}><legend>{t(domainNames[key])}</legend><ConfigurationDomainForms domain={key} bundle={draft} catalog={catalog} onChange={value=>{setDraft(value);setDiff(null);setNotice('')}}/></fieldset>)}<button disabled={reading||busy||!dirty||!!pending||draftUncertain}>{t('保存为新修订')}</button></form>
- <DetailDialog title={t('只读完整配置包')} trigger={t('查看配置内容')}>
-   <CopyReference label="完整配置包" value={JSON.stringify(selected.bundle,null,2)}/>
-   <ReadableDetails value={selected.bundle}/>
- </DetailDialog></div>
- <div hidden={(pane!=='verification')} className="configuration-view">{(<h3>{t('对比与验证')}</h3>)}
- <div className="configuration-actions"><label>{t('对比依据')}<select value={against} disabled={reading||busy} onChange={e=>setAgainst(e.target.value)}><option value="current">{t('与当前配置对比')}</option><option value="parent">{t('与父版本对比')}</option></select></label><button disabled={reading||busy||dirty||!!pending||draftUncertain} onClick={()=>void runRead(async signal=>{const againstId=against==='current'?current?.version?.id:selected.parent_id;const value=await configurationRequest<ConfigDiff>('/'+encodeURIComponent(selected.id)+'/diff'+(againstId?'?against='+encodeURIComponent(againstId):''),signal);if(!Array.isArray(value.changes))throw new Error('配置响应无效，请重新读取。');if(!signal.aborted)setDiff(value)})}>{t('查看配置差异')}</button><button disabled={reading||busy||dirty||!!pending||draftUncertain} onClick={()=>void run(async signal=>{const value=await configurationRequest<ConfigurationValidation>('/'+encodeURIComponent(selected.id)+'/validate',signal,{});if(!object(value)||!['passed','failed'].includes(value.status)||!object(value.domains)||value.version_id!==selected.id||value.sha256!==selected.sha256)throw new Error('配置响应无效，请重新读取。');if(!signal.aborted)setValidation(value)})}>{t('离线验证')}</button></div>
- {diff&&<DiffEvidence diff={diff}/>}<ValidationEvidence value={validation} version={selected} catalog={catalog} dirty={dirty}/></div>
- <div hidden={(pane!=='switch')} className="configuration-view configuration-switch">{(<h3>{t('启用与回退')}</h3>)}<label>{t('配置变更理由')}<textarea aria-label={t('配置变更理由')} minLength={5} maxLength={500} disabled={reading||busy||!!pending} value={reason} onChange={e=>setReason(e.target.value)}/><small>{t('填写5至500字的具体理由。')}</small></label><p>{t('回退仅影响以后新操作；既有任务、外发包、费用与确认成果不重跑、不重绑。')}</p><p>{t('Worker 启用记录只确认期望配置；实际启动值与待重启状态请到运行状态核对。')}</p>{!valid&&<p>{t('先保存并完成当前能力版本对应的离线验证。')}</p>}<div className="configuration-actions"><button disabled={reading||busy||!canSwitch||!!pending} onClick={()=>switchVersion('activate')}>{t('启用此修订')}</button><button disabled={reading||busy||!canSwitch||!wasActive||!!pending} onClick={()=>switchVersion('rollback')}>{t('回退到此版本')}</button>{pending&&<button disabled={reading||busy} onClick={()=>void sendSwitch(pending)}>{t('重试原配置操作')}</button>}</div></div>
- </>}
- <section hidden={(pane!=='versions')} className="configuration-view"><h3>{t('历史版本')}</h3><p>{t('最近返回的100条版本与事件；不表示完整历史。')}</p><PagedList items={versions} pageSize={10}>{(rows,start)=>rows.map((v,index)=><div className="configuration-history" key={v.id}><DateValue value={v.created_at}/><span>{t(current?.version?.id===v.id?'当前有效':events.some(e=>e.after_version_id===v.id&&e.operation==='rollback')?'曾回退到此版本':events.some(e=>e.after_version_id===v.id)?'已生效':'本次未见生效记录')}</span><button disabled={reading||busy||!!pending} onClick={()=>void choose(v.id)}>{t('选择配置版本 {number}',{number:start+index+1})}</button></div>)}</PagedList></section>
- <section hidden={(pane!=='events')} className="configuration-view"><h3>{t('配置操作事件')}</h3>{(<p>{t('最近返回的100条版本与事件；不表示完整历史。')}</p>)}<PagedList items={events} pageSize={10}>{rows=>rows.map(event=><article key={event.id}><p>{t(event.operation==='rollback'?'回退到此版本':'启用此修订')} · <DateValue value={event.created_at}/></p><p className="operations-reason">{event.reason}</p><details><summary>{t('版本依据')}</summary><p>{event.before_version_id?<CopyReference label="父版本" value={event.before_version_id}/>:t('无父版本')} → <CopyReference label="配置标识" value={event.after_version_id}/></p><p>{t('有效指针修订')} {event.revision}</p></details></article>)}</PagedList></section>
- <div hidden={(pane!=='bindings')} className="configuration-view"><BindingEvidence onForbidden={denied} active={active&&((pane==='bindings'))}/></div></section>
+ const version=current?.version
+ const overview=version?.bundle??catalog?.default_bundle
+ const locked=reading||busy||loading
+ function reload(){
+   setLoading(true)
+   setError('')
+   void refresh(true).then(ok=>{if(ok)setDraftUncertain(false)})
+ }
+ return <section className="configuration-panel configuration-layered admin-report-panel admin-selects" aria-label={t('配置治理')}>
+   <div className="admin-account-toolbar usage-navigation">
+     <nav className="usage-view-tabs" aria-label={t('配置治理视图')}>
+       {panes.map(([key,label])=><button type="button" key={key} aria-pressed={pane===key} onClick={()=>setPane(key)}><WorkspaceIcon name={paneIcons[key]}/>{t(label)}</button>)}
+     </nav>
+     {pane==='overview'&&<button type="button" className="admin-account-refresh" disabled={locked} onClick={reload}>{t('刷新')}</button>}
+   </div>
+   {loading&&!current&&<DelayedStatus>{t('正在读取运营信息……')}</DelayedStatus>}
+   {error && (current && !pending && !draftUncertain ? <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>
+     : <p className="error-panel" role="alert">{t(error)}</p>)}
+   {dirty&&<p role="status">{t('有未保存的修改')}</p>}
+   {notice&&<ActionToast onDismiss={() => setNotice('')}>{t(notice)}</ActionToast>}
+   {pane==='overview'&&overview&&<section className="configuration-overview">
+     <div className="configuration-summary">
+       <div>
+         <span className="configuration-status" data-current={!!version}>{t(version?'当前有效':'尚无有效配置')}</span>
+         {version?<DateValue value={version.created_at}/>:<strong>{t('安装默认值')}</strong>}
+       </div>
+       {version
+         ?<button disabled={locked||!!pending} onClick={()=>selected?.id===version.id?setPane('selected'):void choose(version.id)}>{t('查看当前配置')}</button>
+         :<button disabled={locked||draftUncertain||dirty||!!pending} onClick={()=>void run(async signal=>{adopt(await writeVersion('/baseline',signal,{}),'草稿已建立。');setPane('selected')})}>{t('从已安装设置创建基线草稿')}</button>}
+     </div>
+     <dl className="configuration-metrics">
+       <div><dt>{t('真实模型调用')}</dt><dd>{t(overview.models.real_calls_enabled?'已开启':'已关闭')}</dd></div>
+       <div><dt>{t('PubMed 文献检索')}</dt><dd>{t(overview.ncbi.enabled?'已开启':'已关闭')}</dd></div>
+       <div><dt>{t('任务并发数')}</dt><dd>{overview.basic.worker_concurrency}</dd></div>
+       <div><dt>{t('最大行数（行）')}</dt><dd>{overview.basic.max_rows.toLocaleString()}</dd></div>
+     </dl>
+   </section>}
+   {(['versions','events'] as const).map(view=><div key={view} hidden={pane!==view}>
+     <ConfigurationHistory view={view} versions={versions} events={events} currentId={version?.id} disabled={locked||!!pending}
+       choose={choose} loading={locked} refresh={reload}/>
+   </div>)}
+   {!selected&&['selected','verification','switch'].includes(pane)&&!loading&&<section className="configuration-placeholder">
+     <p>{t('先从版本列表选择修订，或从当前配置建立草稿。')}</p>
+     <button onClick={()=>setPane('versions')}>{t('查看版本列表')}</button>
+   </section>}
+   {selected&&catalog&&draft&&<>
+     {['selected','verification','switch'].includes(pane)&&<div className="configuration-summary">
+       <div>
+         <span className="configuration-status" data-current={version?.id===selected.id}>{t(version?.id===selected.id?'当前有效':wasActive?'曾经生效':'已保存修订')}</span>
+         <DateValue value={selected.created_at}/>
+       </div>
+       {pane==='selected'&&(dirty
+         ?<button disabled={reading||busy} onClick={()=>{setDraft(structuredClone(selected.bundle));setError('')}}>{t('放弃本地修改')}</button>
+         :<button disabled={reading||busy||!!pending||draftUncertain} onClick={()=>void run(async signal=>adopt(await writeVersion('/'+encodeURIComponent(selected.id)+'/copy',signal,{}),'草稿已建立。'))}>{t('复制为草稿')}</button>)}
+     </div>}
+     <div hidden={pane!=='selected'} className="configuration-view">
+       <nav className="configuration-domain-nav" aria-label={t('配置分区')}>
+         {configurationDomains.map(key=><button key={key} disabled={reading||busy||!!pending} aria-pressed={domain===key} onClick={()=>setDomain(key)}>{t(domainNames[key])}</button>)}
+       </nav>
+       <form ref={form} onSubmit={e=>{e.preventDefault();save()}}>
+         {configurationDomains.map(key=><fieldset key={key} hidden={domain!==key} aria-label={t(domainNames[key])} disabled={reading||busy||!!pending||selected.id===version?.id||domain!==key}>
+           <ConfigurationDomainForms domain={key} bundle={draft} catalog={catalog} onChange={value=>{setDraft(value);setDiff(null);setNotice('')}}/>
+         </fieldset>)}
+         <button disabled={reading||busy||!dirty||!!pending||draftUncertain}>{t('保存为新修订')}</button>
+       </form>
+     </div>
+     <div hidden={pane!=='verification'} className="configuration-view">
+       <div className="configuration-actions admin-filter-options"><label>{t('对比依据')}<select value={against} disabled={reading||busy} onChange={e=>{setAgainst(e.target.value);setDiff(null)}}><option value="current">{t('与当前配置对比')}</option><option value="parent">{t('与父版本对比')}</option></select></label><button disabled={reading||busy||dirty||!!pending||draftUncertain} onClick={()=>void runRead(async signal=>{const againstId=against==='current'?current?.version?.id:selected.parent_id;const value=await configurationRequest<ConfigDiff>('/'+encodeURIComponent(selected.id)+'/diff'+(againstId?'?against='+encodeURIComponent(againstId):''),signal);if(!Array.isArray(value.changes))throw new Error('配置响应无效，请重新读取。');if(!signal.aborted)setDiff(value)})}>{t('查看配置差异')}</button>
+     <button disabled={reading||busy||dirty||!!pending||draftUncertain} onClick={()=>void run(async signal=>{const value=await configurationRequest<ConfigurationValidation>('/'+encodeURIComponent(selected.id)+'/validate',signal,{});if(!object(value)||!['passed','failed'].includes(value.status)||!object(value.domains)||value.version_id!==selected.id||value.sha256!==selected.sha256)throw new Error('配置响应无效，请重新读取。');if(!signal.aborted)setValidation(value)})}>{t('离线验证')}</button></div>
+       {diff&&<DiffEvidence diff={diff}/>}
+       <ValidationEvidence value={validation} version={selected} catalog={catalog} dirty={dirty}/>
+     </div>
+     <div hidden={pane!=='switch'} className="configuration-view configuration-switch">
+       <label>{t('配置变更理由')}
+         <textarea aria-label={t('配置变更理由')} minLength={5} maxLength={500} disabled={reading||busy||!!pending} placeholder={t('填写5至500字的具体理由。')} value={reason} onChange={e=>setReason(e.target.value)}/>
+       </label>
+       <p>{t('变更仅影响新任务和后续操作。')} <span>{t('并发数是否生效，请查看运行状态。')}</span></p>
+       {!valid&&<p>{t('请先保存并通过离线验证。')}</p>}
+       <div className="configuration-actions">
+         <button disabled={reading||busy||!canSwitch||!!pending} onClick={()=>switchVersion('activate')}>{t('启用此修订')}</button>
+         <button disabled={reading||busy||!canSwitch||!wasActive||!!pending} onClick={()=>switchVersion('rollback')}>{t('回退到此版本')}</button>
+         {pending&&<button disabled={reading||busy} onClick={()=>void sendSwitch(pending)}>{t('重试原配置操作')}</button>}
+       </div>
+     </div>
+   </>}
+   <div hidden={pane!=='bindings'} className="configuration-view">
+     <BindingEvidence onForbidden={denied} active={active&&pane==='bindings'} versions={versions}/>
+   </div>
+ </section>
 }

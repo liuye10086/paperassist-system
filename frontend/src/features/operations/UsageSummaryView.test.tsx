@@ -1,10 +1,28 @@
 import {cleanup,fireEvent,render,screen,within} from '@testing-library/react'
 import {afterEach,expect,it} from 'vitest'
-import {ProvenanceView} from './UsageSummaryView'
+import {ProvenanceView, SummaryView} from './UsageSummaryView'
 import type {Summary,Provenance} from './operationsApi'
 const summary:Summary={call_count:1,estimated_micro_usd:10,estimated_unknown_count:1,actual_micro_usd:null,actual_known_micro_usd:0,actual_unknown_count:1,reconciled_count:0,partial_count:0,pending_count:1,not_applicable_count:0,reserved_micro_usd:5,accounted_micro_usd:0,tool_call_count:2,tool_call_unknown_count:1,input_tokens:{known:1,unknown_count:1},output_tokens:{known:1,unknown_count:1},total_tokens:{known:2,unknown_count:1}}
 const sources:Provenance={openai_live:summary,synthetic_fixture:{...summary,call_count:2},unknown:{...summary,call_count:3}}
 afterEach(cleanup)
+it('distinguishes wholly unknown actual costs from a verified zero and draws only complete breakdowns', () => {
+ const { container, rerender } = render(<SummaryView admin summary={summary} />)
+ const actual = () => screen.getByText('实际费用已知部分').nextElementSibling!.textContent
+ expect(actual()).toContain('未知 1 次')
+ expect(actual()).not.toContain('USD 0.000000')
+ expect(container.querySelector('.usage-token-bar')).toBeNull()
+ expect(container.querySelector('.usage-bar.usage-states')).toBeTruthy()
+ const verified = {
+   ...summary, actual_micro_usd: 0, actual_unknown_count: 0, pending_count: 0, reconciled_count: 1,
+   input_tokens: { known: 10, unknown_count: 0 }, output_tokens: { known: 6, unknown_count: 0 },
+   total_tokens: { known: 16, unknown_count: 0 },
+ }
+ rerender(<SummaryView admin summary={verified} />)
+ expect(actual()).toBe('USD 0.000000')
+ expect(container.querySelector('.usage-token-bar')).toBeTruthy()
+ rerender(<SummaryView admin summary={{...verified, total_tokens: { known: 22, unknown_count: 0 }, reconciled_count: 0}} />)
+ expect(container.querySelector('.usage-bar')).toBeNull()
+})
 it('shows one source at a time while retaining unknown and synthetic disclosures',()=>{
  render(<ProvenanceView value={sources}/>)
  expect(screen.getByRole('region',{name:'已证实真实调用'})).toBeTruthy()

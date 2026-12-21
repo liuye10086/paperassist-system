@@ -231,7 +231,7 @@ it('protects an unresolved Word submission and permits explicit confirmation aft
  vi.stubGlobal('fetch',vi.fn((_url:string,init?:RequestInit)=>init?.method==='POST'?new Promise<Response>((_resolve,r)=>{reject=r}):Promise.resolve(Response.json(state))))
  render(<AnalysisActivityContext.Provider value={{register,canLeave:()=>[...guards].every(g=>g())}}><WordReport {...props}/></AnalysisActivityContext.Provider>)
  await act(async()=>{});fireEvent.click(generate());await act(async()=>{})
- expect([...guards].every(g=>g())).toBe(false);expect(alert).toHaveBeenCalled()
+ expect([...guards].every(g=>g())).toBe(false);expect(alert).not.toHaveBeenCalled()
  await act(async()=>{reject(new TypeError('offline'))})
  expect([...guards].every(g=>g())).toBe(false);expect(confirm).toHaveBeenCalled()
  confirm.mockReturnValue(true);expect([...guards].every(g=>g())).toBe(true)

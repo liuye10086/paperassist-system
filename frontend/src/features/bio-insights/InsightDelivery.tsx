@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useI18n} from '../../shared/i18n'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
 import {RESEARCH_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
@@ -39,7 +40,7 @@ export default function InsightDelivery({projectId,result,active=true,location,d
  return <section className="analysis-detail"><h3>{t('成果下载与复现')}</h3>
   {report&&<ReadState {...figures}/>}
   {fixed.error&&<p role="alert">{t(fixed.error)} <button type="button" onClick={fixed.refresh}>{t('重新读取')}</button></p>}
-  {fixed.loading&&<p role="status">{t(fixed.loadingMessage)}</p>}
+  {fixed.loading&&<DelayedStatus>{t(fixed.loadingMessage)}</DelayedStatus>}
   {report&&(!reportContextId||restored)&&<BioReaderReport {...{projectId,active,title,location,deliveryTarget,restored}}
    figureLimit={enrichment?19:comparison?20:50}
    figures={available.map(figure=>({id:figure.id,title:displayFigure(figure)}))}

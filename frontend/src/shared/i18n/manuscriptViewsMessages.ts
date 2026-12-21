@@ -49,7 +49,7 @@ export const manuscriptViewsMessages:Record<string,string>={
  '第 {revision} 版、已下载的 Word 和已开始的返修保持原样，可以在历史中查看。':'Version {revision}, downloaded Word files and revision rounds already started stay unchanged and remain available in the history.',
  '覆盖并保存':'Replace and save',
  '已保存为第 {revision} 版。':'Saved as version {revision}.',
- '已保存为第 {revision} 版。下一步需要重新生成正文，会使用项目额度。':'Saved as version {revision}. Generate the body again using project credits.',
+ '下一步需要重新生成正文，会使用项目额度。':'Generate the body again using project credits.',
  '生成正文初稿':'Generate draft text',
  '这一版 Word 没有生成成功。':'This Word file could not be generated.',
  '这个项目已经有稿件。请覆盖之前的写作材料。':'This project already has a manuscript. Replace the previous writing materials instead.',

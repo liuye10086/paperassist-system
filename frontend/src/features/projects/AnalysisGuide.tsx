@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import type {ReactNode} from 'react'
 import {getApiUserId} from '../../shared/api/client'
 import useResearchDraft from '../research-results/useResearchDraft'
@@ -28,22 +29,26 @@ const toolGroups = [
   ]],
 ] as const
 
-function GuideContent({ projectId, onUpload, version, files, loading, error, filesLoading, filesError, onRefresh, onReloadFiles, onNavigate, onFile, onRequirements, onDeliveries, scopeId, imports, importsUnknown, importsError, guidedRna=false, alternateQuality, assigned=false, embedded=false }: {
-  guidedRna?:boolean;alternateQuality?:ReactNode;projectId?:string;onUpload?:()=>void
+function GuideContent({ projectId, onUpload, version, files, loading, error, filesLoading, filesError, onRefresh, onReloadFiles, onNavigate, onFile, onRequirements, onDeliveries, scopeId, imports, importsUnknown, importsError, guidedRna=false, guidedOverview=false, quality, assigned=false, embedded=false }: {
+  guidedRna?:boolean;guidedOverview?:boolean;quality?:ReactNode;projectId?:string;onUpload?:()=>void
   version:Version|null;files:ProjectFile[];loading:boolean;error:string;filesLoading:boolean;filesError:string;onRefresh:()=>void;onReloadFiles:()=>void;onFile:(id:string)=>void;scopeId?:string;onNavigate:(next:AnalysisNavigation)=>void;onRequirements?:(panel?:'materials')=>void
   imports:EntryImport[];importsUnknown:boolean;importsError:string;assigned?:boolean;onDeliveries?:()=>void;embedded?:boolean
 }) {
   const { t } = useI18n();const [panel,setPanel]=useResearchDraft(projectId??version?.project_id??'unscoped',`analysis-panel:${version?.id??'new'}:${scopeId??'all'}`,()=> 'tasks')
   const scopes=version?analysisScopes(version):[],hasTasks=scopes.length>0
-  return <div className="analysis-guide">
-    <nav className="analysis-page-tabs" aria-label={t('执行分析视图')}>{[['tasks','本次任务'],['history',alternateQuality?'其他分析工具':'已有分析']].map(([key,label])=><button type="button" key={key} aria-pressed={panel===key} onClick={()=>setPanel(key)}>{t(label)}</button>)}</nav>
+  const pending = loading && !version && !error && <DelayedStatus>{t('正在读取已保存的需求……')}</DelayedStatus>
+  if (assigned && pending) return pending
+  return <>
+    <nav className="analysis-page-tabs" aria-label={t('执行分析视图')}>{[['tasks','本次任务'],['history',guidedOverview?'其他分析工具':'已有分析']].map(([key,label])=><button type="button" key={key} aria-pressed={panel===key} onClick={()=>setPanel(key)}>{t(label)}</button>)}</nav>
     {!embedded && <header className="analysis-overview-heading"><h2>{t(panel==='tasks'?'执行分析':'已有分析')}</h2>{panel==='tasks'&&<p>{t('核对任务 → 配置分析 → 检查并运行')}</p>}</header>}
     <div className="analysis-guide-body"><div hidden={panel!=='tasks'}>
-    {!scopeId&&(!assigned||!loading&&!error)&&!customerRequestGroups(scopes).length&&<div className="intake-actions"><button type="button" onClick={()=>onNavigate(bulkRoute('design'))}>{t('进入 Bulk RNA-seq 工作流')}</button></div>}
     {importsError&&<p role="alert">{t(importsError)} <button type="button" onClick={onReloadFiles}>{t('重新读取材料')}</button></p>}
-    {loading&&<p role="status">{t('正在读取已保存的需求……')}</p>}
+    {pending}
     {error?<p role="alert">{t('需求读取失败，请重试。')} <button type="button" onClick={onRefresh}>{t('重新读取需求')}</button></p>:version?<AnalysisRequestList guidedRna={guidedRna} assigned={assigned} projectId={projectId} onUpload={onUpload} focused version={version} scopeId={scopeId} imports={imports} importsUnknown={importsUnknown} files={files} filesLoading={filesLoading} filesError={filesError} onNavigate={onNavigate} onFile={onFile} onRequirements={onRequirements} onDeliveries={onDeliveries} onReloadFiles={onReloadFiles}/>:!loading&&<section className="analysis-choice-summary"><p>{t(assigned?'客户尚未提交需求。':'还没有保存分析需求，请先选择并保存需求。')}</p>{onRequirements&&!assigned&&<button type="button" onClick={()=>onRequirements?.()}>{t('填写需求')}</button>}</section>}
-    </div>{(assigned&&!scopeId||!hasTasks)&&!loading&&!error&&<section hidden={panel!==(alternateQuality?'history':'tasks')} className="analysis-type-options">
+    {!scopeId&&(!assigned||!loading&&!error)&&!customerRequestGroups(scopes).length&&<div className="intake-actions"><button type="button" onClick={()=>onNavigate(bulkRoute('design'))}>{t('进入 Bulk RNA-seq 工作流')}</button></div>}
+    </div>
+    {panel===(guidedOverview?'history':'tasks')&&quality}
+    {(assigned&&!scopeId||!hasTasks)&&!loading&&!error&&<section hidden={panel!==(guidedOverview?'history':'tasks')} className="analysis-type-options">
     <header className="analysis-overview-heading"><h3>{t('选择分析类型')}</h3></header>
     <div className="analysis-entry-grid">
       {([
@@ -52,12 +57,11 @@ function GuideContent({ projectId, onUpload, version, files, loading, error, fil
         ['bio-insights', '差异、通路与候选筛选', '基于已准备的数据开展组间比较、功能分析与候选筛选。'],
       ] as const).map(([view, title, help]) => <button key={view} type="button" onClick={() => onNavigate({view,fileId:''})}>
         <strong><WorkspaceIcon name={view==='setup'?'chart':view==='bio-datasets'?'folder':'home'}/>{t(title)}</strong>
-        <span>{t(help)}</span>
+        {!assigned && <span>{t(help)}</span>}
       </button>)}
     </div>
     </section>}
     {panel==='history'&&<>
-      {alternateQuality}
       <section className="analysis-tools">
         <header className="analysis-overview-heading">
           <h3>{t('已有分析与工具')}</h3>
@@ -69,15 +73,19 @@ function GuideContent({ projectId, onUpload, version, files, loading, error, fil
           {toolGroups.map(([category, icon, tools]) => <section key={category}>
             <h4><WorkspaceIcon name={icon}/>{t(category)}</h4>
             {tools.map(([view, title, help]) => <button key={view} type="button" onClick={() => onNavigate({view,fileId:''})}>
-              <strong>{t(title)}</strong><span>{t(help)}</span><WorkspaceIcon name="arrow"/>
+              <strong>{t(title)}</strong>{!assigned && <span>{t(help)}</span>}<WorkspaceIcon name="arrow"/>
             </button>)}
           </section>)}
         </div>
       </section>
     </>}
     </div>
-  </div>
+  </>
 }
-export default function AnalysisGuide(props:Parameters<typeof GuideContent>[0]){
-  return <GuideContent key={`${getApiUserId()}:${props.projectId??props.version?.project_id??'unscoped'}:${props.version?.id??'new'}:${props.scopeId??'all'}`} {...props}/>
+export default function AnalysisGuide({ actions, ...props }: Parameters<typeof GuideContent>[0] & {actions?: ReactNode}){
+  // Material controls must not remount when the submitted requirement finishes loading.
+  return <div className="analysis-guide">
+    {actions}
+    <GuideContent key={`${getApiUserId()}:${props.projectId??props.version?.project_id??'unscoped'}:${props.version?.id??'new'}:${props.scopeId??'all'}`} {...props}/>
+  </div>
 }

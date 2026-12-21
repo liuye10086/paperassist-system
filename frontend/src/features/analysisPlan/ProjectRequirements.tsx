@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {AnalysisActivity} from '../analysis/AnalysisActivity'
 import {useAnalysisLeaveGuard} from '../analysis/analysisActivityContext'
 import type {RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
@@ -121,7 +122,7 @@ function Content({projectId,files}:{projectId:string;files:ProjectFile[]}) {
    <button className="button-primary" disabled={busy || !ready || !!existing} onClick={()=>void create()}>{t('冻结需求并检查缺项')}</button>
    {(existing || task) && <button type="button" onClick={()=>showTask(existing || task)}>{t('查看所选研究需求')}</button>}
   </div>
-  {error&&<p role="alert">{t(error)}</p>}
+  {error&&(view === 'create' ? <ActionToast tone="error">{t(error)}</ActionToast> : <p role="alert">{t(error)}</p>)}
   <div hidden={view!=='history'}>
    <h4>{t('研究需求历史')}</h4><button onClick={()=>setRefresh(n=>n+1)}>{t('刷新')}</button>
    {tasks?.items.filter(x=>x.task.input_version.kind==='analysis_plan'&&['analysis_plan_v4','analysis_plan_v5'].includes(x.task.input_version.workflow_version)).map((x,i)=><button key={x.task.id} onClick={()=>showTask(x.task.id)}>{t('研究需求 {number} · {status}',{number:(taskPage-1)*10+i+1,status:t(statusNames[x.task.status])})}</button>)}

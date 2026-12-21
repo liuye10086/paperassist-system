@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useEffect, useEffectEvent, useRef} from 'react'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
 import DetailDialog from '../../shared/components/DetailDialog'
@@ -112,7 +113,7 @@ export function NarrativePreparation({projectId, enabled, preparation, taskLink,
     {(checking || preparation.busy) && <p role="status">{t('正在核对解读材料与任务。')}</p>}
     {preparation.error && <p role="alert">{t(preparation.error)}</p>}
     {matching?.id && <>
-      {read.loading && !status && <p role="status">{t('正在读取详细解读。')}</p>}
+      {read.loading && !status && <DelayedStatus>{t('正在读取详细解读。')}</DelayedStatus>}
       {read.error && <p role="alert">{t(read.error)}</p>}
       {!read.error && read.data && !status && <p role="alert">{t('详细解读与当前报告内容不一致。')}</p>}
       {status && <TaskStatus projectId={projectId} task={status.task} href={taskLink?.(status.task.id)}/>}

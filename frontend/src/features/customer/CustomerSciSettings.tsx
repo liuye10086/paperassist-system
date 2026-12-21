@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import ActionToast from '../../shared/components/ActionToast'
+import { useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { ReadPreviews } from '../../shared/hooks/useReadPreview'
 import { safeError, useI18n } from '../../shared/i18n'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import { IntakeError, intakeRequest, projectBase } from '../research-intake/api'
-import { useResearchRead } from '../research-results/api'
+import { useStepRead } from './useStepRead'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import useResearchDraft from '../research-results/useResearchDraft'
 import SciSettingsFields from './SciSettingsFields'
 import SciSettingsSummary, { LegacySciHistory } from './SciSettingsSummary'
@@ -15,15 +18,16 @@ type Edit = { revision: number; draft: StoredSciSettingsDraft }
 export default function CustomerSciSettings({ projectId, registerLeaveGuard, onContinue }: Props) {
   const { t } = useI18n()
   const url = projectBase(projectId) + '/sci-settings'
-  const read = useResearchRead<SciSettingsState>(url, true)
+  const read = useStepRead<SciSettingsState>(url, true)
+  const receipt = read.data ?? read.preview
   const readAlert = read.error ? <div className="error-panel" role="alert">{t(read.error)}{' '}
     <button type="button" onClick={read.refresh}>{t('重试')}</button>
   </div> : null
-  return <section className="customer-sci-settings" aria-label={t('SCI 建项资料')}>
-    {read.data
-      ? <SettingsEditor projectId={projectId} url={url} receipt={read.data} refresh={read.refresh} readAlert={readAlert}
+  return <section className="customer-sci-settings" aria-label={t('SCI 建项资料')} inert={!!read.preview}>
+    {receipt
+      ? <SettingsEditor projectId={projectId} url={url} receipt={receipt} refresh={read.refresh} readAlert={readAlert}
           registerLeaveGuard={registerLeaveGuard} onContinue={onContinue} />
-      : <><h2>{t('SCI 建项资料')}</h2>{readAlert ?? <p role="status">{t('正在读取 SCI 建项资料……')}</p>}</>}
+      : <><h2>{t('SCI 建项资料')}</h2>{readAlert ?? <DelayedStatus>{t('正在读取 SCI 建项资料……')}</DelayedStatus>}</>}
   </section>
 }
 
@@ -34,6 +38,7 @@ function SettingsEditor({ projectId, url, receipt, refresh, readAlert, registerL
   const [storedEdit, setEdit] = useResearchDraft<Edit | null>(projectId, 'customer-sci-settings', () => null)
   const edit = storedEdit && { ...storedEdit, draft: restoreSciSettingsDraft(storedEdit.draft) }
   const [saved, setSaved] = useState<SciSettingsState | null>(null)
+  const previews = useContext(ReadPreviews)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const request = useRef<AbortController | null>(null)
@@ -65,6 +70,7 @@ function SettingsEditor({ projectId, url, receipt, refresh, readAlert, registerL
       if (!value?.settings || ![edit.revision, edit.revision + 1].includes(value.revision)) {
         throw new Error('SCI 建项资料保存结果待确认，请重试原请求。')
       }
+      previews?.set(url, value)
       setSaved(value)
       setEdit(null)
       onContinue?.()
@@ -95,7 +101,7 @@ function SettingsEditor({ projectId, url, receipt, refresh, readAlert, registerL
         </button>
       </div>}
       <SciSettingsFields draft={edit.draft} disabled={busy || stale} onChange={draft => { setEdit({ ...edit, draft }); setError('') }} onError={setError} />
-      {error && <p className="error-panel" role="alert">{t(error)}</p>}
+      {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
       <div className="sci-inline-controls">
         <button type="submit" className="button-primary" disabled={busy || stale}>{t(busy ? '正在保存……' : onContinue ? '保存并继续上传资料' : '保存 SCI 建项资料')}</button>
         <button type="button" disabled={busy} onClick={() => { setEdit(null); setError('') }}>{t('取消')}</button>

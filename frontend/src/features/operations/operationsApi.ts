@@ -1,5 +1,5 @@
 import type {ToolUsage} from './ToolUsageCounts'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiFetch, onApiSessionChanged } from '../../shared/api/client'
 import { useDocumentVisible } from '../tasks/useDocumentVisible'
 import { apiError, safeError } from '../../shared/i18n'
@@ -48,10 +48,10 @@ export type Summary=ToolUsage&{call_count:number;estimated_micro_usd:number|null
 export const provenanceNames={openai_live:'已证实真实调用',synthetic_fixture:'合成验收样例',unknown:'来源未知'} as const
 export type Provenance=Record<keyof typeof provenanceNames,Summary>
 export type Call=ToolUsage&{tool_call_count:number|null;tool_call_known_count:number;id:string;user_id:string;user_email?:string;project_id:string;task_id:string;task_type:string;model:string;status:string;provider_provenance:keyof typeof provenanceNames;created_at:string;input_tokens:number|null;output_tokens:number|null;total_tokens:number|null;estimated_cost_micro_usd:number|null;reconciliation:{status:string;actual_micro_usd:number|null};reserved_micro_usd:number;accounted_micro_usd:number}
-export type Usage=Page<Call>&{currency:string;period:{kind:string;timezone:string;from:string|null;to:string|null};coverage:{historical_missing_is_zero:boolean};billing_scope:'project';quota:{configured:boolean};summary:Summary;by_provenance:Provenance;groups:{key:string;summary:Summary;by_provenance:Provenance}[];group_by:string;group_total:number;group_page:number;group_page_size:number}
+export type Usage=Page<Call>&{currency:string;period:{kind:string;timezone:string;from:string|null;to:string|null};coverage:{historical_missing_is_zero:boolean};billing_scope:'project';quota:{configured:boolean};summary:Summary;by_provenance:Provenance;groups:{key:string;summary:Summary;by_provenance:Provenance}[];group_labels?:import('./usageLabels').GroupLabels;group_by:string;group_total:number;group_page:number;group_page_size:number}
 export type Coverage={started_at:string;historical_missing_is_zero:false;policy:string}
 export type Log={request_id:string;task_operation?:'retry'|'resume'|null;route_template:string|null;method:string;status:number;elapsed_ms:number;user_id:string|null;task_id:string|null;error_code:string|null;created_at:string}
-export type Audit={id:string;source:string;operator:string|null;actor_user_id:string|null;target_user_id:string;before_role:string|null;after_role:string|null;before_active:boolean|null;after_active:boolean;reason:string;effective_at:number;request_id:string|null;before_review_status?:AccountReviewStatus|null;after_review_status?:AccountReviewStatus|null}
+export type Audit={id:string;source:string;operator:string|null;actor_user_id:string|null;target_user_id:string;actor_email?:string|null;target_email?:string|null;before_role:string|null;after_role:string|null;before_active:boolean|null;after_active:boolean;reason:string;effective_at:number;request_id:string|null;before_review_status?:AccountReviewStatus|null;after_review_status?:AccountReviewStatus|null}
 export type Metrics=ToolUsage&{coverage:Coverage;requests:number;errors:number;rate_limited:number;retry_requests:number;resume_requests:number;recovery_operation_unknown_requests?:number;model_calls:number;tool_calls:number;tool_calls_unknown_count:number;model_calls_by_provenance:Record<string,number>}
 export class OperationsError extends Error {status:number;constructor(status:number,message:string){super(message);this.status=status}}
 export async function operationsRequest<T>(url:string,signal:AbortSignal,init:RequestInit={}):Promise<T>{
@@ -60,14 +60,30 @@ export async function operationsRequest<T>(url:string,signal:AbortSignal,init:Re
  if(data===null||typeof data!=='object')throw new Error('运营信息读取失败，请重试。')
  return data as T
 }
-export function useOperationsRead<T>(url: string, onForbidden: () => void, active = true, jsonBody?: string) {
+// Lists can keep displaying their last page. Detail reads always require an exact request match.
+type ListOptions<T> = { accept?: (data: T) => boolean; keepOnRefreshError?: boolean }
+export function useOperationsList<T>(url: string, onForbidden: () => void, active = true, jsonBody?: string, scope = '', options?: ListOptions<T>) {
+ return useOperationsRead<T>(url, onForbidden, active, jsonBody, scope, options)
+}
+// Preserve the visible rows while fetching the last page after records disappear.
+export function useOperationsPage<T extends {total: number; page_size: number}>(
+  url: string, onForbidden: () => void, active: boolean, page: number, changePage: (page: number) => void,
+) {
+  const acceptPage = useCallback((data: T) => {
+    const last = Math.max(1, Math.ceil(data.total / data.page_size))
+    if (page > last) { changePage(last); return false }
+    return true
+  }, [page, changePage])
+  return useOperationsList<T>(url, onForbidden, active, undefined, '', {accept: acceptPage})
+}
+export function useOperationsRead<T>(url: string, onForbidden: () => void, active = true, jsonBody?: string, listScope?: string, {accept, keepOnRefreshError}: ListOptions<T> = {}) {
  const visible = useDocumentVisible()
  const [sessionValid,setSessionValid] = useState(true)
  const [revision, setRevision] = useState(0)
- const [result, setResult] = useState<{key: string; data: T | null; error: string}>({key: '', data: null, error: ''})
+ const [result, setResult] = useState<{key: string; revision?: number; scope?: string; data: T | null; error: string}>({key: '', data: null, error: ''})
  const request = useRef<AbortController | null>(null)
  // A JSON search may share a URL with other searches. Keep its identity in memory only.
- const key = JSON.stringify([revision, url, jsonBody])
+ const key = JSON.stringify([url, jsonBody, listScope])
  useEffect(()=>onApiSessionChanged(()=>{request.current?.abort();setSessionValid(false);setResult({key:'',data:null,error:''})}),[])
  useEffect(() => {
   if (!active || !visible || !sessionValid) return
@@ -77,18 +93,30 @@ export function useOperationsRead<T>(url: string, onForbidden: () => void, activ
    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: jsonBody,
   }
   void operationsRequest<T>(url, controller.signal, init).then(value => {
-   if (!controller.signal.aborted) setResult({key, data: value, error: ''})
+   if (!controller.signal.aborted && (!accept || accept(value))) setResult({key, revision, scope: listScope, data: value, error: ''})
   }).catch(cause => {
    if (controller.signal.aborted) return
-   if (cause instanceof OperationsError && cause.status === 403) { onForbidden(); return }
-   setResult({key, data: null, error: safeError(cause, '运营信息读取失败，请重试。')})
+   if (cause instanceof OperationsError && cause.status === 403) {
+    setResult({key, revision, data: null, error: ''})
+    onForbidden()
+    return
+   }
+   const error = safeError(cause, '运营信息读取失败，请重试。')
+   const temporary = !(cause instanceof OperationsError) || cause.status >= 500 || [408, 429].includes(cause.status)
+   setResult(previous => keepOnRefreshError && temporary && previous.key === key
+    ? {...previous, revision, error}
+    : {key, revision, data: null, error})
   })
   return () => controller.abort()
- }, [url, key, jsonBody, onForbidden, active, visible, sessionValid])
+ }, [url, key, revision, jsonBody, listScope, onForbidden, active, visible, sessionValid, accept, keepOnRefreshError])
+ const current = result.key === key && result.revision === revision
+ // A hidden order tab may pause a refresh while its review form still owns unsaved inputs.
+ const keepPage = sessionValid && listScope !== undefined && result.scope === listScope &&
+  (active || (keepOnRefreshError && result.key === key))
  return {
-  data: result.key === key ? result.data : null,
-  error: result.key === key ? result.error : '',
-  loading: active && sessionValid && result.key !== key,
+  data: current || keepPage ? result.data : null,
+  error: current ? result.error : '',
+  loading: active && sessionValid && !current,
   reload: () => { request.current?.abort(); setRevision(n => n + 1) },
  }
 }

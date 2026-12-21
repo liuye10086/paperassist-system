@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import useDraftLeaveGuard,{type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import {useState} from 'react'
 import {legacySciResult,type SciSettings} from '../customer/sciProjectSettings'
@@ -31,5 +32,5 @@ export default function JournalResearchForm({manuscripts,materials,profiles,busy
  <label>{t('固定稿件版本')}<select value={draft.manuscript} onChange={e=>setDraft(old=>({...old,manuscript:e.target.value}))}><option value="">{t('无稿件，仅使用研究信息')}</option>{manuscripts.map(m=><optgroup key={m.id} label={m.title}>{m.versions.filter(v=>v.status==='published').map(v=><option key={v.id} value={`${m.id}:${v.revision}`}>{manuscriptLabel(m,v)}</option>)}</optgroup>)}</select></label>{selectedManuscript&&choice&&<p>{t('本批固定所选版本：')}{manuscriptLabel(selectedManuscript,choice)}</p>}
  <fieldset><legend>{t('共用研究资料（可选）')}</legend>{!materials.length&&<p>{t('暂无可用公共资料，可仅填写研究信息。')}</p>}{materials.map(m=><label key={materialKey(m)}><input type="checkbox" checked={selectedMaterials.includes(materialKey(m))} onChange={e=>setMaterials(old=>e.target.checked?[...old,materialKey(m)]:old.filter(k=>k!==materialKey(m)))}/>{materialLabel(m)}</label>)}</fieldset>
  <fieldset><legend>{t('候选资料版本')}</legend><label><input type="checkbox" checked={profileIds===null} onChange={e=>setProfiles(e.target.checked?null:[])}/>{t('使用每条来源链的最新版本')}</label>{profileIds!==null&&profiles.map(p=><label key={p.id}><input type="checkbox" checked={profileIds.includes(p.id)} onChange={e=>setProfiles(old=>e.target.checked?[...(old??[]),p.id]:(old??[]).filter(id=>id!==p.id))}/>{[p.name,versionMinute(p.created_at,locale)].filter(Boolean).join(' · ')}</label>)}</fieldset>
- {error&&<p role="alert">{t(error)}</p>}<button type="submit" className="button-primary">{t('创建建议批次')}</button></fieldset></form>
+ {error&&<ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}<button type="submit" className="button-primary">{t('创建建议批次')}</button></fieldset></form>
 }

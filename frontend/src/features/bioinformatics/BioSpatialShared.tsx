@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import './bioResults.css'
 import {useState} from 'react'
 import DetailDialog from '../../shared/components/DetailDialog'
@@ -14,7 +15,7 @@ export function BioSource({source}:{source:RawBioSource}){
  const analysis=source.parser_version.startsWith('single_cell')?'单细胞表达数据':source.parser_version.startsWith('tabular_assay')?'样本定量数据':'空间表达数据'
  return <dl className="bio-source"><dt>{t('分析输入')}</dt><dd>{t(analysis)} · {t('{count} 个来源文件',{count:source.source_file_ids.length})}</dd></dl>
 }
-export function BioWriteStatus({writer}:{writer:{error:string;unknown:boolean;busy:boolean;lookup:()=>Promise<void>}}){const {t}=useI18n();return <>{writer.error&&<p role="alert" className="error-panel">{t(writer.error)}</p>}{writer.busy&&<p role="status">{t('正在保存或核对原请求……')}</p>}{writer.unknown&&<button type="button" disabled={writer.busy} onClick={()=>void writer.lookup()}>{t('按原请求身份核对')}</button>}</>}
+export function BioWriteStatus({writer}:{writer:{error:string;unknown:boolean;busy:boolean;lookup:()=>Promise<void>}}){const {t}=useI18n();return <>{writer.error&&(!writer.unknown ? <ActionToast tone="error">{t(writer.error)}</ActionToast> : <p role="alert" className="error-panel">{t(writer.error)}</p>)}{writer.busy&&<p role="status">{t('正在保存或核对原请求……')}</p>}{writer.unknown&&<button type="button" disabled={writer.busy} onClick={()=>void writer.lookup()}>{t('按原请求身份核对')}</button>}</>}
 export function BioSpatialMembers({projectId,members,jsonMemberKey}:{projectId:string;members:SpatialMember[];jsonMemberKey?:string}){
  const {t}=useI18n()
  const hasPdf=members.some(member=>member.format.toLowerCase()==='pdf')

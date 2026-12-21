@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {completeModelSelection} from '../analysis/modelSelection'
 import {excelGoals,selectionMethod,type ExcelGoal} from '../analysis/excelGoals'
 import {PlanFields} from './RequirementSelection'
@@ -221,7 +222,7 @@ function Launcher({ defaults, descriptiveFields, beforeStart, projectId, fileId,
       <button type="button" className="button-primary" disabled={!canStart} onClick={e => { if(e.detail < 2) void create(true) }}>{t('开始分析')}</button>
       <button type="button" disabled={!canPlan} onClick={() => void create()} title={t('仅保存计划，稍后审核和执行')}>{t('生成分析计划')}</button></div>
     </div>
-    {actionError && <p role="alert" className="error-panel">{t(actionError)}</p>}
+    {actionError && <ActionToast tone="error">{t(actionError)}</ActionToast>}
     <div hidden={!showHistory}>
     <button type="button" disabled={busy} onClick={() => { setListError(''); setRefresh(n => n + 1) }}>{t('刷新分析计划列表')}</button>
     {listError && <p role="alert" className="error-panel">{t(listError)}</p>}

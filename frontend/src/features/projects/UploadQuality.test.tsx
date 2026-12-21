@@ -6,6 +6,23 @@ import type {ProjectFile} from '../files/fileLibraryApi'
 afterEach(cleanup)
 const file=(id:string,type:string,status:ProjectFile['parse_status']='parsed'):ProjectFile=>({id,filename:id+'.'+type,file_type:type,parse_status:status,size_bytes:1,uploaded_at:'',error:null})
 const base={loading:false,error:'',onReload:vi.fn()}
+it('keeps analyst quality checks, status and refresh without the duplicate materials shortcut',()=>{
+ const reload=vi.fn()
+ const view=render(<UploadQuality {...base} analysisOnly files={[file('ready','xlsx')]} onReload={reload} onNavigate={vi.fn()}/>)
+ expect(screen.getByRole('button',{name:'检查表格 ready.xlsx'})).toBeTruthy()
+ expect(screen.queryByText(/结构核对、数据整理与质量处理/)).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'刷新'}))
+ expect(reload).toHaveBeenCalledOnce()
+ view.rerender(<UploadQuality {...base} analysisOnly loading files={[file('ready','xlsx')]} onNavigate={vi.fn()}/>)
+ expect(screen.getByRole('button',{name:'检查表格 ready.xlsx'})).toHaveProperty('disabled',true)
+ expect(screen.queryByText('正在核对材料状态……')).toBeNull()
+ view.rerender(<UploadQuality {...base} analysisOnly loading files={[]} onNavigate={vi.fn()}/>)
+ expect(screen.queryByText('正在核对材料状态……')).toBeNull()
+ expect(screen.queryByText('客户资料中暂无可用于质控的表格或组学数据。')).toBeNull()
+ view.rerender(<UploadQuality {...base} analysisOnly files={[]} onNavigate={vi.fn()}/>)
+ expect(screen.getByText('客户资料中暂无可用于质控的表格或组学数据。')).toBeTruthy()
+ expect(screen.queryByRole('button',{name:'已上传文件'})).toBeNull()
+})
 it('opens file details for a failed parse instead of waiting forever', () => {
  const navigate = vi.fn()
  render(<UploadQuality {...base} files={[file('failed', 'xlsx', 'failed')]} onNavigate={navigate}/>)

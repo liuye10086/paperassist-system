@@ -21,7 +21,7 @@ it('checks pending work before asking once about the drafts that navigation woul
   </AnalysisActivity>
   const view = render(show(true))
   expect(canLeave()).toBe(false)
-  expect(alert).toHaveBeenCalledTimes(1)
+  expect(alert).not.toHaveBeenCalled()
   expect(confirm).not.toHaveBeenCalled()
   view.rerender(show(false))
   expect(canLeave()).toBe(true)

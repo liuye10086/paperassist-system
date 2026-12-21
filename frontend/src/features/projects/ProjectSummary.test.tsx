@@ -150,7 +150,8 @@ test.each(['figure', 'report'] as const)('loads a newly generated %s when enteri
 
   view.rerender(<ProjectSummary projectId="p1" projectType="sci" view="artifacts" />)
   expect(screen.queryByText('暂无通用分析图表或报告。')).toBeNull()
-  expect(screen.getByRole('status').textContent).toBe('正在读取项目摘要……')
+  expect(screen.queryByText('正在读取项目摘要……')).toBeNull()
+  expect(screen.getByRole('region', { name: '成果列表' }).getAttribute('aria-busy')).toBe('true')
   await act(async () => { pending.resolve(Response.json({ ...fixture, artifacts: { ...fixture.artifacts, total: 1,
     items: [{ ...source, kind, download_filename: filename, size_bytes: 100, sha256: 'a'.repeat(64),
       download_url: `/api/v1/projects/p1/files/f1/analysis-runs/r1/${kind === 'figure' ? 'figures' : 'report'}/job/download` }] } })) })
@@ -170,7 +171,8 @@ test('recovers from a previous failed summary when entering artifacts', async ()
 
   view.rerender(<ProjectSummary projectId="p1" projectType="sci" view="artifacts" />)
   expect(screen.queryByRole('alert')).toBeNull()
-  expect(screen.getByRole('status').textContent).toBe('正在读取项目摘要……')
+  expect(screen.queryByText('正在读取项目摘要……')).toBeNull()
+  expect(await screen.findByText('正在读取项目摘要……')).toBeTruthy()
   await act(async () => { pending.resolve(Response.json(summaryFixture())) })
   expect(await screen.findByText('暂无通用分析图表或报告。')).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
@@ -192,7 +194,8 @@ test('reloads artifacts when becoming active again without changing the summary 
   expect(fetch).toHaveBeenCalledTimes(1)
   view.rerender(<ProjectSummary projectId="p1" projectType="sci" view="artifacts" active />)
   expect(screen.queryByText('暂无通用分析图表或报告。')).toBeNull()
-  expect(screen.getByRole('status').textContent).toBe('正在读取项目摘要……')
+  expect(screen.queryByText('正在读取项目摘要……')).toBeNull()
+  expect(screen.getByRole('region', { name: '成果列表' }).getAttribute('aria-busy')).toBe('true')
   await act(async () => { pending.resolve(Response.json({ ...fixture, artifacts: { ...fixture.artifacts, total: 1,
     items: [{ ...source, kind: 'report', download_filename: '新报告.docx', size_bytes: 100, sha256: 'a'.repeat(64),
       download_url: '/api/v1/projects/p1/files/f1/analysis-runs/r1/report/job/download' }] } })) })

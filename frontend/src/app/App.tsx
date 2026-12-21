@@ -1,5 +1,5 @@
 import './App.css'
-import { Suspense, useContext } from 'react'
+import { useContext } from 'react'
 import AuthBoundary from '../features/auth/AuthBoundary'
 import { AuthIdentityContext } from '../features/auth/AuthIdentityContext'
 import { useI18n } from '../shared/i18n/auth'
@@ -19,12 +19,9 @@ function RoleWorkspace() {
 }
 
 function App() {
-  const {t} = useI18n()
   return <div className="workspace">
     <AuthBoundary>
-      <Suspense fallback={<p role="status">{t('正在加载工作台……')}</p>}>
-        <RoleWorkspace />
-      </Suspense>
+      <RoleWorkspace />
     </AuthBoundary>
   </div>
 }

@@ -1,7 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { safeError, useI18n } from '../../shared/i18n'
-import { parseStatusLabels, type LibraryFile } from '../files/fileLibraryApi'
-import { IntakeError } from '../research-intake/api'
+import ActionToast from '../../shared/components/ActionToast'
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
+import { fileCountLabel, safeError, useI18n } from '../../shared/i18n'
+import { parseStatusLabels, type FilePage } from '../files/fileLibraryApi'
+import { IntakeError, projectBase } from '../research-intake/api'
 import useResearchDraft from '../research-results/useResearchDraft'
 import { shortTime, submitMaterials, type Progress } from './customerWorkspaceApi'
 
@@ -29,7 +32,7 @@ export function SupplementRequest({ progress, error, closed, onRetry, onProgress
   }
   if (error) return <p role="alert" className="error-panel">{t(error)}{' '}
     <button type="button" onClick={onRetry}>{t('重新读取')}</button></p>
-  if (!progress) return <p role="status">{t('正在读取补充说明……')}</p>
+  if (!progress) return <DelayedStatus>{t('正在读取补充说明……')}</DelayedStatus>
   return <div className="customer-supplement-request">
     <p><strong>{t('分析员需要你补充：')}</strong><span>{progress.note || t('请查看补充说明并上传所需资料。')}</span></p>
     {progress.requirement_version != null && <p className="muted">{t('需求第 {version} 版 · {date}', {
@@ -40,18 +43,19 @@ export function SupplementRequest({ progress, error, closed, onRetry, onProgress
 
 type Pending = { key: string; body: string }
 
-export function SupplementForm({ projectId, version, recent, onClosed, onSubmitted }: {
+export function SupplementForm({ projectId, version, files, refreshing, pagination, onClosed, onSubmitted }: {
   projectId: string
   version: number
-  /** Newest project files first; files not in the first read are the ones uploaded on this page. */
-  recent: LibraryFile[] | null
+  files: FilePage | null
+  refreshing: boolean
+  pagination: ReactNode
   onClosed: (reason: ClosedSupplement) => void
   onSubmitted: () => void
 }) {
   const { t } = useI18n()
   const noteId = useId()
-  const [baseline, setBaseline] = useState<Set<string> | null>(null)
-  const [unchecked, setUnchecked] = useState<Set<string>>(() => new Set())
+  const firstPage = useRef<FilePage['items'] | null>(null)
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [note, setNote] = useResearchDraft(projectId, `customer-supplement-note:${projectId}:${version}`, () => '')
@@ -59,23 +63,31 @@ export function SupplementForm({ projectId, version, recent, onClosed, onSubmitt
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
 
-  // The first file read marks what was already in the project when the customer arrived.
-  if (recent && !baseline) setBaseline(new Set(recent.map(file => file.id)))
-  const added = recent && baseline ? recent.filter(file => !baseline.has(file.id)) : []
-  const selected = added.filter(file => !unchecked.has(file.id)).map(file => file.id)
+  // Only new arrivals on the newest page are preselected. Older pages are opt-in.
+  useLayoutEffect(() => {
+    if (files?.page !== 1) return
+    const previous = firstPage.current
+    firstPage.current = files.items
+    if (!previous) return
+    const known = new Set(previous.map(file => file.id))
+    const newest = previous[0]?.uploaded_at ?? ''
+    const added = files.items.filter(file => file.uploaded_at >= newest && !known.has(file.id)).map(file => file.id)
+    if (added.length) setSelected(current => new Set([...current, ...added]))
+  }, [files])
 
   function toggle(id: string, checked: boolean) {
-    setUnchecked(current => {
+    setSelected(current => {
       const next = new Set(current)
-      if (checked) next.delete(id)
-      else next.add(id)
+      if (checked) next.add(id)
+      else next.delete(id)
       return next
     })
   }
 
+  const canSubmit = !!files && !refreshing && selected.size > 0 && selected.size <= 50
   async function submit() {
-    if (!selected.length || request.current) return
-    const body = { requirement_version: version, file_ids: selected, note: note.trim() || null }
+    if (!canSubmit || request.current) return
+    const body = { requirement_version: version, file_ids: [...selected], note: note.trim() || null }
     const text = JSON.stringify(body)
     // Retrying the same content reuses the key, so an unknown result is never submitted twice.
     if (pending.current?.body !== text) pending.current = { key: crypto.randomUUID(), body: text }
@@ -107,26 +119,32 @@ export function SupplementForm({ projectId, version, recent, onClosed, onSubmitt
   }
 
   return <section className="customer-supplement" aria-label={t('本次补交的文件')}>
-    <h3>{t('本次补交的文件')}</h3>
-    {added.length === 0
-      ? <p className="muted">{t('上传后，本次新上传的文件会出现在这里并默认勾选。')}</p>
-      : <ul className="customer-list customer-supplement-files">
-        {added.map(file => <li key={file.id}>
+    <p role="status" className="customer-supplement-hint">
+      {selected.size > 50 ? t('每次最多补交 50 个文件，请减少选择。')
+        : selected.size ? t('已选 {files}，请点击“提交补充资料”。', { files: fileCountLabel(selected.size) })
+        : t('上传新文件，或勾选已有文件。')}
+    </p>
+    {!!files?.items.length && <ul key={files.page} className="customer-list customer-supplement-files" aria-label={t('已上传资料')} inert={refreshing}>
+        {files.items.map(file => <li key={file.id}>
           <label>
-            <input type="checkbox" checked={!unchecked.has(file.id)} disabled={busy}
+            <input type="checkbox" checked={selected.has(file.id)} disabled={busy}
               onChange={event => toggle(file.id, event.target.checked)} />
             <span>{file.filename}</span>
           </label>
-          <span className="muted">{t(file.parse_status === 'stored' ? '已上传' : parseStatusLabels[file.parse_status])}</span>
+          <div className="sci-inline-controls">
+            <span className="muted">{t(file.parse_status === 'stored' ? '已上传' : parseStatusLabels[file.parse_status])}</span>
+            <ProjectDownloadLink href={`${projectBase(projectId)}/files/${encodeURIComponent(file.id)}/download`} filename={file.filename}
+              ariaLabel={t('下载 {name}', { name: file.filename })}>{t('下载原文件')}</ProjectDownloadLink>
+          </div>
         </li>)}
       </ul>}
+    {pagination}
     <label htmlFor={noteId}>{t('给分析员的说明（选填）')}</label>
     <textarea id={noteId} rows={3} maxLength={4000} value={note} disabled={busy}
       onChange={event => { setNote(event.target.value); setError('') }} />
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
+    {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
     <div className="customer-supplement-actions">
-      {!selected.length && <span className="muted">{t('先选择要补交的文件')}</span>}
-      <button type="button" className="button-primary" disabled={busy || !selected.length}
+      <button type="button" className="button-primary" disabled={busy || !canSubmit}
         onClick={() => void submit()}>{t(busy ? '正在提交……' : '提交补充资料')}</button>
     </div>
   </section>

@@ -60,6 +60,25 @@ it.each(['mismatch','invalid'] as const)('rejects a different source or project 
   expect(screen.queryByRole('link',{name:/docx/})).toBeNull()
   expect(fetch.mock.calls.every(([url])=>url.startsWith(endpoint))).toBe(true)
 })
+it('keeps saved report rows inert during pagination without starting another export',async()=>{
+  const fetch=vi.fn(async(url:string)=>{
+    if(url===endpoint+'/prepare')return Response.json(context)
+    const next=url.endsWith('page=2')
+    const row=next?{...item,id:'v2',task:{...item.task,status:'failed'},members:[]}:item
+    return Response.json({items:[row],total:2,page:next?2:1,page_size:1})
+  })
+  vi.stubGlobal('fetch',fetch)
+  render(<RunReport base={base} result={result} disabled={false}/>)
+  fireEvent.click(screen.getByRole('button',{name:'查看报告材料与费用'}))
+  const saved=await screen.findByRole('link',{name:/统计分析报告\.docx/})
+  fireEvent.click(screen.getByRole('button',{name:'下一页'}))
+  expect(saved.isConnected).toBe(true)
+  expect(saved.closest('[inert]')).toBeTruthy()
+  expect(screen.getByLabelText('跳转到页码')).toHaveProperty('value','1')
+  await screen.findByText(/执行失败/)
+  expect(screen.getByLabelText('跳转到页码')).toHaveProperty('value','2')
+  expect(fetch.mock.calls.map(([url])=>url)).toEqual([endpoint+'/prepare',endpoint+'/c1/reports?page=1',endpoint+'/c1/reports?page=2'])
+})
 it('restores saved downloads without starting a model or exporting again',async()=>{
   const fetch=setup('saved')
   expect(await screen.findByRole('link',{name:/统计分析报告\.docx/})).toBeTruthy()

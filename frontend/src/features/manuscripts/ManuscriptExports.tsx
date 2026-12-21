@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import useManuscriptPendingRequest from './useManuscriptPendingRequest'
 import useResearchDraft from '../research-results/useResearchDraft'
 import {deliveryHref} from '../research-intake/deliveryPackageContracts'
@@ -134,6 +136,7 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
  }
  // B04 task 10: a historical blind export is never this version's Word. Customers see the newest successful identified
  // Word as current, together with any newer attempt still running or failed; every other row is "earlier".
+ const checkingWord=customer&&!loaded&&!error&&!identifiedItems.length
  const awaitingPublication=customer&&autoStart&&identifiedItems.length===0&&version.status!=='published'
  const currentIndex=identifiedItems.findIndex(item=>item.status==='succeeded')
  const signedWord=reviewedSchoolWord&&identifiedItems[currentIndex]?.sha256===signedDigest ? identifiedItems[currentIndex] : undefined
@@ -197,7 +200,8 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
   ?<p role="status">{t('正在发布第 {number} 版稿件。发布完成后会自动准备 Word。',{number:version.revision})}</p>
   :<><p role="alert">{t('第 {number} 版稿件发布失败，无法生成 Word。',{number:version.revision})}</p>
    {onOpenTask&&<button type="button" onClick={()=>onOpenTask(version.task_id)}>{t('查看任务结果')}</button>}</>)}
- {sessionValid&&loaded&&!error&&!intent.pending&&identifiedItems.length===0&&!awaitingPublication&&!(customer&&busy)&&<p>{t(revisedResult?'修订稿尚未生成 Word。':'当前版本尚未生成 Word。')}</p>}
+ {sessionValid&&loaded&&!error&&!intent.pending&&identifiedItems.length===0&&!awaitingPublication&&!(customer&&busy)&&
+   <DelayedStatus delayMs={customer&&autoReady?undefined:0}>{t(revisedResult?'修订稿尚未生成 Word。':'当前版本尚未生成 Word。')}</DelayedStatus>}
  {sessionValid&&loaded&&!error&&(pending||customer&&busy&&!intent.pending&&identifiedItems.length===0)&&<p role={customer?'status':undefined}>{t(customer?'正在准备这一版的 Word……':'Word 正在生成，请等待任务完成。')}</p>}
  {sessionValid&&intent.pending&&(customer?!busy&&<div className="warning-panel"><p>{t('暂时无法确定这次提交是否成功。请先查看提交结果。')}</p><button type="button" onClick={()=>void submit(undefined,true)}>{t('查看提交结果')}</button></div>:<div className="warning-panel"><p>{t('Word 提交结果待核对，原请求和固定输入已保留。')}</p><p>{t('先刷新已有记录；列表不能确认原请求时，可显式用原请求重试。')}</p><button type="button" disabled={busy} onClick={()=>void submit(undefined,true)}>{t('用原请求重试 Word')}</button></div>)}
  {customer?earlierItems.length>0&&<section aria-label={t('之前生成的 Word')}><h5>{t('之前生成的 Word')}</h5>{earlierItems.map(item=>exportRow(item,items.indexOf(item)))}</section>:items.map(exportRow)}
@@ -208,12 +212,12 @@ function Exports({autoStart=false,onAutoStarted,customerSci=false,customerThesis
   onChange={value=>{if(!activePresentation&&JSON.stringify(value)!==JSON.stringify(schoolOptions))key.current=crypto.randomUUID();setSchoolOptions(value);setSchoolPlan(null)}}
   onPreview={()=>void preview()} busy={busy} disabled={pending||!!intent.pending||version.status!=='published'} plan={schoolPlan}/>)}
  <div className="manuscript-actions">
-  {!reuse&&<button type="button" disabled={busy||pending||!!intent.pending||version.status!=='published'||!sessionValid||
+  {!checkingWord&&!reuse&&<button type="button" disabled={busy||pending||!!intent.pending||version.status!=='published'||!sessionValid||
   ((customerThesis||!activePresentation)&&schoolPlan?.report.can_export===false)||activePresentation?.can_export===false}
   onClick={()=>void submit()}>{t(busy?'正在提交……':repair?'恢复正式稿 Word':customer?identifiedItems.length?'重新生成 Word':'生成 Word':'生成 DOCX')}</button>}
   <button type="button" disabled={busy||!sessionValid} onClick={()=>setAttempt(a=>a+1)}>{t(customer?'刷新 Word 状态':'刷新 DOCX 状态')}</button></div>
  {migrationTarget&&<div role="alert" className="warning-panel"><p>{t('这一版用的是之前的学校模板。已下载的 Word 保持原样；要按新模板导出，需要先把稿件迁移到新模板。')}</p>{onOpenMigration&&<button type="button" onClick={()=>onOpenMigration(manuscriptId,version.revision,migrationTarget)}>{t('迁移到新模板')}</button>}</div>}
- {actionError&&<p role="alert" className="error-panel">{t(actionError)}</p>}{error&&<p role="alert" className="error-panel">{t(error)}</p>}{!sessionValid&&<p role="alert">{t('会话已失效，请重新登录。')}</p>}
+ {actionError&&<ActionToast tone="error">{t(actionError)}</ActionToast>}{error&&<p role="alert" className="error-panel">{t(error)}</p>}{!sessionValid&&<p role="alert">{t('会话已失效，请重新登录。')}</p>}
 
  </section>
 }

@@ -7,7 +7,7 @@ from app.db.database import database_connection
 from app.core.exceptions import StorageError
 from app.domain.admin_operations import require_identity,bounds
 from app.domain.admin_configuration.catalog import digest
-from app.domain.admin_usage import calls_query,call_projection,token_projection,empty_totals,add_call,group_key
+from app.domain.admin_usage import calls_query,call_projection,token_projection,empty_totals,add_call,group_key,group_labels
 from app.domain.model_usage.accounting import public_reconciliation
 
 REVISION='admin-usage-capture-v1'
@@ -125,7 +125,8 @@ class UsageSummaries:
         with database_connection() as db:
             row=self._row(db,identity);entries=row.pop('source_manifest')['calls']
             groups=row['result']['groups'];row['result']={**row['result'],'groups':groups[(group_page-1)*group_page_size:group_page*group_page_size]}
-            return dict(**row,items=[e['captured_projection'] for e in entries[(page-1)*page_size:page*page_size]],
+            return dict(**row,group_labels=group_labels(db,row['result']),
+                items=[e['captured_projection'] for e in entries[(page-1)*page_size:page*page_size]],
                 total=len(entries),page=page,page_size=page_size,group_total=len(groups),group_page=group_page,group_page_size=group_page_size)
 
     def verify(self,identity):

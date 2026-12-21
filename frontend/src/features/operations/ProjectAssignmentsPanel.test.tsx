@@ -57,7 +57,11 @@ const statuses = (url: string) => new URL(url, 'http://test').searchParams.getAl
 
 it('filters by pending, in-progress and all with repeated status parameters', async () => {
   mount()
-  const filter = within(await screen.findByRole('group', { name: '筛选项目' }))
+  const group = await screen.findByRole('group', { name: '筛选项目' })
+  const toolbar = within(group.closest<HTMLElement>('.admin-account-toolbar')!)
+  expect(toolbar.getByRole('button', { name: '搜索' })).toBeTruthy()
+  expect(toolbar.getByRole('button', { name: '刷新' })).toBeTruthy()
+  const filter = within(group)
   expect(filter.getByRole('button', { name: '待分配' }).getAttribute('aria-pressed')).toBe('true')
   await screen.findByText('第一项目')
   expect(statuses(listUrls().at(-1)!)).toEqual(['pending_assignment'])
@@ -85,9 +89,10 @@ it('removes assigned rows from pending, shows a receipt and focuses the next row
   await screen.findByText('第一项目')
   const [first] = screen.getAllByRole('button', { name: '分配分析员' })
   fireEvent.click(first)
-  const dialog = within(await screen.findByRole('dialog', { name: '分配分析员' }))
+  const dialog = within(screen.getByRole('dialog', { name: '分配分析员' }))
+  const candidates = dialog.getByRole('group', {name: '选择分析员'})
   expect(dialog.getByText('所需分析：单细胞 RNA 测序数据分析、RNA 转录组学分析')).toBeTruthy()
-  fireEvent.click(await dialog.findByRole('radio', { name: 'analyst-a@example.test' }))
+  fireEvent.click(await within(candidates).findByRole('radio', { name: 'analyst-a@example.test' }))
   const listReads = listUrls().length
   fireEvent.click(dialog.getByRole('button', { name: '确认分配' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -118,7 +123,7 @@ it('limits the completion message to the applied search and clears the receipt o
   await screen.findByText('第二项目')
   rows = rows.slice(0, 1)
   fireEvent.change(screen.getByLabelText('搜索项目或客户'), { target: { value: '第一项目' } })
-  fireEvent.click(screen.getByRole('button', { name: '搜索项目' }))
+  fireEvent.click(screen.getByRole('button', { name: '搜索' }))
   fireEvent.click(await screen.findByRole('button', { name: '分配分析员' }))
   fireEvent.click(await screen.findByRole('radio', { name: analyst.email }))
   fireEvent.click(screen.getByRole('button', { name: '确认分配' }))
@@ -179,6 +184,31 @@ it('fills the pending page after assignments so shifting offsets never skip the 
   expect(listUrls().every(url => url.includes('page=1&'))).toBe(true)
 })
 
+it('returns to the last active page after revoking its only remaining assignment', async () => {
+  rows = rows.map(project => ({ ...project, analyst_id: analyst.id, analyst_email: analyst.email, revision: 1, progress_status: 'assigned' }))
+  const original = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.startsWith(base + '?')) {
+      const query = new URL(url, 'http://test').searchParams
+      const page = Number(query.get('page'))
+      const active = rows.filter(item => query.getAll('status').includes(item.progress_status))
+      return Response.json({ items: active.slice(page - 1, page), total: active.length, page, page_size: 1 })
+    }
+    if (init?.method === 'PATCH') rows[1].progress_status = 'pending_assignment'
+    return original(url, init)
+  })
+  mount()
+  fireEvent.click(screen.getByRole('button', { name: '处理中' }))
+  await screen.findByText('第一项目')
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  await screen.findByText('第二项目')
+  fireEvent.click(screen.getByRole('button', { name: '撤回授权' }))
+  fireEvent.change(screen.getByLabelText('撤回理由'), { target: { value: '客户撤回本次分析' } })
+  fireEvent.click(screen.getByRole('button', { name: '确认撤回' }))
+  expect(await screen.findByText('第 1 页，共 1 条')).toBeTruthy()
+  expect(screen.getByText('第一项目')).toBeTruthy()
+})
+
 it('never calls the whole queue finished after assigning the last row of page two', async () => {
   const original = fetchMock.getMockImplementation()!
   let pending = true
@@ -218,9 +248,12 @@ it('opens the selected project’s paged assignment records, including a revoked
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/events?'))).toBe(false)
   audit.focus()
   fireEvent.click(audit)
-  const dialog = within(await screen.findByRole('dialog', { name: '分配记录' }))
+  const dialog = within(screen.getByRole('dialog', { name: '分配记录' }))
+  const table = dialog.getByRole('table')
+  expect(within(table).getByRole('columnheader', { name: '分配版本' })).toBeTruthy()
+  expect(dialog.queryByText('没有符合筛选条件的记录。')).toBeNull()
   expect(dialog.getByText('验收项目')).toBeTruthy()
-  expect(await dialog.findByText('本轮复测结束')).toBeTruthy()
+  expect(await within(table).findByText('本轮复测结束')).toBeTruthy()
   expect(dialog.getByText('operator@example.test')).toBeTruthy()
   expect(dialog.getByText(analyst.email)).toBeTruthy()
   expect(dialog.getByText('未分配')).toBeTruthy()

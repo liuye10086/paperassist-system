@@ -35,6 +35,7 @@ it('downloads exact successful bytes once and cleans the filename and object URL
   expect(clicks).toEqual([{ href: 'blob:download', download: '实验.xlsx' }]); expect(revoke).toHaveBeenCalledWith('blob:download')
   expect(fetch.mock.calls[0][1]).toMatchObject({ credentials: 'same-origin' })
   expect(screen.getByRole('status').textContent).toBe('已交给浏览器，请查看下载记录。')
+  expect(screen.getByRole('status').getAttribute('popover')).toBe('manual')
 })
 it('uses the fixed attachment name when the caller does not assign a display name', async () => {
   const filename = '分析交付 - 修订交付.zip'
@@ -76,6 +77,7 @@ it('times out at the sixty-minute bound and retries without duplicating download
   vi.stubGlobal('fetch', fetch); mount(); fireEvent.click(link())
   await act(async () => { vi.advanceTimersByTime(STANDARD_REQUEST_TIMEOUT_MS) })
   expect(signal.aborted).toBe(true); expect(screen.getByRole('alert').textContent).toContain('超时')
+  expect(screen.getByRole('alert').getAttribute('popover')).toBe('manual')
   fireEvent.click(link()); expect(fetch).toHaveBeenCalledTimes(2)
 })
 it('accepts an ordinary authenticated download that takes twenty seconds',async()=>{

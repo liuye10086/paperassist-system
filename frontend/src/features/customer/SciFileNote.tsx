@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import { useState } from 'react'
 import { safeError, useI18n } from '../../shared/i18n'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
@@ -44,7 +45,7 @@ export default function SciFileNote({ projectId, file, note, figureTargets, pref
     </select></label>}
     <label>{t(figureTargets ? '图注与出处（选填）' : '文件说明（选填）')}<textarea rows={2} maxLength={20000} value={value} disabled={busy}
       onChange={event => setValue(event.target.value)} /></label>
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
+    {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
     <div className="sci-inline-controls">
       <button className="button-primary" disabled={busy || !canSave}>{t(busy ? '正在保存……' : figureTargets ? '保存配图设置' : '保存说明')}</button>
       <button type="button" disabled={busy} onClick={() => onDone(false)}>{t('取消')}</button>

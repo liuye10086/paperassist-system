@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { OnFirstVisit } from '../../shared/components/OnFirstVisit'
 import { AnalysisSetup, BioImports, BioInsightsWorkspace, ProjectRequirements } from './projectPanels'
 import BulkWorkflowWorkspace,{BulkWorkflowNav} from '../bio-insights/BulkWorkflowWorkspace'
@@ -77,6 +78,7 @@ function ResourceContent({ researchTopic, projectId, onSaved, section, onSection
   const fixedVersion=fixed.data?.id===analysis.entry?.requirementVersionId?eligible(fixed.data):null
   const fixedError=fixed.error||(fixed.data&&!fixedVersion?'固定需求读取失败，请重试。':'')
   const requirement=analysis.entry?fixedVersion:current
+  const requirementPending=analysis.entry ? !fixedVersion&&!fixedError : !current&&!intake.data&&!intake.error
   const entryAvailable=!analysis.entry||!!fixedVersion&&!fixedError&&analysisScopes(fixedVersion).some(s=>s.id===analysis.entry?.scopeItemId)
   const deliveryTarget:NativeDeliveryTarget|undefined=assigned&&assignmentRevision!==undefined?{assignmentRevision,onDeliveries}:undefined
   function openResource(next: ResourceNavigation) {
@@ -111,7 +113,7 @@ function ResourceContent({ researchTopic, projectId, onSaved, section, onSection
   const [settled, setSettled] = useState<{
     request: typeof fileRead; section: ProjectSection; files: ProjectFile[]; error: string
   } | null>(null)
-  const files = settled?.files ?? []
+  const files = settled?.request.projectId === projectId ? settled.files : []
   // Materials and analysis share a verified list. Parsing and failed reads need another check on entry.
   const incomplete = files.some(file => file.parse_status !== 'parsed' && file.parse_status !== 'stored')
   const loading = needsFiles && (settled?.request !== fileRead || (settled.section !== section && (incomplete || !!settled.error)))
@@ -158,7 +160,8 @@ function ResourceContent({ researchTopic, projectId, onSaved, section, onSection
       })
       .catch(() => {
         if (live) setSettled(previous => ({
-          request: fileRead, section, files: previous?.files ?? [], error: '文件列表读取失败，请确认后端服务正常后重试。',
+          request: fileRead, section, files: previous?.request.projectId === fileRead.projectId ? previous.files : [],
+          error: '文件列表读取失败，请确认后端服务正常后重试。',
         }))
       })
       .finally(() => window.clearTimeout(timeout))
@@ -192,39 +195,48 @@ function ResourceContent({ researchTopic, projectId, onSaved, section, onSection
     && (analystWorkspace.value?.requirement || atRequest)
   const materialsRequestOpen = !onBackToResults && atRequest && !!canRequestMaterials
   const qualityPanel = <UploadQuality analysisOnly={analysisOnly} files={files} loading={loading} error={error} onReload={refreshMaterials} onNavigate={openResource}/>
-  const materialActions = analysisOnly && <div className="analyst-material-actions">
-    {onBackToResults && <button type="button" className="button-quiet" onClick={onBackToResults}>{t('返回成果列表')}</button>}
-    {!onBackToResults && (section === 'files'
-      ? <button type="button" onClick={() => { setRequestView(null); navigateAnalysis(navigation.tableEntry ? tableSetup() : analysis) }}>{t('返回执行分析')}</button>
-      : <button type="button" onClick={() => { setRequestView(null); openMaterials() }}>{t('查看客户资料')}</button>)}
-    {!onBackToResults && canRequestMaterials && <nav className="analyst-work-views" aria-label={t('分析员工作视图')}>
-      {(!guidedOverview || materialsRequestOpen)&&<button type="button" aria-pressed={!materialsRequestOpen} onClick={() => setRequestView(null)}>{t(section === 'files' ? '客户资料' : '执行分析')}</button>}
-      <button type="button" aria-pressed={materialsRequestOpen} onClick={() => setRequestView({section,sequence:navigationSequence})}>{t('填写补料说明')}</button>
-    </nav>}
-    {!(guidedOverview&&section==='analysis')&&headerAction}
-  </div>
+  const materialActions = analysisOnly && !onBackToResults && <nav className="analyst-material-actions" aria-label={t('分析员工作视图')}>
+    {materialsRequestOpen
+      ? <button type="button" onClick={() => setRequestView(null)}>{t(section === 'files' ? '返回客户资料' : '返回执行分析')}</button>
+      : <>
+        {section === 'files'
+          ? <button type="button" onClick={() => navigateAnalysis(navigation.tableEntry ? tableSetup() : analysis)}>{t('返回执行分析')}</button>
+          : <button type="button" onClick={openMaterials}>{t('查看客户资料')}</button>}
+        {canRequestMaterials && <button type="button" onClick={() => setRequestView({section,sequence:navigationSequence})}>{t('填写补料说明')}</button>}
+      </>}
+    {!guidedOverview && headerAction}
+  </nav>
   return <div className={section === 'files' ? 'project-files-page' : `project-analysis-page analysis-workspace${bulkHome&&analysis.bulkView==='design'?' bulk-workflow-design':''}`} hidden={!active || !['files','analysis'].includes(section)}>
-    {headerAction ? <header className="analyst-project-details-heading">
-      <h1>{t(onBackToResults ? '查看结果' : '执行分析')}</h1>
-      {materialActions}
-    </header> : materialActions}
+    {onBackToResults ? <header className="analyst-project-details-heading">
+      <h1>{t('查看结果')}</h1>
+      <div className="analyst-material-actions">
+        <button type="button" className="button-quiet" onClick={onBackToResults}>{t('返回成果列表')}</button>
+        {headerAction}
+      </div>
+    </header> : analysisOnly && <>
+      <h1 className="visually-hidden">{t('执行分析')}</h1>
+      {(materialsRequestOpen || section === 'analysis' && analysis.view !== 'overview') && materialActions}
+    </>}
     {(analysisActive || filesActive) && materialsRequestOpen && analystWorkspace &&
       <AnalystMaterialsRequest projectId={projectId} workspace={analystWorkspace}/>}
     <OnFirstVisit active={filesActive}>
     <section hidden={section !== 'files' || materialsRequestOpen} aria-label={analysisOnly ? t('客户资料') : undefined}>
-      <nav className="material-view-actions resource-view-nav" aria-label={t('材料视图')}>
+      <div className={analysisOnly ? 'analyst-execution-toolbar' : undefined}>
+        <nav className="material-view-actions resource-view-nav" aria-label={t('材料视图')}>
           {!analysisOnly && <button type="button" aria-current={navigation.view === 'upload' ? 'page' : undefined} onClick={openUpload}>{t('上传文件')}</button>}
           <button type="button" aria-current={['list','detail','preview'].includes(navigation.view) ? 'page' : undefined} onClick={openMaterials}>{t('已上传文件')}</button>
           <button type="button" aria-current={navigation.view === 'quality' ? 'page' : undefined} onClick={() => navigate({view:'quality',fileId:''})}>{t('质量控制')}</button>
           {!analysisOnly && analysis.bulkView&&<button type="button" onClick={()=>navigateAnalysis(bulkRoute('data'))}>{t('返回 Bulk RNA-seq 工作流')}</button>}
-      </nav>
+        </nav>
+        {!materialsRequestOpen && section === 'files' && materialActions}
+      </div>
       <div className="resource-module-body" hidden={qualityBioActive}>
       {navigation.view === 'preview' && navigation.fileId && <div className="resource-subview-actions">
           <button type="button" onClick={() => navigate({ view: 'detail', fileId: navigation.fileId })}>{t('文件详情')}</button>
           <button type="button" disabled={busy} onClick={() => { setPreviewState({ id: navigation.fileId, status: 'loading' }); setOpened({ id: navigation.fileId, request: ++openSequence.current }) }}>{t('重新读取预览')}</button>
       </div>}
       {filesActive && navigation.view==='quality' && !navigation.fileId && !navigation.bio && qualityPanel}
-      {navigation.view==='list'&&<section className="upload-preparation-summary" aria-label={t('材料准备状态')}>{imports.error&&<p role="alert">{t(imports.error)}</p>}{loading?<p role="status">{t('正在核对材料状态……')}</p>:error?<p role="alert">{t(error)} <button type="button" onClick={refreshMaterials}>{t('重新读取材料')}</button></p>:<ul>{Object.entries(files.reduce<Record<string,number>>((counts,file)=>{const label=file.parse_status==='stored'&&imports.unknown?'材料状态尚未核实':filePreparation(file,imports.data??[]).label;counts[label]=(counts[label]??0)+1;return counts},{})).map(([label,count])=><li key={label}>{t(label)} · {count}</li>)}</ul>}</section>}
+      {navigation.view==='list'&&<section className="upload-preparation-summary" aria-label={t('材料准备状态')}>{imports.error&&<p role="alert">{t(imports.error)}</p>}{loading&&!files.length?<DelayedStatus>{t('正在核对材料状态……')}</DelayedStatus>:error?<p role="alert">{t(error)} <button type="button" onClick={refreshMaterials}>{t('重新读取材料')}</button></p>:<ul>{Object.entries(files.reduce<Record<string,number>>((counts,file)=>{const label=file.parse_status==='stored'&&imports.unknown?'材料状态尚未核实':filePreparation(file,imports.data??[]).label;counts[label]=(counts[label]??0)+1;return counts},{})).map(([label,count])=><li key={label}>{t(label)} · {count}</li>)}</ul>}</section>}
       {!analysisOnly && <OnFirstVisit active={filesActive && navigation.view === 'upload'}>
       <div className="upload-mode-bar" hidden={navigation.view !== 'upload'}>
         <div className="upload-kind-options" role="group" aria-label={t('选择上传材料类型')}>{([['documents','表格、报告与图片'],['bio','组学与生信数据包']] as const).map(([kind,label])=><button type="button" key={kind} aria-pressed={uploadKind===kind} onClick={()=>setUploadKind(kind)}>{t(label)}</button>)}</div>
@@ -243,7 +255,7 @@ function ResourceContent({ researchTopic, projectId, onSaved, section, onSection
         <OnFirstVisit active={filesActive && navigation.view === 'preview'}><ExcelPreview embedded projectId={projectId} savedFile={opened} uploadVisible={false} onUnavailable={onUnavailable} onBusyChange={setBusy} onSavedPreviewChange={setPreviewState} /></OnFirstVisit>
       </div>
       {!analysisOnly && ['upload','list','detail','preview'].includes(navigation.view)&&<footer className="upload-preparation-summary" aria-label={t('上传后的下一步')}>
-        {loading?<p>{t('正在核对材料状态……')}</p>:error?<p>{t('材料状态尚未核实，请重新读取材料后继续。')}</p>:canContinueMaterials?<>
+        {loading?<DelayedStatus>{t('正在核对材料状态……')}</DelayedStatus>:error?<p>{t('材料状态尚未核实，请重新读取材料后继续。')}</p>:canContinueMaterials?<>
           <p>{t(files.some(file=>file.parse_status==='stored')?'原件已保存，待导入核对；先选择分析，再继续核对材料与参数。':'材料已保存，可以选择本次分析并核对参数。')}</p>
           <div className="intake-actions">{current&&analysisScopes(current).length>0
             ? <button type="button" className="button-primary" onClick={()=>{navigateAnalysis(analysis);onSectionChange('analysis')}}>{t('继续本次分析')}</button>
@@ -269,8 +281,10 @@ function ResourceContent({ researchTopic, projectId, onSaved, section, onSection
       {analysisActive&&readerReportView&&entryAvailable&&<BioReaderReportWorkspace key={projectId+':'+analysis.reportContextId}
        {...{projectId,deliveryTarget}} navigation={analysis}/>}
       <div className="analysis-overview-body" hidden={analysis.view!=='overview'}>
-        {analysisOnly && analysisActive && analysis.view==='overview' && !analysis.entry && !guidedOverview && qualityPanel}
-        <AnalysisGuide guidedRna={guidedRna} alternateQuality={guidedOverview?qualityPanel:undefined} embedded={analysisOnly} assigned={assigned} projectId={projectId} onUpload={analysisOnly ? undefined : openUpload} version={requirement} scopeId={analysis.entry?.scopeItemId} loading={analysis.entry?fixed.loading:intake.loading&&!current} error={analysis.entry?fixedError:intake.error} onRefresh={analysis.entry?fixed.refresh:intake.refresh} files={files} filesLoading={loading} filesError={error} onReloadFiles={refreshMaterials} imports={imports.data??[]} importsUnknown={imports.unknown} importsError={imports.error} onFile={openFile} onNavigate={navigateAnalysis} onRequirements={onRequirements} onDeliveries={onDeliveries}/>
+        <AnalysisGuide guidedRna={guidedRna} guidedOverview={guidedOverview}
+          actions={analysisActive && analysis.view === 'overview' && !materialsRequestOpen && materialActions}
+          quality={analysisOnly && analysisActive && analysis.view==='overview' && !analysis.entry && qualityPanel}
+          embedded={analysisOnly} assigned={assigned} projectId={projectId} onUpload={analysisOnly ? undefined : openUpload} version={requirement} scopeId={analysis.entry?.scopeItemId} loading={analysisActive&&requirementPending} error={analysis.entry?fixedError:intake.error} onRefresh={analysis.entry?fixed.refresh:intake.refresh} files={files} filesLoading={loading} filesError={error} onReloadFiles={refreshMaterials} imports={imports.data??[]} importsUnknown={imports.unknown} importsError={imports.error} onFile={openFile} onNavigate={navigateAnalysis} onRequirements={onRequirements} onDeliveries={onDeliveries}/>
       </div>
       {!assigned&&<div hidden={analysis.view!=='research-request'}><OnFirstVisit active={analysisActive && analysis.view === 'research-request'}><ProjectRequirements projectId={projectId} files={files.filter((file):file is ProjectFile & {parse_status:'queued'|'parsing'|'parsed'|'failed'}=>file.parse_status!=='stored')} registerLeaveGuard={registerLeaveGuard}/></OnFirstVisit></div>}
       <div hidden={!entryAvailable||analysis.view==='overview'||analysis.view==='research-request'||bioView||insightView||researchView||readerReportView||bulkHome}>

@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { useEffect, useRef, useState } from 'react'
 import { onApiSessionChanged } from '../../shared/api/client'
 import { safeError, useI18n } from '../../shared/i18n'
@@ -38,7 +39,7 @@ function Panel(props:Props) {
  return <section className="parsed-evidence"><ModuleViews label={t('解析证据视图')} lazy value={open?'evidence':'about'} onChange={id=>setOpen(id==='evidence')}>
   <ModuleView id="about" title={t('解析说明')}><p className="muted">{t('存储数量不是研究样本量。')}</p><p className="muted">{t('切换到“解析内容与来源”后读取已保存的解析证据。')}</p></ModuleView>
   <ModuleView id="evidence" title={t('解析内容与来源')}>{open&&<>
-   {error?<p role="alert">{t(error)}</p>:!data&&<p role="status">{t('正在读取解析证据……')}</p>}
+   {error?<p role="alert">{t(error)}</p>:!data&&<DelayedStatus>{t('正在读取解析证据……')}</DelayedStatus>}
    <button onClick={()=>setRefresh(n=>n+1)}>{t('重新读取解析证据')}</button>
    {data&&<><p>{data.source.filename} · {data.format.toUpperCase()}</p>
     <p>{t('解析范围')} · {data.scope.kind==='sheet' ? [data.scope.sheet_name,data.scope.data_range??data.scope.stored_range].filter(Boolean).join(' · ') : data.format==='docx' ? t('已保存的文档结构') : data.scope.pages.length ? data.scope.pages.map(page=>t('物理页 {page}',{page})).join(', ') : t('未记录物理页范围')}</p>

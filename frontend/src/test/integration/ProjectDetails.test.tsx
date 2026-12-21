@@ -56,9 +56,6 @@ function api(options: { patch?: (init: RequestInit) => Promise<Response> } = {})
     if (summaryProject) return Response.json(summaryFixture(summaryProject.id, summaryProject.project_type))
     const current = projects.find(item => url.startsWith(`/api/v1/projects/${item.id}/`))
     if (current && url.endsWith('/workflow-state')) return Response.json(workflowStateFixture(current))
-    if (current && url.endsWith('/customer-workspace/summary')) {
-      return Response.json({ project_id: current.id, step: 'details', target: {} })
-    }
     if (url.endsWith('/me')) return currentSession ? Response.json(currentSession) : new Response(null, { status: 401 })
     if (url.endsWith('/logout')) { currentSession = null; return new Response(null, { status: 204 }) }
     if (url.endsWith('/login')) { currentSession = otherSession; projects = [{ ...project, name: '乙用户项目' }]; return Response.json(currentSession) }
@@ -173,11 +170,11 @@ test('patches only the changed research topic', async () => {
   const user = await openProject()
   await navigate('项目资料')
 
-  await user.clear(screen.getByLabelText('修改研究主题'))
-  await user.type(screen.getByLabelText('修改研究主题'), '  新研究主题  ')
-  await user.click(screen.getByRole('button', { name: '保存修改：研究主题' }))
-  await waitFor(() => expect((screen.getByLabelText('修改研究主题') as HTMLTextAreaElement).value).toBe('新研究主题'))
-  expect(JSON.parse(String(patchCalls(mock)[0][1]!.body))).toEqual({ research_topic: '新研究主题' })
+  await user.clear(screen.getByLabelText('修改研究目标'))
+  await user.type(screen.getByLabelText('修改研究目标'), '  新研究目标  ')
+  await user.click(screen.getByRole('button', { name: '保存修改：研究目标' }))
+  await waitFor(() => expect((screen.getByLabelText('修改研究目标') as HTMLTextAreaElement).value).toBe('新研究目标'))
+  expect(JSON.parse(String(patchCalls(mock)[0][1]!.body))).toEqual({ research_topic: '新研究目标' })
 })
 
 test('cancels draft without a patch or clearing file preview', async () => {
@@ -206,7 +203,7 @@ test('does not patch a draft with no actual changes', async () => {
   expect(screen.getByLabelText('修改项目名称')).toHaveProperty('value', '药学项目')
 })
 
-for (const field of ['修改项目名称', '修改研究主题']) {
+for (const field of ['修改项目名称', '修改研究目标']) {
   test(`rejects whitespace in ${field} before patching`, async () => {
     const mock = api()
     const user = await openProject()
@@ -214,8 +211,8 @@ for (const field of ['修改项目名称', '修改研究主题']) {
 
     await user.clear(screen.getByLabelText(field))
     await user.type(screen.getByLabelText(field), '   ')
-    await user.click(screen.getByRole('button', { name: field === '修改项目名称' ? '保存修改：项目名称' : '保存修改：研究主题' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('请填写项目名称和研究主题')
+    await user.click(screen.getByRole('button', { name: field === '修改项目名称' ? '保存修改：项目名称' : '保存修改：研究目标' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('请填写项目名称和研究目标')
     expect(patchCalls(mock)).toHaveLength(0)
     expect((screen.getByLabelText(field) as HTMLInputElement).value).toBe('   ')
   })
@@ -255,7 +252,7 @@ test('disables editing controls and prevents duplicate patches while saving', as
   expect((screen.getByRole('button', { name: '保存修改：项目名称' }) as HTMLButtonElement).disabled).toBe(true)
   expect((screen.getByRole('button', { name: '取消修改：项目名称' }) as HTMLButtonElement).disabled).toBe(true)
   expect((screen.getByLabelText('修改项目名称') as HTMLInputElement).disabled).toBe(true)
-  expect((screen.getByLabelText('修改研究主题') as HTMLTextAreaElement).disabled).toBe(true)
+  expect((screen.getByLabelText('修改研究目标') as HTMLTextAreaElement).disabled).toBe(true)
   expect(patchCalls(mock)).toHaveLength(1)
   await act(async () => pending.resolve(Response.json({ ...project, name: '新名称' })))
   await waitFor(() => expect(screen.getByRole('button', { name: '当前项目 新名称' })).toBeTruthy())
@@ -319,7 +316,9 @@ for (const late of ['response', 'body']) {
     const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
     await navigate('我的项目')
     await user.click(screen.getByRole('button', { name: '打开项目 毕业论文项目' }))
-    expect(alert).toHaveBeenCalledWith('当前保存请求尚未完成或结果待确认，请先核对保存结果。')
+    expect(alert).not.toHaveBeenCalled()
+    const notice = screen.getByText('当前保存请求尚未完成或结果待确认，请先核对保存结果。')
+    expect(notice.matches('.action-toast[role="status"]')).toBe(true)
     expect(patchCalls(mock)[0][1]!.signal!.aborted).toBe(false)
     // A server-reported access loss must still clear pending state. Preserve the
     // late-response isolation check after that forced lifecycle transition.

@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { useI18n } from '../../shared/i18n'
 import ManuscriptExports from '../manuscripts/ManuscriptExports'
 import ManuscriptPreview from '../manuscripts/ManuscriptPreview'
@@ -32,11 +33,11 @@ export function ThesisHistory({ projectId, update }: Props) {
   return <section className="sci-draft-history" aria-label={t('历史版本')}>
     <h2>{t('历史版本')}</h2>
     {requests.data?.items?.map(draft => <article key={draft.request_id}>
-      <div><strong>{draft.title}</strong><p>{t(draft.previous_request_id ? '修改稿' : '初稿')} · {new Date(draft.created_at).toLocaleString(locale)}</p></div>
+      <div><strong>{draft.title}</strong><p>{draft.previous_request_id && <>{t('修改稿')} · </>}{new Date(draft.created_at).toLocaleString(locale)}</p></div>
       <button type="button" className="button-accent" onClick={() => update({manuscript:draft.manuscript_id, revision:draft.revision, writingRequest:draft.request_id, view:'body'}, true)}>{t('查看这版正文')}</button>
     </article>)}
     {saved.map(({m,v}) => <article key={v.id}><div><strong>{v.snapshot.title}</strong>
-      <p>{t('已保存稿件')} · {t('第 {number} 版',{number:v.revision})}</p></div>
+      <p>{t(isAdoptedSnapshot(v.snapshot, v.parent_version_id) ? '正式稿' : '已保存稿件')} · {t('第 {number} 版',{number:v.revision})}</p></div>
       <div className="customer-actions">
         <Exports version={v}/>
         <button type="button" className="button-accent" onClick={() => update({manuscript:m.id, revision:v.revision, writingRequest:undefined, view:'saved'}, true)}>{t('查看这版正文')}</button>
@@ -53,7 +54,7 @@ export function SavedThesisVersion({ projectId, manuscript, revision, update }: 
   const read = useResearchRead<ManuscriptVersion>(manuscriptVersionPath(projectId, manuscript, revision), true)
   const version = read.data?.revision === revision && read.data.snapshot?.project_id === projectId ? read.data : null
   if (read.error || (read.data && !version)) return <p role="alert">{t(read.error || '指定固定稿件版本不可用。')} <button onClick={read.refresh}>{t('重试')}</button></p>
-  if (!version) return <p role="status">{t('正在读取稿件……')}</p>
+  if (!version) return <DelayedStatus>{t('正在读取稿件……')}</DelayedStatus>
   const adopted = isAdoptedSnapshot(version.snapshot, version.parent_version_id)
   const hasWord = version.exports.some(file => isDownloadableWord(file) && !historicalBlind(file.presentation?.binding))
   return <section>{adopted && !hasWord
@@ -69,7 +70,7 @@ export function PastThesisOpinions({ projectId, roundId, update }: Props & {roun
   const {t} = useI18n()
   const saved = useResearchRead<Round>(projectBase(projectId) + '/reviews/rounds/' + encodeURIComponent(roundId), true)
   if (saved.error || (saved.data && saved.data.id !== roundId)) return <p role="alert">{t(saved.error || '意见轮次不可用。')} <button onClick={saved.refresh}>{t('重试')}</button></p>
-  if (!saved.data) return <p role="status">{t('正在读取意见……')}</p>
+  if (!saved.data) return <DelayedStatus>{t('正在读取意见……')}</DelayedStatus>
   const round = saved.data
   return <section><h2>{round.title}</h2>
     {round.sources.map(source => <div key={source.id}><h3>{source.label}</h3><p className="template-text">{source.original_text}</p></div>)}

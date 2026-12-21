@@ -8,11 +8,13 @@ import VersionLabel from '../../shared/VersionLabel'
 import type { LeaveGuard, RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import { deliveryLabels } from '../research-intake/contracts'
 import { useResearchRead } from '../research-results/api'
+import { useStepRead } from './useStepRead'
 import CustomerFeedback from './CustomerFeedback'
 import { customerBase, type DeliveryDetail, type DeliveryMember, type DeliverySummary } from './customerWorkspaceApi'
 
 type DownloadTarget = { delivery_id: string } & ({ kind: 'package' } | { kind: 'member'; member_id: string })
 type DeliveryList = { items: DeliverySummary[]; downloads?: Record<string, DownloadTarget> }
+const historyPageSize = 3
 
 type Props = {
   projectId: string
@@ -27,10 +29,12 @@ type Props = {
 export default function CustomerDeliveries({ projectId, initialDeliveryId, initialSnapshotId, onSelectSnapshot, headingRef, showHeading = true, registerLeaveGuard }: Props) {
   const { t } = useI18n()
   const selected = initialSnapshotId ?? null
+  const [history, setHistory] = useState<{ id: string; page: number }>()
   const returnDelivery = useRef<string | null>(null)
   const returnButton = useRef<HTMLButtonElement | null>(null)
-  const read = useResearchRead<DeliveryList>(customerBase(projectId) + '/deliveries', selected === null)
-  const deliveries = read.data?.items.filter(item => !initialDeliveryId || item.delivery_id === initialDeliveryId)
+  const read = useStepRead<DeliveryList>(customerBase(projectId) + '/deliveries', selected === null)
+  const list = read.data ?? read.preview
+  const deliveries = list?.items.filter(item => !initialDeliveryId || item.delivery_id === initialDeliveryId)
   useLayoutEffect(() => {
     if (!selected && returnDelivery.current) {
       (returnButton.current ?? headingRef.current)?.focus()
@@ -43,29 +47,36 @@ export default function CustomerDeliveries({ projectId, initialDeliveryId, initi
   return <div className="customer-section customer-deliveries">
     <div className="customer-section-heading">
       <h1 ref={headingRef} tabIndex={-1} className={showHeading ? undefined : 'visually-hidden'}>{t('已发布交付')}</h1>
-      <button type="button" className="button-accent" disabled={read.loading} onClick={()=>read.refresh('invalidate')}>{t('刷新交付')}</button>
+      <button type="button" aria-label={t('刷新交付')} disabled={read.loading} onClick={read.refresh}>{t('刷新')}</button>
     </div>
     {read.error && <p role="alert" className="error-panel">{t(read.error)}</p>}
-    {!read.data && !read.error && <p className="visually-hidden" role="status">{t('正在读取已发布交付……')}</p>}
+    {!list && !read.error && <p className="visually-hidden" role="status">{t('正在读取已发布交付……')}</p>}
     {deliveries && !read.error && (deliveries.length === 0
       ? <p>{t(initialDeliveryId ? '此交付暂无已发布版本。' : '此项目暂无已发布交付。')}</p>
       : groupByDelivery(deliveries).map(([current, ...older]) => {
-        const version = (delivery: DeliverySummary, isCurrent: boolean) => <DeliveryVersion key={delivery.id}
-          projectId={projectId} delivery={delivery} current={isCurrent} target={read.data?.downloads?.[delivery.id]}
+        const showHistory = history?.id === current.delivery_id
+        const version = (delivery: DeliverySummary, isCurrent: boolean, page = 1) => <DeliveryVersion key={delivery.id}
+          projectId={projectId} delivery={delivery} current={isCurrent} target={list?.downloads?.[delivery.id]}
           viewRef={button => { if (returnDelivery.current === delivery.id) returnButton.current = button }}
-          onOpen={() => { returnDelivery.current = delivery.id; onSelectSnapshot(delivery.id) }} />
+          onOpen={() => {
+            if (!isCurrent) setHistory({ id: current.delivery_id, page })
+            returnDelivery.current = delivery.id
+            onSelectSnapshot(delivery.id)
+          }} />
         const headingId = `customer-delivery-${current.id}`
-        return <section key={current.id} className="customer-delivery-group" aria-labelledby={headingId}>
+        return <section key={current.id} className="customer-delivery-group" aria-labelledby={headingId} inert={read.loading || !!read.preview}>
           <header className="customer-delivery-group-heading">
             <h2 id={headingId}>{current.title}</h2>
             <span className="muted">{t(deliveryLabels[current.kind])}</span>
           </header>
           <ul className="customer-list">{version(current, true)}</ul>
-          {older.length > 0 && <>
-            <h3>{t('之前发布的版本')}</h3>
-            <PagedList items={older} pageSize={3}>{rows=><ul className="customer-list">{rows.map(delivery => version(delivery, false))}</ul>}</PagedList>
-            <p className="muted">{t('只列出已发布的版本，版次可能不连续。')}</p>
-          </>}
+          {older.length > 0 && <div className="customer-delivery-history">
+            <button type="button" className="button-quiet" aria-expanded={showHistory}
+              onClick={() => setHistory(showHistory ? undefined : { id: current.delivery_id, page: 1 })}>{t('历史版本')}</button>
+            {showHistory && <PagedList items={older} pageSize={historyPageSize} initialPage={history.page}>
+              {(rows, start) => <ul className="customer-list">{rows.map(item => version(item, false, 1 + start / historyPageSize))}</ul>}
+            </PagedList>}
+          </div>}
         </section>
       }))}
   </div>
@@ -98,12 +109,12 @@ function DeliveryVersion({ projectId, delivery, current, viewRef, onOpen, target
       {!current && <strong>{delivery.title}</strong>}
       <p>
         <VersionLabel revision={delivery.revision} savedAt={delivery.published_at} />
-        {current && <span className="version-label-current">{t('当前交付')}</span>}
+        {current && <span className="version-label-current">{t('最新版')}</span>}
         {' · '}<span>{fileCountLabel(delivery.member_count)}</span>
       </p>
     </div>
     <div className="customer-actions">
-      <button type="button" className="button-accent" aria-label={t('查看交付 {title}', { title: name })}
+      <button type="button" className={current && !href ? 'button-primary' : 'button-accent'} aria-label={t('查看交付 {title}', { title: name })}
         ref={viewRef} onClick={onOpen}>{t(href ? '查看详情' : '查看并下载')}</button>
       {href && <CustomerDownloadLink href={href} ariaLabel={t('下载交付 {title}', { title: name })}>{t('下载')}</CustomerDownloadLink>}
     </div>
@@ -152,8 +163,8 @@ function ReleasedDelivery({ projectId, snapshotId, expectedDeliveryId, onBack, r
       <button ref={backButton} type="button" className="button-accent" onClick={() => {
         if (feedbackGuard.current?.(true) !== false) onBack()
       }}>{t('返回交付列表')}</button>
-      <button type="button" className="button-accent" disabled={read.loading} onClick={() => read.refresh()}>
-        {t('刷新交付')}
+      <button type="button" aria-label={t('刷新交付')} disabled={read.loading} onClick={() => read.refresh()}>
+        {t('刷新')}
       </button>
     </div>
     {read.error && <p role="alert" className="error-panel">{t(read.error)}</p>}

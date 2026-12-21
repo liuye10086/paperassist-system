@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {sourceName} from './sourceNames'
 import ReadableDetails from '../../shared/components/ReadableDetails'
 import PagedList, {PageControls} from '../../shared/components/PagedList'
@@ -20,7 +21,7 @@ export function QFields({config,onChange}:Pick<ConfigProps,'config'|'onChange'>)
 type DetailProps={value:unknown;fieldLabels?:Record<string,string>}
 export function DataDetails({title,...details}:DetailProps&{title:string}){const{t}=useI18n();return <section className="analysis-detail"><h3>{t(title)}</h3><DataValue {...details}/></section>}
 export function DataValue(props:DetailProps):ReactNode{return <ReadableDetails {...props} readerView/>}
-export function Paging(props:{page:number;total:number;size:number;onPage:(p:number)=>void}){
+export function Paging(props:{page:number;total:number;size:number;onPage:(p:number)=>void;disabled?:boolean}){
  const {t}=useI18n()
  return <PageControls {...props} label={t('结果分页')}/>
 }
@@ -33,7 +34,7 @@ export function IntentState({operation,showProgress=true}:{showProgress?:boolean
  const {t}=useI18n()
  return <>
   {showProgress&&operation.busy&&<IntentProgress cancel={operation.cancel}/>}
-  {operation.error&&<p role="alert">{t(operation.error)}</p>}
+  {operation.error&&(!operation.unknown ? <ActionToast tone="error">{t(operation.error)}</ActionToast> : <p role="alert">{t(operation.error)}</p>)}
   {operation.unknown&&<p>{t('请求状态需回查；不会自动重发或重新计算。')} <button type="button" disabled={operation.busy} onClick={()=>void operation.lookup()}>{t('查询原请求')}</button>{operation.retryable&&<button type="button" disabled={operation.busy} onClick={()=>void operation.retry()}>{t('显式重试原请求')}</button>}</p>}
  </>
 }

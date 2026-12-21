@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { onApiSessionChanged } from '../../shared/api/client'
 import { safeError, useI18n } from '../../shared/i18n'
@@ -44,7 +45,7 @@ function Review({projectId,fileId,filename,parent,onUnavailable,children,active=
   <p className="muted">{t('核对当前识别版本的全部已有文字块，保存进度后可继续。原始识别结果保留。')}</p>
   {parent.summary?.counts.text_blocks===0&&<p>{t('此版本没有已有文字块，无法创建核对任务。请核对原图是否漏识别。')}</p>}
   <div className="file-actions"><button className="button-primary" disabled={busy||!tasks||parent.summary?.counts.text_blocks===0} onClick={()=>void open()}>{t(recover?'继续人工核对':'开始人工核对')}</button><button disabled={busy} onClick={()=>setRefresh(n=>n+1)}>{t('刷新核对任务')}</button>{taskId&&<button disabled={busy} onClick={()=>setTaskId('')}>{t('返回识别预览')}</button>}</div>
-  {error&&<p className="error-panel" role="alert">{t(error)}</p>}
+  {error&&(tasks ? <ActionToast tone={error === '已有核对进度，请继续人工核对。' ? 'info' : 'error'}>{t(error)}</ActionToast> : <p className="error-panel" role="alert">{t(error)}</p>)}
   {visited.map(id=><div key={id} hidden={taskId!==id}><OcrReviewWorkspace projectId={projectId} fileId={fileId} parseId={parent.id} taskId={id} filename={filename} active={active&&taskId===id} registerLeaveGuard={registerLeaveGuard} onUnavailable={onUnavailable} onPublished={published}/></div>)}
   <div hidden={Boolean(taskId)}>{children}</div>
   <OcrReviewHistory projectId={projectId} fileId={fileId} parseId={parent.id} filename={filename} refreshKey={refresh} active={active} onUnavailable={onUnavailable}/>

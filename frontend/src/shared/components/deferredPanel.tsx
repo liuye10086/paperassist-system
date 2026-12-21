@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ComponentType } from 'react'
 import { OnFirstVisit } from './OnFirstVisit'
+import DelayedStatus from './DelayedStatus'
 import { useI18n } from '../i18n/auth'
 
 export function lazyPanel<P extends object>(
@@ -25,7 +26,7 @@ export function deferredPanel<P extends object>(
     const {t} = useI18n()
     const active = isActive?.(props) ?? true
     return <OnFirstVisit active={active}>
-      <Suspense fallback={active && <p role="status">{t('正在加载工作台……')}</p>}>
+      <Suspense fallback={active && <DelayedStatus>{t('正在加载工作台……')}</DelayedStatus>}>
         <Panel {...props} />
       </Suspense>
     </OnFirstVisit>

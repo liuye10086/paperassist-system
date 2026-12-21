@@ -6,6 +6,7 @@ import type {FrozenReportRequest,Member,Page,Report,ResearchTask} from '../resea
 import {CompleteReportButton,NarrativePreparation} from '../research-results/ResearchReportNarrative'
 import {Members,OperationStatus,Paging,TaskStatus} from '../research-results/ResearchShared'
 import useResearchDraft from '../research-results/useResearchDraft'
+import {useListResult} from '../../shared/hooks/useListResult'
 import useResearchOperation from '../research-results/useResearchOperation'
 import {useReportNarrative,type NarrativeBinding} from '../research-results/useReportNarrative'
 
@@ -110,6 +111,8 @@ function RunExport({project,context,active,start,consume}:{project:string;contex
   const items=history.data?.items?.filter(item=>item.task?.project_id===project&&item.task.id===item.task_id
     && item.task.task_type==='research_report'&&Array.isArray(item.members))??[]
   const invalid=history.data&&(history.data.page!==page||history.data.items?.length!==items.length)
+  const retained=useListResult(history,active&&!invalid,url)
+  const displayed=history.data??retained
   const canCreate=history.data&&!invalid&&page===1&&items.every(item=>['failed','cancelled'].includes(item.task.status))
   const enabled=!!canCreate&&active&&history.valid&&!history.error&&!history.loading&&history.data!==before
     &&!operation.busy&&!operation.unknown&&operation.valid
@@ -129,23 +132,23 @@ function RunExport({project,context,active,start,consume}:{project:string;contex
   },[summary,start,consume,history.loading,history.data,history.error,enabled,operation,base,context.report])
   return <>
     {context.report_question&&<p>{context.report_question.question}</p>}
-    {history.loading&&<p role="status">{t(RESEARCH_LOADING_MESSAGE)}</p>}
+    {history.loading&&!displayed&&<p role="status">{t(RESEARCH_LOADING_MESSAGE)}</p>}
     {history.error&&<p role="alert">{t(history.error)}</p>}
     {invalid&&<p role="alert">{t(mismatch)}</p>}
     <button type="button" disabled={history.loading||!history.valid||!active||operation.busy} onClick={history.refresh}>{t('刷新报告版本')}</button>
-    {items.map(item=>{
+    {(history.data?items:retained?.items)?.map(item=>{
       const prefix=url+'/'+encodeURIComponent(item.id)+'/members/'
       const members=item.task.status==='succeeded'?item.members.filter(member=>
         ['docx','xlsx','zip'].includes(member.role)&&member.format===member.role&&member.download_url===prefix+member.role+'/download'):[]
       if(members.length!==item.members.length||item.task.status==='succeeded'&&members.filter(m=>m.role==='docx').length!==1)
         return <p key={item.id} role="alert">{t(mismatch)}</p>
-      return <article className="bio-result-block" key={item.id}>
+      return <article className="bio-result-block" key={item.id} inert={displayed!==history.data}>
         <TaskStatus projectId={project} task={item.task}/>
         <a href={'#'+new URLSearchParams({project,section:'artifacts',view:'research-reports',artifact:item.id})}>{t(summary?'打开统计摘要':'打开正式报告')}</a>
         {!!members.length&&<Members items={members} report={{project,id:item.id}} title={context.title} showDetails={false} zipLabel="报告复现成果包"/>}
       </article>
     })}
-    {history.data&&<Paging page={page} total={history.data.total} size={history.data.page_size} onPage={setPage}/>}
+    {displayed&&<Paging page={displayed.page} total={displayed.total} size={displayed.page_size} onPage={setPage}/>}
     {canCreate&&summary&&<button type="button" disabled={!enabled} onClick={()=>void operation.submit(base+'/research-reports',context.report)}>
       {t('生成统计摘要 Word')}
     </button>}

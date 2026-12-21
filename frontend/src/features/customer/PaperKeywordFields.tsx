@@ -19,7 +19,7 @@ export default function PaperKeywordFields({ draft, onChange, onError }: {
 
   return <div className="paper-keywords">
     <div className="sci-inline-controls">
-      <label>{t('关键词')}<input value={keywordInput} maxLength={200} disabled={full} aria-describedby={keywordCount}
+      <label><span className="customer-required-label">{t('关键词')}</span><input value={keywordInput} maxLength={200} disabled={full} aria-describedby={keywordCount}
         onChange={event => onChange({ keywords, keywordInput: event.target.value })}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); addKeyword() }

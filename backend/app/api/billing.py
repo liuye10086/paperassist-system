@@ -229,7 +229,8 @@ def history(service: Admin, identifier: str):
             'items': [
                 dict(r, placeholder=order['environment'] == 'placeholder')
                 for r in db.execute(
-                    """SELECT actor_id,action,reason,transaction_id,created_at FROM billing_audit
+                    """SELECT actor_id,action,reason,transaction_id,created_at,
+                    (SELECT email FROM users WHERE id=billing_audit.actor_id) AS actor_email FROM billing_audit
             WHERE order_id=%s ORDER BY created_at DESC,id DESC""",
                     (identifier,),
                 )
@@ -327,7 +328,8 @@ def ledger(service: Admin, project_id: str, page: Page = 1, page_size: Size = 50
     with database_connection() as db:
         return orders.page_rows(
             db,
-            'order_id,delta_micro_usd,reason,actor_id,created_at',
+            """order_id,delta_micro_usd,reason,actor_id,created_at,
+            (SELECT email FROM users WHERE id=billing_ledger.actor_id) AS actor_email""",
             'billing_ledger WHERE project_id=%s',
             (project_id,),
             'created_at DESC,id',
@@ -402,6 +404,9 @@ def audit_trail(
         return orders.page_rows(
             db,
             """actor_id,action,reason,transaction_id,order_id,project_id,user_id,created_at,
+            (SELECT email FROM users WHERE id=billing_audit.actor_id) AS actor_email,
+            (SELECT email FROM users WHERE id=billing_audit.user_id) AS user_email,
+            (SELECT name FROM projects WHERE id=billing_audit.project_id) AS project_name,
             EXISTS(SELECT FROM billing_orders o WHERE o.id=billing_audit.order_id
             AND o.environment='placeholder') AS placeholder""",
             source,

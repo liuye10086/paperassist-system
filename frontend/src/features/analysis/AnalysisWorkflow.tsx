@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { useI18n } from '../../shared/i18n'
 import { WorkflowContext, useWorkflowNavigation, type AnalysisStage, type TableQualityOptions } from './analysisWorkflowContext'
 import './analysisWorkflow.css'
@@ -34,8 +35,9 @@ export function WorkflowReadStatus({ stages, loading, error, loadingMessage, rel
   const { t } = useI18n()
   const navigation = useWorkflowNavigation()
   if (!navigation || !stages.includes(navigation.stage) || (!loading && !error)) return null
+  if (loading) return <DelayedStatus>{t(loadingMessage)}</DelayedStatus>
   return <div className="workflow-read-status">
-    {loading ? <p role="status">{t(loadingMessage)}</p> : <p role="alert" className="error-panel">{t(error)}</p>}
-    <button type="button" disabled={loading || disabled} onClick={onReload}>{t(reloadLabel)}</button>
+    <p role="alert" className="error-panel">{t(error)}</p>
+    <button type="button" disabled={disabled} onClick={onReload}>{t(reloadLabel)}</button>
   </div>
 }

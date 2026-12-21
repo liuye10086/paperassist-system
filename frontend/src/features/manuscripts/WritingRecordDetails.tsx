@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import DetailDialog from '../../shared/components/DetailDialog'
 import PagedList from '../../shared/components/PagedList'
 import {useState} from 'react'
@@ -16,7 +17,7 @@ export function CopyRecord({text,label}:{text:string;label:string}){
    setMessage('复制失败，请检查浏览器剪贴板权限。')
   }
  }
- return <><button type="button" onClick={()=>void copy()}>{label}</button>{message&&<span role="status">{t(message)}</span>}</>
+ return <><button type="button" onClick={()=>void copy()}>{label}</button>{message&&<ActionToast tone={message === '已复制' ? 'success' : 'error'} onDismiss={() => setMessage('')}>{t(message)}</ActionToast>}</>
 }
 
 export default function WritingRecordDetails({title,items}:{title:string;items:RecordItem[]}){

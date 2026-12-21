@@ -146,9 +146,7 @@
 .analysis-workspace .analysis-entry-context > button, .analysis-workspace .analysis-entry-context p { margin: 0; }
 .analysis-workspace .analysis-overview-nav { margin: 0; padding: 10px 24px; background: var(--surface); border-radius: 0; flex-shrink: 0; }
 .analyst-material-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 24px; flex-shrink: 0; }
-.analyst-work-views { display: flex; flex-wrap: wrap; gap: 4px; }
-.analyst-work-views button { background: transparent; border: 1px solid transparent; }
-.analyst-work-views button[aria-pressed='true'] { color: var(--accent-foreground); background: var(--accent-surface); box-shadow: inset 0 -2px var(--primary); font-weight: 600; }
+.analyst-execution-toolbar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
 .analysis-workspace .analysis-setup { padding: 20px 24px; }
 .analysis-sequence { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .analysis-sequence button[aria-current='step'] { color: var(--accent); background: var(--accent-bg); border-color: var(--accent); }
@@ -171,22 +169,38 @@
   background: transparent;
 }
 .analyst-execution-card .analyst-project-details-heading { flex-wrap: wrap; }
-.analyst-execution-card .analyst-material-actions { padding: 0; }
-.analyst-execution-card .analysis-overview-body > .upload-quality {
-  margin-bottom: 20px;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-top: 3px solid var(--accent);
-  border-radius: 10px;
+.analyst-execution-card .analyst-material-actions { padding: 0; flex-shrink: 1; }
+.analyst-execution-card :is(.analysis-workspace, .project-files-page) > .analyst-material-actions { margin-bottom: 14px; }
+.analyst-execution-card .analysis-guide-body > .upload-quality { padding-block: 12px 16px; border-top: 1px solid var(--border); }
+.analyst-execution-card .upload-quality-heading { flex-direction: row; align-items: center; margin: 0 0 10px; }
+.analyst-execution-card .upload-quality-heading h2 { margin: 0; font-size: 16px; }
+.analyst-execution-card .upload-quality-card {
+  flex-direction: row;
+  gap: 12px;
+  padding: 8px 12px;
+  margin-top: 6px;
+  background: var(--bg);
 }
+.analyst-execution-card .upload-quality-card > div { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; min-width: 0; }
+.analyst-execution-card .upload-quality-card h3 { margin: 0; font-size: 14px; }
+.analyst-execution-card .upload-quality-card button { min-height: 32px; padding: 6px 10px; font-size: 13px; }
+.analyst-execution-card .analysis-entry-grid > button { padding: 12px 14px; box-shadow: none; }
+.analyst-execution-card .analysis-entry-grid strong { font-size: 14px; }
 .analyst-execution-card .analyst-material-request { margin-inline: 0; }
 .analyst-execution-card .analyst-material-request .analyst-form > button { margin-inline-start: 0; }
-.analyst-execution-card .analysis-page-tabs { margin:0 }
-.analyst-execution-card .project-files-page .resource-view-nav { padding-inline: 0; background: transparent; }
+.analyst-execution-card .analysis-guide { height: auto; flex-flow: row wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.analyst-execution-card .analysis-page-tabs { order: -1; margin: 0; }
+.analyst-execution-card .project-files-page .resource-view-nav {
+  gap: 4px;
+  padding: 4px;
+  background: var(--secondary);
+  border: 0;
+  border-radius: 12px;
+}
+.analyst-execution-card .resource-view-nav button { min-height: 36px; padding: 7px 16px; border: 0; border-radius: 9px; color: var(--muted-foreground); }
+.analyst-execution-card .resource-view-nav button[aria-current='page'] { background: var(--card); color: var(--primary); box-shadow: 0 1px 5px #23482224; }
 .analyst-execution-card .analysis-overview-nav { padding: 0 0 12px; background: transparent; }
 .analyst-execution-card .analysis-entry-context { padding: 10px 12px; }
-.analyst-execution-card .analysis-request-list > header { justify-content: flex-start; }
-.analyst-execution-card .analysis-request-list > header > span { margin-inline-start: auto; }
 .analyst-execution-card .analysis-assay-card { padding: 14px 16px; border-top-width: 1px; }
 .analyst-execution-card .analysis-assay-choices > li { padding-block: 8px 0; }
 .analyst-execution-card .analysis-type-options { border-top: 1px solid var(--border); }
@@ -200,7 +214,7 @@
 }
 .analyst-execution-card :is(.analysis-bio-body, .resource-bio-body, .bulk-workflow-body, .upload-quality) { padding: 16px 0 0; }
 .analyst-execution-card .analysis-workspace .analysis-setup { padding: 16px 0 0; }
-.analyst-execution-card .analysis-guide-body { padding: 16px 0 0; }
+.analyst-execution-card .analysis-guide-body { flex: 0 0 100%; min-width: 0; padding: 0; }
 .analyst-execution-card .analysis-workspace .analysis-tools { margin-bottom: 0; }
 .analyst-execution-card .analysis-source-toolbar { padding:16px 18px; background:var(--card); border:1px solid var(--border); box-shadow:0 4px 14px #244a3909 }
 .analyst-execution-card .analysis-source-toolbar label { max-width: none; }

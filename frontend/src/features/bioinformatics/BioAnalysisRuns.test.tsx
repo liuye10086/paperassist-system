@@ -6,6 +6,20 @@ import {processedFixture,runFixture} from './spatialFixtures'
 
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:()=>()=>{}}))
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.useRealTimers()})
+it('keeps the current runs on screen until the next page arrives',async()=>{
+ let resolve!:(response:Response)=>void
+ vi.mocked(apiFetch).mockImplementation(async()=>new Promise<Response>(done=>{resolve=done}))
+ render(<BioAnalysisRuns projectId="p1" active resultsOnly onNavigate={vi.fn()}/>)
+ const run={...runFixture,task:{...runFixture.task,status:'succeeded'},result_source:processedFixture.source}
+ await act(async()=>resolve(Response.json({items:[run],total:51,page:1,page_size:50})))
+ fireEvent.click(screen.getByText('下一页'))
+ expect(screen.getByText('第 1 / 2 页')).toBeTruthy()
+ expect(screen.getByText('打开固定处理结果')).toBeTruthy()
+ expect(screen.getByText('打开固定处理结果').closest('ul')?.hasAttribute('inert')).toBe(true)
+ await act(async()=>resolve(Response.json({items:[],total:51,page:2,page_size:50})))
+ expect(screen.getByText('第 2 / 2 页')).toBeTruthy()
+ expect(screen.queryByText('打开固定处理结果')).toBeNull()
+})
 it.each(['project','run','recipe','raw'] as const)('blocks a mismatched %s binding in saved results',async mismatch=>{
  const source={...processedFixture.source,...(mismatch==='project'?{project_id:'other'}:mismatch==='run'?{analysis_run_id:'other'}:
   mismatch==='recipe'?{recipe_version_id:'other'}:{raw_source:{...runFixture.raw_source,dataset_version_id:'other'}})}

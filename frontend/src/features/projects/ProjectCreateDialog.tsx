@@ -15,7 +15,11 @@ export default function ProjectCreateDialog({ busy, onClose, children, title = '
   }, [busy])
   return createPortal(<div className="project-dialog-backdrop">
     <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="create-project-title" className="project-dialog" onKeyDown={event => {
-      if (event.key === 'Escape') { event.preventDefault(); if (!busy) onClose() }
+      if (event.key === 'Escape') {
+        if (event.target instanceof HTMLSelectElement && globalThis.CSS?.supports?.('selector(select:open)') && event.target.matches(':open')) return
+        event.preventDefault()
+        if (!busy) onClose()
+      }
       if (event.key !== 'Tab') return
       const controls = dialog.current?.querySelectorAll<HTMLElement>('input:not(:disabled),select:not(:disabled),textarea:not(:disabled),button:not(:disabled)')
       if (!controls?.length) { event.preventDefault(); return }

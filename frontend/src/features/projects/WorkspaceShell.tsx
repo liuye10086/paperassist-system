@@ -1,8 +1,11 @@
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import ActionToast from '../../shared/components/ActionToast'
+import { DraftNoticeContext } from './useDraftLeaveGuard'
 import { useI18n } from '../../shared/i18n'
 import { ProjectWorkspaceVisibleContext, WorkspaceChromeContext } from '../../shared/components/WorkspaceChromeContext'
 import './workspace.css'
+import './workspaceControls.css'
 import type { OverviewView } from './projectNavigation'
 
 export type WorkspaceView = 'home' | 'projects' | 'assigned' | 'project'
@@ -53,13 +56,14 @@ type Props = {
   children: ReactNode
 }
 
-export function WorkspaceFrame({ className, homeLabel = '返回工作台', onHome, location, projectName, sidebarAction, navigation, children }: {
+export function WorkspaceFrame({ className, homeLabel = '返回工作台', onHome, location, projectName, sidebarAction, sidebarFooter, navigation, children }: {
   className?: string
   homeLabel?: string
   onHome: () => void
   location?: string
   projectName?: string
   sidebarAction?: (closeMenu: () => void) => ReactNode
+  sidebarFooter?: (closeMenu: () => void, expandSidebar?: () => void) => ReactNode
   navigation: (closeMenu: () => void) => ReactNode
   children: ReactNode
 }) {
@@ -67,6 +71,7 @@ export function WorkspaceFrame({ className, homeLabel = '返回工作台', onHom
   const chrome = useContext(WorkspaceChromeContext)
   const workspaceVisible = useContext(ProjectWorkspaceVisibleContext)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [draftNotice, setDraftNotice] = useState('')
   const [collapsed, setCollapsed] = useState(() => window.matchMedia?.('(min-width: 1024px) and (max-width: 1279px)').matches ?? false)
   const sidebarId = useId()
   const menuButton = useRef<HTMLButtonElement>(null)
@@ -122,9 +127,15 @@ export function WorkspaceFrame({ className, homeLabel = '返回工作台', onHom
         </div>
         {sidebarAction?.(closeMenu)}
       </div>
-      <div className="sidebar-navigation">{navigation(closeMenu)}</div>
+      <div className="sidebar-navigation">
+        {navigation(closeMenu)}
+        {sidebarFooter?.(closeMenu, collapsed && !menuOpen ? () => setCollapsed(false) : undefined)}
+      </div>
     </aside>
-    <main className="workbench-content" tabIndex={-1}>{children}</main>
+    <DraftNoticeContext.Provider value={setDraftNotice}>
+      <main className="workbench-content" tabIndex={-1}>{children}</main>
+      {draftNotice && <ActionToast tone="info" onDismiss={() => setDraftNotice('')}>{draftNotice}</ActionToast>}
+    </DraftNoticeContext.Provider>
   </div>
 }
 
@@ -191,7 +202,7 @@ export default function WorkspaceShell({ view, onNavigate, onCreate, projectName
   }
   const location = analysisOnly ? '分配给我的项目' : view === 'home' ? '工作台' : '我的项目'
   return <WorkspaceFrame homeLabel={analysisOnly ? '返回分配项目列表' : undefined} onHome={() => onNavigate(analysisOnly ? 'assigned' : 'home')}
-    location={location} projectName={view === 'project' ? projectName : undefined}
+    location={view === 'assigned' ? undefined : location} projectName={view === 'project' ? projectName : undefined}
     navigation={navigation} sidebarAction={analysisOnly ? undefined : closeMenu =>
     <button type="button" className="sidebar-create" aria-label={t('新建研究项目')} title={t('新建项目')}
       onClick={() => { closeMenu(); onCreate() }}><WorkspaceIcon name="plus" /><span className="sidebar-text">{t('新建项目')}</span></button>

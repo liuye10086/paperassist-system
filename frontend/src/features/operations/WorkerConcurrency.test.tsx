@@ -18,7 +18,7 @@ it('edits desired concurrency2 with ceiling and explicit restart metadata withou
  render(<Harness/>);fireEvent.change(screen.getByLabelText('最大行数（行）'),{target:{value:'85000'}})
  fireEvent.change(screen.getByLabelText('Worker 期望并发数'),{target:{value:'2'}})
  expect(screen.getByLabelText('Worker 期望并发数')).toHaveProperty('value','2');expect(changed.mock.calls.at(-1)![0].basic.max_rows).toBe(85000)
- expect(screen.getByText('保存或启用仅改变期望配置；实际并发须在维护窗口显式重启后核对运行状态。')).toBeTruthy()
+ expect(screen.getByText('重启 Worker 后生效，请在运行状态中核对实际并发数。')).toBeTruthy()
  expect(screen.getByText('部署并发上限：2')).toBeTruthy();expect(screen.queryByRole('button',{name:/重启/})).toBeNull()
 })
 it('does not authorize option2 above deployment ceiling or when catalog metadata is missing',()=>{
@@ -30,5 +30,5 @@ it('does not authorize option2 above deployment ceiling or when catalog metadata
 it('translates new desired and explicit restart text into English',()=>{
  setLocale('en');render(<ConfigurationDomainForms domain="basic" bundle={testBundle} catalog={catalog()} onChange={()=>{}}/>);
  expect(screen.getByLabelText('Desired Worker concurrency')).toBeTruthy();expect(screen.getByText('Deployment concurrency ceiling: 2')).toBeTruthy()
- expect(screen.getByText('Saving or activating changes only the desired configuration. Verify actual concurrency after an explicit restart in a maintenance window.')).toBeTruthy()
+ expect(screen.getByText('Takes effect after a worker restart. Check the actual concurrency in Runtime status.')).toBeTruthy()
 })

@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import DetailDialog from '../../shared/components/DetailDialog'
 import PagedList from '../../shared/components/PagedList'
 import {queueResearchSource} from '../bio-insights/researchHandoff'
@@ -282,10 +284,10 @@ function Results({ active=true, selectedSource, base, savedRevision, savedSelect
     </div>
     {unconfirmed&&<><p className="warning-panel">{t('统计提交尚未确认，请核实并继续同一请求。')}</p><button type="button" disabled={!canSubmit} onClick={()=>void execute()}>{t('核实并继续同一统计请求')}</button></>}
     {activeTask&&<StatisticsTaskObserver task={activeTask} context={context} onTask={setActiveTask} onError={setError} onResult={value=>{setState({current_revision:savedRevision,is_current:true,result:value,execution_verification:'verified'});setError('');setNotice('结果已保存，刷新或重启后可再次查看。重复执行同一配置会返回已保存结果。')}}/>}
-    {loading && <p role="status">{t("正在读取统计结果……")}</p>}
+    {loading && <DelayedStatus>{t("正在读取统计结果……")}</DelayedStatus>}
     {submitting && <p role="status">{t(labels.running)}</p>}
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
-    {notice && <p role="status" className="saved-notice">{t(notice)}</p>}
+    {error && (state ? <ActionToast tone="error">{t(error)}</ActionToast> : <p role="alert" className="error-panel">{t(error)}</p>)}
+    {notice && <ActionToast onDismiss={() => setNotice('')}>{t(notice)}</ActionToast>}
     {revisionMatches && !currentResult && !planRequired && !activeTask && !running && !loading && !error && <p>{t(labels.empty)}</p>}
     {currentResult && renderResult(currentResult)}
   </section></WorkflowStage>

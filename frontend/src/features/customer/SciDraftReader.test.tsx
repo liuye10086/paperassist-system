@@ -93,7 +93,7 @@ it('renders school headings and bibliography in template order and offers draft 
   expect(await screen.findByRole('heading', {name:'Draft title'})).toBeTruthy()
   expect(screen.getAllByRole('heading').map(h => h.textContent)).toEqual(['Draft title','学校参考书目','Abstract'])
   expect(screen.getByText(/Full bibliographic entry/).closest('section')?.getAttribute('lang')).toBe('zh-CN')
-  expect(screen.getByRole('link', {name:'按学校模板下载 Word'}).getAttribute('href')).toBe(url + '/word?revision=2')
+  expect(screen.getByRole('link', {name:'下载初稿 Word'}).getAttribute('href')).toBe(url + '/word?revision=2')
   fireEvent.click(screen.getByRole('button', {name:'修改初稿'}))
   expect(props.onRevise).toHaveBeenCalledOnce()
 })
@@ -253,7 +253,7 @@ it('shows the download progress and hands off a distinctly named historical revi
   expect(screen.queryByRole('button', {name:'修改初稿'})).toBeNull()
 })
 
-it('keeps a Word download failure visible beside its link until retry', async () => {
+it('dismisses a Word download error without removing the retry link', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(detail))
     .mockResolvedValueOnce(Response.json({}, {status: 503}))
@@ -266,9 +266,10 @@ it('keeps a Word download failure visible beside its link until retry', async ()
 
   const error = screen.getByRole('alert')
   expect(error.textContent).toBe('下载失败，请重试。')
-  expect(word.closest('.sci-draft-actions')?.contains(error)).toBe(true)
+  expect(error.getAttribute('popover')).toBe('manual')
   await act(() => vi.advanceTimersByTimeAsync(5000))
-  expect(screen.getByRole('alert')).toBe(error)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(word.isConnected).toBe(true)
   fireEvent.click(word)
   expect(screen.getByRole('status').textContent).toContain('正在下载')
   expect(screen.queryByRole('alert')).toBeNull()

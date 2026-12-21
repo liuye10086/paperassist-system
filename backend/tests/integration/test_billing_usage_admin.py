@@ -78,6 +78,8 @@ def test_usage_and_rate_changes_authorized_auditable_and_idempotent(admin, accou
     usage = admin.get(ROOT + '/usage', params=params).json()
     assert usage['total'] == 1 and len(usage['items']) == 1
     record = usage['items'][0]
+    assert record['user_email'] == 'model-test@local.test'
+    assert record['project_name'] == 'test'
     assert (record['provider_object_id'], record['expected_revision']) == ('response-test', 1)
     assert record['cost_status'] == 'actual' and record['price_snapshot']['version'] == price.json()['version']
     assert record['charged_micro_usd'] == 450 and record['platform_micro_usd'] == 50

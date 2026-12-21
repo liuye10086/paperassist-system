@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useI18n } from '../../shared/i18n/auth'
 import { authRequest, authFailure, useAccountRequest } from './authRequests'
@@ -87,16 +89,17 @@ export default function AccountSettings({ email, onClose, onUpdated }: Props) {
     setAttempt(value => value + 1)
   }
 
-  return <dialog ref={dialog} aria-label={t('个人设置')} className="auth-settings" onCancel={event => { event.preventDefault(); onClose() }}>
+  return <dialog ref={dialog} aria-label={t('个人设置')} className="auth-settings" aria-busy={!profile && !error} onCancel={event => { event.preventDefault(); onClose() }}>
     {action === 'change' ? <PasswordForm mode="change" onCancel={onClose} onSuccess={() => onUpdated('password')} />
-      : <section className="login-panel">
+      : <section className={action || (!profile && error) ? 'login-panel' : 'login-panel auth-profile'}>
         <div className="auth-settings-title">
           <h2>{t(action ? headings[action] : '个人设置')}</h2>
           <button type="button" className="button-quiet" onClick={onClose}>{t('关闭')}</button>
         </div>
-        {error && <p role="alert">{t(error)}</p>}
+        {error && (profile ? <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>
+          : <p role="alert">{t(error)}</p>)}
         {!profile && (error ? <button type="button" onClick={() => setAttempt(value => value + 1)}>{t('重试')}</button>
-          : <p role="status">{t('正在加载个人资料……')}</p>)}
+          : <DelayedStatus>{t('正在加载个人资料……')}</DelayedStatus>)}
         {profile && (action
           ? <>
             <VerificationForm key={action} purpose={action} email={email} onUpdated={onUpdated} onVerified={verified} />
@@ -108,7 +111,7 @@ export default function AccountSettings({ email, onClose, onUpdated }: Props) {
               {field('nickname', '昵称', 80)}
               {field('full_name', '姓名', 80)}
               {field('organization', '所属机构', 160)}
-              {saved && <p role="status">{t('个人资料已保存。')}</p>}
+              {saved && <ActionToast onDismiss={() => setSaved(false)}>{t('个人资料已保存。')}</ActionToast>}
               <button className="button-primary" type="submit" disabled={busy}>{t('保存资料')}</button>
             </form>
             <section className="auth-security">

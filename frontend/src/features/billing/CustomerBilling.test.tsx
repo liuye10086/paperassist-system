@@ -63,7 +63,7 @@ it('validates before checkout, reopens the draft and updates it with a new idemp
   click('创建项目')
   expect(screen.getByRole('alert').textContent).toMatch(/请填写/)
   expect(fetch.mock.calls.some(([url]) => url.startsWith(billing))).toBe(false)
-  change('项目名称', project.name)
+  fireEvent.change(screen.getByRole('textbox', { name: '项目名称' }), { target: { value: project.name } })
   change('研究目标', project.research_topic)
   click('创建项目')
   await screen.findByRole('heading', { name: '选择项目套餐' })
@@ -160,7 +160,7 @@ it('uses per-product placeholder flags without changing the order request or the
   mount('#billing=draft&id=d1', url => url === '/catalog' ? Response.json(options) : undefined)
   await screen.findByRole('radio', { name: 'Pro' })
   expect(screen.getByText(/无需转账.*不会扣款/)).toBeTruthy()
-  expect(screen.getByText(/1\/2/)).toBeTruthy()
+  expect(screen.queryByText(/1\/2|待核销名额/)).toBeNull()
   expect(screen.queryByText(/应付金额|人工付款后/)).toBeNull()
   fireEvent.click(screen.getByRole('radio', { name: 'Basic' }))
   expect(screen.getByText('应付金额')).toBeTruthy()
@@ -171,7 +171,7 @@ it('uses per-product placeholder flags without changing the order request or the
   expect(screen.getByText(/无需转账.*不会扣款/)).toBeTruthy()
   cleanup()
   mount('#billing=draft&id=d1', url => url === '/catalog' ? Response.json({ ...options, pending_count: 2 }) : undefined)
-  await screen.findByText(/已有 2 笔待核销订单/)
+  await screen.findByText(/人工支付暂不可用/)
   for (const name of ['支付宝', 'Stripe']) expect(screen.getByRole('radio', { name })).toHaveProperty('disabled', true)
   expect(button('继续支付')).toHaveProperty('disabled', true)
 })
@@ -206,6 +206,64 @@ it.each(['alipay', 'stripe'])('opens a placeholder %s order and grants access wi
   expect(fetch.mock.calls.filter(([url]) => url.endsWith('/declare'))).toHaveLength(1)
 })
 
+it('returns from a receipt to the same order page and keeps its rows visible during refresh', async () => {
+  let secondReads = 0
+  let finish!: (value:Response) => void
+  const secondPage = () => Response.json({ items: [order], page: 2, page_size: 10, total: 11 })
+  mount('#billing=orders', url => {
+    if (url.startsWith('/orders?page=1')) return Response.json({ ...page([]), total: 11 })
+    if (url.startsWith('/orders?page=2')) return ++secondReads === 1 ? secondPage()
+      : new Promise<Response>(resolve => { finish = resolve })
+  })
+  fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
+  fireEvent.click(await screen.findByRole('button', { name: '查看订单 ' + order.number }))
+  click('返回我的订单')
+  expect(screen.getByText('2 / 2')).toBeTruthy()
+  expect(screen.queryByText('正在读取……')).toBeNull()
+  expect(button('查看订单 ' + order.number).closest('[inert]')).toBeTruthy()
+  await act(async () => finish(secondPage()))
+  expect(button('查看订单 ' + order.number).closest('[inert]')).toBeNull()
+})
+
+it.each([['orders', '订单分页'], ['drafts', '草稿分页']])('retains the current %s page while fetching another one', async (path, label) => {
+  const result = (page: number) => Response.json({
+    items: [{ ...order, id: path + page, project_name: '记录 ' + page }], page, total: 11, page_size: 10,
+  })
+  let finish!: (response: Response) => void
+  mount('#billing=orders', url => {
+    if (url.startsWith('/' + path + '?page=1')) return result(1)
+    if (url.startsWith('/' + path + '?page=2')) return new Promise<Response>(resolve => { finish = resolve })
+  })
+  const pager = within(await screen.findByRole('navigation', { name: label }))
+  const first = screen.getByText('记录 1')
+  fireEvent.click(pager.getByRole('button', { name: '下一页' }))
+  expect(screen.getByText('记录 1')).toBe(first)
+  expect(first.closest('[inert]')).toBeTruthy()
+  expect(pager.getByText('1 / 2')).toBeTruthy()
+  expect(screen.queryByText('正在读取……')).toBeNull()
+  await act(async () => finish(result(2)))
+  expect(pager.getByText('2 / 2')).toBeTruthy()
+  expect(screen.getByText('记录 2').closest('[inert]')).toBeNull()
+})
+
+it('shows the usable project and payment status in orders without exposing internal slots', async () => {
+  const record = { ...order, payment_status: 'pending', grant_status: 'granted', project_id: 'p1', test: false, can_pay: false }
+  const fetch = mount('#billing=orders', url => {
+    if (url.startsWith('/orders?')) return Response.json(page([record]))
+    if (url === '/orders/o1') return Response.json(record)
+  })
+  const open = await screen.findByRole('button', { name: '查看订单 P8ABCD' })
+  expect(open.closest('article')?.textContent).toContain('项目已可用，付款核对中')
+  expect(open.closest('article')?.textContent).toContain('¥249')
+  expect(screen.queryByText(/待核销名额/)).toBeNull()
+  expect(fetch.mock.calls.some(([url]) => url === billing + '/catalog')).toBe(false)
+  fireEvent.click(open)
+  await screen.findByText(order.number)
+  expect(screen.getByText('项目已可用，付款核对中')).toBeTruthy()
+  expect(screen.getByRole('button', { name: '进入项目' })).toBeTruthy()
+  expect(screen.queryByText(/待核销名额/)).toBeNull()
+})
+
 it.each(['pending', 'verified', 'review', 'rejected', 'cancelled'])('keeps a %s placeholder identified in history and never requests proof of payment', async status => {
   const active = status === 'pending' || status === 'verified'
   const record = { ...placeholderOrder, payment_status: status, can_pay: false, transaction_id: 'internal-reference',
@@ -221,7 +279,10 @@ it.each(['pending', 'verified', 'review', 'rejected', 'cancelled'])('keeps a %s 
   const reference = await screen.findByText(order.number)
   expect(reference.closest('.billing-page')?.textContent).not.toMatch(/核对款项|已核实到账|交易号|若已付款|已经付款|internal-reference/)
   expect(screen.getByText(/无需转账.*不会扣款/)).toBeTruthy()
-  if (status === 'pending') expect(screen.getByText(/释放待核销名额/)).toBeTruthy()
+  if (status === 'pending') {
+    expect(screen.getByText('项目已可用，无需付款')).toBeTruthy()
+    expect(screen.queryByText(/待核销名额|付款核对中/)).toBeNull()
+  }
   if (status === 'verified') expect(screen.getAllByText('已核销').length).toBeGreaterThan(0)
   act(() => setLocale('en'))
   expect(reference.closest('.billing-page')?.textContent?.replaceAll(project.name, '')).not.toMatch(/[\u3400-\u9fff]/)
@@ -524,7 +585,7 @@ it('shows the immutable order price and a non-scannable placeholder then opens t
   fireEvent.click(action)
   fireEvent.click(action)
   await waitFor(() => expect(window.location.hash).toBe('#customer-project=p1&step=upload'))
-  expect(await screen.findByText(/已开通，待核销/)).toBeTruthy()
+  expect(await screen.findByText(/项目已可用，付款核对中/)).toBeTruthy()
   expect(fetch.mock.calls.filter(([url]) => url.endsWith('/declare'))).toHaveLength(1)
 })
 
@@ -717,6 +778,9 @@ it('stays in the historical order detail for a payment already granted before th
   mount('#billing=order&id=o1', url => url === '/orders/o1' ? Response.json(opened) : undefined)
   expect(await screen.findByRole('button', { name: '进入项目' })).toBeTruthy()
   expect(window.location.hash).toBe('#billing=order&id=o1')
+  click('进入项目')
+  await screen.findByRole('button', { name: '第 1 步：项目资料', current: 'step' })
+  expect(window.location.hash).toBe('#customer-project=p1&step=details')
 })
 
 it.each(['pending', 'verified', 'unpaid'])('shows the separately frozen project on a %s receipt and opens it only on request', async status => {
@@ -731,8 +795,8 @@ it.each(['pending', 'verified', 'unpaid'])('shows the separately frozen project 
     if (url === '/orders/o1/reference') return Response.json({ ...record, transaction_id: JSON.parse(String(init?.body)).transaction_id })
   })
   await screen.findByText('项目已冻结')
-  expect(screen.getByText(pending ? '待核销' : status === 'unpaid' ? '待付款' : '已核实到账')).toBeTruthy()
-  expect(screen.queryByText('已开通，待核销')).toBeNull()
+  expect(screen.getByText(pending ? '付款核对中' : status === 'unpaid' ? '待付款' : '已核实到账')).toBeTruthy()
+  expect(screen.queryByText('项目已可用，付款核对中')).toBeNull()
   click('查看订单 P8ABCD')
   await screen.findByText(/仅可查看和下载已有资料/)
   expect(screen.getByText('开通状态').nextElementSibling?.textContent).toBe(status === 'unpaid' ? '待开通' : '已冻结')
@@ -829,6 +893,37 @@ it('lists drafts and orders, retains a review-only order and lets the buyer supp
   expect(await screen.findByText('testReference')).toBeTruthy()
 })
 
+it('keeps the project balance in the sidebar across steps and restores the controls from compact mode', async () => {
+  const fetch = mount('#customer-project=p1&step=details', url => url === '/projects/p1'
+    ? Response.json({ ...balance, pending: true }) : undefined)
+  const sidebar = within(screen.getByRole('complementary', { name: '主要导航' }))
+  const panel = await sidebar.findByRole('region', { name: '项目额度' })
+  expect(within(panel).getByText('剩余额度 72%')).toBeTruthy()
+  expect(within(panel).getByText('Pro')).toBeTruthy()
+  expect(within(screen.getByRole('main')).queryByText('剩余额度 72%')).toBeNull()
+  click('第 2 步：上传资料')
+  await screen.findByRole('heading', { name: '上传资料', level: 1 })
+  expect(sidebar.getByRole('region', { name: '项目额度' })).toBe(panel)
+  click('收起侧边栏')
+  fireEvent.click(sidebar.getByRole('button', { name: /项目额度.*72%.*展开侧边栏/ }))
+  expect(sidebar.getByRole('button', { name: '追加额度' })).toBeTruthy()
+  expect(fetch.mock.calls.filter(([url]) => url === billing + '/projects/p1')).toHaveLength(1)
+  fireEvent.click(sidebar.getByRole('button', { name: '查看订单' }))
+  await screen.findByRole('heading', { name: '我的订单' })
+  expect(sidebar.queryByRole('region', { name: '项目额度' })).toBeNull()
+})
+
+it('shows the free status only in the project sidebar and removes it when returning to the list', async () => {
+  mount('#customer-project=p1&step=details', url => url === '/projects/p1'
+    ? Response.json({ ...balance, kind: 'exempt', plan: null, remaining_percent: null }) : undefined)
+  const sidebar = within(screen.getByRole('complementary', { name: '主要导航' }))
+  await sidebar.findByText('免付费')
+  expect(within(screen.getByRole('main')).queryByText('免付费')).toBeNull()
+  expect(sidebar.queryByRole('button', { name: '追加额度' })).toBeNull()
+  click('我的项目')
+  expect(sidebar.queryByText('免付费')).toBeNull()
+})
+
 it('only blocks manual orders at the limit, allows automatic payment and preserves the top-up target', async () => {
   const fetch = mount('#customer-project=p1&step=details', url => {
     if (url === '/projects/p1') return Response.json({ ...balance, remaining_percent: 0 })
@@ -836,7 +931,7 @@ it('only blocks manual orders at the limit, allows automatic payment and preserv
   })
   await screen.findByText(/剩余额度 0%/)
   click('追加额度')
-  expect(await screen.findByText(/已有 2 笔待核销订单/)).toBeTruthy()
+  expect(await screen.findByText(/人工支付暂不可用/)).toBeTruthy()
   expect(screen.getByRole('radio', { name: '支付宝' })).toHaveProperty('disabled', true)
   expect(screen.getByRole('radio', { name: 'Stripe' })).toHaveProperty('checked', true)
   expect(screen.getByTestId('billing-total').textContent).toBe('$10')
@@ -857,7 +952,7 @@ it.each(['draft', 'topup', 'orders', 'order'])('localizes the entire customer %s
 
 it('offers no payment action when both manual channels are at capacity', async () => {
   const fetch = mount('#billing=draft&id=d1', path => path === '/catalog' ? Response.json({ ...catalog, pending_count: 2 }) : undefined)
-  await screen.findByText(/已有 2 笔待核销订单/)
+  await screen.findByText(/人工支付暂不可用/)
   for (const name of ['支付宝', 'Stripe']) expect(screen.getByRole('radio', { name })).toHaveProperty('disabled', true)
   expect(button('继续支付')).toHaveProperty('disabled', true)
   expect(fetch.mock.calls.some(([url]) => url === billing + '/orders')).toBe(false)
@@ -868,7 +963,7 @@ it('shows read-only access on a frozen project without inviting another payment'
     ? Response.json({ ...balance, pending: true, frozen: true }) : undefined)
   expect(await screen.findByText(/仅可查看和下载已有资料/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: '追加额度' })).toBeNull()
-  expect(screen.queryByText(/已开通，待核销/)).toBeNull()
+  expect(screen.queryByText(/项目已可用，付款核对中/)).toBeNull()
 })
 
 it('shows only percentages for paid project cards and free status for legacy projects', async () => {
@@ -877,7 +972,7 @@ it('shows only percentages for paid project cards and free status for legacy pro
     if (url.startsWith('/projects?')) return Response.json({ items: [{ ...balance, remaining_percent: 0.01, grant_micro_usd: 15000000 },
       { ...balance, project_id: 'p2', kind: 'legacy', remaining_percent: null }] })
   })
-  const card = (name: string) => within(button(name).closest('article')!)
+  const card = (name: string) => within(screen.getByRole('heading', { name }).closest('article')!)
   await screen.findByText(/剩余额度 0\.01%/)
   expect(card(project.name).queryByText(/15000000|Token|USD/)).toBeNull()
   expect(card('免付费样例').getByText('免付费')).toBeTruthy()

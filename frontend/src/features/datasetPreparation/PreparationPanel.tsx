@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { safeError, useI18n } from '../../shared/i18n'
 import type { DatasetSummary } from '../datasets/datasetApi'
@@ -123,6 +124,6 @@ function Panel({ projectId, fileId, dataset, initialRecipe, readOnOpen, previewO
         onClick={() => void perform(true)}>{t('生成预览')}</button>
     </>}
     {busy && <p role="status">{t(pending === 'read' ? '正在读取建议字段……' : '正在提交整理请求……')}</p>}
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
+    {error && <ActionToast tone="error">{t(error)}</ActionToast>}
   </section>
 }

@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {useLiteratureLeaveGuard} from './literatureActivityContext'
 import {useEffect,useRef,useState} from 'react'
 import {translateForLocale,useI18n} from '../../shared/i18n'
@@ -58,7 +59,7 @@ export default function LiteratureClaims({projectId,outputLanguage,referenceId,r
  }
  function chooseClaim(value:string){if(!canSwitch())return;contentDirty.current=false;setId(value);setVersion(0);setEvidencePage(1);setReviewPage(1);if(!value){setContent('');setContext('')}}
  return <section className="literature-panel" aria-label={t('论述与人工核验')}><h3>{t('论述与人工核验')}</h3><p className="warning-panel">{explain('仅摘要证据不能证明全文细节；解析成功不代表支持论述。')}</p>
- {claims.error&&<p role="alert">{t(claims.error)}</p>}{detail.error&&<p role="alert">{t(detail.error)}</p>}{mutation.error&&<p role="alert">{t(mutation.error)}</p>}
+ {claims.error&&<p role="alert">{t(claims.error)}</p>}{detail.error&&<p role="alert">{t(detail.error)}</p>}{mutation.error&&<ActionToast tone="error">{t(mutation.error)}</ActionToast>}
  <label>{t('选择论述')}<select value={id} onChange={e=>chooseClaim(e.target.value)}><option value="">{t('新建论述')}</option>{claims.data?.items.map(c=><option key={c.id} value={c.id}>{c.content}</option>)}</select></label>
  {claims.data&&<EvidencePagination page={page} total={claims.data.total} label="论述分页" onPage={p=>{setPage(p);chooseClaim('')}}/>}
  {detail.data&&<><label>{t('查看论述版本')}<select value={version||detail.data.revision} onChange={e=>{if(!canSwitch())return;contentDirty.current=false;setVersion(Number(e.target.value));setEvidencePage(1);setReviewPage(1)}}>{detail.data.versions.map(v=><option key={v.revision} value={v.revision}>{t('版本')} {v.revision} · {v.content}</option>)}</select></label>{!isCurrent&&<p className="warning-panel">{explain('历史版本只读；旧判定和模型建议不能确认新论述。')}</p>}<p>{t('论述版本：{revision}',{revision})}</p></>}

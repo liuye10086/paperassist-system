@@ -19,6 +19,13 @@ function api(workspace: unknown = workspaceFixture) {
     return Response.json(workspace)
   }); vi.stubGlobal('fetch', fetch); return fetch
 }
+it('shows the source and configuration once for analysts', async () => {
+  api()
+  render(<TaskDetail {...props} assigned allowUsage={false} view="overview" />)
+  await screen.findByText('当前分析配置')
+  expect(screen.getByText('实验.xlsx')).toBeTruthy()
+  expect(screen.queryByText(/来源：历史 Excel 配置|已保存的分析配置|分析配置 v1/)).toBeNull()
+})
 it('takes a completed report interpretation task back to the report editor', async () => {
   const task={...taskFixture,task_type:'reader_report_narrative',status:'succeeded',display_status:'succeeded',phase:'interpret',reason_code:null,error_code:null,
     input_version:{kind:'reader_report_narrative',workflow_version:'reader_report_narrative_v1',narrative_id:'narrative-1',binding_sha256:'a'.repeat(64),bundle_sha256:'b'.repeat(64)}}

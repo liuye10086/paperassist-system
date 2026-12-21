@@ -1,5 +1,8 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
+import { useListResult } from '../../shared/hooks/useListResult'
 import { safeError, useI18n } from '../../shared/i18n'
 import type { FilePage } from '../files/fileLibraryApi'
 import ManuscriptImage from '../manuscripts/ManuscriptImage'
@@ -126,7 +129,7 @@ export default function PaperMaterialEditor({ projectId, original, note, targets
               <legend>{t('入稿工作表')}</legend>
               {worksheetRead.error && <p role="alert" className="error-panel">{t(worksheetRead.error)}{' '}
                 <button type="button" onClick={worksheetRead.refresh}>{t('重试')}</button></p>}
-              {!worksheetRead.data && !worksheetRead.error && <p role="status">{t('正在读取工作表……')}</p>}
+              {!worksheetRead.data && !worksheetRead.error && <DelayedStatus>{t('正在读取工作表……')}</DelayedStatus>}
               {worksheetRead.data && !sheets.length && <p>{t('文件中没有可入稿的工作表。')}</p>}
               {sheets.map(sheet => <WorksheetChoice key={sheet.name} sheet={sheet} selected={worksheetNames.includes(sheet.name)}
                 onChange={checked => change({ worksheetNames: sheets
@@ -141,8 +144,8 @@ export default function PaperMaterialEditor({ projectId, original, note, targets
           {outdated && <p className="warning-panel" role="status">{t('图表资料已更新，请核对当前资料。')}{' '}
             <button type="button" onClick={() => { setEdit(null); setError('') }}>{t('使用当前资料')}</button>
           </p>}
-          {error && <p role="alert" className="error-panel">{t(error)}</p>}
-          {saved && <p role="status">{t('图表资料已保存。')}</p>}
+          {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
+          {saved && <ActionToast onDismiss={() => setSaved(false)}>{t('图表资料已保存。')}</ActionToast>}
           <button type="submit" className="button-primary" disabled={busy || outdated}>{t(busy ? '正在保存……' : '保存图表资料')}</button>
         </form>
       </div>
@@ -175,20 +178,22 @@ function ReplacementFiles({ projectId, current, onSelect }: { projectId: string;
   const { t } = useI18n()
   const [page, setPage] = useState(1)
   const read = useResearchRead<FilePage>(`${projectBase(projectId)}/files?page=${page}&page_size=${replacementPageSize}`, true)
-  const choices = read.data?.items.filter(file => file.id !== current.id && paperMaterialKind(file) === paperMaterialKind(current)) ?? []
-  const pages = Math.max(1, Math.ceil((read.data?.total ?? 0) / replacementPageSize))
+  const files = useListResult(read, true, projectId)
+  const choices = files?.items.filter(file => file.id !== current.id && paperMaterialKind(file) === paperMaterialKind(current)) ?? []
+  const pages = Math.max(1, Math.ceil((files?.total ?? 0) / replacementPageSize))
+  const busy = !read.data || read.loading
   return <>
     {read.error && <p role="alert" className="error-panel">{t(read.error)}{' '}<button type="button" onClick={read.refresh}>{t('重试')}</button></p>}
-    {!read.data && !read.error && <p role="status">{t('正在读取文件列表……')}</p>}
-    {read.data && (choices.length ? <ul className="customer-list" aria-label={t('可替换的项目文件')}>
+    {!files && !read.error && <DelayedStatus>{t('正在读取文件列表……')}</DelayedStatus>}
+    {files && (choices.length ? <ul className="customer-list" aria-label={t('可替换的项目文件')} aria-busy={busy}>
       {choices.map(file => <li key={file.id}><span>{file.filename}</span>
-        <button type="button" onClick={() => onSelect({ id: file.id, filename: file.filename, file_type: file.file_type })}
+        <button type="button" disabled={busy} onClick={() => onSelect({ id: file.id, filename: file.filename, file_type: file.file_type })}
           aria-label={t('使用 {name}', { name: file.filename })}>{t('使用此文件')}</button></li>)}
     </ul> : <p>{t('本页没有同类文件。')}</p>)}
-    {read.data && pages > 1 && <nav className="customer-pagination" aria-label={t('替换文件分页')}>
-      <button type="button" onClick={() => setPage(page - 1)} disabled={page === 1 || read.loading}>{t('上一页')}</button>
-      <span>{t('第 {page} / {pages} 页', { page, pages })}</span>
-      <button type="button" onClick={() => setPage(page + 1)} disabled={page >= pages || read.loading}>{t('下一页')}</button>
+    {files && pages > 1 && <nav className="customer-pagination" aria-label={t('替换文件分页')}>
+      <button type="button" onClick={() => setPage(page - 1)} disabled={page === 1 || busy}>{t('上一页')}</button>
+      <span>{t('第 {page} / {pages} 页', { page: files.page, pages })}</span>
+      <button type="button" onClick={() => setPage(page + 1)} disabled={page >= pages || busy}>{t('下一页')}</button>
     </nav>}
   </>
 }

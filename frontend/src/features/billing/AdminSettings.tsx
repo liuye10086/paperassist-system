@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import { useState } from 'react'
 import { useI18n } from '../../shared/i18n'
 import { useOperationsRead } from '../operations/operationsApi'
@@ -70,12 +71,12 @@ function FixedProduct({ original, value, change, reading }: {
         <button type="button" onClick={() => change({ qr_image: null })}>{t('清除 {plan} 二维码', { plan })}</button>
       </> : <span className="muted">{t('尚未配置固定码。')}</span>}
     </div>
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
+    {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
   </fieldset>
 }
 
-function SettingsForm({ original, onForbidden, registerLeaveGuard, saved, reload, readError, success }: Pick<AdminProps, 'onForbidden' | 'registerLeaveGuard'> & {
-  original: Settings | null; readError: string; success: boolean; saved: () => void; reload: () => void
+function SettingsForm({ original, onForbidden, registerLeaveGuard, saved, reload, readError }: Pick<AdminProps, 'onForbidden' | 'registerLeaveGuard'> & {
+  original: Settings | null; readError: string; saved: () => void; reload: () => void
 }) {
   const { t } = useI18n()
   const [draft, setDraft] = useState<SetupDraft | null>(null)
@@ -111,7 +112,6 @@ function SettingsForm({ original, onForbidden, registerLeaveGuard, saved, reload
       }
     } })
   }}>
-    {success && !draft && <p role="status">{t('收款设置已保存。')}</p>}
     <p className="operations-note">{t('新价格仅适用于新订单。修改价格时请同时更换对应固定码或收款链接。收款环境由服务器控制，密钥仅在服务器配置。')}</p>
     {base.channels.some(channel => channel.placeholder_products?.length) &&
       <p className="billing-warning">{t('仅当商品未配置固定码和收款链接，且未启用自动支付时，新订单才可使用占位方式。客户确认后即可开通，不收款，不计入收入。')}
@@ -145,7 +145,7 @@ function SettingsForm({ original, onForbidden, registerLeaveGuard, saved, reload
       </div>
       {invalid && <p role="alert" className="billing-warning">{t('价格和额度须大于零。价格最多两位小数，额度最多六位小数。')}</p>}
       {mismatch && <p role="alert" className="billing-warning">{t('价格已变更，请同步更换或清除对应的固定码或收款链接。')}</p>}
-      {error && !stale && <p role="alert" className="error-panel">{t(error)}</p>}
+      {error && !stale && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
       <div className="billing-row">
         <button type="submit" className="button-primary" disabled={!draft || invalid || mismatch || stale || !original}>{t('保存收款设置')}</button>
         {!stale && <button type="button" disabled={!draft} onClick={() => { setDraft(null); setError('') }}>{t('放弃修改')}</button>}
@@ -199,10 +199,10 @@ function ModelPrices({ active, onForbidden, registerLeaveGuard }: AdminProps) {
           onChange={event => setDraft({ ...draft, [key]: event.target.value })} /></label>)}
       <button type="submit" className="button-primary" disabled={busy}>{t('保存新版单价')}</button>
     </form>
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
-    {saved && <p role="status">{t('已保存新版单价。')}</p>}
+    {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
+    {saved && <ActionToast onDismiss={() => setSaved(false)}>{t('已保存新版单价。')}</ActionToast>}
     {!read.data ? <ReadResult error={read.error} retry={read.reload} /> : read.data.items.map(item =>
-      <details key={item.model + ':' + item.version}><summary>{item.model} · {item.version}</summary>
+      <details key={item.model + ':' + item.version}><summary>{item.model}</summary>
         <dl className="operations-facts">{priceKeys.map(key => <div key={key}><dt>{t(priceLabels[key])}</dt><dd>{item[key] ?? t('未知')}</dd></div>)}</dl>
         <button type="button" disabled={busy} onClick={() => {
           const values = { ...priceInputs, model: item.model }
@@ -217,13 +217,15 @@ function ModelPrices({ active, onForbidden, registerLeaveGuard }: AdminProps) {
 export default function AdminSettings(props: AdminProps) {
   const { t } = useI18n()
   const [saved, setSaved] = useState(0)
+  const [showReceipt, setShowReceipt] = useState(false)
   const read = useOperationsRead<Settings>(adminBase + '/settings', props.onForbidden, props.active)
   const invalidVersion = read.data && (!Number.isSafeInteger(read.data.revision) || read.data.revision < 0)
   return <>
-    <h2>{t('套餐与收款设置')}</h2>
-    <SettingsForm original={invalidVersion ? null : read.data} {...props} success={saved > 0}
+    <h2 className="visually-hidden">{t('套餐与收款设置')}</h2>
+    {showReceipt && <ActionToast onDismiss={() => setShowReceipt(false)}>{t('收款设置已保存。')}</ActionToast>}
+    <SettingsForm original={invalidVersion ? null : read.data} {...props}
       readError={invalidVersion ? '无法核实收款设置版本，请重新加载。' : read.error}
-      saved={() => { setSaved(n => n + 1); read.reload() }} reload={() => { setSaved(0); read.reload() }} />
+      saved={() => { setShowReceipt(true); setSaved(n => n + 1); read.reload() }} reload={() => { setSaved(0); read.reload() }} />
     <ModelPrices {...props} />
     <AccountAudit key={saved} {...props} />
   </>

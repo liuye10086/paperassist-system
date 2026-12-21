@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import { useListResult } from '../../shared/hooks/useListResult'
 import { useI18n } from '../../shared/i18n'
 import { customerProjectTypeNames } from '../projects/projectTypes'
 import { useBillingRead } from './api'
@@ -28,49 +30,56 @@ export default function CustomerBilling({ route, navigate, onEdit, onHome, onGra
   return <div className="billing-page" tabIndex={-1} ref={panel}>
     {route.kind !== 'orders' && <button type="button" className="button-quiet billing-back"
       onClick={() => navigate({ kind: 'orders' })}><span aria-hidden="true">←</span>{t('返回我的订单')}</button>}
-    {route.kind === 'orders' ? <OrderHistory navigate={navigate} onHome={onHome} />
-      : route.kind === 'order' ? <Payment id={route.id} followGrant={route.followGrant} onGranted={onGranted} navigate={navigate} />
-        : <Checkout id={route.id} topup={route.kind === 'topup'} onEdit={onEdit} onProject={onProject}
-          onOrder={id => navigate({ kind: 'order', id, followGrant: true }, true)} />}
+    <OrderHistory active={route.kind === 'orders'} navigate={navigate} onHome={onHome} />
+    {route.kind === 'order' && <Payment key={route.id} id={route.id} followGrant={route.followGrant} onGranted={onGranted} onProject={onProject} navigate={navigate} />}
+    {(route.kind === 'draft' || route.kind === 'topup') &&
+      <Checkout key={route.kind + route.id} id={route.id} topup={route.kind === 'topup'} onEdit={onEdit} onProject={onProject}
+        onOrder={id => navigate({ kind: 'order', id, followGrant: true }, true)} />}
   </div>
 }
 
-function OrderHistory({ navigate, onHome }: { navigate: Navigate; onHome: () => void }) {
+function useHistoryPage<T>(path: string, active: boolean) {
+  const [page, setPage] = useState(1)
+  const read = useBillingRead<Page<T>>(path + '?page=' + page + '&page_size=10', active)
+  const last = read.data && Math.max(1, Math.ceil(read.data.total / read.data.page_size))
+  const correcting = active && last !== null && page > last
+  if (correcting) setPage(last)
+  const data = useListResult({ ...read, data: correcting ? null : read.data }, active, path)
+  return { ...read, data, setPage, loading: correcting || read.loading || (!read.data && !read.error) }
+}
+
+function OrderHistory({ active, navigate, onHome }: { active: boolean; navigate: Navigate; onHome: () => void }) {
   const { t, locale } = useI18n()
-  const [draftPage, setDraftPage] = useState(1)
-  const [orderPage, setOrderPage] = useState(1)
-  const drafts = useBillingRead<Page<DraftSummary>>('/drafts?page=' + draftPage + '&page_size=10')
-  const orders = useBillingRead<Page<Order>>('/orders?page=' + orderPage + '&page_size=10')
-  const catalog = useBillingRead<{ pending_count: number; limit: number }>('/catalog')
-  function refresh() { drafts.refresh(); orders.refresh(); catalog.refresh() }
+  const drafts = useHistoryPage<DraftSummary>('/drafts', active)
+  const orders = useHistoryPage<Order>('/orders', active)
+  if (!active) return null
+  function refresh() { drafts.refresh(); orders.refresh() }
   return <>
     <header className="billing-heading">
-      <div><h1>{t('我的订单')}</h1>
-        {catalog.data && <p className="muted">{t('待核销名额已使用 {count}/{limit}。', {
-          count: catalog.data.pending_count, limit: catalog.data.limit,
-        })}</p>}</div>
+      <h1>{t('我的订单')}</h1>
       <div className="billing-row">
-        <button type="button" onClick={refresh} disabled={orders.loading || drafts.loading}>{t('刷新')}</button>
         <button type="button" className="button-accent" onClick={onHome}>{t('返回我的项目')}</button>
+        <button type="button" onClick={refresh} disabled={orders.loading || drafts.loading}>{t('刷新')}</button>
       </div>
     </header>
     <div className="billing-stack">
-      {!drafts.data || drafts.error ? <ReadResult error={drafts.error} retry={drafts.refresh} />
-        : drafts.data.total > 0 && <section className="billing-card">
+      {!drafts.data ? drafts.error && <ReadResult error={drafts.error} retry={drafts.refresh} />
+        : drafts.data.total > 0 && <section className="billing-card" aria-busy={drafts.loading}>
           <h2>{t('待购买的草稿')}</h2>
-          {drafts.data.items.map(draft => <article key={draft.id} className="billing-record">
+          {drafts.data.items.map(draft => <article key={draft.id} className="billing-record" inert={drafts.loading}>
             <div><h3>{draft.project_name}</h3>
               <p className="muted">{t(customerProjectTypeNames[draft.project_type])} · {new Date(draft.created_at).toLocaleString(locale)}</p></div>
             <button type="button" className="button-accent" onClick={() => navigate({ kind: 'draft', id: draft.id })}>{t('继续购买')}</button>
           </article>)}
-          <BillingPager label="草稿分页" data={drafts.data} change={setDraftPage} />
+          <BillingPager label="草稿分页" data={drafts.data} loading={drafts.loading} change={drafts.setPage} />
         </section>}
-      <section className="billing-card">
+      <section className="billing-card" aria-busy={orders.loading}>
         <h2>{t('订单与付款记录')}</h2>
-        {!orders.data || orders.error ? <ReadResult error={orders.error} retry={orders.refresh} />
+        {((!drafts.data && drafts.loading) || (!orders.data && orders.loading)) && <DelayedStatus>{t('正在读取……')}</DelayedStatus>}
+        {!orders.data ? orders.error && <ReadResult error={orders.error} retry={orders.refresh} />
           : <>
             {!orders.data.total && <p className="muted billing-empty">{t('还没有订单。')}</p>}
-            {orders.data.items.map(order => <article className="billing-record" key={order.id}>
+            {orders.data.items.map(order => <article className="billing-record" key={order.id} inert={orders.loading}>
               <div className="billing-record-info">
                 <h3>{order.project_name}</h3>
                 <p>{t(productNames[order.product])} · {t(channelNames[order.channel])} · {order.number}</p>
@@ -85,7 +94,7 @@ function OrderHistory({ navigate, onHome }: { navigate: Navigate; onHome: () => 
               <button type="button" aria-label={t('查看订单 {number}', { number: order.number })}
                 onClick={() => navigate({ kind: 'order', id: order.id })}>{t('查看订单')}</button>
             </article>)}
-            <BillingPager label="订单分页" data={orders.data} change={setOrderPage} />
+            <BillingPager label="订单分页" data={orders.data} loading={orders.loading} change={orders.setPage} />
           </>}
       </section>
     </div>

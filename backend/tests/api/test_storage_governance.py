@@ -265,6 +265,33 @@ def test_quota_policy_revision_conflict_and_audit(admin,accounts):
     assert events[0]['before_limit_bytes']==1024**3 and events[0]['after_limit_bytes']==10
 
 
+def test_quota_labels_are_admin_only_and_do_not_include_research_or_file_metadata(admin, accounts):
+    store, pid = project(accounts)
+    owner = accounts[2]
+    store.save_file(pid, 'secret.xlsx', b'synthetic', None, None)
+    for scope, key in [('project', pid), ('user', owner['id'])]:
+        changed = admin.put(f'/api/v1/admin/storage/policies/{scope}/{key}', json={
+            'limit_bytes': 2048, 'mode': 'observe_only', 'expected_revision': 0, 'reason': 'Synthetic quota label test',
+        })
+        assert changed.status_code == 200, changed.text
+    with TestClient(app) as client:
+        login(client, owner)
+        for url, field in [('/api/v1/admin/storage', 'policies'), ('/api/v1/admin/storage/policy-events', 'items')]:
+            assert client.get(url, params={'include_labels': True}).status_code == 403
+            plain = admin.get(url)
+            assert 'private filename project' not in plain.text and owner['email'] not in plain.text
+            labelled = admin.get(url, params={'include_labels': True})
+            assert labelled.status_code == 200, labelled.text
+            assert all(secret not in labelled.text for secret in ('private topic', 'secret.xlsx', 'research_topic', str(store.directory)))
+            rows = {(row['scope_type'], row['scope_id']): row for row in labelled.json()[field]}
+            assert rows['project', pid]['project_name'] == 'private filename project'
+            assert rows['project', pid]['user_email'] == owner['email']
+            assert rows['user', owner['id']]['project_name'] is None
+            assert rows['user', owner['id']]['user_email'] == owner['email']
+            if field == 'items':
+                assert rows['project', pid]['actor_email'] == accounts[0]['email']
+
+
 def test_same_physical_key_multiple_scopes_and_pending_refs_count_once(accounts):
     from app.domain.storage_governance.service import reserve,settle,usage,set_policy
     store,one=project(accounts);two=store.create_project('two','topic','sci')['id']

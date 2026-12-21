@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {useEffect, useRef, useState} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {useI18n} from '../../shared/i18n'
@@ -107,7 +108,7 @@ function OpenCatalog({projectId, initialQuery = ''}: CatalogProps) {
       <button type="submit" disabled={busy || query.trim().length < 2 || !validYear}>{t('搜索 DOAJ')}</button>
     </form>
     {busy && <p role="status">{t('正在查询期刊资料……')}</p>}
-    {error && <p role="alert">{t(error)}</p>}
+    {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
     {results && (results.length ? <ul>{results.map(journal => {
       const existing = saved.data?.items.find(profile =>
         profile.project_id === projectId && profile.open_catalog.journal.id === journal.id &&

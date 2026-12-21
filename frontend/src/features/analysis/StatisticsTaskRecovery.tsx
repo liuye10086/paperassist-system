@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import useDraftLeaveGuard, {type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import {useEffect,useRef,useState} from 'react'
 import {safeError,useI18n} from '../../shared/i18n'
@@ -23,6 +24,6 @@ export default function StatisticsTaskRecovery({workspace,blocked,onChanged,regi
  }
  return <section aria-label={t('统计任务处理')}><p>{t('此统计任务在本地执行，不调用付费模型。')}</p>
   {workspace.allowed_actions.includes('retry')&&<button type="button" disabled={blocked||busy} onClick={()=>void retry()}>{t('重试原任务')}</button>}
-  {error&&<p role="alert">{t(error)}</p>}
+  {error&&<ActionToast tone="error">{t(error)}</ActionToast>}
  </section>
 }

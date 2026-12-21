@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { useEffect, useRef, useState } from 'react'
 import { apiError, useI18n } from '../../shared/i18n'
 import { pollTaskRead, reconnectMessage, taskErrorMessage, taskRequest } from './taskApi'
@@ -39,7 +40,7 @@ export default function TaskEvents({ taskId, taskType, live, refreshKey, active 
     <div className="task-section-heading"><h3>{t('执行记录')}</h3><button type="button" disabled={loading} onClick={() => { setLoading(true); setError(''); setAttempt(value => value + 1) }}>{t('刷新执行记录')}</button></div>
     {error === reconnectMessage && <p role="status" className="task-scope-note">{t(error)}</p>}
     {error && error !== reconnectMessage && <p role="alert" className="error-panel">{t(error)}</p>}
-    {loading && !events.length && <p role="status">{t('正在读取执行记录……')}</p>}
+    {active && loading && !events.length && <DelayedStatus>{t('正在读取执行记录……')}</DelayedStatus>}
     {!loading && !events.length && !error && <p>{t('尚无已保存的执行记录。')}</p>}
     <ol className="task-event-list">{events.map(event => <EventRecord key={event.seq} event={event} taskType={taskType} customerView={customerView} />)}</ol>
     {hasMore && <button type="button" disabled={loading} onClick={() => { setLoading(true); setError(''); setAttempt(value => value + 1) }}>{t('继续加载执行记录')}</button>}

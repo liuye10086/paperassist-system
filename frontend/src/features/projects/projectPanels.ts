@@ -1,6 +1,13 @@
 import { deferredPanel } from '../../shared/components/deferredPanel'
 
-export const ProjectResources = deferredPanel(() => import('./ProjectResources'), p =>
+// A quick step change can request the same panel while its preload is still running.
+function sharedLoad<T>(load: () => Promise<T>) {
+  let pending: Promise<T> | undefined
+  return () => pending ??= load().finally(() => { pending = undefined })
+}
+
+export const loadProjectResources = sharedLoad(() => import('./ProjectResources'))
+export const ProjectResources = deferredPanel(loadProjectResources, p =>
   p.active !== false && (p.section === 'files' || p.section === 'analysis'))
 export const ResearchWorkspace = deferredPanel(() => import('../research-results/ResearchWorkspace'), p =>
   p.active && (
@@ -14,5 +21,6 @@ export const BioInsightsWorkspace = deferredPanel(() => import('../bio-insights/
 export const ProjectLiterature = deferredPanel(() => import('../literature/ProjectLiterature'), p => p.active)
 export const AnalystDelivery = deferredPanel(() => import('../analyst/AnalystDelivery'), p => p.active)
 export const ProjectRequirements = deferredPanel(() => import('../analysisPlan/ProjectRequirements'))
-export const CustomerSciWorkflow = deferredPanel(() => import('../customer/CustomerSciWorkflow'))
+export const loadCustomerSciWorkflow = sharedLoad(() => import('../customer/CustomerSciWorkflow'))
+export const CustomerSciWorkflow = deferredPanel(loadCustomerSciWorkflow)
 export const SchoolTemplates = deferredPanel(() => import('../school-templates/SchoolTemplates'))

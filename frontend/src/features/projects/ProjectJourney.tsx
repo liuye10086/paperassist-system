@@ -80,14 +80,6 @@ export default function ProjectJourney({ project, section, overviewView, onOverv
   </div>
 }
 
-export function ProjectJourneyNextAction({onUpload}:{onUpload:()=>void}) {
-  const {t}=useI18n()
-  return <footer className="journey-next-action">
-    <p>{t('项目资料可分别保存。接下来准备本次分析的矩阵、样本信息或已有材料。')}</p>
-    <button type="button" className="button-primary" onClick={onUpload}>{t('下一步：上传矩阵与样本材料')}<span aria-hidden="true"> →</span></button>
-  </footer>
-}
-
 export function ProjectResultActions({ projectType, onWriting, onExit, onExistingManuscripts, onDeliveries }: { projectType: Project['project_type']; onWriting: (kind: 'sci_draft' | 'thesis_draft') => void; onExit: () => void; onExistingManuscripts: () => void; onDeliveries: () => void }) {
   const { t } = useI18n()
   return <section className="journey-result-actions" aria-label={t('结果之后的下一步')}>

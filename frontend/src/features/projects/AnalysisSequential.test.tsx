@@ -15,7 +15,7 @@ it('shows one starting point for the four-file single-cell workflow and resumes 
  expect(matrixIds).toEqual(['f0','f1','f2'])
  expect(singleCellMtxFiles([...files,{...files[0],id:'other'}])).toEqual([])
  const submitted={...version,operation:'confirm' as const,content:{...version.content,scope_items:['customer.type.single_cell','customer.figure.single_cell.umap','customer.delivery.word'].map(id=>({id,title:id,delivery_kind:'analysis',status:'planned'}))}}
- const act={...props,files,version:submitted,assigned:true,guidedRna:true,alternateQuality:<p>独立质控工具</p>}
+ const act={...props,files,version:submitted,assigned:true,guidedRna:true,guidedOverview:true,quality:<p>独立质控工具</p>}
  const view=render(<AnalysisGuide {...act}/>)
  expect(screen.getByRole('button',{name:'导入并核对单细胞矩阵'})).toBeTruthy()
  expect(screen.queryByText(/matrix\.mtx\.gz/)).toBeNull()
@@ -26,6 +26,10 @@ it('shows one starting point for the four-file single-cell workflow and resumes 
  expect(screen.queryByText(/matrix\.mtx\.gz/)).toBeNull()
  expect(screen.queryByRole('button',{name:'查看 UMAP 来源'})).toBeNull()
  expect(screen.queryByRole('button',{name:/组学与生信数据/})).toBeNull()
+ expect(screen.queryByText('独立质控工具')).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'其他分析工具'}))
+ expect(screen.getByText('独立质控工具')).toBeTruthy()
+ fireEvent.click(screen.getByRole('button',{name:'本次任务'}))
  view.rerender(<AnalysisGuide {...act} imports={[{parser:'single_cell_import_v1',id:'import1',status:'succeeded',datasetId:'d1',versionId:'v1',fileIds:matrixIds,createdAt:''}]}/>)
  fireEvent.click(screen.getByRole('button',{name:'继续使用已发布矩阵'}))
  expect(act.onNavigate).toHaveBeenCalledWith({view:'bio-dataset',datasetId:'d1',versionId:'v1',fileId:'',intent:'single_cell_import',entry:{requirementVersionId:'r1',scopeItemId:'customer.type.single_cell'}})

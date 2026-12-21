@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import RequestMetrics from './RequestMetrics'
 import UsagePanel from './UsagePanel'
 import ProjectModelUsage from '../model-usage/ProjectModelUsage'
 import TaskModelUsage from '../model-usage/TaskModelUsage'
@@ -8,10 +9,11 @@ const reads=vi.hoisted(()=>vi.fn())
 vi.mock('./operationsApi',async original=>{
  const api=await original<typeof import('./operationsApi')>()
  const summary={call_count:3,tool_call_count:2,tool_call_unknown_count:1}
- return {...api,useOperationsRead:(url:string,_forbidden:()=>void,active=true)=>{
+ const read=(url:string,_forbidden:()=>void,active=true)=>{
   reads(url,active)
   return {loading:false,error:'',reload:vi.fn(),data:url.includes('/storage')?null:url.includes('/summaries')?{items:[],total:0}:url.includes('/metrics')?{coverage:{},requests:0,errors:0,model_calls:3}: {summary,by_provenance:{},quota:{configured:false},period:{},budgets:[],groups:[],items:[],total:21,group_total:101}}
- }}
+ }
+ return {...api,useOperationsRead:read,useOperationsList:read}
 })
 afterEach(()=>{cleanup();reads.mockClear();vi.unstubAllGlobals()})
 it('layers ordinary usage, preserves filter drafts, and gates inactive reads',()=>{
@@ -26,13 +28,14 @@ it('layers ordinary usage, preserves filter drafts, and gates inactive reads',()
  view.rerender(<UsagePanel admin={false} active={false} onForbidden={()=>{}} />)
  expect(reads.mock.calls.at(-1)?.[1]).toBe(false)
 })
-it('admin saved summaries and request metrics load only when visited and stop when hidden',()=>{
+it('opens saved summaries only on demand and leaves request metrics to logs',()=>{
  render(<UsagePanel admin onForbidden={()=>{}} />)
  expect(reads.mock.calls.some(([url])=>url.includes('/metrics')||url.includes('/summaries'))).toBe(false)
  fireEvent.click(screen.getByRole('button',{name:'已保存的用量汇总'}))
  expect(reads.mock.calls.some(([url,active])=>url.includes('/summaries')&&active)).toBe(true)
- fireEvent.click(screen.getByRole('button',{name:'运行指标'}))
- expect(reads.mock.calls.some(([url,active])=>url.includes('/metrics')&&active)).toBe(true)
+ expect(screen.queryByRole('button',{name:/运行指标|请求指标/})).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'综合汇总'}))
+ expect(reads.mock.calls.some(([url])=>url.includes('/metrics'))).toBe(false)
  expect(reads.mock.calls.filter(([url])=>url.includes('/summaries')).at(-1)?.[1]).toBe(false)
 })
 it('layers project and task usage without budget controls',async()=>{
@@ -55,11 +58,11 @@ it('layers project and task usage without budget controls',async()=>{
 
 it('retains independent group and call pages and applies the exact model and UTC range together',()=>{
  render(<UsagePanel admin onForbidden={()=>{}} />)
- fireEvent.click(screen.getByText('筛选条件'))
+ fireEvent.click(screen.getByRole('button',{name:'更多筛选'}))
  fireEvent.change(screen.getByLabelText('精确模型'),{target:{value:' exact-model '}})
  fireEvent.change(screen.getByLabelText('起始时间'),{target:{value:'2026-10-01T08:00'}})
  fireEvent.change(screen.getByLabelText('结束时间'),{target:{value:'2026-10-02T08:00'}})
- fireEvent.click(screen.getByRole('button',{name:'应用筛选'}))
+ fireEvent.click(screen.getByRole('button',{name:'搜索'}))
  const getUsage=()=>new URL(reads.mock.calls.filter(([url])=>url.includes('/usage?')).at(-1)![0],'https://test')
  expect(getUsage().searchParams.get('model')).toBe('exact-model')
  expect(getUsage().searchParams.get('from')).toBe(new Date('2026-10-01T08:00').toISOString())
@@ -73,7 +76,7 @@ it('retains independent group and call pages and applies the exact model and UTC
  expect(getUsage().searchParams.get('group_page')).toBe('2')
  expect(getUsage().searchParams.get('page')).toBe('2')
  fireEvent.click(screen.getByRole('button',{name:'综合汇总'}))
- fireEvent.click(screen.getByRole('button',{name:'应用筛选'}))
+ fireEvent.click(screen.getByRole('button',{name:'搜索'}))
  expect(getUsage().searchParams.get('page')).toBe('1')
  expect(getUsage().searchParams.get('group_page')).toBe('1')
 })
@@ -90,19 +93,48 @@ it('keeps storage in its own visited view, retaining its draft and gating hidden
  expect(screen.getByLabelText('本人项目标识（可选）')).toHaveProperty('value','project-draft')
 })
 
-it('starts with collapsed filters and keeps an unsubmitted draft through close and view changes',()=>{
- render(<UsagePanel admin onForbidden={()=>{}} />)
- const filters=screen.getByText('筛选条件').closest('details')!
- expect(filters.open).toBe(false)
- expect(screen.getByRole('region',{name:'综合汇总'})).toBeTruthy()
- fireEvent.click(screen.getByText('筛选条件'))
- fireEvent.change(screen.getByLabelText('精确模型'),{target:{value:'unapplied-model'}})
- fireEvent.click(screen.getByText('筛选条件'))
- expect(filters.open).toBe(false)
- fireEvent.click(screen.getByRole('button',{name:'来源口径'}))
- fireEvent.click(screen.getByRole('button',{name:'综合汇总'}))
- fireEvent.click(screen.getByText('筛选条件'))
- expect(screen.getByLabelText('精确模型')).toHaveProperty('value','unapplied-model')
- const latest=reads.mock.calls.filter(([url])=>url.includes('/usage?')).at(-1)![0]
- expect(new URL(latest,'https://test').searchParams.has('model')).toBe(false)
+it('keeps identifier drafts and the visible model search across views without applying them', () => {
+  render(<UsagePanel admin onForbidden={() => {}} />)
+  const button = (name: string) => screen.getByRole('button', { name })
+  const more = button('更多筛选')
+  expect(more.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.getByRole('searchbox', { name: '精确模型' })).toBeTruthy()
+  expect(screen.getByRole('combobox', { name: '聚合维度' })).toBeTruthy()
+  expect(screen.queryByRole('textbox', { name: '用户标识' })).toBeNull()
+  fireEvent.click(more)
+  for (const label of ['用户标识', '项目标识', '任务标识', '精确模型']) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '  exact-name  ' } })
+  }
+  fireEvent.click(more)
+  fireEvent.click(button('来源口径'))
+  fireEvent.click(button('综合汇总'))
+  expect(screen.getByLabelText('精确模型')).toHaveProperty('value', '  exact-name  ')
+  const params = () => new URL(reads.mock.calls.filter(([url]) => url.includes('/usage?')).at(-1)![0], 'https://test').searchParams
+  fireEvent.click(button('刷新'))
+  expect(params().has('model')).toBe(false)
+  fireEvent.click(button('搜索'))
+  for (const key of ['user_id', 'project_id', 'task_id', 'model']) expect(params().get(key)).toBe('exact-name')
+  fireEvent.click(button('清除筛选'))
+  expect(params().has('user_id')).toBe(false)
+  expect(screen.getByLabelText('精确模型')).toHaveProperty('value', '')
+})
+
+it('rejects reversed dates and isolates the metrics period from model usage', () => {
+  render(<UsagePanel admin onForbidden={() => {}} />)
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  click('更多筛选')
+  fireEvent.change(screen.getByLabelText('起始时间'), { target: { value: '2026-10-22T12:00' } })
+  fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '2026-10-21T12:00' } })
+  click('更多筛选')
+  click('搜索')
+  expect(screen.getByRole('alert').textContent).toBe('起始时间必须早于结束时间。')
+  expect(reads.mock.calls.some(([url]) => url.includes('from='))).toBe(false)
+  cleanup()
+  render(<RequestMetrics onForbidden={() => {}} />)
+  const metrics = within(screen.getByRole('region', { name: '请求指标' }))
+  expect(metrics.getByLabelText('起始时间')).toHaveProperty('value', '')
+  fireEvent.change(metrics.getByLabelText('起始时间'), { target: { value: '2026-11-01T12:00' } })
+  click('搜索')
+  const latest = reads.mock.calls.filter(([url]) => url.includes('/metrics?')).at(-1)![0]
+  expect(Array.from(new URL(latest, 'https://test').searchParams)).toEqual([['from', new Date('2026-11-01T12:00').toISOString()]])
 })

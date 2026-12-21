@@ -1,7 +1,8 @@
-import { useLayoutEffect } from 'react'
+import { createContext, useContext, useLayoutEffect } from 'react'
 import { useI18n } from '../../shared/i18n'
 
 type Check = boolean | (() => boolean)
+export const DraftNoticeContext = createContext<(message: string) => void>(() => {})
 type Confirmation = { message?: string }
 export type LeaveGuard = (preserveDraft?: boolean, confirmation?: Confirmation) => boolean
 export type RegisterLeaveGuard = (guard:LeaveGuard, isDirty?: () => boolean) => () => void
@@ -19,12 +20,13 @@ const check = (value: Check) => typeof value === 'function' ? value() : value
 // would replace it; beforeunload uses the same dirty/pending state without a dialog.
 export default function useDraftLeaveGuard(register: RegisterLeaveGuard | undefined, dirty: Check, pending: Check, restorable = true) {
   const { t } = useI18n()
+  const notify = useContext(DraftNoticeContext)
   useLayoutEffect(() => register?.((preserveDraft, confirmation) => {
-    if (check(pending)) { window.alert(t('当前保存请求尚未完成或结果待确认，请先核对保存结果。')); return false }
+    if (check(pending)) { notify(t('当前保存请求尚未完成或结果待确认，请先核对保存结果。')); return false }
     if ((preserveDraft && restorable) || !check(dirty)) return true
     const message = t('当前项目有未保存的修改。离开并放弃这些修改？')
     if (!confirmation) return window.confirm(message)
     confirmation.message = message
     return true
-  }, () => check(dirty) || check(pending)), [register, dirty, pending, restorable, t])
+  }, () => check(dirty) || check(pending)), [register, dirty, pending, restorable, t, notify])
 }

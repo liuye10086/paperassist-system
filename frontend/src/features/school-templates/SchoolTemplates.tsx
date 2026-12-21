@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import FrontMatterEditor from './FrontMatterEditor'
 import SchoolRuleSuggestions from './SchoolRuleSuggestions'
 import type {SuggestionSelection} from './suggestionContracts'
@@ -59,6 +61,7 @@ function SchoolTemplatesPanel({projectId,active,customerView=false,onChanged,nav
  useEffect(()=>{if(active)setVisited(true)},[active])
  const go=(view:SchoolTemplateView,templateId='')=>onNavigate?.({view,templateId})
  const [profile,setProfile]=useState<Profile|null>(null);const [draft,setDraft]=useState(emptyProfile)
+ const [loadedRevision,setLoadedRevision]=useState(-1)
  const [items,setItems]=useState<Template[]>([]);const [files,setFiles]=useState<LibraryFile[]>([]);const [filePage,setFilePage]=useState(1);const [fileTotal,setFileTotal]=useState(0)
  const [templateFile,setTemplateFile]=useState('');const [supplements,setSupplements]=useState<string[]>([]);const [manuscripts,setManuscripts]=useState<string[]>([])
  const [previous,setPrevious]=useState('')
@@ -107,7 +110,7 @@ function SchoolTemplatesPanel({projectId,active,customerView=false,onChanged,nav
    const [next,list]=await Promise.all([request<Profile>('thesis-profile'),request<{items:Template[]}>('school-templates')])
    if(!current||!alive.current)return
    if(!isProfile(next)||!isTemplateList(list))throw new Error('学校模板请求失败，请重试。')
-   acceptProfile(next);setItems(list.items);setError('')
+   acceptProfile(next);setItems(list.items);setLoadedRevision(refresh);setError('')
    if(list.items.some(item=>['queued','running'].includes(item.task.status)))timer=window.setTimeout(()=>void load(),3000)
   }catch(cause){if(current&&alive.current)setError(safeError(cause,'学校模板请求失败，请重试。'))}}
   void load();return()=>{current=false;window.clearTimeout(timer)}
@@ -224,15 +227,18 @@ function SchoolTemplatesPanel({projectId,active,customerView=false,onChanged,nav
   if(customerView&&result&&typeof result==='object'&&'id'in result&&typeof result.id==='string')go('detail',result.id)
  }
  if(!visited&&!active)return null
+ const missingTemplate=!!navigation?.templateId&&!items.some(item=>item.id===navigation.templateId)
+ const listReady=!!profile&&loadedRevision===refresh&&!busy
  return <section hidden={!active} className="school-templates project-form" aria-label={t('学校模板')}><header>{!customerView&&<h2>{t('学校模板')}</h2>}<p>{t(customerView?'采用学校模板后，初稿将使用这份目录和排版。':'保存原始模板和新旧版本关系，确认后显式绑定。旧稿继续使用原模板，可在稿件页另存迁移版或上传修改稿。')}</p><button type="button" disabled={busy||blocked} onClick={()=>setRefresh(v=>v+1)}>{t('刷新学校模板')}</button></header>
- {error&&<p role="alert" className="error-panel">{t(error)}</p>}{blocked&&<p role="alert">{t('会话或项目访问已变化，请重新打开项目。')}</p>}
- {customerView&&profile&&navigation?.templateId&&!items.some(item=>item.id===navigation.templateId)&&
+ {error&&(!blocked ? <ActionToast tone="error">{t(error)}</ActionToast> : <p role="alert" className="error-panel">{t(error)}</p>)}{blocked&&<p role="alert">{t('会话或项目访问已变化，请重新打开项目。')}</p>}
+ {!blocked&&!error&&(!profile||missingTemplate&&!listReady)&&<DelayedStatus>{t('正在读取……')}</DelayedStatus>}
+ {customerView&&listReady&&missingTemplate&&
    <p role="alert">{t('指定学校模板版本不可用。')}</p>}
  {profileConflict&&!blocked&&<div className="warning-panel"><p role="alert">{t('学校资料已在其他页面更新；草稿仍基于旧版本。请核对最新资料后重新填写。')}</p><button type="button" disabled={busy} onClick={()=>{if(profile)adoptProfile(profile)}}>{t('使用最新学校资料')}</button></div>}
  {!blocked&&<>
  {layered&&<><nav className="school-view-nav" aria-label={t('学校模板视图')}>{(['list','profile','upload'] as const).map(view=><button key={view} type="button" aria-current={currentView===view?'page':undefined} onClick={()=>go(view)}>{t(viewLabels[view])}</button>)}</nav>
- {currentView==='list'&&<section aria-label={t('模板版本列表')}><div className="school-list-heading"><h3>{t('模板版本列表')}</h3><span className="muted">{t('共 {count} 个模板版本',{count:items.length})}</span></div>{items.length?<div className="school-template-list">{items.map(item=><article key={item.id}><div><strong>{item.name}</strong><p>{item.school} · {item.version_label||t('版本未注明')}</p><small>{t(statusLabels[item.task.status]??'状态未知')} · {t(item.confirmation?'已确认':'待确认')}{item.confirmation&&profile?.bound_confirmation_id===item.confirmation.id&&<> · {t(customerView?'当前采用的模板':'当前绑定版本')}</>}</small></div><button type="button" aria-label={t('查看模板 {name}',{name:item.name})} onClick={()=>go('detail',item.id)}>{t('查看模板')}</button></article>)}</div>:<p className="muted">{t('还没有模板版本，请先填写学校资料并上传模板。')}</p>}</section>}
- {['detail','rules','confirm','binding'].includes(currentView)&&<>{!customerView&&<nav className="school-view-nav" aria-label={t('模板详情视图')}>{(['detail','rules','confirm','binding'] as const).map(view=><button key={view} type="button" aria-current={currentView===view?'page':undefined} onClick={()=>go(view,navigation.templateId)}>{t(viewLabels[view])}</button>)}</nav>}{!items.some(item=>item.id===navigation.templateId)&&<p role="status">{t('模板版本尚未读取或已不可用，请返回列表核对。')}</p>}</>}
+ {currentView==='list'&&profile&&<section aria-label={t('模板版本列表')}><div className="school-list-heading"><h3>{t('模板版本列表')}</h3><span className="muted">{t('共 {count} 个模板版本',{count:items.length})}</span></div>{items.length?<div className="school-template-list">{items.map(item=><article key={item.id}><div><strong>{item.name}</strong><p>{item.school} · {item.version_label||t('版本未注明')}</p><small>{t(statusLabels[item.task.status]??'状态未知')} · {t(item.confirmation?'已确认':'待确认')}{item.confirmation&&profile?.bound_confirmation_id===item.confirmation.id&&<> · {t(customerView?'当前采用的模板':'当前绑定版本')}</>}</small></div><button type="button" aria-label={t('查看模板 {name}',{name:item.name})} onClick={()=>go('detail',item.id)}>{t('查看模板')}</button></article>)}</div>:<p className="muted">{t('还没有模板版本，请先填写学校资料并上传模板。')}</p>}</section>}
+ {['detail','rules','confirm','binding'].includes(currentView)&&<>{!customerView&&<nav className="school-view-nav" aria-label={t('模板详情视图')}>{(['detail','rules','confirm','binding'] as const).map(view=><button key={view} type="button" aria-current={currentView===view?'page':undefined} onClick={()=>go(view,navigation.templateId)}>{t(viewLabels[view])}</button>)}</nav>}{!customerView&&listReady&&!items.some(item=>item.id===navigation.templateId)&&<p role="status">{t('模板版本尚未读取或已不可用，请返回列表核对。')}</p>}</>}
  </>}
  {customerView&&(uploadVisited||currentView==='upload')&&<section hidden={currentView!=='upload'} aria-label={t('上传学校论文模板')}>
    <h3>{t('上传学校论文模板')}</h3>
@@ -241,7 +247,7 @@ function SchoolTemplatesPanel({projectId,active,customerView=false,onChanged,nav
      onUnavailable={stop} onChanged={()=>{setFilePage(1);setRefresh(v=>v+1)}}/>
  </section>}
  <form hidden={layered&&!['profile','upload'].includes(currentView)} onSubmit={event=>{event.preventDefault();void run(layered&&currentView==='profile'?saveProfile:create)}}><fieldset disabled={busy||!profile}><legend>{t(currentView==='upload'&&layered?'模板与来源材料':'适用信息')}</legend><div hidden={layered&&currentView!=='profile'}><p>{t('由上传者填写适用信息；未注明的年份或版本请如实记录，不以文件时间推断。')}</p><div className="project-fields">{Object.entries(fields).map(([key,label])=><label key={key}>{t(label)}<input required={key==='school'&&(!layered||currentView==='profile')} maxLength={key==='degree_type'||key==='education_level'?100:300} value={draft[key as keyof typeof fields]} onChange={event=>setDraft(old=>({...old,[key]:event.target.value}))}/></label>)}</div><button type="button" disabled={profileConflict||customerView&&!draft.school.trim()} onClick={()=>void run(saveProfile)}>{t('保存学校资料')}</button></div>
- <div hidden={layered&&currentView!=='upload'}>{layered&&<p>{t('当前学校')}：{draft.school||t('未填写')} · <button type="button" onClick={()=>go('profile')}>{t('编辑适用信息')}</button></p>}{!layered&&<h3>{t('模板与来源材料')}</h3>}
+ <div hidden={layered&&currentView!=='upload'}>{layered&&profile&&<p>{t('当前学校')}：{draft.school||t('未填写')} · <button type="button" onClick={()=>go('profile')}>{t('编辑适用信息')}</button></p>}{!layered&&<h3>{t('模板与来源材料')}</h3>}
  {!customerView&&<><p>{t('每项来源只能选择一次；补充规范和已有稿件各最多 10 项。')}</p><button type="button" className="button-primary" onClick={()=>setShowUpload(value=>!value)} aria-expanded={showUpload}>{t('上传学校论文模板')}</button><p>{t('上传后在下方选择已保留的原件；补充规范必须完成文件解析。原模板内说明是规则来源，示例正文不代表所有专业。')}</p></>}
  <label>{t('模板名称')}<input value={displayName} onChange={event=>setName(event.target.value)} maxLength={200}/></label>
  <label>{t(customerView?'更新自以前的模板（可选）':'更新自模板版本（可选）')}<select value={previous} onChange={event=>setPrevious(event.target.value)}><option value="">{t('独立模板版本')}</option>{items.filter(item=>item.confirmation).map(item=><option key={item.id} value={item.id}>{item.name} · {item.version_label}</option>)}</select></label><p>{t(customerView?'上传新版本会保留原模板。':'上传新版本保留原模板；绑定不会自动迁移历史稿。')}</p>

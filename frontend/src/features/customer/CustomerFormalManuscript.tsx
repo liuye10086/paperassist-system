@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useState} from 'react'
 import '../manuscripts/manuscripts.css'
 import {useI18n} from '../../shared/i18n'
@@ -32,24 +33,24 @@ export default function CustomerFormalManuscript({onBack, ...fixed}: DraftReques
     <header className="customer-section-heading">
       <h2>{t('正式审核与 Word')}</h2>
       <div className="customer-actions">
-        <SciDraftWordDownload read={draft} thesis workingDraft/>
+        <SciDraftWordDownload read={draft} thesis originalOnly/>
         <button type="button" onClick={onBack}>{t('返回稿件')}</button>
       </div>
     </header>
     {draft.error ? <p role="alert">{t(draft.error)} <button onClick={draft.refresh}>{t('重试')}</button></p>
-      : !draft.data ? <p role="status">{t('正在读取稿件……')}</p>
+      : !draft.data ? <DelayedStatus>{t('正在读取稿件……')}</DelayedStatus>
       : adopted ? badVersion ? <p role="alert">{t(badVersion)} <button onClick={refresh}>{t('重试')}</button></p>
         : version ? <>
           {version.status==='published'&&<p role="status">{t('已采用第 {number} 版，Word 使用这一版。',{number:version.revision})}</p>}
           <ManuscriptExports projectId={projectId} manuscriptId={manuscriptId} version={version}
             customerThesis autoStart/>
           <ManuscriptPreview snapshot={version.snapshot} customerView presentation="body" label="已保存稿件"/>
-        </> : <p role="status">{t('正在读取已采用稿件……')}</p>
+        </> : <DelayedStatus>{t('正在读取稿件……')}</DelayedStatus>
       : draft.data.revision_blocker === 'thesis_template_changed' ? <p role="status">{t('学校模板已更换。此稿仍可阅读和下载。要继续评审或修改，请按当前模板生成新稿。')}</p>
       : !draft.data.can_review ? <p role="status">{t('这版暂不能采用为正式稿。请返回稿件查看当前状态。')}</p>
       : badCandidate ? <p role="alert">{t(badCandidate)} <button onClick={request.refresh}>{t('重试')}</button></p>
       : candidate ? <WritingScienceReview projectId={projectId} manuscriptId={manuscriptId} request={candidate}
           customerSci customerThesis autoLoad collapseCompleted schoolDraft={schoolDraft} onPublished={()=>setAdoptedHere(true)}/>
-        : <p role="status">{t('正在读取稿件……')}</p>}
+        : <DelayedStatus>{t('正在读取稿件……')}</DelayedStatus>}
   </section>
 }

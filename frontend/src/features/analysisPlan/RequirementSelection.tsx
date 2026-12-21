@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import ResearchRequestForm, {type StudySuggestion} from './ResearchRequestForm'
 import type {ExcelGoal} from '../analysis/excelGoals'
 import type {ResearchRequest} from './researchRequest'
@@ -85,7 +86,7 @@ function TaskSelection(props:Props) {
   if (failed) return <div role="alert">{t('字段信息不可用。')}{' '}
     <button type="button" onClick={()=>{setFailed(false);retry(n=>n+1)}}>{t('重试字段检查')}</button>
   </div>
-  if (!fields) return <p role="status">{t('正在检查整张工作表……')}</p>
+  if (!fields) return <DelayedStatus>{t('正在检查整张工作表……')}</DelayedStatus>
   return <Editor {...props} fields={fields}/>
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiFetch, onApiSessionChanged } from '../../shared/api/client'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { apiError, safeError, useI18n } from '../../shared/i18n'
 import { formatMicroUsd, isProjectUsage, type ModelCall, type ProjectUsage } from './modelUsageTypes'
 import { CallReconciliationDisplay, ReconciliationTotals } from './ReconciliationDisplay'
@@ -45,10 +46,10 @@ function Usage({ projectId, active = true, layered = false }: Props) {
     request.current = controller
     let current = true
     const valid = () => current && sessionValid.current && !controller.signal.aborted
-    setLoading(true); setData(null); setError('')
+    setLoading(true); setError('')
     const timeout = window.setTimeout(() => {
       if (!valid()) return
-      controller.abort(); setError('模型用量读取超时，请重试。'); setLoading(false)
+      controller.abort(); setData(null); setError('模型用量读取超时，请重试。'); setLoading(false)
     }, 15_000)
     async function load() {
       try {
@@ -62,7 +63,7 @@ function Usage({ projectId, active = true, layered = false }: Props) {
         if (page > last) { setPage(last); return }
         setData(result)
       } catch (cause) {
-        if (valid()) setError(safeError(cause, '模型用量读取失败，请重试。'))
+        if (valid()) { setData(null); setError(safeError(cause, '模型用量读取失败，请重试。')) }
       } finally {
         window.clearTimeout(timeout)
         if (valid()) setLoading(false)
@@ -75,7 +76,7 @@ function Usage({ projectId, active = true, layered = false }: Props) {
   function refresh(nextPage = page) {
     if (!active || !sessionValid.current) return
     request.current?.abort()
-    setLoading(true); setData(null); setError(''); setPage(nextPage); setAttempt(value => value + 1)
+    setLoading(true); setError(''); setPage(nextPage); setAttempt(value => value + 1)
   }
   const pages = data ? Math.max(1, Math.ceil(data.total / 10)) : 1
   return <section hidden={!active} className="model-usage-panel" aria-label={t('模型调用与用量')} aria-busy={loading}>
@@ -83,7 +84,7 @@ function Usage({ projectId, active = true, layered = false }: Props) {
       <button type="button" disabled={loading || sessionChanged} onClick={() => refresh()}>{t('刷新模型用量')}</button></div>
     <p className="usage-scope-note">{t('历史绘图和历史解释未计入统一账本；本面板统计新绘图和新解释等统一入口的调用。')}</p>
     {sessionChanged && <p role="alert" className="error-panel">{t('会话已失效，请重新登录。')}</p>}
-    {loading && <p role="status" className="usage-empty">{t('正在读取模型用量……')}</p>}
+    {loading && !data && <DelayedStatus>{t('正在读取模型用量……')}</DelayedStatus>}
     {error && <><p role="alert" className="error-panel">{t(error)}</p>
       <button type="button" onClick={() => refresh()}>{t('重试模型用量')}</button></>}
     {layered && <UsageViewTabs label="项目用量工作视图" items={[['summary','综合汇总'],['reconciliation','费用核对'],['calls','逐次调用']]} selected={view} onChange={setView}/>}
@@ -115,9 +116,9 @@ function Usage({ projectId, active = true, layered = false }: Props) {
             </>}</td>
             <td><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString(locale)}</time></td></tr>)}</tbody>
         </table></div>
-        <nav className="usage-pagination" aria-label={t('模型调用分页')}><span>{t('共 {total} 项 · 第 {page} / {pages} 页', { total: data.total, page, pages })}</span>
-          <button type="button" aria-label={t('模型调用上一页')} disabled={page <= 1} onClick={() => refresh(page - 1)}>{t('上一页')}</button>
-          <button type="button" aria-label={t('模型调用下一页')} disabled={page >= pages} onClick={() => refresh(page + 1)}>{t('下一页')}</button></nav>
+        <nav className="usage-pagination" aria-label={t('模型调用分页')}><span>{t('共 {total} 项 · 第 {page} / {pages} 页', { total: data.total, page: data.page, pages })}</span>
+          <button type="button" aria-label={t('模型调用上一页')} disabled={loading || page <= 1} onClick={() => refresh(page - 1)}>{t('上一页')}</button>
+          <button type="button" aria-label={t('模型调用下一页')} disabled={loading || page >= pages} onClick={() => refresh(page + 1)}>{t('下一页')}</button></nav>
       </>}
       </div>
     </>}

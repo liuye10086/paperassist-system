@@ -16,6 +16,6 @@ export default function ProjectResultNavigation({ navigation, onNavigate, nextAc
     {views.filter(([view]) => !analysisOnly || view !== 'layout').map(([view, label]) => <button type="button" key={view} aria-current={!nextActive && current === view ? 'page' : undefined} onClick={() => {
       if (nextActive || navigation.view !== view) onNavigate({ view, artifactId: '', kind: '', page: view === 'list' ? navigation.page : 1 })
     }}>{t(label)}</button>)}
-    {onNext&&<button type="button" aria-current={nextActive?'page':undefined} onClick={onNext}>{t(analysisOnly ? '分析交付' : '写作与交付')}</button>}
+    {onNext&&<button type="button" aria-current={nextActive?'page':undefined} onClick={onNext}>{t('写作与交付')}</button>}
   </nav>
 }

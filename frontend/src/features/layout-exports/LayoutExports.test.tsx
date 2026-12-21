@@ -25,7 +25,7 @@ it('protects layout options and only blocks leave while the POST is executing',a
  vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit)=>init?.method==='POST'?new Promise<Response>((_resolve,rejectRequest)=>{reject=rejectRequest}):Promise.resolve(Response.json(url.endsWith('/catalog')?catalog:{items:[]}))))
  render(<LayoutExports {...props} registerLeaveGuard={register}/>);await open();expect(dirty()).toBe(false)
  fireEvent.click(screen.getByRole('checkbox',{name:'添加目录'}));expect(dirty()).toBe(true)
- fireEvent.click(screen.getByRole('button',{name:'生成排版 DOCX'}));expect(guard()).toBe(false);expect(window.alert).toHaveBeenCalledTimes(1)
+ fireEvent.click(screen.getByRole('button',{name:'生成排版 DOCX'}));expect(guard()).toBe(false);expect(window.alert).not.toHaveBeenCalled()
  await act(async()=>reject(Error('Unknown')))
  expect(dirty()).toBe(true);expect(guard()).toBe(true);expect(window.confirm).toHaveBeenCalledTimes(1)
 })

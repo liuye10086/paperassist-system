@@ -1,3 +1,5 @@
+import ActionToast from '../../shared/components/ActionToast'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {fieldsFromProfile,readProfile,type Profile} from './analysisProfile'
 import {isAnalysisSelection, sameSelection as sameAnalysisSelection, type AnalysisSelection} from './analysisSelection'
 import { isPreparedPage, isPreparedVersion, preparationRequest, type PreparedVersion, type PreparedPage } from '../datasetPreparation/preparationApi'
@@ -140,7 +142,7 @@ function SheetAnalysis({ base, projectId, fileId, sheetName, dataset, structure,
   const fieldsStatus: FieldsStatus = !profile||loading||loadError ? 'checking' : fieldsMatch ? 'saved'
     : expectedSource?.kind==='prepared_dataset_version' ? 'needs_plan' : 'unsaved'
   useEffect(() => { onMatchChange(fieldsStatus); return () => onMatchChange('checking') }, [fieldsStatus, onMatchChange])
-  if (loading) return <p role="status">{t("正在检查整张工作表……")}</p>
+  if (loading) return <DelayedStatus>{t("正在检查整张工作表……")}</DelayedStatus>
   if (loadError || !profile) return <div className="error-panel" role="alert">{t(loadError || '字段信息不可用。')}{' '}
     <button type="button" onClick={() => { setLoading(true); setLoadError(''); setAttempt(value => value + 1) }}>{t("重试字段检查")}</button>
   </div>
@@ -171,14 +173,14 @@ function SheetAnalysis({ base, projectId, fileId, sheetName, dataset, structure,
       {!prepared && <button type="button" disabled={busy || running || !checked?.ready} onClick={() => void perform(true)}>{t("保存分析配置")}</button>}
     </div>
     {busy && <p role="status">{t("正在核对数据，请稍候……")}</p>}
-    {error && <p className="error-panel" role="alert">{t(error)}</p>}
+    {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
     {checked && <div className="selection-check" aria-live="polite">
       {checked.ready ? <p>{t('可用 {valid} 行，排除 {excluded} 行。', { valid: checked.valid_count, excluded: checked.excluded_count })}</p>
         : <ul className="error-panel">{checked.issues.map(issue => <li key={issue}>{workflowNotice(issue, t)}</li>)}</ul>}
       {checked.ready && checked.groups.length > 0 && <ul>{checked.groups.map(group => <li key={group.label}>{group.label}：{t('{count} 行', { count: group.count })}</li>)}</ul>}
       {checked.warnings.length > 0 && <ul className="warning-panel">{checked.warnings.map(note => <li key={note}>{workflowNotice(note, t)}</li>)}</ul>}
     </div>}
-    {notice && <p className="saved-notice" role="status">{t(notice)}</p>}
+    {notice && <ActionToast tone={notice === '已保存分析配置，可前往描述统计。' ? 'success' : 'info'} onDismiss={() => setNotice('')}>{t(notice)}</ActionToast>}
     </div>
   return <div className="analysis-fields" aria-busy={busy}>
     {!prepared && <WorkflowStage stage="setup">{descriptiveFields}</WorkflowStage>}
@@ -369,7 +371,9 @@ function FileAnalysisContent({ setupHeading, active: viewActive, projectId, file
     datasetRequest(`${base}/structure-versions?page=${page}&page_size=5`, controller,
       (v): v is StructurePage => isStructurePage(v, projectId, fileId, page), () => {}).then(value => {
         if (active && !controller.signal.aborted) { setList(value); setListError('') }
-      }).catch(cause => { if (active && !controller.signal.aborted) setListError(errorMessage(cause, false)) })
+      }).catch(cause => {
+        if (active && !controller.signal.aborted) { setList(null); setListError(errorMessage(cause, false)) }
+      })
     return () => { active = false; controller.abort() }
   }, [needVersions, sourceKind, base, page, projectId, fileId, refresh])
   const autoSelect = requireQuality && !requestedSource && !saved
@@ -390,7 +394,9 @@ function FileAnalysisContent({ setupHeading, active: viewActive, projectId, file
           setPrepared(eligible[0])
         }
       })
-      .catch(cause => { if (active) setPreparedError(safeError(cause,'整理版本读取失败，请重试。')) })
+      .catch(cause => {
+        if (active) { setPreparedList(null); setPreparedError(safeError(cause,'整理版本读取失败，请重试。')) }
+      })
     return () => { active = false; controller.abort() }
   }, [needVersions, sourceKind, base, fileId, page, refresh, autoSelect])
   useEffect(() => {
@@ -421,11 +427,7 @@ function FileAnalysisContent({ setupHeading, active: viewActive, projectId, file
   }, [base, canLeave, choosePrepared, fileId, onRequestedSourceConsumed, prepared, ready, requestedSource, sourceKind, viewActive])
   function reload() { setReady(false); setError(''); setAttempt(n => n + 1) }
   const versions = sourceKind === 'prepared' ? preparedList : list
-  function changePage(next: number) {
-    if (sourceKind === 'prepared') setPreparedList(null)
-    else setList(null)
-    setPage(next)
-  }
+  const changingPage = !!versions && versions.page !== page
   const options = list?.items.filter(v => v.task.status === 'succeeded' && v.datasets.length > 0) ?? []
   if (selected && !options.some(v => v.id === selected.id)) options.push(selected)
   const preparedOptions = [...(preparedList?.items ?? [])]
@@ -442,10 +444,10 @@ function FileAnalysisContent({ setupHeading, active: viewActive, projectId, file
       <p>{t('分析前请在字段配置中选择已确认质控的整理版本。')}</p>
       {navigation.onOpenQuality && <button type="button" disabled={busy || running} onClick={() => { if (canLeave()) navigation.onOpenQuality?.(fileId) }}>{t('前往表格质量控制')}</button>}
     </div>}
-    {navigation && navigation.stage !== 'setup' && (!ready || error) && <div className="workflow-read-status">
-      {error ? <p role="alert" className="error-panel">{t(error)}</p> : <p role="status">{t('正在载入工作表和已保存配置……')}</p>}
-      <button type="button" disabled={busy || running || !error} onClick={() => { if (canLeave()) reload() }}>{t('重新载入分析配置')}</button>
-    </div>}
+    {navigation && navigation.stage !== 'setup' && (error ? <div className="workflow-read-status">
+      <p role="alert" className="error-panel">{t(error)}</p>
+      <button type="button" disabled={busy || running} onClick={() => { if (canLeave()) reload() }}>{t('重新载入分析配置')}</button>
+    </div> : !ready && <DelayedStatus>{t('正在载入工作表和已保存配置……')}</DelayedStatus>)}
     <WorkflowStage stage="setup">
       {error && <div className="error-panel" role="alert">
         <p>{t(error)}</p>
@@ -453,7 +455,7 @@ function FileAnalysisContent({ setupHeading, active: viewActive, projectId, file
       </div>}
       {sourceKind === 'raw' && listError && <p className="error-panel" role="alert">{t(listError)}</p>}
       {sourceKind === 'prepared' && preparedError && <p role="alert" className="error-panel">{t(preparedError)}</p>}
-      {!ready && !error && <p role="status">{t('正在载入工作表和已保存配置……')}</p>}
+      {!ready && !error && <DelayedStatus>{t('正在载入工作表和已保存配置……')}</DelayedStatus>}
       {ready && <>
         {saved && !saved.source && saved.selection.task_type === 'descriptive_boxplot' && <>
           <SourceSummary filename={filename} />
@@ -477,7 +479,7 @@ function FileAnalysisContent({ setupHeading, active: viewActive, projectId, file
             </select>
           </label>
           {sourceKind === 'prepared' ? <label>{t('整理数据版本')}
-            <select value={prepared?.id ?? ''} disabled={busy || running} onChange={event => {
+            <select value={prepared?.id ?? ''} disabled={changingPage || busy || running} onChange={event => {
               if (canLeave()) choosePrepared(preparedOptions.find(v => v.id === event.target.value) ?? null)
             }}>
               <option value="">{t('请选择整理版本')}</option>
@@ -486,7 +488,7 @@ function FileAnalysisContent({ setupHeading, active: viewActive, projectId, file
             </select>
           </label> : <>
             <label>{t('原始数据版本')}
-              <select value={selected?.id ?? ''} disabled={busy || running} onChange={event => {
+              <select value={selected?.id ?? ''} disabled={changingPage || busy || running} onChange={event => {
                 if (!canLeave()) return
                 setFieldsStatus('checking')
                 setSelected(options.find(v => v.id === event.target.value) ?? null)
@@ -511,9 +513,9 @@ function FileAnalysisContent({ setupHeading, active: viewActive, projectId, file
         <div className="analysis-version-tools">
           <p className="muted">{t(sourceKind === 'prepared' ? '使用已确认的数据区域。单位是可编辑的分析标签，不会转换数值。' : '第一行用作字段名；从第 2 行至最后含值行分析完整数据，保留中间空行，不自动清洗。')}</p>
           {(page > 1 || (versions?.total ?? 0) > 5) && <>
-            <button type="button" disabled={page <= 1 || busy || running} onClick={() => changePage(page - 1)}>{t('上一页数据版本')}</button>
-            <span>{t('第 {page} 页', { page })}</span>
-            <button type="button" disabled={!versions || page * 5 >= versions.total || busy || running} onClick={() => changePage(page + 1)}>{t('下一页数据版本')}</button>
+            <button type="button" disabled={changingPage || page <= 1 || busy || running} onClick={() => setPage(page - 1)}>{t('上一页数据版本')}</button>
+            <span>{t('第 {page} 页', { page: versions?.page ?? page })}</span>
+            <button type="button" disabled={changingPage || !versions || page * 5 >= versions.total || busy || running} onClick={() => setPage(page + 1)}>{t('下一页数据版本')}</button>
           </>}
           <button type="button" disabled={busy || running} onClick={() => setRefresh(n => n+1)}>{t('刷新数据版本')}</button>
         </div>
@@ -582,9 +584,9 @@ function AnalysisSetupContent({ active = true, projectId, files, onOpenFiles, an
         {available.map(file => <option key={file.id} value={file.id}>{file.filename} · {new Date(file.uploaded_at).toLocaleString(locale)}</option>)}
       </select></label>
     </div>
-    {(filesLoading || filesError) && <div className="analysis-file-status">
-      {filesLoading ? <p role="status">{t('正在读取文件列表……')}</p> : <p role="alert" className="error-panel">{t(filesError)}</p>}
-      {onReloadFiles && <button type="button" disabled={filesLoading} onClick={onReloadFiles}>{t('刷新文件列表')}</button>}
+    {filesLoading ? <DelayedStatus>{t('正在读取文件列表……')}</DelayedStatus> : filesError && <div className="analysis-file-status">
+      <p role="alert" className="error-panel">{t(filesError)}</p>
+      {onReloadFiles && <button type="button" onClick={onReloadFiles}>{t('刷新文件列表')}</button>}
     </div>}
     <WorkflowStage stage="setup">
       <div className="analysis-setup-heading">

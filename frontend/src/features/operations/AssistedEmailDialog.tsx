@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { apiFetch } from '../../shared/api/client'
 import { useI18n } from '../../shared/i18n'
@@ -79,7 +80,7 @@ export default function AssistedEmailDialog({ account, onClose, onForbidden, reg
         aria-describedby={id + '-hint'} onChange={event => setReason(event.target.value)} /></label>
       <small id={id + '-hint'}>{t('请填写 5 至 500 字的核验说明。')}</small>
       <ChallengeField delivery={delivery} busy={busy} onRefresh={() => void run(signal => delivery.refresh(signal, destination))} onSend={submit} />
-      {error && <p role="alert" className="error-panel">{t(error)}</p>}
+      {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
       <div className="assignment-dialog-actions">
         <button type="button" disabled={busy} onClick={onClose}>{t('取消')}</button>
         <button className="button-primary" type="submit" disabled={!ready}>

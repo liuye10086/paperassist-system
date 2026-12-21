@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import PagedList from '../../shared/components/PagedList'
 import DetailDialog from '../../shared/components/DetailDialog'
 import {bulkEnrichmentReason} from './bulkEnrichment'
@@ -68,7 +69,7 @@ export default function BulkDelivery({projectId,comparisons,initialId,onNavigate
     </Field>}
     {selectedId&&!selected&&<p role="alert">{t('所选主比较固定版本当前不可用。')}</p>}
     {fixed.error&&<p role="alert">{t(fixed.error)} <button type="button" onClick={fixed.refresh}>{t('重新读取')}</button></p>}
-    {fixed.loading&&<p role="status">{t(fixed.loadingMessage)}</p>}
+    {fixed.loading&&<DelayedStatus>{t(fixed.loadingMessage)}</DelayedStatus>}
     {selected&&(!reportContextId||restored)&&<SelectedBulkDelivery key={selectedId+':'+(restored?.id??'')}
      {...props} {...{projectId,selected,onNavigate,restored}} sensitivity={sensitivity[selectedId]??null}/>}
   </section>

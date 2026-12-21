@@ -97,7 +97,8 @@ it('starts a thesis working draft from the general outline without saving requir
   })
   const submitted = vi.fn()
   render(<ThesisDraftGenerator project={{...project,project_type:'thesis'}} onSubmitted={submitted}/>)
-  const generate = await screen.findByRole('button',{name:'生成初稿'})
+  expect(screen.queryByRole('button',{name:'生成初稿'})).toBeNull()
+  const generate = await screen.findByRole('button',{name:'生成工作稿'})
   await waitFor(() => expect(generate).toHaveProperty('disabled',false))
   fireEvent.click(generate)
   await waitFor(() => expect(submitted).toHaveBeenCalledOnce())
@@ -212,7 +213,7 @@ it.each(['id','search_id','receipt_id'] as const)('rejects a same-size shortlist
     return Response.json({project_id:'p1',items:entries,page,page_size:10,total:papers.length})
   })
   render(<SciDraftGenerator project={project} settings={settings} onSubmitted={vi.fn()}/>)
-  const button = screen.getByRole('button',{name:'生成初稿'})
+  const button = await screen.findByRole('button',{name:'生成初稿'})
   await waitFor(() => expect(button).toHaveProperty('disabled', false))
   changed = true
   fireEvent.click(button)
@@ -297,7 +298,7 @@ it('blocks generation when the school directory is unavailable and links to its 
   serveThesis({...thesisCandidates, thesis:{...thesisCandidates.thesis,ready:false,blocking_reasons:['school_template_not_ready']}})
   const open = vi.fn()
   mountThesis(vi.fn(),open)
-  const repair = await screen.findByRole('button',{name:'前往模板与资料整理'})
+  const repair = await screen.findByRole('button',{name:'前往学校模板'})
   fireEvent.click(repair)
   expect(open).toHaveBeenCalledOnce()
   expect(screen.getByRole('button',{name:'生成初稿'})).toHaveProperty('disabled',true)
@@ -332,10 +333,11 @@ it('keeps a working draft available when optional figure placement is outdated',
   const candidates = {...thesisCandidates,paper_plan:{...thesisCandidates.paper_plan,thesis_figures_need_configuration:true}}
   const open = vi.fn()
   serveThesis(candidates)
-  mountThesis(vi.fn(),open)
+  render(<ThesisDraftGenerator project={{...project,project_type:'thesis'}} requirements={thesisRequirements}
+    onOpenResources={open} onOpenOrganizer={vi.fn()} onSubmitted={vi.fn()}/>)
   await screen.findByText('有图件尚未配置入稿章节或图注，本次暂不使用这些配置。')
   expect(screen.getByRole('button',{name:'生成初稿'})).toHaveProperty('disabled',false)
-  fireEvent.click(screen.getByRole('button',{name:'前往模板与资料整理'}))
+  fireEvent.click(screen.getByRole('button',{name:'前往图件配置'}))
   expect(open).toHaveBeenCalledOnce()
 })
 it('classifies the university outline, keeps the full order collapsed and asks once for an unfamiliar chapter tree', async () => {
@@ -378,7 +380,7 @@ it('reopens safely after an older manuscript loses its school binding', async ()
     thesis:{...thesisCandidates.thesis,ready:false,confirmation_id:null,chapters:[],blocking_reasons:['school_template_not_bound']}}) :
     url.endsWith('/manuscripts') ? Response.json({items:[{...manuscriptFixture,versions:[previous]}]}) : undefined)
   mountThesis()
-  expect(await screen.findByRole('button',{name:'前往模板与资料整理'})).toBeTruthy()
+  expect(await screen.findByRole('button',{name:'前往学校模板'})).toBeTruthy()
   expect(screen.queryByText('第一章 绪论')).toBeNull()
 })
 it('shows carried thesis evidence and reported findings and honors an explicit removal of the old citations', async () => {
@@ -462,12 +464,25 @@ it('persists a checkbox once per change and directly uses the saved shortlist an
     input: expect.objectContaining({expected_revision:1, sources:[{kind:'document_version', file_id:'file1', id:'doc1', role:'methods'}]})}))
   expect(api.mock.calls.filter(([, options]) => options?.method==='PATCH')).toHaveLength(3)
 })
+it.each(['POST', 'PATCH'])('shows a failed literature action (%s) in a toast and keeps the selection', async method => {
+  serve('narrative_review', (_, options) => options?.method === method
+    ? Response.json({detail:{code:'unknown'}}, {status:503}) : undefined)
+  render(<SciDraftGenerator project={project} settings={settings} onSubmitted={vi.fn()} />)
+  const checkbox = await screen.findByRole('checkbox', {name:'Study title'})
+  await waitFor(() => expect(checkbox).toHaveProperty('disabled', false))
+  fireEvent.click(method === 'PATCH' ? checkbox : screen.getByRole('button', {name:'搜索文献'}))
+  expect((await screen.findByRole('alert')).classList.contains('action-toast')).toBe(true)
+  await waitFor(() => expect(checkbox).toHaveProperty('disabled', false))
+  expect(checkbox).toHaveProperty('checked', false)
+  expect(screen.getByRole('textbox', {name:'检索词'})).toHaveProperty('value', 'cohort')
+})
+
 it('keeps the current reference cards mounted while reloading a saved selection', async () => {
   const path = base + '/literature/references'
   const pageTwo = path + '?page=2'
   const cards = Array.from({length: 13}, (_, index) => ({...item, id: `ref${index + 1}`,
     record: {...item.record, title: `Paper ${index + 1}`}}))
-  const firstSelection: Reference = {...cards[0], selection: {...item.selection, status: 'shortlisted'}}
+  const firstSelection = {...cards[0], selection: {...item.selection, status: 'shortlisted'}} satisfies Reference
   const last = cards[12]
   const saved: Reference = {...last, selection: {...last.selection, status: 'shortlisted', revision: 2}}
   const listing = (items: Reference[], page: number, total: number) =>
@@ -487,7 +502,11 @@ it('keeps the current reference cards mounted while reloading a saved selection'
       ? refreshing.then(() => listing([...cards.slice(10, 12), saved], 2, 13)) : listing(cards.slice(10), 2, 13)
   })
   render(<SciDraftGenerator project={project} settings={settings} onSubmitted={vi.fn()} />)
+  const first = await screen.findByRole('checkbox', {name: firstSelection.record.title})
   fireEvent.click(await screen.findByRole('button', {name: '下一页'}))
+  expect(screen.getByRole('checkbox', {name: firstSelection.record.title})).toBe(first)
+  expect(first).toHaveProperty('disabled', true)
+  expect(screen.getByText('共 13 项 · 第 1 / 2 页')).toBeTruthy()
   const checkbox = await screen.findByRole('checkbox', {name: last.record.title})
   const list = screen.getByRole('list', {name: '检索结果'})
   const pagination = screen.getByRole('navigation', {name: '候选文献分页'})
@@ -499,7 +518,8 @@ it('keeps the current reference cards mounted while reloading a saved selection'
   expect(screen.getByRole('navigation', {name: '候选文献分页'})).toBe(pagination)
   expect(screen.getByRole('button', {name: '已选文献 1'})).toBeTruthy()
   expect(screen.getByRole('button', {name: '生成初稿'})).toHaveProperty('disabled', true)
-  expect(screen.getByText('正在读取稿件资料……')).toBeTruthy()
+  expect(screen.queryByText('正在读取稿件资料……')).toBeNull()
+  expect(await screen.findByText('正在读取稿件资料……')).toBeTruthy()
   expect(checkbox).toHaveProperty('disabled', true)
 
   finishRefresh()
@@ -721,7 +741,7 @@ it('uses all selected pages, including choices outside the visible search', asyn
   })
   const onSubmitted = vi.fn()
   render(<SciDraftGenerator project={project} settings={settings} onSubmitted={onSubmitted}/>)
-  const button = screen.getByRole('button',{name:'生成初稿'})
+  const button = await screen.findByRole('button',{name:'生成初稿'})
   await waitFor(() => expect(button).toHaveProperty('disabled',false))
   fireEvent.click(button)
   await waitFor(() => expect(onSubmitted).toHaveBeenCalledOnce())
@@ -791,7 +811,7 @@ it.each(['duplicate','count','removed'])('lets the user refresh an inconsistent 
  })
  const submitted=vi.fn()
  render(<SciDraftGenerator project={project} settings={settings} onSubmitted={submitted}/>)
- const button=screen.getByRole('button',{name:'生成初稿'})
+ const button=await screen.findByRole('button',{name:'生成初稿'})
  const alert=await screen.findByRole('alert')
  expect(alert.textContent).toContain('已选文献发生变化')
  expect(button).toHaveProperty('disabled',true)

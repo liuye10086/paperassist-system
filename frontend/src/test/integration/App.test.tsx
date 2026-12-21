@@ -47,8 +47,8 @@ it('blocks workspace during restore and retries a 503', async () => {
     .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
   vi.stubGlobal('fetch', mock)
   render(<App />)
-  expect(screen.getByRole('status').textContent).toContain('正在恢复')
-  expect(screen.queryByRole('heading', { name: '我的项目' })).toBeNull()
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(document.querySelector('.auth-page, .authenticated-app')).toBeNull()
   finish(new Response(null, { status: 503 }))
   fireEvent.click(await screen.findByRole('button', { name: '重试' }))
   expect(await screen.findByRole('button', { name: '账号' })).toBeTruthy()
@@ -120,7 +120,7 @@ it('removes private workspace before restoring after another tab changes the coo
   render(<App />)
   await screen.findByText('还没有项目。新建一个项目，开始数据分析或论文写作。')
   act(() => receive(new MessageEvent('message', { data: 'session_changed' })))
-  await waitFor(() => expect(screen.queryByRole('heading', { name: '我的项目' })).toBeNull())
+  expect(document.querySelector('.auth-page, .authenticated-app')).toBeNull()
   expect(screen.queryByText(session.user.email)).toBeNull()
   await waitFor(() => expect(restore).toBeTypeOf('function'))
   restore(new Response(null, { status: 401 }))
@@ -164,7 +164,7 @@ it('dismisses account actions when pressing non-focusable content outside the me
 })
 
 it('dismisses account actions only after keyboard focus leaves the account controls', async () => {
-  const actions = ['项目工作区', '本人用量', '个人设置', '退出登录']
+  const actions = ['项目工作区', '我的存储', '个人设置', '退出登录']
   const user = userEvent.setup()
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/me')
     ? Response.json({ ...session, user: { ...session.user, role: 'analyst' } }) : empty(url)))
@@ -216,9 +216,6 @@ it('dismisses account actions while switching a project section', async () => {
       return Response.json({ items: [project], total: 1, page: Number(parameters.get('page')), page_size: Number(parameters.get('page_size')) })
     }
     if (url === `/api/v1/projects/${project.id}`) return Response.json(project)
-    if (url === `/api/v1/projects/${project.id}/customer-workspace/summary`) {
-      return Response.json({ project_id: project.id, step: 'details', target: {} })
-    }
     if (url.includes('/files?') || url.includes('/file-batches?')) {
       return Response.json({ items: [], total: 0, page: 1, page_size: 5 })
     }

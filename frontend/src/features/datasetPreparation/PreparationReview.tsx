@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { DatasetSummary } from '../datasets/datasetApi'
 import { PreparedAnalysisContext } from './preparedAnalysisContext'
@@ -183,8 +185,8 @@ function Panel({ projectId, taskId, blocked = false, onChanged, refreshKey = 0, 
    <h4 tabIndex={-1} ref={heading}>{t('整理预览与确认')}</h4>
    <button type="button" disabled={busy} onClick={() => { setError(''); setRefresh(n => n + 1) }}>{t('重新读取整理任务')}</button>
  </div>
- {error && <p role="alert" className="error-panel">{t(error)}</p>}
- {!review && !error && <p role="status">{t('正在读取整理任务……')}</p>}
+ {error && (review ? <ActionToast tone="error">{t(error)}</ActionToast> : <p role="alert" className="error-panel">{t(error)}</p>)}
+ {!review && !error && <DelayedStatus>{t('正在读取整理任务……')}</DelayedStatus>}
  {restart}
  {review && <><SourceSummary source={review.source} /><p role="status">{t(statusNames[review.task.status])}</p><p>{t('表头行 {row}；数据区域 {range}', { row: review.recipe.header_row, range: review.recipe.data_range })}</p>
  {canCheckQuality && !editing && review.preview ? <>

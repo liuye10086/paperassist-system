@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useMemo,useState} from 'react'
 import PagedList from '../../shared/components/PagedList'
 import {useI18n} from '../../shared/i18n'
@@ -60,7 +61,7 @@ export default function SingleCellSetup({projectId,value,onChange}:{projectId:st
    <button type="button" aria-expanded={open} onClick={()=>{setOpen(!open);setQuery('')}}>{t('选择文件（可多选）')}</button>
    {open&&<>
     <button type="button" onClick={files.reload}>{t('刷新文件列表')}</button>
-    {files.error?<p role="alert">{t('文件列表读取失败。')}</p>:!files.value?<p role="status">{t('正在读取文件列表……')}</p>:!names.size?<p>{t('此项目还没有文件。')}</p>:<>
+    {files.error?<p role="alert">{t('文件列表读取失败。')}</p>:!files.value?<DelayedStatus>{t('正在读取文件列表……')}</DelayedStatus>:!names.size?<p>{t('此项目还没有文件。')}</p>:<>
      {(names.size>10||query)&&<label>{t('搜索')} · {t('文件名')}<input type="search" value={query} onChange={e=>setQuery(e.target.value)}/></label>}
      {!visible.length&&<p>{t('没有匹配的记录')}</p>}
      <PagedList key={query} items={visible} pageSize={10}>{rows=>rows.map(([id,name])=>

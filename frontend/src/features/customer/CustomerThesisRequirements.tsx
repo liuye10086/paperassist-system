@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import ActionToast from '../../shared/components/ActionToast'
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react'
+import { ReadPreviews } from '../../shared/hooks/useReadPreview'
 import CustomerDownloadLink from './CustomerDownloadLink'
 import type { Locale } from '../../shared/i18n'
 import { apiError, safeError, useI18n } from '../../shared/i18n'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import { IntakeError, intakeRequest, projectBase } from '../research-intake/api'
-import { useResearchRead } from '../research-results/api'
+import { useStepRead } from './useStepRead'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import useResearchDraft from '../research-results/useResearchDraft'
 import ThesisBasicsFields from './ThesisBasicsFields'
 import ThesisLengthTarget from './ThesisLengthTarget'
@@ -50,18 +53,19 @@ export function ThesisTemplateOrganizer(props: OrganizerProps) {
 function RequirementsPage(props: Props) {
   const { t } = useI18n()
   const url = projectBase(props.projectId) + '/thesis-requirements'
-  const read = useResearchRead<ThesisRequirements>(url, true)
+  const read = useStepRead<ThesisRequirements>(url, true)
+  const receipt = read.data ?? read.preview
   const organizer = 'onOpenTemplate' in props
   const content = <>
     {read.error && <div role="alert" className="error-panel">{t(read.error)}{' '}
       <button type="button" onClick={read.refresh}>{t('重试')}</button>
     </div>}
-    {read.data ? <RequirementsEditor {...props} url={url} receipt={read.data} loading={read.loading} refresh={read.refresh} /> :
-      !read.error && <p className="visually-hidden" role="status">{t('正在读取毕业论文需求……')}</p>}
+    {receipt ? <RequirementsEditor {...props} url={url} receipt={receipt} loading={read.loading} refresh={read.refresh} /> :
+      !read.error && <DelayedStatus>{t('正在读取毕业论文需求……')}</DelayedStatus>}
   </>
-  return organizer ? <div className="thesis-template-page">{content}</div>
-    : <section className="customer-thesis-requirements" aria-label={t('毕业论文需求')}>
-      {!read.data && <h2>{t('毕业论文需求')}</h2>}{content}
+  return organizer ? <div className="thesis-template-page" inert={!!read.preview}>{content}</div>
+    : <section className="customer-thesis-requirements" aria-label={t('毕业论文需求')} inert={!!read.preview}>
+      {!receipt && <h2>{t('毕业论文需求')}</h2>}{content}
     </section>
 }
 
@@ -70,6 +74,7 @@ function RequirementsEditor(props: Props & {
 }) {
   const { t } = useI18n()
   const {projectId, registerLeaveGuard, url, receipt, refresh} = props
+  const previews = useContext(ReadPreviews)
   const organizer = 'onOpenTemplate' in props
   const figureConfigRevision = organizer ? props.figureConfigRevision : undefined
   const lastFigureConfigRevision = useRef(figureConfigRevision)
@@ -131,6 +136,7 @@ function RequirementsEditor(props: Props & {
       if (!value?.title || ![edit.revision, edit.revision + 1].includes(value.revision)) {
         throw new Error('毕业论文需求保存结果待确认，请重试原请求。')
       }
+      previews?.set(url, value)
       setSaved(value)
       if (organizer) {
         setChapterEdit(null)
@@ -168,7 +174,7 @@ function RequirementsEditor(props: Props & {
     {t('毕业论文需求或学校资料已更新，请核对后继续。')}{' '}
     <button type="button" onClick={() => change(baseline)}>{t('使用最新毕业论文需求')}</button>
   </div>
-  const errorNotice = error && <p role="alert" className="error-panel">{t(error)}</p>
+  const errorNotice = error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>
   const lengthSummary = current.length_target && <>
     <ThesisLengthTarget target={current.length_target}/>
     {current.length_conflict && <p role="alert">{t(apiError({code:current.length_conflict_code ?? 'thesis_length_conflict'},'自定篇幅与学校要求冲突，请在毕业论文需求中调整。'))}</p>}
@@ -197,7 +203,7 @@ function RequirementsEditor(props: Props & {
         {props.onOpenProject && 'error' in prepareThesisBasics(baseline.basics) &&
           <button type="button" onClick={props.onOpenProject}>{t('填写毕业论文需求')}</button>}
         <div className="thesis-chapter-save">
-          {saved && !edit && <span className="visually-hidden" role="status">{t('章节内容已保存。')}</span>}
+          {saved && !edit && <ActionToast>{t('章节内容已保存。')}</ActionToast>}
           <button type="submit" className="button-accent" disabled={busy || syncingFigures || stale || !changed}>
             {t(busy ? '正在保存……' : '保存章节内容')}</button>
         </div>

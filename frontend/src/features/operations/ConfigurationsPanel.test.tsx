@@ -26,6 +26,13 @@ beforeEach(()=>{setApiSession('csrf','admin');revision=1;active='v1';pass=true;c
  return Response.json(versions.find(v=>v.id===id))
  });vi.stubGlobal('fetch',mock)})
 afterEach(()=>{cleanup();vi.unstubAllGlobals();setLocale('zh-CN')})
+it('shows the configuration tabs immediately without flashing loading or an empty history', async () => {
+ render(<ConfigurationsPanel onForbidden={forbidden}/>)
+ fireEvent.click(screen.getByRole('button', { name: '版本列表' }))
+ expect(screen.queryByText('正在读取运营信息……')).toBeNull()
+ expect(screen.queryByText('没有符合筛选条件的记录。')).toBeNull()
+ expect(await screen.findByRole('button', { name: '选择配置版本 1' })).toBeTruthy()
+})
 async function copy(){render(<ConfigurationsPanel onForbidden={forbidden}/>);fireEvent.click(await findConfigurationButton('复制为草稿'));await screen.findByText('草稿已建立。')}
 async function validate(){fireEvent.click(configurationButton('离线验证'));await screen.findByText('离线验证通过')}
 it('saves validates and activates desired concurrency2 without claiming an automatic worker restart',async()=>{
@@ -38,7 +45,7 @@ it('saves validates and activates desired concurrency2 without claiming an autom
  fireEvent.click(configurationButton('启用此修订'));await screen.findByText('配置已切换，仅影响以后新操作。')
  expect(JSON.parse(mock.mock.calls.find(([url])=>url.endsWith('/save'))![1].body).bundle.basic.worker_concurrency).toBe(2)
  expect(mock.mock.calls.filter(([url])=>url.endsWith('/activate'))).toHaveLength(1)
- expect(screen.getByText('Worker 启用记录只确认期望配置；实际启动值与待重启状态请到运行状态核对。')).toBeTruthy()
+ expect(screen.getByText('并发数是否生效，请查看运行状态。')).toBeTruthy()
  expect(mock.mock.calls.some(([url])=>/restart|runtime\/.+\//.test(url))).toBe(false)
 })
 it('edits a structured field, saves a child revision, compares and activates with the visible revision once',async()=>{
@@ -67,8 +74,8 @@ it('renders all seven domains, fixed safeguards, safe binding and supports Engli
  await copy()
  for(const name of ['模型、工具与价格','有限说明与工作流','NCBI','基础参数','期刊规则','学校模板规则','审稿与评审规则'])expect(screen.getByRole('button',{name})).toBeTruthy()
  fireEvent.click(configurationButton('审稿与评审规则'));expect(screen.getAllByLabelText(/字面关键词/)).toHaveLength(categories.length)
- fireEvent.change(configurationField('绑定对象标识'),{target:{value:'old-task'}});fireEvent.click(configurationButton('查询安全绑定'));await screen.findByText('历史对象缺少配置绑定依据')
- expect(document.querySelector('input[type=password]')).toBeNull();act(()=>setLocale('en'));expect(configurationButton('School template rules')).toBeTruthy();expect(screen.getByText('Real connectivity not tested')).toBeTruthy()
+ fireEvent.change(configurationField('绑定对象标识'),{target:{value:'old-task'}});fireEvent.click(configurationButton('搜索'));await screen.findByText('历史对象缺少配置绑定依据')
+ expect(document.querySelector('input[type=password]')).toBeNull();act(()=>setLocale('en'));expect(configurationButton('School template rules')).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'Compare and validate'}));expect(screen.getByText('Real connectivity not tested',{selector:'small'})).toBeTruthy()
 })
 it('clears privileged work on 403 and ignores a response consumed after a session change',async()=>{
  await copy();mock.mockImplementation(async()=>Response.json({detail:{code:'forbidden'}},{status:403}));fireEvent.click(configurationButton('离线验证'));await waitFor(()=>expect(forbidden).toHaveBeenCalled())
@@ -83,7 +90,7 @@ it('rolls back only a previously active version using a newly validated revision
  versions.push(testVersion('v2'));active='v2';revision=2;render(<ConfigurationsPanel onForbidden={forbidden}/>);fireEvent.click(await findConfigurationButton('选择配置版本 1'));await waitFor(()=>expect(screen.getByRole('button',{name:'所选版本'}).getAttribute('aria-pressed')).toBe('true'));await waitFor(()=>expect((configurationButton('离线验证') as HTMLButtonElement).disabled).toBe(false));await validate();fireEvent.change(configurationField('配置变更理由'),{target:{value:'Restore synthetic baseline'}});fireEvent.click(configurationButton('回退到此版本'));await screen.findByText('配置已切换，仅影响以后新操作。');const call=mock.mock.calls.find(([url])=>url.endsWith('/rollback'))!;expect(JSON.parse(call[1].body)).toMatchObject({expected_revision:2,reason:'Restore synthetic baseline'})
 })
 it('marks a lost draft-save response as unconfirmed and requires reading history before another write',async()=>{
- await copy();fireEvent.click(configurationButton('基础参数'));fireEvent.change(configurationField('最大行数（行）'),{target:{value:'90000'}});const previous=mock.getMockImplementation()!;mock.mockImplementation(async(url:string,init?:RequestInit)=>url.endsWith('/save')?Promise.reject(new TypeError('network')):previous(url,init));fireEvent.click(configurationButton('保存为新修订'));await screen.findByText('草稿保存结果尚未确认，请读取历史版本核对，避免重复创建。');expect((configurationButton('保存为新修订') as HTMLButtonElement).disabled).toBe(true);fireEvent.click(configurationButton('读取当前配置与事件'));await waitFor(()=>expect((configurationButton('保存为新修订') as HTMLButtonElement).disabled).toBe(false));expect(screen.getByLabelText('最大行数（行）')).toHaveProperty('value','90000')
+ await copy();fireEvent.click(configurationButton('基础参数'));fireEvent.change(configurationField('最大行数（行）'),{target:{value:'90000'}});const previous=mock.getMockImplementation()!;mock.mockImplementation(async(url:string,init?:RequestInit)=>url.endsWith('/save')?Promise.reject(new TypeError('network')):previous(url,init));fireEvent.click(configurationButton('保存为新修订'));await screen.findByText('草稿保存结果尚未确认，请读取历史版本核对，避免重复创建。');expect((configurationButton('保存为新修订') as HTMLButtonElement).disabled).toBe(true);fireEvent.click(configurationButton('刷新'));await waitFor(()=>expect((configurationButton('保存为新修订') as HTMLButtonElement).disabled).toBe(false));expect(screen.getByLabelText('最大行数（行）')).toHaveProperty('value','90000')
 })
 it('unlocks a definitively rejected switch so its reason can be corrected and submitted as a new intent',async()=>{
  await copy();await validate();const previous=mock.getMockImplementation()!;let reject=true;mock.mockImplementation(async(url:string,init?:RequestInit)=>{if(url.endsWith('/activate')&&reject){reject=false;return Response.json({detail:{code:'configuration_invalid',message:'SECRET'}},{status:422})}return previous(url,init)})
@@ -92,7 +99,7 @@ it('unlocks a definitively rejected switch so its reason can be corrected and su
 })
 
 it('loads existing validation from the initial current version detail and keeps dirty edits on a normal refresh',async()=>{
- const previous=mock.getMockImplementation()!;mock.mockImplementation(async(url:string,init?:RequestInit)=>url==='/api/v1/admin/configurations/v1'?Response.json({...testVersion(),validations:[testValidation('v1')]}):previous(url,init));render(<ConfigurationsPanel onForbidden={forbidden}/>);await screen.findByText('离线验证通过');expect(mock.mock.calls.some(([url])=>url==='/api/v1/admin/configurations/v1')).toBe(true);expect(mock.mock.calls.some(([url])=>url.endsWith('/validate'))).toBe(false);expect(screen.queryByText('尚未离线验证')).toBeNull();fireEvent.click(configurationButton('复制为草稿'));await screen.findByText('草稿已建立。');fireEvent.click(configurationButton('基础参数'));fireEvent.change(configurationField('最大行数（行）'),{target:{value:'85000'}});fireEvent.click(configurationButton('读取当前配置与事件'));await waitFor(()=>expect(mock.mock.calls.filter(([url])=>url.endsWith('/current')).length).toBeGreaterThan(2));expect(screen.getByLabelText('最大行数（行）')).toHaveProperty('value','85000');expect(screen.getByText('有未保存的修改')).toBeTruthy()
+ const previous=mock.getMockImplementation()!;mock.mockImplementation(async(url:string,init?:RequestInit)=>url==='/api/v1/admin/configurations/v1'?Response.json({...testVersion(),validations:[testValidation('v1')]}):previous(url,init));render(<ConfigurationsPanel onForbidden={forbidden}/>);await screen.findByText('离线验证通过');expect(mock.mock.calls.some(([url])=>url==='/api/v1/admin/configurations/v1')).toBe(true);expect(mock.mock.calls.some(([url])=>url.endsWith('/validate'))).toBe(false);expect(screen.queryByText('尚未离线验证')).toBeNull();fireEvent.click(configurationButton('复制为草稿'));await screen.findByText('草稿已建立。');fireEvent.click(configurationButton('基础参数'));fireEvent.change(configurationField('最大行数（行）'),{target:{value:'85000'}});fireEvent.click(configurationButton('刷新'));await waitFor(()=>expect(mock.mock.calls.filter(([url])=>url.endsWith('/current')).length).toBeGreaterThan(2));expect(screen.getByLabelText('最大行数（行）')).toHaveProperty('value','85000');expect(screen.getByText('有未保存的修改')).toBeTruthy()
 })
 it('clears the initial configuration when the version detail denies administrator access',async()=>{
  const previous=mock.getMockImplementation()!;mock.mockImplementation(async(url:string,init?:RequestInit)=>url==='/api/v1/admin/configurations/v1'?Response.json({detail:{code:'forbidden'}},{status:403}):previous(url,init));render(<ConfigurationsPanel onForbidden={forbidden}/>);await waitFor(()=>expect(forbidden).toHaveBeenCalledOnce());expect(screen.queryByLabelText('配置变更理由')).toBeNull();expect(screen.queryByText('当前有效')).toBeNull()
@@ -101,10 +108,10 @@ it('aborts and ignores initial version detail after the session changes',async()
  let finish!:(r:Response)=>void;let signal:AbortSignal|undefined;const previous=mock.getMockImplementation()!;mock.mockImplementation((url:string,init?:RequestInit)=>url==='/api/v1/admin/configurations/v1'?new Promise<Response>(resolve=>{finish=resolve;signal=init?.signal as AbortSignal}):previous(url,init));render(<ConfigurationsPanel onForbidden={forbidden}/>);await waitFor(()=>expect(finish).toBeTypeOf('function'));act(()=>clearApiSession());expect(signal?.aborted).toBe(true);await act(async()=>finish(Response.json({...testVersion(),validations:[testValidation('v1')]})));expect(screen.queryByText('离线验证通过')).toBeNull();expect(screen.queryByLabelText('配置变更理由')).toBeNull()
 })
 it('keeps the no-current-version empty state without requesting a nonexistent detail',async()=>{
- active='';render(<ConfigurationsPanel onForbidden={forbidden}/>);await screen.findByText('尚无有效配置');expect(configurationButton('从已安装设置创建基线草稿')).toBeTruthy();expect(mock.mock.calls.some(([url])=>url==='/api/v1/admin/configurations/v1')).toBe(false)
+ active='';render(<ConfigurationsPanel onForbidden={forbidden}/>);await screen.findByText('尚无有效配置');expect(screen.getByText('安装默认值')).toBeTruthy();expect(configurationButton('从已安装设置创建基线草稿')).toBeTruthy();expect(mock.mock.calls.some(([url])=>url==='/api/v1/admin/configurations/v1')).toBe(false)
 })
 it('layers configuration evidence and keeps domain controls, drafts and reason while changing views',async()=>{
- render(<ConfigurationsPanel onForbidden={forbidden}/>);await findConfigurationButton('读取当前配置与事件')
+ render(<ConfigurationsPanel onForbidden={forbidden}/>);await findConfigurationButton('刷新')
  const nav=screen.getByRole('navigation',{name:'配置治理视图'})
  expect(screen.queryByRole('button',{name:'保存为新修订'})).toBeNull()
  fireEvent.click(within(nav).getByRole('button',{name:'所选版本'}));fireEvent.click(await findConfigurationButton('复制为草稿'));await screen.findByText('草稿已建立。')
@@ -121,7 +128,7 @@ it('pauses hidden reads and reactivates without overwriting a dirty version or u
  const view=render(<ConfigurationsPanel onForbidden={forbidden} active={false} registerLeaveGuard={register}/>);expect(mock).not.toHaveBeenCalled()
  view.rerender(<ConfigurationsPanel onForbidden={forbidden} active registerLeaveGuard={register}/>);fireEvent.click(await findConfigurationButton('复制为草稿'));await screen.findByText('草稿已建立。')
  fireEvent.click(configurationButton('基础参数'));fireEvent.change(configurationField('最大行数（行）'),{target:{value:'82000'}});expect(isDirty?.()).toBe(true)
- view.rerender(<ConfigurationsPanel onForbidden={forbidden} active={false} registerLeaveGuard={register}/>);const reads=mock.mock.calls.length;fireEvent.click(configurationButton('读取当前配置与事件'));expect(mock).toHaveBeenCalledTimes(reads)
+ view.rerender(<ConfigurationsPanel onForbidden={forbidden} active={false} registerLeaveGuard={register}/>);const reads=mock.mock.calls.length;fireEvent.click(configurationButton('刷新'));expect(mock).toHaveBeenCalledTimes(reads)
  view.rerender(<ConfigurationsPanel onForbidden={forbidden} active registerLeaveGuard={register}/>);await waitFor(()=>expect(mock.mock.calls.length).toBeGreaterThan(reads));expect(screen.getByLabelText('最大行数（行）')).toHaveProperty('value','82000');expect(isDirty?.()).toBe(true)
 })
 it('keeps the original uncertain switch intent across layered panes and registers pending work',async()=>{
@@ -138,7 +145,7 @@ it('cancels a version-detail GET when hidden and ignores its late response witho
  const view=render(<ConfigurationsPanel onForbidden={forbidden} active/>);fireEvent.click(await findConfigurationButton('选择配置版本 2'));await waitFor(()=>expect(finish).toBeTypeOf('function'))
  view.rerender(<ConfigurationsPanel onForbidden={forbidden} active={false}/>);expect(detailSignal?.aborted).toBe(true)
  await act(async()=>finish(Response.json(testVersion('v2'))));view.rerender(<ConfigurationsPanel onForbidden={forbidden} active/>);await waitFor(()=>expect(configurationButton('复制为草稿')).toHaveProperty('disabled',false))
- expect(configurationButton('保存为新修订')).toHaveProperty('disabled',true);expect(screen.queryByText('已保存修订')).toBeNull()
+ expect(configurationButton('保存为新修订')).toHaveProperty('disabled',true);expect(within(screen.getByRole('region',{name:'配置治理'})).getByText('当前有效',{selector:'.configuration-summary > div > span'})).toBeTruthy()
 })
 it('keeps a submitted save alive while hidden and accepts its result before resuming reads',async()=>{
  let finish!:(response:Response)=>void;let saveSignal:AbortSignal|undefined;const previous=mock.getMockImplementation()!
@@ -149,7 +156,7 @@ it('keeps a submitted save alive while hidden and accepts its result before resu
  view.rerender(<ConfigurationsPanel onForbidden={forbidden} active/>);await screen.findByText('草稿已保存为新修订。');expect(screen.getByLabelText('最大行数（行）')).toHaveProperty('value','83000');expect(screen.queryByText('有未保存的修改')).toBeNull()
 })
 it('clears retained layered controls, reasons and binding evidence after a session change',async()=>{
- render(<ConfigurationsPanel onForbidden={forbidden}/>);const nav=screen.getByRole('navigation',{name:'配置治理视图'});fireEvent.click(within(nav).getByRole('button',{name:'所选版本'}));fireEvent.click(await findConfigurationButton('复制为草稿'));await screen.findByText('草稿已建立。');fireEvent.click(within(nav).getByRole('button',{name:'启用与回退'}));fireEvent.change(configurationField('配置变更理由'),{target:{value:'Privileged retained reason'}});fireEvent.click(within(nav).getByRole('button',{name:'运行绑定'}));fireEvent.change(configurationField('绑定对象标识'),{target:{value:'private-task'}});fireEvent.click(configurationButton('查询安全绑定'));await screen.findByText('历史对象缺少配置绑定依据')
+ render(<ConfigurationsPanel onForbidden={forbidden}/>);const nav=screen.getByRole('navigation',{name:'配置治理视图'});fireEvent.click(within(nav).getByRole('button',{name:'所选版本'}));fireEvent.click(await findConfigurationButton('复制为草稿'));await screen.findByText('草稿已建立。');fireEvent.click(within(nav).getByRole('button',{name:'启用与回退'}));fireEvent.change(configurationField('配置变更理由'),{target:{value:'Privileged retained reason'}});fireEvent.click(within(nav).getByRole('button',{name:'运行绑定'}));fireEvent.change(configurationField('绑定对象标识'),{target:{value:'private-task'}});fireEvent.click(configurationButton('搜索'));await screen.findByText('历史对象缺少配置绑定依据')
  act(()=>clearApiSession());expect(screen.queryByLabelText('配置治理')).toBeNull();expect(screen.queryByDisplayValue('Privileged retained reason')).toBeNull();expect(screen.queryByDisplayValue('private-task')).toBeNull();expect(screen.getByText('管理员权限已变化，请核对账号权限。')).toBeTruthy()
 })
 it('cancels pane-specific diff reads while retaining comparison criteria and completed evidence',async()=>{
@@ -160,6 +167,36 @@ it('cancels pane-specific diff reads while retaining comparison criteria and com
  fireEvent.click(within(nav).getByRole('button',{name:'对比与验证'}));expect(screen.getByLabelText('对比依据')).toHaveProperty('value','parent');expect(screen.queryByText('11111')).toBeNull();expect(configurationButton('查看配置差异')).toHaveProperty('disabled',false)
 })
 it('keeps the limited history coverage visible in the events pane',async()=>{
- render(<ConfigurationsPanel onForbidden={forbidden}/>);await findConfigurationButton('读取当前配置与事件');fireEvent.click(within(screen.getByRole('navigation',{name:'配置治理视图'})).getByRole('button',{name:'操作事件'}))
- const events=screen.getByRole('heading',{name:'配置操作事件'}).closest('section')!;expect(within(events).getByText('最近返回的100条版本与事件；不表示完整历史。')).toBeTruthy()
+ render(<ConfigurationsPanel onForbidden={forbidden}/>);await findConfigurationButton('刷新');fireEvent.click(within(screen.getByRole('navigation',{name:'配置治理视图'})).getByRole('button',{name:'操作事件'}))
+ const events=screen.getByRole('region',{name:'配置操作事件'});expect(within(events).getByText('最近 100 条')).toBeTruthy()
+})
+
+it('keeps version filters local, conceals technical values and opens the matching revision',async()=>{
+ versions.push({...testVersion('second-private-id'),created_at:'2025-01-15T00:00:00Z'})
+ const {container}=render(<ConfigurationsPanel onForbidden={forbidden}/>)
+ await findConfigurationButton('选择配置版本 1')
+ expect(container.textContent).not.toContain('a'.repeat(64))
+ expect(container.textContent).not.toContain('second-private-id')
+ expect(container.textContent).not.toContain('完整配置包')
+ const versionList=within(screen.getByRole('region',{name:'历史版本'}))
+ fireEvent.change(versionList.getByRole('searchbox'),{target:{value:'2025'}})
+ fireEvent.click(versionList.getByRole('button',{name:'搜索'}))
+ expect(versionList.getAllByRole('row')).toHaveLength(2)
+ fireEvent.click(versionList.getByRole('button',{name:'选择配置版本 1'}))
+ await waitFor(()=>expect(screen.getByRole('button',{name:'所选版本'}).getAttribute('aria-pressed')).toBe('true'))
+ expect(mock.mock.calls.at(-1)?.[0]).toBe('/api/v1/admin/configurations/second-private-id')
+})
+it('filters configuration events by action and reason, refreshes in place',async()=>{
+ render(<ConfigurationsPanel onForbidden={forbidden}/>)
+ await findConfigurationButton('复制为草稿')
+ fireEvent.click(screen.getByRole('button',{name:'操作事件'}))
+ const history=within(screen.getByRole('region',{name:'配置操作事件'}))
+ fireEvent.click(history.getByRole('button',{name:'回退'}))
+ expect(history.queryByText('Synthetic baseline')).toBeNull()
+ fireEvent.click(history.getByRole('button',{name:'全部'}))
+ fireEvent.change(history.getByRole('searchbox'),{target:{value:'BASELINE'}})
+ fireEvent.click(history.getByRole('button',{name:'搜索'}))
+ fireEvent.click(history.getByRole('button',{name:'刷新'}))
+ await waitFor(()=>expect(mock.mock.calls.filter(([url])=>url.endsWith('/events'))).toHaveLength(2))
+ expect(history.getByText('Synthetic baseline')).toBeTruthy()
 })

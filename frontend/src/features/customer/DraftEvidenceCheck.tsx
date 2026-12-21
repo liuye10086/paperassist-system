@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import {captureApiSession} from '../../shared/api/client'
 import WritingNotice from '../manuscripts/WritingNotice'
 import {useEffect, useRef, useState} from 'react'
@@ -79,7 +81,7 @@ function CheckForm({base,revision,section,paragraph,part,citation}:Props) {
     }
   }
   return <div>
-    {history.loading && !history.data && <p role="status">{t('正在读取核对记录。')}</p>}
+    {history.loading && !history.data && <DelayedStatus>{t('正在读取核对记录。')}</DelayedStatus>}
     {history.data && (history.data.is_current === false ? <p>{t('历史稿件可查看该版本已保存的核对。')}</p> :
     history.data.can_submit === false ? <div>
       <p role="status">{t('暂时无法发起新的证据核对。')}</p>
@@ -97,8 +99,8 @@ function CheckForm({base,revision,section,paragraph,part,citation}:Props) {
       </WritingNotice>
       <button type="button" disabled={!ids.length || !sentence} onClick={() => void submit()}>{t('核对证据')}</button>
     </fieldset>)}
-    {notice && <p role="status">{t(notice)}</p>}
-    {error && <p role="alert">{t(error)}</p>}
+    {notice && <ActionToast tone={notice === '已提交证据核对。' ? 'success' : 'info'} onDismiss={() => setNotice('')}>{t(notice)}</ActionToast>}
+    {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
     {history.error && <p role="alert">{t(history.error)} <button type="button" onClick={history.refresh}>{t('重试')}</button></p>}
     {history.data?.items.map(c => <section key={c.id}><h5>{t('已保存的证据核对')}</h5>
       <p>{c.material.sentence}</p>

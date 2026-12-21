@@ -14,7 +14,7 @@ import {figureName,resultFileName,resultTableLabels} from '../bioinformatics/bio
 import ResultRowDetails from '../bioinformatics/ResultRowDetails'
 import {primaryColumns,resultCellText,resultColumnLabel,scientificColumns} from '../bioinformatics/resultColumns'
 import {quantitativeWarning} from './quantitative'
-import {useInsightRead} from './hooks'
+import {useInsightList,useInsightRead} from './hooks'
 import BulkComparisons from './BulkComparisons'
 import BulkResultEvidence from './BulkResultEvidence'
 import BulkEnrichmentResult,{BulkEnrichmentFigureResult} from './BulkEnrichmentResult'
@@ -197,7 +197,7 @@ function ResultTables({projectId,data,active,onResearch,onCurve}:{projectId:stri
  const labels:Record<string,string>={...bulkQColumns,...(isCellComparison(data)?cellCountLabels:{})}
  const columnLabel=(name:string)=>resultColumnLabel(name,t,labels)
  const curve = selected?.key==='enrichment_results'?onCurve:undefined
- const table = useInsightRead<TablePage>(selected?`${projectBase(projectId)}/bio-insight-results/${encodeURIComponent(data.id)}/tables/${encodeURIComponent(selected.key)}?page=${page}&page_size=50${query?'&search='+encodeURIComponent(query):''}`:'',active&&!!selected,true)
+ const table = useInsightList<TablePage>(selected?`${projectBase(projectId)}/bio-insight-results/${encodeURIComponent(data.id)}/tables/${encodeURIComponent(selected.key)}?page=${page}&page_size=50${query?'&search='+encodeURIComponent(query):''}`:'',active&&!!selected,true)
  const available=scientificColumns(table.data?.columns??[]).filter(name=>!bulk||name!=='model_id')
  // Wide count matrices and sample metadata use the same frozen unit ordering.
  const modelUnits=useMemo(()=>{
@@ -238,10 +238,10 @@ function ResultTables({projectId,data,active,onResearch,onCurve}:{projectId:stri
   {table.data&&<>
    <p>{t('完整文件总行数')} {table.data.total} · {t('搜索匹配')} {table.data.matched_total} · {t('原始文本值保持，0 与 NA 不互换。')}</p>
    {available.length>0&&<Field label="引用到研究发现的结果列" value={resultColumn} onChange={setColumn}>{available.map(name=><option key={name} value={name}>{columnLabel(name)}</option>)}</Field>}
-   <Paging page={page} size={50} total={table.data.matched_total} onPage={setPage}/>
+   <Paging page={table.data.page ?? page} size={50} total={table.data.matched_total} disabled={table.refreshing} onPage={setPage}/>
    <div className="field-table-scroll"><table className="field-table" aria-label={t(label)}>
     <thead><tr>{curve&&<th>{t('GSEA 曲线')}</th>}{columns.map(name=><th key={name}>{columnLabel(name)}</th>)}<th>{t('研究引用')}</th></tr></thead>
-    <tbody>{table.data.items.map((row,index)=>{
+    <tbody inert={table.refreshing}>{table.data.items.map((row,index)=>{
      const display=visibleRow(row)
      return <tr key={String(row.row_key??index)}>
      {curve&&<td>{typeof row.row_key==='string'&&row.row_key&&<button type="button"

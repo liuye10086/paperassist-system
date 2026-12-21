@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { apiFetch, captureApiSession, onApiSessionChanged } from '../../shared/api/client'
 import { validatePassword, passwordRule } from './authRequests'
@@ -114,7 +115,8 @@ export default function PasswordForm({ mode, onCancel, onSuccess }: Props) {
         <button className="button-primary" type="submit" disabled={busy}>{busy ? t("正在更新密码……") : mode === 'change' ? t("确认修改密码") : t("重置密码")}</button>
         <button className="button-quiet" type="button" onClick={() => { abort(); clearSecrets(); onCancel() }}>{mode === 'change' ? t("取消") : t("返回登录")}</button>
       </div>
-      {error && <p role="alert">{t(error)}</p>}
+      {error && (mode === 'change' ? <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>
+        : <p role="alert">{t(error)}</p>)}
     </form>
   </section>
 }

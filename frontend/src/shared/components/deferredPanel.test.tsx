@@ -13,7 +13,7 @@ it('loads on first visit, then keeps the draft when another section is active', 
   const {rerender} = render(<Editor active={false} />)
   expect(load).not.toHaveBeenCalled()
   rerender(<Editor active />)
-  expect(screen.getByRole('status').textContent).toBe('正在加载工作台……')
+  expect(screen.queryByRole('status')).toBeNull()
   const input = await screen.findByRole('textbox')
   fireEvent.change(input, {target: {value: 'revised title'}})
   rerender(<Editor active={false} />)

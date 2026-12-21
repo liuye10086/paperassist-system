@@ -1,5 +1,6 @@
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {afterEach, expect, it, vi} from 'vitest'
+import {ReadPreviews} from '../../shared/hooks/useReadPreview'
 import CustomerSciFigures from './CustomerSciFigures'
 
 const base = '/api/v1/projects/p1'
@@ -461,12 +462,44 @@ it('refreshes the library and drops only the original claimed by another tab', a
   expect(screen.getByRole('checkbox', {name:jpeg.filename})).toHaveProperty('checked', true)
 })
 
+it('keeps the last assembly visible on return without editing an outdated list', async () => {
+  const previews = new Map<string, unknown>()
+  const catalogue = (file: typeof png) => Response.json({available:page([file]), groups:page([]), has_pending:false})
+  let finish!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(catalogue(png))
+    .mockImplementationOnce(() => new Promise<Response>(resolve => {finish = resolve})))
+  const visit = () => render(<ReadPreviews.Provider value={previews}>
+    <CustomerSciFigures projectId="p1" registerLeaveGuard={() => () => {}} onContinue={vi.fn()} />
+  </ReadPreviews.Provider>)
+  const first = visit()
+  await screen.findByRole('checkbox', {name:png.filename})
+  first.unmount()
+  visit()
+  expect(screen.getByRole('checkbox', {name:png.filename})).toHaveProperty('disabled', true)
+  expect(screen.queryByText(/正在读取/)).toBeNull()
+  finish(catalogue(jpeg))
+  expect(await screen.findByRole('checkbox', {name:jpeg.filename})).toHaveProperty('disabled', false)
+  expect(screen.queryByRole('checkbox', {name:png.filename})).toBeNull()
+})
+
+it('delays and shares one status while both assembly panes load', async () => {
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})))
+  render(<CustomerSciFigures projectId="p1" registerLeaveGuard={() => () => {}} onContinue={vi.fn()} />)
+  expect(screen.queryByText(/正在读取/)).toBeNull()
+  expect(await screen.findByText('正在读取拼版列表……')).toBeTruthy()
+  expect(screen.getAllByText(/正在读取/)).toHaveLength(1)
+})
+
 it.each(['sci','thesis'] as const)('selects supported %s originals across pages, reorders panel labels, and retries the same save', async projectType => {
   const fetcher = serve(projectType)
   const original = await screen.findByRole('checkbox', {name:'image.png'})
   expect(screen.queryByText('实验笔记.docx')).toBeNull()
   fireEvent.click(original)
   fireEvent.click(within(screen.getByRole('navigation', {name:'原图分页'})).getByRole('button', {name:'下一页'}))
+  expect(screen.getByRole('checkbox', {name:'image.png'})).toBe(original)
+  expect(original).toHaveProperty('disabled', true)
+  expect(screen.queryByText('正在读取拼版列表……')).toBeNull()
+  expect(screen.queryByText('正在读取文件列表……')).toBeNull()
   fireEvent.click(await screen.findByRole('checkbox', {name:'blot.tif'}))
   const layout = screen.getByRole('combobox', {name:'拼版布局'})
   fireEvent.change(layout, {target:{value:'vertical'}})
@@ -503,7 +536,7 @@ it('allows moving to the template with no figures selected', async () => {
   const next = vi.fn()
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({available:page([]), groups:page([]), has_pending:false})))
   render(<CustomerSciFigures projectId="p1" registerLeaveGuard={() => () => {}} onContinue={next} />)
-  fireEvent.click(await screen.findByRole('button', {name:'下一步 模板设定和资源配置'}))
+  fireEvent.click(await screen.findByRole('button', {name:'下一步 论文模板与配图'}))
   await waitFor(() => expect(next).toHaveBeenCalledTimes(1))
 })
 
@@ -531,7 +564,7 @@ it('saves an original directly and waits for that saved figure before continuing
   expect(screen.queryByRole('combobox', {name:'拼版布局'})).toBeNull()
   fireEvent.click(screen.getByRole('button', {name:'保存为正图'}))
   await screen.findByText('正图正在生成，完成后可在资源配置中选用。')
-  const continueButton = screen.getByRole('button', {name:'下一步 模板设定和资源配置'})
+  const continueButton = screen.getByRole('button', {name:'下一步 论文模板与配图'})
   expect(continueButton).toHaveProperty('disabled', true)
   const post = fetcher.mock.calls.find(([, init]) => init?.method === 'POST')
   expect(JSON.parse(String(post?.[1]?.body))).toEqual({title:'image', file_ids:[png.id], columns:1})

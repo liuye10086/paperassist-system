@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import ActionToast from '../../shared/components/ActionToast'
 import { createArtifactSubmission, type ArtifactSubmission } from '../../shared/api/artifactSubmission'
 import { safeError, useI18n } from '../../shared/i18n'
 import ProjectCreateDialog from '../projects/ProjectCreateDialog'
@@ -129,14 +130,17 @@ export default function CustomerProjectCreate({ onCreated, onClose, onCheckout, 
   return <ProjectCreateDialog busy={busy} onClose={onClose} title={restored ? '修改项目信息' : '新建项目'}>
     <form className="project-form customer-project-form" noValidate aria-busy={busy} onSubmit={event => void create(event)}>
       <div className="project-fields">
-        <label>{t('项目类型')}<select value={projectType} disabled={locked}
+        <label><span className="customer-required-label">{t('项目类型')}</span><select required value={projectType} disabled={locked}
           onChange={event => change({ projectType: event.target.value as Project['project_type'] })}>
           {Object.entries(customerProjectTypeNames).map(([value, label]) =>
             <option value={value} key={value}>{t(label)}</option>)}
         </select></label>
-        <label>{t('项目名称')}<input required={!isThesis} value={draft.name} maxLength={120} readOnly={!!draft.submission} disabled={busy}
+        <label><span className={isThesis ? undefined : 'customer-required-label'}>{t('项目名称')}</span>
+          <input required={!isThesis} value={draft.name} maxLength={120} readOnly={!!draft.submission} disabled={busy}
           onChange={event => change({ name: event.target.value })} /></label>
-        <label>{t('研究目标')}<textarea required={!isThesis} value={draft.goal} maxLength={500} rows={3} readOnly={!!draft.submission} disabled={busy}
+        <label><span className={isThesis ? undefined : 'customer-required-label'}>{t('研究目标')}</span>
+          <textarea required={!isThesis} value={draft.goal} maxLength={500} rows={3} readOnly={!!draft.submission} disabled={busy}
+          placeholder={t('例如，比较两组样本的指标差异。')}
           onChange={event => change({ goal: event.target.value })} /></label>
       </div>
       {projectType === 'sci' && <SciSettingsFields draft={sci} disabled={locked} mode="create"
@@ -151,7 +155,8 @@ export default function CustomerProjectCreate({ onCreated, onClose, onCheckout, 
         {includeThesisRequirements && <ThesisBasicsFields draft={thesis} disabled={locked}
           onChange={value => change({thesis:value})} onError={setError}/>}
       </>}
-      {error && <p className="error-panel" role="alert">{t(error)}</p>}
+      {error && (draft.submission ? <p className="error-panel" role="alert">{t(error)}</p>
+        : <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>)}
       <div className="project-form-actions">
         <button type="submit" className="button-primary" disabled={busy}>
           {t(busy ? '正在创建……' : draft.submission ? '重试创建项目' : '创建项目')}

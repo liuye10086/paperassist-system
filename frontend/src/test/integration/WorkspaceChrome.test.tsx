@@ -24,8 +24,8 @@ afterEach(() => {cleanup();vi.unstubAllGlobals();window.history.replaceState(nul
 
 it.each([
   ['research', ['项目资料', '上传资料', '选择需求', '任务进度', '查看交付'], 'upload'],
-  ['sci', ['项目资料', '上传资料', '图件拼版', '模板设定和资源配置', '文献与初稿'], 'materials'],
-  ['thesis', ['项目资料', '上传资料', '图件拼版', '模板与资料整理', '文献与初稿'], 'materials'],
+  ['sci', ['项目资料', '上传资料', '图件拼版（可选）', '论文模板与配图', '文献与初稿'], 'materials'],
+  ['thesis', ['项目资料', '上传资料', '图件拼版（可选）', '模板与资料整理', '文献与初稿'], 'materials'],
 ] as const)('puts the numbered %s steps in the customer header', async (projectType, labels, uploadStep) => {
   const customerProject = { ...project, project_type: projectType }
   window.history.replaceState(null, '', `/#customer-project=${project.id}&step=details`)
@@ -48,7 +48,7 @@ it.each([
   expect(header.queryByText('我的项目')).toBeNull()
   const content = within(screen.getByRole('main'))
   const detailsHeading = content.getByRole('heading', { name: '项目资料', level: 1 })
-  const detailsNext = content.getByRole('button', { name: '下一步 上传资料' })
+  const detailsNext = await content.findByRole('button', { name: '下一步 上传资料' })
   expect(detailsHeading.classList.contains('visually-hidden')).toBe(true)
   expect(detailsHeading.closest('.customer-section')?.lastElementChild?.contains(detailsNext)).toBe(true)
 
@@ -79,7 +79,7 @@ it('keeps one project step navigation in the header and hides it when leaving th
   fireEvent.click(screen.getByRole('button',{name:'分配给我的项目'}))
   expect(within(header).queryByRole('navigation',{name:'项目操作步骤'})).toBeNull()
   expect(within(header).queryByText(project.name)).toBeNull()
-  expect(within(header).getByText('分配给我的项目')).toBeTruthy()
+  expect(within(header).queryByText('分配给我的项目')).toBeNull()
 })
 
 it('keeps analyst workspace actions in the account menu and retains the project',async()=>{
@@ -87,7 +87,7 @@ it('keeps analyst workspace actions in the account menu and retains the project'
   const account=screen.getByRole('button',{name:'账号'})
   const header=account.closest('header')!
   expect(account.textContent).toBe('A')
-  expect(screen.queryByRole('button',{name:'本人用量'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'我的存储'})).toBeNull()
   expect(screen.queryByRole('navigation',{name:'面包屑导航'})).toBeNull()
   expect(screen.queryByLabelText('服务运行提示')).toBeNull()
   expect(screen.queryByText('从一份数据开始')).toBeNull()
@@ -95,9 +95,9 @@ it('keeps analyst workspace actions in the account menu and retains the project'
   expect(screen.getByRole('combobox',{name:'界面语言'})).toBeTruthy()
   fireEvent.click(account)
   expect(screen.queryByRole('button',{name:'管理员'})).toBeNull()
-  fireEvent.click(screen.getByRole('button',{name:'本人用量'}))
+  fireEvent.click(screen.getByRole('button',{name:'我的存储'}))
   expect(account.getAttribute('aria-expanded')).toBe('false')
-  expect(screen.getByRole('heading',{name:'本人用量'})).toBeTruthy()
+  expect(screen.getByRole('heading',{name:'我的存储'})).toBeTruthy()
   expect(screen.queryByRole('navigation',{name:'项目操作步骤'})).toBeNull()
   expect(within(header).queryByText(project.name)).toBeNull()
   fireEvent.click(account)

@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import BioTaskLinks from './BioTaskLinks'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import {reviewHash} from '../reviews/reviewTypes'
@@ -56,6 +57,7 @@ export default function TaskPendingAction({ workspace, blocked, onChanged, activ
       onChanged()
     } finally { if (request.current === controller) request.current = null; if (active.current) setBusy(false) }
   }
+  const feedback = error && <ActionToast tone="error" active={viewActive} onDismiss={() => setError('')}>{t(error)}</ActionToast>
   const currentWait = wait?.status === 'open' ? wait : null
   const legacyModelWait = currentWait?.kind === 'budget_confirmation'
   const modelError = currentWait?.error_code ?? task.error_code ?? ''
@@ -67,12 +69,12 @@ export default function TaskPendingAction({ workspace, blocked, onChanged, activ
   if (task.task_type === 'review_ocr' && task.input_version.kind === 'ocr_review') return <OcrReviewWorkspace active={viewActive} registerLeaveGuard={registerLeaveGuard} projectId={task.project_id} fileId={task.input_version.source.file_id} parseId={task.input_version.source.parse_id} taskId={task.id} filename={workspace.source.filename} onUnavailable={onChanged} onPublished={onChanged}/>
   if (task.task_type === 'prepare_dataset') return <><PreparationReview active={viewActive} registerLeaveGuard={registerLeaveGuard} projectId={task.project_id} taskId={task.id} blocked={blocked} onChanged={onChanged} refreshKey={task.revision ?? 0} />
     {actions.includes('retry') && <button type="button" className="button-primary" disabled={!viewActive || blocked || busy} onClick={() => void perform('retry')}>{t('重试原任务')}</button>}
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}</>
+    {feedback}</>
   if(task.task_type==='analysis_recommendation'&&task.input_version.kind==='analysis_recommendation'&&task.input_version.source.kind==='prepared_dataset_version') return <RecommendationResult active={viewActive} key={task.id} projectId={task.project_id} taskId={task.id} source={task.input_version.source} disabled={blocked}/>
   if(task.task_type==='analysis_plan'&&task.input_version.kind==='analysis_plan'&&['analysis_plan_v4','analysis_plan_v5'].includes(task.input_version.workflow_version))return <RequirementReview active={viewActive} projectId={task.project_id} taskId={task.id} blocked={blocked} onChanged={onChanged}/>
   if (task.task_type === 'analysis_plan' && task.input_version.kind === 'analysis_plan') return <><AnalysisPlanReview active={viewActive} projectId={task.project_id} taskId={task.id} expectedInputVersion={task.input_version} blocked={blocked} onChanged={onChanged} refreshKey={task.revision ?? 0} />
     {actions.includes('retry') && <button type="button" className="button-primary" disabled={!viewActive || blocked || busy} onClick={() => void perform('retry')}>{t('重试原任务')}</button>}
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}</>
+    {feedback}</>
   if (customerView) return <section className="task-pending" aria-label={t('任务处理')}>
     {task.input_version.kind==='review_round_plan'&&<a href={reviewHash(task.project_id,task.input_version.round_id)}>{t('返回本轮意见计划')}</a>}
     {currentWait && <p className="warning-panel">{t(currentWait.kind === 'literature_model_authorization' || currentWait.kind === 'literature_configuration' ? customerLiterature : customerChecking)}</p>}
@@ -80,7 +82,7 @@ export default function TaskPendingAction({ workspace, blocked, onChanged, activ
       <div className="task-actions">{actions.map(operation => <button key={operation} type="button" className="button-primary" disabled={!viewActive || blocked || busy}
         onClick={() => void perform(operation)}>{t(operation === 'cancel' ? '取消任务' : operation === 'retry' ? '重试原任务' : '继续原任务')}</button>)}</div></>}
     {busy && <p role="status">{t('正在提交任务操作……')}</p>}
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
+    {feedback}
   </section>
   return <section className="task-pending" aria-label={t('任务处理')}>
     {task.input_version.kind==='review_round_plan'&&<><a href={reviewHash(task.project_id,task.input_version.round_id)}>{t('返回本轮意见计划')}</a><p className="warning-panel">{t('计划保存成功仅代表计划已持久保存；待确认、待材料的意见仍未完成。')}</p></>}
@@ -95,6 +97,6 @@ export default function TaskPendingAction({ workspace, blocked, onChanged, activ
         onClick={() => void perform(operation)}>{t(operation === 'cancel' ? '取消任务' : operation === 'retry' ? '重试原任务'
           : currentWait?.kind === 'remote_observation' ? '查询原回执一次' : resumeNarrative ? '继续生成详细解读' : '继续原任务')}</button>)}</div></>}
     {busy && <p role="status">{t('正在提交任务操作……')}</p>}
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
+    {feedback}
   </section>
 }

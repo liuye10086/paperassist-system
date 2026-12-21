@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {STANDARD_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
 import { useEffect, useRef, useState } from 'react'
 import { apiFetch, captureApiSession } from '../../shared/api/client'
@@ -5,7 +6,8 @@ import { apiError, isLocale, safeError, useI18n, type Locale } from '../../share
 import { isProject, type Project } from './projectTypes'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from './useDraftLeaveGuard'
 
-export default function ProjectLanguage({ project, onUpdated, disabled, onBusyChange, registerLeaveGuard }: {
+export default function ProjectLanguage({ project, onUpdated, disabled, onBusyChange, registerLeaveGuard, customer }: {
+  customer?: boolean
   project: Project; onUpdated: (value: Project) => void; disabled: boolean; onBusyChange: (value: boolean) => void
   registerLeaveGuard?: RegisterLeaveGuard
 }) {
@@ -56,8 +58,8 @@ export default function ProjectLanguage({ project, onUpdated, disabled, onBusyCh
         <option value="zh-CN">{t('简体中文')}</option><option value="en">{t('英语')}</option>
       </select>
     </label>
-    <button type="submit" disabled={disabled || busy || uncertain || draft === saved}>{t(busy ? '正在保存……' : '保存输出语言')}</button>
+    {(!customer || draft !== saved) && <button type="submit" disabled={disabled || busy || uncertain || draft === saved}>{t(busy ? '正在保存……' : '保存输出语言')}</button>}
     {uncertain && <button type="button" disabled={busy || disabled} onClick={() => void submit(true)}>{t('重新读取项目')}</button>}
-    {error && <p role="alert">{t(error)}</p>}
+    {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
   </form>
 }

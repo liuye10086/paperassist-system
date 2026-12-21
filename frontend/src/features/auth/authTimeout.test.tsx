@@ -143,9 +143,11 @@ it('sends throttled activity only for trusted foreground interaction and respect
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => url.endsWith('/me') ? Response.json(session) : activity(url, init)))
   try {
     mount()
-    await screen.findByText('Private workspace')
+    const workspace = await screen.findByText('Private workspace')
     vi.useFakeTimers()
-    act(() => vi.advanceTimersByTime(60_000))
+    act(() => vi.advanceTimersByTime(20 * 60_000))
+    fireEvent.focus(window)
+    fireEvent(document, new Event('visibilitychange'))
     fireEvent.keyDown(document, { key: 'a' })
     const handle = registered.mock.calls.find(([type]) => type === 'keydown')?.[1] as EventListener
     const trusted = { isTrusted: true } as Event
@@ -155,6 +157,9 @@ it('sends throttled activity only for trusted foreground interaction and respect
     visibility.mockReturnValue('visible')
     await act(async () => { handle(trusted); handle(trusted) })
     expect(activity).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Private workspace')).toBe(workspace)
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/auth/me'))).toHaveLength(1)
     expect(activity).toHaveBeenCalledWith('/api/v1/auth/activity', expect.objectContaining({ method: 'POST', body: '{}' }))
     expect(new Headers(activity.mock.calls[0][1]?.headers).get('X-CSRF-Token')).toBe('synthetic-token')
     await act(async () => { vi.advanceTimersByTime(60_000); handle(trusted) })

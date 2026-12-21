@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {clusterColor,clusterIndex,UNKNOWN_CLUSTER_COLOR,EXCLUDED_SPOT_COLOR} from './clusterColors'
 import {useBioRead,useBioImage} from './spatialHooks'
 import {useState,type MouseEvent,type ReactNode} from 'react'
@@ -28,7 +29,7 @@ export default function BioSpatialResult({projectId,result,onNavigate,registerLe
   <ModuleView id="map" title={t('空间预览')}>
    {read.error&&<p role="alert">{t(read.error)}</p>}
    {read.value?.coordinate_space==='fullres'?<BioSpatialCanvas projectId={projectId} coordinates={read.value}/>
-    :!read.error&&<p role="status">{t('正在读取固定版本……')}</p>}
+    :!read.error&&<DelayedStatus>{t('正在读取固定版本……')}</DelayedStatus>}
   </ModuleView>
   <ModuleView id="annotation" title={t('人工注释')}>
    {!editing?<button type="button" onClick={()=>setEditing(true)}>{t('编辑人工区域与 cluster 标签')}</button>

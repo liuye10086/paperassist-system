@@ -1,6 +1,7 @@
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {afterEach, expect, it, vi} from 'vitest'
 import CustomerSciResources from './CustomerSciResources'
+import {ReadPreviews} from '../../shared/hooks/useReadPreview'
 
 const path = '/api/v1/projects/p1/sci-resources'
 const chapters = [{id:'results', label:'结果'}, {id:'discussion', label:'讨论'}]
@@ -28,9 +29,9 @@ function open(initial: Placement[], conflict = false, projectType: 'sci' | 'thes
   })
   vi.stubGlobal('fetch', fetcher)
   const next = vi.fn()
-  const shared = {projectId:'p1', registerLeaveGuard:() => () => {}, onFigures:vi.fn()}
+  const shared = {projectId:'p1', registerLeaveGuard:() => () => {}, onFigures:vi.fn(), onTemplate:vi.fn()}
   render(projectType === 'thesis' ? <CustomerSciResources {...shared} projectType="thesis" onSaved={next}/>
-    : <CustomerSciResources {...shared} onTemplate={vi.fn()} onContinue={next}/>)
+    : <CustomerSciResources {...shared} onContinue={next}/>)
   return {fetcher, next}
 }
 
@@ -121,15 +122,26 @@ it('requires explicit repair of an obsolete chapter and retains edits across a r
   expect(writes.map(([, init]) => JSON.parse(String(init?.body)).expected_revision)).toEqual([5,6])
 })
 
-it('keeps the thesis composer accessible while a school template is unavailable', async () => {
-  const compose = vi.fn()
+it('directs the customer to the missing school template before choosing chapters for figures', async () => {
+  const template = vi.fn()
   const fetcher = vi.fn(async () => Response.json({revision:1, template_id:null, chapters:[], figures:[figures[0]], placements:[]}))
   vi.stubGlobal('fetch', fetcher)
-  render(<CustomerSciResources projectType="thesis" projectId="p1" registerLeaveGuard={() => () => {}} onFigures={compose} />)
+  render(<CustomerSciResources projectType="thesis" projectId="p1" registerLeaveGuard={() => () => {}} onFigures={vi.fn()} onTemplate={template} />)
   await screen.findByText('请先采用学校模板。')
   expect(screen.queryByRole('button', {name:'保存资源配置'})).toBeNull()
-  fireEvent.click(screen.getByRole('button', {name:'前往图件拼版'}))
-  expect(compose).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', {name:'前往学校模板'}))
+  expect(template).toHaveBeenCalledOnce()
+})
+
+it('does not repeat a previous missing-template instruction while checking the latest selection', async () => {
+  const previews = new Map([['/api/v1/projects/p1/thesis-figure-resources',
+    {revision:1,template_id:null,chapters:[],figures:[],placements:[]}]])
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({revision:2,template_id:'template1',chapters,figures,placements:[]})))
+  render(<ReadPreviews.Provider value={previews}>
+    <CustomerSciResources projectType="thesis" projectId="p1" registerLeaveGuard={() => () => {}} onFigures={vi.fn()} onTemplate={vi.fn()} />
+  </ReadPreviews.Provider>)
+  expect(screen.queryByText('请先采用学校模板。')).toBeNull()
+  expect(await screen.findByText('主图甲')).toBeTruthy()
 })
 
 it('lets the customer clear the last thesis placement when its figure is unavailable', async () => {
@@ -138,7 +150,7 @@ it('lets the customer clear the last thesis placement when its figure is unavail
   const fetcher = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'PUT' ?
     Response.json({...state,revision:6,placements:[]}) : Response.json(state))
   vi.stubGlobal('fetch', fetcher)
-  render(<CustomerSciResources projectType="thesis" projectId="p1" registerLeaveGuard={() => () => {}} onFigures={vi.fn()} />)
+  render(<CustomerSciResources projectType="thesis" projectId="p1" registerLeaveGuard={() => () => {}} onFigures={vi.fn()} onTemplate={vi.fn()} />)
   expect((await screen.findByRole('alert')).textContent).toContain('请为失效的图件配置重新指定章节，或设为未选用。')
   const chapter = screen.getByRole('combobox', {name:/入稿章节 原配图/})
   fireEvent.change(chapter, {target:{value:''}})

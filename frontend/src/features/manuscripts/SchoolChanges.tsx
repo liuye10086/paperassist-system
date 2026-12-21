@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {systemCheckText} from '../../shared/i18n/systemChecks'
 import {useManuscriptDraft} from './useManuscriptDraft'
 import {useCallback,useEffect,useRef,useState} from 'react'
@@ -110,7 +111,7 @@ function ChangePanel({projectId,manuscriptId,version,currentRevision,active,temp
  const versionLabel=(revision:number)=><VersionLabel revision={revision} savedAt={[version,...versions].find(v=>v.revision===revision)?.created_at??''}/>
  return <section hidden={!active} className="manuscript-panel school-changes" aria-label={t(title)}>
   <header><h3>{t(title)}</h3>{templateOnly?<p>{versionLabel(version.revision)} · {t('迁移后另存为新的一版，原稿保持不变。')}</p>:<p>{t('基于固定版本 {revision}；另存新版本，保留原稿与原导出。',{revision:version.revision})}</p>}<button type="button" disabled={busy||blocked} onClick={()=>setRefresh(n=>n+1)}>{t(templateOnly?'刷新':'刷新版本输入')}</button></header>
-  {error&&<p role="alert" className="error-panel">{t(error)}</p>}
+  {error&&<ActionToast tone="error">{t(error)}</ActionToast>}
   {blocked?<p role="alert">{t('会话或项目访问已变化，请重新打开项目。')}</p>:<>
    <fieldset disabled={busy}><legend>{t('按新模板另存版本')}</legend><p>{templateOnly?t('已下载的 Word 保持原样；第 {N} 版要按新模板导出，需要先把稿件迁移到新模板。',{N:version.revision}):t('新绑定仅影响新建稿；历史稿继续使用原模板。')}</p>
     <label>{t(templateOnly?'选择新模板':'迁移目标模板')}<select value={target} onChange={e=>setTarget(e.target.value)}><option value="">{t(templateOnly?'请选择要改用的学校模板':'请选择已确认模板')}</option>{templates.filter(item=>item.confirmation!.id!==currentConfirmation).map(item=><option key={item.id} value={item.confirmation!.id}>{templateLabel(item)}</option>)}</select></label>

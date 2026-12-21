@@ -91,6 +91,19 @@ def test_upgrade_tags_only_previous_projects(postgres_migration_config):
         )
 
 
+def test_billing_admin_can_identify_accounts_and_projects_without_research_details():
+    buyer, admin = signed_in('customer'), signed_in('admin')
+    item = ok(order(buyer, draft(buyer, dict(ANALYSIS, research_topic='PRIVATE TOPIC'))))
+    pid = ok(act(buyer, item, 'declare'))['project_id']
+    ok(act(admin, item, 'verify', True, transaction_id='test-receipt'))
+    history = ok(admin.get(f"{A}/orders/{item['id']}/audit"))['items']
+    assert any(row['actor_email'] == 'buyer-admin@billing.test' for row in history)
+    events = ok(admin.get(A + '/audit', params={'project_id':pid}))['items']
+    assert any(row['project_name'] == 'Study' and row['user_email'] == 'buyer-customer@billing.test' for row in events)
+    assert 'PRIVATE TOPIC' not in str(events)
+    assert 'actor_email' in ok(admin.get(f'{A}/projects/{pid}/ledger'))['items'][0]
+
+
 def test_both_channels_all_products_access_and_snapshot():
     buyer, admin, other = signed_in('customer'), signed_in('admin'), signed_in('customer', 'other')
     for index, (body, plan, channel, price) in enumerate(

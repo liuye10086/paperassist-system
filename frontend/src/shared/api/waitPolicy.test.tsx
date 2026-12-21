@@ -1,5 +1,6 @@
 import {STANDARD_REQUEST_TIMEOUT_MS,RESEARCH_REQUEST_TIMEOUT_MS} from './requestTimeouts'
 import {act,cleanup,render,screen} from '@testing-library/react'
+import {lazy} from 'react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {taskRequest} from '../../features/tasks/taskApi'
 import {intakeRequest} from '../../features/research-intake/api'
@@ -18,8 +19,38 @@ it.each(['task','intake'])('accepts a twenty-second %s response under the ordina
 it.each(['task','intake','research'])('aborts %s only at its final bounded deadline',async kind=>{
  const deadline=kind==='research'?RESEARCH_REQUEST_TIMEOUT_MS:STANDARD_REQUEST_TIMEOUT_MS,fetch=responseAfter(deadline+1000),controller=new AbortController();const p=(kind==='task'?taskRequest('/api/v1/projects/p/tasks',controller,valid,'Read failed'):kind==='intake'?intakeRequest('/api/v1/projects/p/research-intake'):researchRequest('/api/v1/projects/p/research-reports')).catch(error=>error);await vi.advanceTimersByTimeAsync(deadline-1);expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(false);await vi.advanceTimersByTimeAsync(1);expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);expect(await p).toBeInstanceOf(Error)
 })
-it('keeps restore visibly waiting after twenty seconds and accepts the confirmed session',async()=>{
- responseAfter(20000,{user:{id:'slow-user',email:'slow@example.test',role:'user'},csrf_token:'confirmed'});render(<AuthBoundary><p>Confirmed workspace</p></AuthBoundary>);expect(screen.getByText('连接较慢时可能需要数分钟，请保持页面打开。')).toBeDefined();await act(()=>vi.advanceTimersByTimeAsync(16000));expect(screen.queryByRole('alert')).toBeNull();expect(screen.queryByText('Confirmed workspace')).toBeNull();await act(()=>vi.advanceTimersByTimeAsync(4000));expect(screen.getByText('Confirmed workspace')).toBeDefined()
+it('delays the loading indicator and only opens the workspace after a slow restore succeeds', async () => {
+  responseAfter(20000, {user:{id:'slow-user',email:'slow@example.test',role:'user'},csrf_token:'confirmed'})
+  render(<AuthBoundary><p>Confirmed workspace</p></AuthBoundary>)
+  await act(() => vi.advanceTimersByTimeAsync(449))
+  expect(screen.queryByRole('status')).toBeNull()
+  await act(() => vi.advanceTimersByTimeAsync(1))
+  expect(screen.getByRole('status').textContent).toBe('正在加载工作台……')
+  expect(document.querySelector('.auth-page')).toBeNull()
+  await act(() => vi.advanceTimersByTimeAsync(15550))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByText('Confirmed workspace')).toBeNull()
+  await act(() => vi.advanceTimersByTimeAsync(4000))
+  expect(screen.getByText('Confirmed workspace')).toBeDefined()
+  expect(screen.queryByRole('status')).toBeNull()
+})
+
+it.each([300, 800])('shares one loading delay across a %d ms session restore and the lazy workspace', async restoreMs => {
+  responseAfter(restoreMs, {user:{id:'slow-user',email:'slow@example.test',role:'user'},csrf_token:'confirmed'})
+  const Workspace = lazy(async () => {
+    await new Promise(resolve => window.setTimeout(resolve, 1000))
+    return { default: () => <p>Loaded workspace</p> }
+  })
+  render(<AuthBoundary><Workspace /></AuthBoundary>)
+  await act(() => vi.advanceTimersByTimeAsync(Math.min(restoreMs, 449)))
+  expect(screen.queryByRole('status')).toBeNull()
+  await act(() => vi.advanceTimersByTimeAsync(450 - Math.min(restoreMs, 449)))
+  expect(screen.getByRole('status').textContent).toBe('正在加载工作台……')
+  if (restoreMs > 450) await act(() => vi.advanceTimersByTimeAsync(restoreMs - 450))
+  expect(screen.getAllByRole('status')).toHaveLength(1)
+  await act(() => vi.advanceTimersByTimeAsync(1000))
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.getByText('Loaded workspace')).toBeDefined()
 })
 
 it.each(['task','intake','research'])('keeps the original %s request waiting past the former bound and accepts its late result',async kind=>{

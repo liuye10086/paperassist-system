@@ -49,6 +49,31 @@ it('preserves the exact artifact deep link through login',async()=>{
   expect(mock.mock.calls.filter(([url])=>url==='/api/v1/auth/login')).toHaveLength(1)
  }finally{window.history.replaceState(null,'',original)}
 })
+it('delays the initial wait without flashing unknown health or a missing sample', async () => {
+ let finish!: (response: Response) => void
+ mock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
+ render(<RuntimeStatus onForbidden={forbidden}/>)
+ expect(screen.getByRole('button', {name: '刷新'})).toHaveProperty('disabled', true)
+ expect(screen.queryByRole('status')).toBeNull()
+ expect(screen.queryAllByText('未知')).toHaveLength(0)
+ await act(async () => vi.advanceTimersByTime(500))
+ expect(screen.getByRole('status').textContent).toBe('正在读取运营信息……')
+ await act(async () => finish(Response.json(sample())))
+ expect(screen.queryByRole('status')).toBeNull()
+ expect(screen.getAllByText('健康')).toHaveLength(4)
+})
+it('keeps a recent sample visible while returning to the panel', async () => {
+ const view = render(<RuntimeStatus onForbidden={forbidden}/>)
+ await flush()
+ const queue = screen.getByRole('region', {name:'任务队列'})
+ view.rerender(<RuntimeStatus onForbidden={forbidden} active={false}/>)
+ vi.setSystemTime(new Date(now.getTime() + 5_000))
+ mock.mockImplementationOnce(() => new Promise(() => {}))
+ view.rerender(<RuntimeStatus onForbidden={forbidden}/>)
+ expect(screen.queryByRole('status')).toBeNull()
+ expect(screen.getByRole('region', {name:'任务队列'})).toBe(queue)
+ expect(screen.getAllByText('健康')).toHaveLength(4)
+})
 it('expires old health immediately when resuming active or visible after the clock was paused',async()=>{
  const visibility=vi.spyOn(document,'visibilityState','get')
  try{
@@ -62,12 +87,12 @@ it('expires old health immediately when resuming active or visible after the clo
    vi.setSystemTime(new Date(now.getTime()+60_000))
    if(paused==='active')view.rerender(<RuntimeStatus onForbidden={forbidden}/>)
    else{visibility.mockReturnValue('visible');fireEvent(document,new Event('visibilitychange'))}
-   expect(screen.getByText('尚无有效采样，运行事实未知。')).toBeTruthy()
+   expect(screen.getByText('采样已过期。')).toBeTruthy()
    expect(screen.queryByText('健康')).toBeNull();expect(screen.queryByText('startup-config')).toBeNull()
-   expect(within(screen.getByRole('region',{name:'任务队列'})).queryByText('0')).toBeNull()
-   expect(screen.getByText(`运行采样时间：${now.toISOString()}`)).toBeTruthy()
+   expect(screen.queryByRole('region',{name:'任务队列'})).toBeNull()
+   expect(screen.getByText('最近采样').parentElement?.textContent).toContain(now.toLocaleString('zh-CN'))
    await act(async()=>vi.advanceTimersByTime(1_000))
-   expect(screen.getByText('采样已陈旧，运行事实未知。')).toBeTruthy();expect(screen.queryByText('健康')).toBeNull()
+   expect(screen.getByText('采样已过期。')).toBeTruthy();expect(screen.queryByText('健康')).toBeNull()
    view.unmount()
   }
  }finally{visibility.mockRestore()}
@@ -104,20 +129,57 @@ it('shows observed zero separately from unknown, coverage, identities and desire
  render(<RuntimeStatus onForbidden={forbidden}/>);await flush()
  expect(within(screen.getByRole('region',{name:'任务队列'})).getByText('0')).toBeTruthy()
  expect(within(screen.getByRole('region',{name:'任务失败覆盖'})).getByText('0 / 0')).toBeTruthy()
- expect(screen.getByText('仅统计窗口内最后更新的终态任务；历史缺失不代表零。')).toBeTruthy()
+ expect(screen.getByText('按终态任务的最后更新时间统计。')).toBeTruthy()
  expect(screen.queryByRole('region',{name:'用户预算观测'})).toBeNull()
- expect(screen.getByText('仅数据所在文件系统。')).toBeTruthy()
+ expect(screen.getByText('限流次数 / 响应数')).toBeTruthy()
+ expect(screen.queryByText(/429/)).toBeNull()
+ expect(screen.getByText('0 B')).toBeTruthy()
+ expect(screen.getByText('100 B')).toBeTruthy()
  expect(document.body.textContent).not.toMatch(/desired-config|startup-config|a{64}|b{64}/)
- expect(screen.getByText('期望并发数')).toBeTruthy();expect(screen.getByText('已证实实际并发数')).toBeTruthy()
+ expect(screen.getByText('期望并发数')).toBeTruthy();expect(screen.getByText('实际并发数')).toBeTruthy()
  expect(screen.getByText('等待显式重启')).toBeTruthy();expect(screen.queryByRole('button',{name:/重启/})).toBeNull()
  expect(mock.mock.calls[0][0]).toBe('/api/v1/admin/runtime/status')
+})
+it('refreshes on demand without overlapping requests or resetting scheduled polling', async () => {
+ render(<RuntimeStatus onForbidden={forbidden}/>); await flush()
+ await act(async () => vi.advanceTimersByTime(5_000))
+ let finish!: (value: Response) => void
+ mock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
+ const refresh = screen.getByRole('button', { name: '刷新' })
+ fireEvent.click(refresh)
+ expect(refresh).toHaveProperty('disabled', true)
+ fireEvent.click(refresh)
+ expect(mock).toHaveBeenCalledTimes(2)
+ await act(async () => finish(Response.json({ ...sample(), queue: { queued_count: 2, oldest_pending_age_seconds: 90 } })))
+ expect(refresh).toHaveProperty('disabled', false)
+ expect(within(screen.getByRole('region', { name: '任务队列' })).getByText(/1.5\s*分钟/)).toBeTruthy()
+ await act(async () => vi.advanceTimersByTime(10_000))
+ expect(mock).toHaveBeenCalledTimes(3)
+ expect(screen.getByText('无排队任务')).toBeTruthy()
+})
+it('formats capacity and local times while hiding expired service and provider readings', async () => {
+ const stale = new Date(now.getTime() - 46_000).toISOString()
+ mock.mockResolvedValueOnce(Response.json({
+  ...sample(),
+  services: { ...sample().services, worker: { ...healthy, observed_at: stale } },
+  disk: { ...sample().disk, free_bytes: 1536 * 1024 ** 2, total_bytes: 1024 ** 4 },
+  external_limits: { observed_at: stale, window_seconds: 60, observed_calls: 9, observed_429: 3, coverage: 'recorded_provider_responses' },
+ }))
+ render(<RuntimeStatus onForbidden={forbidden}/>); await flush()
+ expect(screen.getByText('1.5 GiB')).toBeTruthy()
+ expect(screen.getByText('1 TiB')).toBeTruthy()
+ expect(screen.getByText('可用 0.15%')).toBeTruthy()
+ expect(document.body.textContent).not.toMatch(/T05:00:00|T04:00:00|3 \/ 9/)
+ expect(screen.getAllByText('健康')).toHaveLength(3)
+ expect(screen.getByText('实际并发数').nextElementSibling?.textContent).toBe('未知')
+ expect(screen.queryByText('等待显式重启')).toBeNull()
 })
 it('expires an old green sample independently while the next request hangs and aborts on inactive',async()=>{
  const view=render(<RuntimeStatus onForbidden={forbidden}/>);await flush()
  let signal:AbortSignal|undefined
  mock.mockImplementation((_url:string,init:RequestInit)=>{signal=init.signal as AbortSignal;return new Promise(()=>{})})
  await act(async()=>{vi.advanceTimersByTime(46_000)})
- expect(screen.getByText('采样已陈旧，运行事实未知。')).toBeTruthy()
+ expect(screen.getByText('采样已过期。')).toBeTruthy()
  expect(screen.queryByText('健康')).toBeNull();expect(screen.queryByText('startup-config')).toBeNull()
  view.rerender(<RuntimeStatus onForbidden={forbidden} active={false}/>);expect(signal?.aborted).toBe(true)
  const calls=mock.mock.calls.length;await act(async()=>vi.advanceTimersByTime(60_000));expect(mock).toHaveBeenCalledTimes(calls)
@@ -125,7 +187,7 @@ it('expires an old green sample independently while the next request hangs and a
 it('does not display malformed counters, missing observations or unproved effective concurrency as healthy',async()=>{
  mock.mockResolvedValue(Response.json({...sample(),coverage:{...sample().coverage,status:'unknown',observed_at:null},queue:null,failures:null,budgets:null,disk:null,concurrency:{...sample().concurrency,effective:null,pending_restart:null,effective_configuration_id:null,effective_configuration_sha256:null}}))
  render(<RuntimeStatus onForbidden={forbidden}/>);await flush()
- expect(screen.getByText('尚无有效采样，运行事实未知。')).toBeTruthy();expect(screen.queryByText('健康')).toBeNull();expect(screen.queryByText('startup-config')).toBeNull()
+ expect(screen.getByText('暂无有效采样。')).toBeTruthy();expect(screen.queryByText('健康')).toBeNull();expect(screen.queryByText('startup-config')).toBeNull()
 })
 it('revokes private data on forbidden and session change and ignores delayed old responses',async()=>{
  forbidden.mockClear();mock.mockResolvedValue(Response.json({detail:{code:'forbidden'}},{status:403}))
@@ -170,7 +232,9 @@ it('renders unknown, stale, failures and restart metadata in English without exp
  setLocale('en');mock.mockResolvedValue(Response.json({...sample(),failures:{...sample().failures,failed:1,denominator:2,ratio:0.5}}))
  render(<RuntimeStatus onForbidden={forbidden}/>);await flush()
  expect(screen.getByText('Awaiting explicit restart')).toBeTruthy();expect(screen.getByText('50.00%')).toBeTruthy()
- expect(screen.getByText('Recorded provider responses only; this is not a provider rate ceiling.')).toBeTruthy()
+ expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy()
+ expect(screen.getByText('Recorded provider responses only.')).toBeTruthy()
+ expect(document.body.textContent).not.toMatch(/[\u3400-\u9fff]/)
  mock.mockResolvedValue(Response.json({secret:'SECRET'},{status:500}));await act(async()=>vi.advanceTimersByTime(15_000))
- expect(screen.getByText('Runtime status could not be read; observations are unknown.')).toBeTruthy();expect(screen.queryByText('SECRET')).toBeNull()
+ expect(screen.getByText('Runtime status is unavailable. Refresh to try again.')).toBeTruthy();expect(screen.queryByText('SECRET')).toBeNull()
 })

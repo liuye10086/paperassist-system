@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import IllustratedReportStep from '../reports/IllustratedReportStep'
 import { useAnalysisLeaveGuard } from '../analysis/analysisActivityContext'
 import SourceSummary from '../analysis/SourceSummary'
@@ -233,7 +235,7 @@ function ExplanationPanel({ base, runId, revision, figureId, canGenerate, canExp
       <p className="muted">{t('仅发送已核验的统计摘要、图表信息和所选名称。原始工作簿和图片不会发送。')}</p>
       <ArtifactCost config={config}/>
     </>}
-    {!config && !configError && <p role="status">{t("正在读取解释 OpenAI 配置……")}</p>}
+    {!config && !configError && <DelayedStatus>{t("正在读取解释 OpenAI 配置……")}</DelayedStatus>}
     {config && !config.configured && <p className="warning-panel">{t(apiError({ code: config.message_code ?? 'openai_not_configured', params: config.message_params }, '请联系管理员配置 OpenAI API。'))}</p>}
     {configError && <p role="alert" className="error-panel">{t(configError)}</p>}
     {(!config?.configured || configError) && <button type="button" onClick={reloadConfig}>{t("重新读取解释 OpenAI 配置")}</button>}
@@ -257,12 +259,12 @@ function ExplanationPanel({ base, runId, revision, figureId, canGenerate, canExp
     </div>
     {previewing && <div className="external-send-review" aria-busy="true"><p role="status">{t('正在核对发送资料……')}</p><button type="button" onClick={clearReview}>{t('取消')}</button></div>}
     {review && <ExternalSendReview disclosure={review.disclosure} disabled={!allowed} onCancel={clearReview} onConfirm={confirmation => void generate(confirmation)} />}
-    {loading && <p role="status">{t("正在读取解释……")}</p>}
+    {loading && <DelayedStatus>{t("正在读取解释……")}</DelayedStatus>}
     {(submitting || running) && <p role="status">{task ? t(task.status === 'queued' ? '解释任务已排队，可继续浏览工作台。' : task.status === 'succeeded' ? '正在读取已保存的解释……' : '正在生成解释，可继续浏览工作台。')
       : state?.job ? t(apiError({ code: state.job.message_code ?? `task_${state.job.status}`, params: state.job.message_params }, '任务状态暂不可用。')) : t("正在提交 OpenAI 解释任务，请稍候……")}</p>}
     {(retry || resume) && task?.error_code && <p role="status">{t(apiError({ code: task.error_code }, '任务状态暂不可用。'))}</p>}
     {retry && !task && state?.job && <p role="status">{t(apiError({ code: state.job.message_code ?? `task_${state.job.status}`, params: state.job.message_params }, '任务状态暂不可用。'))}</p>}
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
+    {error && (state ? <ActionToast tone="error">{t(error)}</ActionToast> : <p role="alert" className="error-panel">{t(error)}</p>)}
     {explanation && <>
       <p className="artifact-status">{t(current ? "当前结果" : "历史结果")}</p>
       {explanation.sections.map(section => <section className="explanation-section" key={section.key}>

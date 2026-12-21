@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {isTabularProcessedSource,type TabularFigure} from './tabularContracts'
 import {defaultTranscriptomePanel} from '../bio-insights/bulk'
 import NativeDeliveryArtifact,{type NativeDeliveryTarget} from '../analyst/NativeDeliveryArtifact'
@@ -86,7 +87,7 @@ export default function BioFigureDetail({projectId,figureId,onNavigate,registerL
    </div>
   </header>
   {read.error&&<p role="alert">{t(read.error)}</p>}
-  {!figure&&!read.error&&<p role="status">{t('正在读取固定版本……')}</p>}
+  {!figure&&!read.error&&<DelayedStatus>{t('正在读取固定版本……')}</DelayedStatus>}
   {figure&&<>
    {!published&&<div className="bio-result-toolbar"><p role="status">{t(figure.task?.status==='failed'
     ?'运行失败；原件和历史版本保留。':'单图任务已建立，尚无正式图片。')}</p>

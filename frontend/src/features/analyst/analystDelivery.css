@@ -33,7 +33,9 @@
 .analyst-delivery-bar { justify-content: space-between; }
 .analyst-delivery-bar > p, .analyst-delivery-hint, .analyst-delivery-bar small { color: var(--muted-foreground); }
 .analyst-delivery-module { display: grid; gap: 12px; }
-.analyst-delivery-footer { margin-top: auto; padding: 8px 0 2px; }
+.analyst-delivery-footer { margin-top: auto; padding: 8px 0 2px; justify-content: flex-end; }
+.analyst-delivery-published { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.analyst-delivery-published .status-badge { --status-surface: var(--success-soft); --status-ink: var(--success); }
 .analyst-delivery-panel button:focus-visible, .analyst-delivery-panel input:focus-visible { outline-offset: 1px; }
 .analyst-delivery-panel fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
 .analyst-delivery-candidates { min-height: 0; overflow: auto; overscroll-behavior: contain; }
@@ -104,16 +106,18 @@
 .analyst-delivery-completeness.is-complete { --status-surface: var(--success-soft); --status-ink: var(--success); }
 .analyst-delivery-members { list-style: none; padding: 0; margin: 0; }
 .analyst-delivery-members li + li { margin-top: 4px; }
-.analyst-delivery-history .analyst-card { margin: 0; background: transparent; }
-.analyst-delivery-history .analyst-card-heading { align-items: center; }
+.analyst-delivery-history .analyst-card { margin: 0; padding: 0; border: none; background: transparent; }
 .analyst-delivery-history .analyst-publication {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 4px 16px;
-  padding: 6px 0;
+  gap: 8px 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  overflow-wrap: anywhere;
 }
-.analyst-delivery-history .analyst-feedback-list { flex-basis: 100%; }
+.analyst-publication > time { margin-inline-start: auto; }
+.analyst-delivery-history .analyst-feedback-list { flex-basis: 100%; padding-inline-start: 12px; border-inline-start: 2px solid var(--primary); }
 .analyst-delivery-review ul:not(.analyst-delivery-members) { padding-inline-start: 20px; margin: 4px 0; }
 .analyst-delivery-review .module-views { margin: 0; }
 .analyst-delivery-records dl { margin: 0; }

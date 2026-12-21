@@ -1,0 +1,37 @@
+.action-toast[popover][data-tone] {
+  position: fixed;
+  z-index: 60;
+  inset: 14px auto auto 50%;
+  margin: 0;
+  transform: translateX(-50%);
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: min(36rem, 100vw - 32px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 3px 12px rgb(32 39 31 / 10%);
+  color: var(--success);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.action-toast[popover][data-tone="error"] { color: var(--destructive); }
+.action-toast[popover][data-tone="info"] { color: var(--info); }
+.action-toast svg { flex: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .action-toast { animation-name: action-toast-fade; }
+  @keyframes action-toast-fade {
+    0%, 100% { opacity: 0; }
+    5%, 94% { opacity: 1; }
+  }
+}

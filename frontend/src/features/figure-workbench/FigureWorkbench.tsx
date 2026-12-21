@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import WorkbenchGeneration from './WorkbenchGeneration'
 import ProjectionExclusions from './ProjectionExclusions'
 import FigureDescription from './FigureDescription'
@@ -283,8 +285,8 @@ function Workbench({base,runId,setupRevision,source,language,resultType,mode,dis
  const kinds=state?compatibleKinds(resultType,mode,state.available_kinds):[],issues=configurationIssues(draft)
  return <section className="figure-workbench" aria-label={t('图表工作台')} aria-busy={busy}>
  <h3>{t('图表工作台')}</h3><p>{t('新图保存为独立版本，历史成果保持原样。')}</p>
- {error&&<p role="alert" className="error-panel">{t(error)}</p>}<button type="button" disabled={busy||!session} onClick={refresh}>{t('重新读取图表版本')}</button>
- {!state&&!error&&<p role="status">{t('正在读取图表配置……')}</p>}
+ {error&&<ActionToast tone="error">{t(error)}</ActionToast>}<button type="button" disabled={busy||!session} onClick={refresh}>{t('重新读取图表版本')}</button>
+ {!state&&!error&&<DelayedStatus>{t('正在读取图表配置……')}</DelayedStatus>}
  {state&&session&&<>
  {view&&<div className="output-task-toolbar">{visibleTaskView!=='list'&&<button type="button" onClick={()=>setTaskView('list')}>{t('返回图表列表')}</button>}{view==='figure'&&<button type="button" disabled={busy||disabled} onClick={createDraft}>{t('新建独立图表')}</button>}{view==='figure'&&draftDirty&&visibleTaskView!=='edit'&&<button type="button" onClick={()=>setTaskView('edit')}>{t('继续编辑图表草稿')}</button>}</div>}
  {view&&visibleTaskView==='list'&&<div className="output-result-list">{state.configurations.length===0&&<p>{t('暂无可加入的新图版本。旧图若带固定编号，请主动生成兼容版本；历史报告仍可下载。')}</p>}{state.configurations.map(entry=><button className="output-result-row" type="button" key={entry.id} aria-label={`${t('打开图表')} ${entry.version.config.style.title||t(kindLabels[entry.version.config.figure_kind])}`} onClick={()=>{setSelectedId(entry.id);setSelectedVersions(old=>({...old,[entry.id]:old[entry.id]??entry.version.id}));setTaskView('detail')}}><strong>{entry.version.config.style.title||t(kindLabels[entry.version.config.figure_kind])}</strong><span>{t('配置版本 {number}',{number:entry.revision})} · {t(entry.projection?'已确认计算口径':'草稿尚未确认计算口径')}</span></button>)}</div>}

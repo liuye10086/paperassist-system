@@ -233,7 +233,10 @@ class AdminOperations:
         filtered_time(clauses,values,'effective_at',start,end,epoch=True)
         with database_connection() as db:
             require_identity(db,self.user_id)
-            return {**page_query(db,'id,source,operator,actor_user_id,target_user_id,before_role,after_role,before_active,after_active,reason,effective_at,request_id,before_review_status,after_review_status',
+            return {**page_query(db,'''id,source,operator,actor_user_id,target_user_id,
+                (SELECT email FROM users WHERE id=admin_audit_events.target_user_id) AS target_email,
+                (SELECT email FROM users WHERE id=admin_audit_events.actor_user_id) AS actor_email,
+                before_role,after_role,before_active,after_active,reason,effective_at,request_id,before_review_status,after_review_status''',
                 'admin_audit_events',clauses,values,page,page_size,'effective_at DESC,id DESC'),'coverage':coverage(db)}
 
     def metrics(self, *, start=None,end=None):

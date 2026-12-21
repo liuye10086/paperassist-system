@@ -39,12 +39,12 @@ export function UploadFileRow({ projectId, filename, fileId, status, statusLabel
   </li>
 }
 
-export function UploadBatchCard({ title, showColumns, actions, listLabel, children }: {
-  title: string; showColumns?: boolean; actions?: ReactNode; listLabel?: string; children: ReactNode
+export function UploadBatchCard({ title, showColumns, actions, listLabel, children, refreshing = false }: {
+  title: string; showColumns?: boolean; actions?: ReactNode; listLabel?: string; children: ReactNode; refreshing?: boolean
 }) {
   const { t } = useI18n()
   const headingId = useId()
-  return <article className="upload-batch-card" aria-labelledby={headingId}>
+  return <article className="upload-batch-card" aria-labelledby={headingId} inert={refreshing}>
     <header className="upload-batch-heading"><h4 id={headingId}>{title}</h4>{actions}</header>
     <div className="upload-batch-content">
       {showColumns && <div className="upload-batch-columns" aria-hidden="true">
@@ -73,7 +73,7 @@ export function UploadHistory({ projectId, history, emptyBatches, batchPaginatio
     {batchPagination}
     {history.status}
     {history.ready && emptyBatches && history.otherFiles.length === 0 && <p>{t('此项目还没有文件。')}</p>}
-    {history.otherFiles.length > 0 && <UploadBatchCard title={t('其他上传资料')} showColumns listLabel={title}>
+    {history.otherFiles.length > 0 && <UploadBatchCard title={t('其他上传资料')} showColumns listLabel={title} refreshing={!history.ready}>
       {history.otherFiles.map(file => <UploadFileRow key={file.id} projectId={projectId} filename={file.filename} fileId={file.id}
         status={file.parse_status} material={history.describe(file.id, file.filename, file.file_type)}
         error={file.error ? apiError(file.error, '文件处理失败，请重试。') : undefined} />)}

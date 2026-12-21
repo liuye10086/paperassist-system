@@ -56,7 +56,7 @@ it('keeps a pending finding mounted when a new local draft is requested before t
   await waitFor(()=>expect(finish).toBeTypeOf('function'))
   fireEvent.click(byName('新建研究发现'))
   expect(title().value).toBe('描述统计 · 配置修订 2')
-  expect(alert).toHaveBeenCalledTimes(1)
+  expect(alert).not.toHaveBeenCalled()
   const writes=fetcher.mock.calls.filter(([url,init])=>url===findings&&init?.method==='POST')
   expect(writes).toHaveLength(1)
   const body=JSON.parse(String(writes[0][1]?.body))

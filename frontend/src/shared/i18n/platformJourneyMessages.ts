@@ -3,8 +3,6 @@ export const platformJourneyMessages:Record<string,string>={
  '本页暂无已完成的生信分析结果。':'No completed bioinformatics results on this page.',
  '暂无通用分析图表或报告。':'No general analysis figures or reports yet.',
  '新分析条件尚未就绪；已有结果仍可查看下载，请先核对材料并保存需求。':'New analysis is not ready. You can still view and download existing results. Check the materials and save the requirements first.',
- '项目资料可分别保存。接下来准备本次分析的矩阵、样本信息或已有材料。':'Save project details individually, then prepare the matrix, sample information or existing materials for this analysis.',
- '下一步：上传矩阵与样本材料':'Next: upload matrix and sample materials',
  '支持数据包、矩阵和样本信息表；每批最多 10 个文件，上传后选择分析，再继续导入核对。':'Upload data packages, matrices and sample information, up to 10 files per batch. Choose an analysis after uploading, then review the import.',
  '核对登记结果':'Check registration result',
  '材料状态尚未核实，请重新读取材料后继续。':'The material status is not yet verified. Reload the materials before continuing.',
@@ -39,7 +37,5 @@ export const platformJourneyMessages:Record<string,string>={
  '正在核对矩阵与样本信息。':'Checking the matrix and sample information.',
  '下一步：查看矩阵并配置分析':'Next: view the matrix and configure analysis',
  '分析结果与 Word':'Analysis results and Word',
- '分析结果已就绪':'Analysis results are ready',
- '可查看下方图表，或下载本次分析的 Word 报告。':'View the figures below or download the Word report for this analysis.',
  '继续深入分析（可选）':'Continue with further analysis (optional)',
 }

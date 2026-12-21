@@ -169,7 +169,7 @@ describe.each(cases)('$kind analysis leave protection',item=>{
   vi.stubGlobal('fetch',fetcher)
   render(<AnalysisActivityContext.Provider value={{register,canLeave:()=>[...guards].every(g=>g())}}>{item.panel()}</AnalysisActivityContext.Provider>);await act(async()=>{})
   fireEvent.click(screen.getByRole('button',{name: '查看或修改外发名称'}));await act(async()=>{})
-  expect([...guards].every(g=>g())).toBe(false);expect(alert).toHaveBeenCalled()
+  expect([...guards].every(g=>g())).toBe(false);expect(alert).not.toHaveBeenCalled()
   await act(async()=>{finish(Response.json(disclosure(item.kind)))})
   fireEvent.change(screen.getByRole('textbox',{name:'数值名称'}),{target:{value:'Keep edited disclosure'}})
   expect([...guards].every(g=>g())).toBe(false);expect(confirm).toHaveBeenCalled()

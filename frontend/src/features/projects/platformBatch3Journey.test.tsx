@@ -1,6 +1,5 @@
 import {act, cleanup, fireEvent, render, renderHook, screen, waitFor} from '@testing-library/react'
 import {afterEach, expect, it, vi} from 'vitest'
-import { ProjectJourneyNextAction } from './ProjectJourney'
 import ProjectDetails from './ProjectDetails'
 import useProjectSelection from './useProjectSelection'
 import {flowBlockReason} from './useProjectFlow'
@@ -10,10 +9,6 @@ import type {Project} from './projectTypes'
 const project:Project={id:'p1',name:'项目',research_topic:'主题',project_type:'research',file_count:1,created_at:'',updated_at:''}
 afterEach(()=>{cleanup();vi.unstubAllGlobals();sessionStorage.clear();window.history.replaceState(null,'','/')})
 
-it('offers a next upload action from project information',()=>{
- const onUpload=vi.fn();render(<ProjectJourneyNextAction onUpload={onUpload}/>)
- fireEvent.click(screen.getByRole('button',{name:'下一步：上传矩阵与样本材料'}));expect(onUpload).toHaveBeenCalledTimes(1)
-})
 it('keeps result viewing separate from whether a working page was visited',()=>{
  expect(flowBlockReason(4,{hasFiles:false,requirementSaved:false,reached:0,existingResults:false})).toBe('')
  expect(flowBlockReason(3,{hasFiles:false,requirementSaved:false,reached:4,existingResults:true})).toContain('选择并保存需求')

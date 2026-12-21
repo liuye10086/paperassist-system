@@ -79,6 +79,7 @@ def test_mail_template_preview_validation_and_config_cas(cost_admin):
     state = cost_admin.get(ENDPOINT).json()
     assert state['settings'] == original
     assert [item['operation'] for item in state['versions']] == ['rollback', 'save']
+    assert all('***@' in item['actor_mask'] and 'actor_email' not in item for item in state['versions'])
 
 
 def mock_server(monkeypatch, tmp_path):
@@ -121,6 +122,8 @@ def test_admin_test_message_is_self_only_with_a_cooldown(cost_admin, monkeypatch
     assert state['stats']['test']['acceptance_rate'] == 1
     assert state['stats']['business']['acceptance_rate'] is None
     assert state['records'][0]['is_test']
+    assert state['records'][0]['actor_mask'] == state['records'][0]['recipient_mask']
+    assert 'actor_email' not in state['records'][0]
     with database_connection() as db:
         assert not list(db.execute('SELECT * FROM auth_otp_requests'))
 

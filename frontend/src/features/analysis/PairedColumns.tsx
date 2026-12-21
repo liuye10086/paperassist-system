@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useI18n} from '../../shared/i18n'
 import AnalysisColumnField, {type AnalysisField} from './AnalysisColumnField'
 import type {ComparisonSelection} from './analysisSelection'
@@ -17,7 +18,7 @@ function TimeOrder({binding,column,order,disabled,onChange}:{
   const {t}=useI18n()
   const {options,missingCount,error,retry}=useGroupOptions(binding,column,true)
   if (error) return <p role="alert">{t(error)} <button type="button" onClick={retry}>{t('重试')}</button></p>
-  if (!options) return <p role="status">{t('正在读取配对时点……')}</p>
+  if (!options) return <DelayedStatus>{t('正在读取配对时点……')}</DelayedStatus>
   if (missingCount || options.length !== 2 || options[0].label === options[1].label) {
     return <p role="alert" className="warning-panel">{t('长表配对需要两个非空时点。请核对时间字段，或先在数据整理中选择要比较的时点。')}</p>
   }

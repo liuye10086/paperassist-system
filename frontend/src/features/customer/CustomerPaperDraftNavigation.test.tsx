@@ -1,5 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+// Compile the real lazy panel during collection so UI assertions only wait on rendering.
+import './CustomerSciWorkflow'
 import CustomerWorkspace from './CustomerWorkspace'
 import { exportFixture, manuscriptFixture } from '../manuscripts/manuscriptFixtures'
 import { setLocale } from '../../shared/i18n'
@@ -9,8 +11,9 @@ vi.mock('./SciDraftReader', () => ({ SciDraftReader: (p: { requestId: string }) 
 vi.mock('./SciDraftRevision', () => ({ SciDraftRevision: (p: { requestId: string }) =>
   <section aria-label="修改对话">{p.requestId}</section> }))
 vi.mock('./SciDraftGenerator', () => ({
-  ThesisDraftGenerator: (p: {initialSearchId?: string; onSubmitted: (m: string, v: number, r: string) => void}) =>
-    <button onClick={() => p.onSubmitted('paper2', 4, 'writing2')}>生成毕业论文初稿 {p.initialSearchId}</button>,
+  ThesisDraftGenerator: (p: {initialSearchId?: string; onOpenResources: () => void; onSubmitted: (m: string, v: number, r: string) => void}) =>
+    <><button onClick={() => p.onSubmitted('paper2', 4, 'writing2')}>生成毕业论文初稿 {p.initialSearchId}</button>
+      <button onClick={p.onOpenResources}>前往图件配置</button></>,
   SciDraftGenerator: () => null,
 }))
 afterEach(() => {
@@ -96,7 +99,7 @@ function open(projectType: 'sci' | 'thesis', params: Record<string, string>, rev
         thesisPlacements = body.placements
         thesisRevision += 1
       }
-      return Response.json({revision:thesisRevision, template_id:'school-confirmed',
+      return Response.json({revision:thesisRevision, template_id:thesisFigures === undefined ? null : 'school-confirmed',
         chapters:[thesisChapter], figures:thesisFigures ? [thesisFigure] : [], placements:thesisPlacements})
     }
     if (url.endsWith('/sci-template')) {
@@ -148,7 +151,7 @@ function pointer(element: HTMLElement, type: string, clientY: number) {
 it('keeps a saved thesis search in the fifth step and opens its exact generated request', async () => {
   open('thesis', { step:'materials', view:'list', search:'search1', paragraph:'old:3' })
   const nav = await screen.findByRole('navigation', {name:'项目操作步骤'})
-  expect([...nav.querySelectorAll('button')].map(b => b.textContent)).toEqual(['1项目资料','2上传资料','3图件拼版','4模板与资料整理','5文献与初稿'])
+  expect([...nav.querySelectorAll('button')].map(b => b.textContent)).toEqual(['1项目资料','2上传资料','3图件拼版（可选）','4模板与资料整理','5文献与初稿'])
   fireEvent.click(await screen.findByRole('button', {name:'生成毕业论文初稿 search1'}))
   expect((await screen.findByRole('region', {name:'修改对话'})).textContent).toBe('writing2')
   const params = new URLSearchParams(location.hash.slice(1))
@@ -165,14 +168,25 @@ it('goes straight to the school organizer for a thesis with no figures or pendin
   expect(fetch.mock.calls.some(([url]) => url.includes('/thesis-figures/assembly?'))).toBe(true)
   expect(fetch.mock.calls.some(([url]) => url.includes('/sci-figures'))).toBe(false)
   expect(fetch.mock.calls.some(([,init]) => ['PUT','POST'].includes(init?.method ?? ''))).toBe(false)
-  fireEvent.click(screen.getByRole('button', {name:'第 3 步：图件拼版'}))
-  await screen.findByRole('button', {name:'第 3 步：图件拼版', current:'step'})
+  fireEvent.click(screen.getByRole('button', {name:'第 3 步：图件拼版（可选）'}))
+  await screen.findByRole('button', {name:'第 3 步：图件拼版（可选）', current:'step'})
+  expect(screen.getByText(/无需配图可直接下一步/)).toBeTruthy()
+})
+
+it('opens thesis figure placement directly and routes to the school template when one is missing', async () => {
+  const fetch = open('thesis', {step:'manuscripts',view:'select'})
+  fireEvent.click(await screen.findByRole('button', {name:'前往图件配置'}))
+  await screen.findByRole('button', {name:'图件配置',pressed:true})
+  fireEvent.click(await screen.findByRole('button', {name:'前往学校模板'}))
+  expect(screen.getByRole('button', {name:'学校模板',pressed:true})).toBeTruthy()
+  await screen.findByRole('button', {name:'上传学校模板'})
+  expect(fetch.mock.calls.some(([,init]) => ['PUT','POST'].includes(init?.method ?? ''))).toBe(false)
 })
 
 it('opens thesis figure assembly and saves a formal figure in the school organizer', async () => {
   const fetch = open('thesis', {step:'materials'}, false, true)
   fireEvent.click(await screen.findByRole('button', {name:'下一步 图件拼版'}))
-  await screen.findByRole('button', {name:'第 3 步：图件拼版', current:'step'})
+  await screen.findByRole('button', {name:'第 3 步：图件拼版（可选）', current:'step'})
   expect(new URLSearchParams(location.hash.slice(1)).get('step')).toBe('thesis-figures')
   fireEvent.click(screen.getByRole('button', {name:'已保存正图'}))
   await screen.findByRole('button', {name:/登记流程正图.*已完成/})
@@ -265,7 +279,7 @@ it('pins the current thesis conversation and keeps history navigation on the sel
   expect(screen.queryByRole('region', {name:'修改对话'})).toBeNull()
   const fixed = new URLSearchParams(location.hash.slice(1))
   expect([fixed.get('view'),fixed.get('writingRequest')]).toEqual(['body','previous'])
-  fireEvent.click(screen.getByRole('button', {name:'查看当前初稿'}))
+  fireEvent.click(screen.getByRole('button', {name:'查看当前稿件'}))
   expect((await screen.findByRole('region', {name:'修改对话'})).textContent).toBe('original')
   await waitFor(() => expect(location.hash).toContain('writingRequest=original'))
 })
@@ -281,7 +295,7 @@ it.each(['journals', 'word', 'reviews', 'manuscripts'])('opens the current SCI d
   open('sci', { step })
   expect((await screen.findByRole('region', {name:'修改对话'})).textContent).toBe('original')
   const nav = screen.getByRole('navigation', { name: '项目操作步骤' })
-  expect([...nav.querySelectorAll('button')].map(b => b.textContent)).toEqual(['1项目资料', '2上传资料', '3图件拼版', '4模板设定和资源配置', '5文献与初稿'])
+  expect([...nav.querySelectorAll('button')].map(b => b.textContent)).toEqual(['1项目资料', '2上传资料', '3图件拼版（可选）', '4论文模板与配图', '5文献与初稿'])
   expect(screen.queryByText('Read original')).toBeNull()
   await waitFor(() => expect(location.hash).toContain('writingRequest=original'))
 })
@@ -290,6 +304,23 @@ it('explains missing SCI settings in the language of the draft entry screen', as
   setLocale('en')
   open('sci', {step:'manuscripts'}, false, undefined, {noCurrentDraft:true})
   await screen.findByText('SCI project details are missing.')
+})
+
+it('loads SCI settings alongside a repeat draft check, but opens only the latest confirmed draft', async () => {
+  const fetch = open('sci', {step:'manuscripts'}, false, undefined, {noCurrentDraft:true})
+  await screen.findByRole('button', {name:'补充 SCI 建项资料'})
+  fireEvent.click(screen.getByRole('button', {name:'第 3 步：图件拼版（可选）'}))
+  await screen.findByRole('button', {name:'已保存正图'})
+  const serve = fetch.getMockImplementation()!
+  let finish!: (response: Response) => void
+  const pending = new Promise<Response>(resolve => {finish = resolve})
+  fetch.mockImplementation((url, options) => url.endsWith('/sci-current-draft') ? pending : serve(url, options))
+  fireEvent.click(screen.getByRole('button', {name:'第 5 步：文献与初稿'}))
+  expect(screen.queryByText(/正在读取/)).toBeNull()
+  await waitFor(() => expect(fetch.mock.calls.filter(([url]) => url.endsWith('/sci-settings'))).toHaveLength(2))
+  expect(screen.queryByRole('button', {name:'补充 SCI 建项资料'})).toBeNull()
+  finish(Response.json({draft:{manuscript_id:'paper', revision:5, request_id:'latest'}}))
+  expect((await screen.findByRole('region', {name:'修改对话'})).textContent).toBe('latest')
 })
 
 it('labels SCI template actions in English for a Chinese-output project', async () => {
@@ -415,8 +446,8 @@ it('returns focus to the parent add button without scrolling when deleting a sub
 it('drags SCI chapters and their subheadings together and saves the outline around fixed endpoints', async () => {
   const fetch = open('sci', {step:'materials'},false,undefined,{assemblies:true})
   fireEvent.click(await screen.findByRole('button', {name:'下一步 图件拼版'}))
-  await screen.findByRole('button', {name:'第 3 步：图件拼版', current:'step'})
-  fireEvent.click(await screen.findByRole('button', {name:'下一步 模板设定和资源配置'}))
+  await screen.findByRole('button', {name:'第 3 步：图件拼版（可选）', current:'step'})
+  fireEvent.click(await screen.findByRole('button', {name:'下一步 论文模板与配图'}))
   const picker = await screen.findByRole('combobox', {name:'SCI 模板'})
   expect(within(picker).getAllByRole('option').map(option => option.textContent)).toEqual([
     'Frontiers in Genetics · Original Research', 'Cell Press 风格研究论文',
@@ -480,7 +511,7 @@ it('drags SCI chapters and their subheadings together and saves the outline arou
   fireEvent.click(screen.getByRole('button', {name:'使用模板并继续'}))
   await screen.findByRole('heading', {name:'资源配置'})
   expect(new URLSearchParams(location.hash.slice(1)).get('view')).toBe('resources')
-  expect(screen.getByRole('button', {name:'第 4 步：模板设定和资源配置', current:'step'})).toBeTruthy()
+  expect(screen.getByRole('button', {name:'第 4 步：论文模板与配图', current:'step'})).toBeTruthy()
   const save = fetch.mock.calls.find(([url, init]) => url.endsWith('/sci-template') && init?.method === 'PUT')
   const input = JSON.parse(String(save?.[1]?.body))
   expect(input).toMatchObject({expected_revision:1, template_id:'frontiers-genetics-research-v1', figure_workflow:true})
@@ -533,7 +564,7 @@ it('opens an exact earlier SCI draft from the comparison link', async () => {
 
 it('goes from an empty SCI assembly library through the chosen template directly to drafting',async()=>{
  const fetch = open('sci',{step:'materials'},false,undefined,{resources:'empty'})
- fireEvent.click(await screen.findByRole('button',{name:'下一步 模板设定和资源配置'}))
+ fireEvent.click(await screen.findByRole('button',{name:'下一步 论文模板与配图'}))
  const template = await screen.findByRole('combobox',{name:'SCI 模板'})
  fireEvent.change(template,{target:{value:'cell-press-research-v1'}})
  fireEvent.click(screen.getByRole('button',{name:'使用模板并继续'}))
@@ -542,7 +573,7 @@ it('goes from an empty SCI assembly library through the chosen template directly
  expect(puts.map(([url])=>url)).toEqual(['/api/v1/projects/p1/sci-template','/api/v1/projects/p1/sci-resources'])
  expect(JSON.parse(String(puts[0][1]?.body))).toMatchObject({template_id:'cell-press-research-v1',expected_revision:1})
  expect(JSON.parse(String(puts[1][1]?.body))).toEqual({expected_revision:2,placements:[]})
- fireEvent.click(screen.getByRole('button',{name:'第 4 步：模板设定和资源配置'}))
+ fireEvent.click(screen.getByRole('button',{name:'第 4 步：论文模板与配图'}))
  const saved=await screen.findByRole('combobox',{name:'SCI 模板'})
  expect(saved).toHaveProperty('value','cell-press-research-v1')
  expect(screen.getByRole('button',{name:'使用模板并继续'})).toBeTruthy()
@@ -559,5 +590,5 @@ it.each(['available','missing','stale','conflict'])('keeps resources visible and
 it('keeps the assembly step when a figure is still pending', async()=>{
  open('sci',{step:'materials'},false,undefined,{pendingAssembly:true})
  fireEvent.click(await screen.findByRole('button',{name:'下一步 图件拼版'}))
- await screen.findByRole('button',{name:'第 3 步：图件拼版',current:'step'})
+ await screen.findByRole('button',{name:'第 3 步：图件拼版（可选）',current:'step'})
 })

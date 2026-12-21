@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import ReadableDetails from '../../shared/components/ReadableDetails'
 import {useEffect,useEffectEvent,useRef,useState,type ReactNode} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
@@ -130,7 +131,7 @@ function PresentationEditor({projectId,manuscriptId,version,versions,exports:com
  {schoolOptions&&section('学校补充用途与篇幅要求',<><label><input type="checkbox" checked={!!config.school} onChange={e=>edit({...config,school:e.target.checked?{options:schoolOptions,supplements:[],include_chapter_ids:[],exclude_chapter_ids:[],length_requirements:[],guide_version_id:null}:null})}/>{t('固定当前学校导出字段到配置')}</label>{config.school&&<SchoolRequirements config={actualConfig} onChange={edit} chapters={chapters.map(x=>({id:x.id,title:x.title??t('未命名章节')}))}/>}</>)}
  <PresentationLanguagePanel figures={figures} key={`${savedId}:${editorEpoch}`} config={actualConfig} baseVersionId={version.id} peerVersionId={peerId||null} exports={completedExports} presentations={items} onChange={language_review=>edit({...actualConfig,language_review})} onBlocked={setLanguageBlocked}/>
  <div className="manuscript-actions"><button type="button" disabled={languageBlocked} onClick={()=>void send(false)}>{t('预览配置核对')}</button><button type="button" disabled={!loaded||languageBlocked} onClick={()=>void send(true)}>{t(busy?'正在保存……':'保存输出配置')}</button><button type="button" onClick={()=>{setError('');setAttempt(x=>x+1)}}>{t('刷新配置版本')}</button></div></fieldset>
- {dirty&&<p role="status">{t('输出配置有未保存草稿；导出仍使用已选保存版本。')}</p>}{error&&<p role="alert">{t(error)}</p>}
+ {dirty&&<p role="status">{t('输出配置有未保存草稿；导出仍使用已选保存版本。')}</p>}{error&&<ActionToast tone="error">{t(error)}</ActionToast>}
  {shown&&<div aria-label={t('输出配置核对清单')}>{'stale'in shown&&shown.stale===true&&<p className="warning-panel">{t('关联稿件已有新版本，当前配置需复核。')}</p>}{shown.journal_check&&<p>{t('固定期刊指南版本')} · {t('已绑定保存的指南与要求版本')}</p>}{visibleChecks(shown.checks).map((c,i)=><p key={`${c.code}-${i}`}><strong>{t({passed:'已核对',pending:'待补 / 人工核对',conflict:'冲突'}[c.status])}</strong> · <ReadableDetails value={t(c.message)}/></p>)}<details><summary>{t('中英逐段预览（中文后英文）')}</summary>{shown.paragraph_groups.map(g=><article key={g.id}><h5>{t('关联段落组')}</h5>{g.zh.map(p=><p key={`zh-${p.id}`} lang="zh-CN">{p.text}</p>)}{g.en.map(p=><p key={`en-${p.id}`} lang="en">{p.text}</p>)}</article>)}</details></div>}
  </section>
 }

@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useRef,useState} from 'react'
 import {useStartPermission,useRecipeHead} from './useRecipeHead'
 import {tabularLabel} from './tabularLabels'
@@ -7,7 +8,7 @@ import {bioConditionLabel} from './bioPresentation'
 import type {AnalysisNavigation} from '../projects/analysisViews'
 import useDraftLeaveGuard,{type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import {projectBase} from './api'
-import {useBioRead} from './spatialHooks'
+import {useBioList,useBioRead} from './spatialHooks'
 import {isRawBioSource,sameRawBioSource,type RawBioSource,type BioRun,type BioSetup} from './spatialContracts'
 import type {TabularCapabilities,TabularParams,TabularRecipe,TabularSetup,TabularSetupRequest} from './tabularContracts'
 import {assayLabels} from './tabularContracts'
@@ -75,7 +76,7 @@ export default function TabularAnalysisSetup({
  if(mismatch||rejected)return <p role="alert">{t('固定来源身份不匹配，请重新打开。')}</p>
  if(!params||setupId&&!data){
   const problem=error||capability.error
-  if(!problem)return <p role="status">{t('正在读取固定版本……')}</p>
+  if(!problem)return <DelayedStatus>{t('正在读取固定版本……')}</DelayedStatus>
   return <p role="alert">{t(problem)} <button type="button" onClick={error?reload:capability.reload}>{t('重试')}</button></p>
  }
  const blocked=preparing||!valid||!writer.valid||!run.valid||writer.busy||writer.unknown||run.busy||run.unknown
@@ -140,7 +141,7 @@ export default function TabularAnalysisSetup({
    <p>{t('缺失值保留；每特征比较使用实际有效样本。PCA 仅使用完整特征，不自动插补；不足时记录不可计算原因。')}</p>
   </ModuleView>
   </ModuleViews>
-  {dirty&&<p className="warning-panel">{t('开始分析时会先保存必要的映射和参数修改。')}</p>}{awaiting&&!error&&<p role="status">{t('正在读取已保存的配方版本……')}</p>}
+  {dirty&&<p className="warning-panel">{t('开始分析时会先保存必要的映射和参数修改。')}</p>}{awaiting&&!error&&<DelayedStatus>{t('正在读取已保存的配方版本……')}</DelayedStatus>}
   {advanced&&<div className="warning-panel"><p>{t('当前配方已前进到其他版本。请核对上方参数，再采用当前版本。')}</p><button type="button" disabled={blocked} onClick={()=>{adopt();setDraft(null);setDesign(null)}}>{t('核对并采用当前配方版本')}</button></div>}
   {!allowNewAnalysis&&<p role="status">{t('新分析条件尚未就绪；已有结果仍可查看下载，请先核对材料并保存需求。')}</p>}<BioWriteStatus writer={writer}/><BioWriteStatus writer={run}/>
   {!data&&info?.blockers.map(code=><p role="alert" key={code}>{t(bioConditionLabel(code))}</p>)}
@@ -156,17 +157,18 @@ export default function TabularAnalysisSetup({
 type DesignVersion=Pick<Version,'id'|'operation'|'created_at'>
 export function DesignVersionPicker({projectId,value,sampleIds,onChange,disabled}:{projectId:string;value:string;sampleIds?:string[];onChange:(id:string)=>void;disabled:boolean}){
  const {t,locale}=useI18n(),[page,setPage]=useState(1)
- const read=useBioRead<{items:DesignVersion[];total:number}>(`${projectBase(projectId)}/research-designs?page=${page}&page_size=5`)
+ const read=useBioList<{items:DesignVersion[];total:number;page:number}>(`${projectBase(projectId)}/research-designs?page=${page}&page_size=5`,projectId)
  const detail=useBioRead<{content?:{samples?:{id:string}[]}}>(value&&sampleIds?`${projectBase(projectId)}/research-designs/${encodeURIComponent(value)}`:'')
- const options=read.value?.items??[]
+ const options=read.displayed?.items??[],displayedPage=read.displayed?.page??page
+ const blocked=disabled||!read.valid||read.refreshing
  const designIds=(detail.value?.content?.samples??[]).map(item=>item.id).filter(Boolean),missing=designIds.filter(id=>!sampleIds?.includes(id)),extra=sampleIds?.filter(id=>!designIds.includes(id))??[]
- return <><label>{t('关联实验设计')}<select value={value} disabled={disabled||!read.valid} onChange={e=>onChange(e.target.value)}>
+ return <><label>{t('关联实验设计')}<select value={value} disabled={blocked} onChange={e=>onChange(e.target.value)}>
   <option value="">{t('未关联实验设计')}</option>
   {value&&!options.some(option=>option.id===value)&&<option value={value}>{t('当前关联设计')}</option>}
   {options.map(option=><option key={option.id} value={option.id}>{t(option.operation==='confirm'?'已确认':'已保存')} · {new Date(option.created_at).toLocaleString(locale)}</option>)}
  </select></label>{read.error&&<p role="alert">{t('实验设计读取失败，请重试。')}</p>}
  {read.error&&<button type="button" disabled={!read.valid} onClick={read.reload}>{t('重新读取')}</button>}
  {value&&sampleIds&&detail.value?.content?.samples&&<p role="status">{t('设计样本 {designCount} 个；输入样本 {inputCount} 个。',{designCount:designIds.length,inputCount:sampleIds.length})}{missing.length||extra.length?` · ${t('缺失')} ${missing.join(',')||t('无')} · ${t('多出')} ${extra.join(',')||t('无')}`:` · ${t('样本集合一致')}`}</p>}
- <div className="intake-actions">{page>1&&<button type="button" disabled={disabled||!read.valid} onClick={()=>setPage(current=>current-1)}>{t('上一页')}</button>}{!!read.value&&page*5<read.value.total&&<button type="button" disabled={disabled||!read.valid} onClick={()=>setPage(current=>current+1)}>{t('下一页')}</button>}</div>
+ <div className="intake-actions">{displayedPage>1&&<button type="button" disabled={blocked} onClick={()=>setPage(current=>current-1)}>{t('上一页')}</button>}{!!read.displayed&&displayedPage*5<read.displayed.total&&<button type="button" disabled={blocked} onClick={()=>setPage(current=>current+1)}>{t('下一页')}</button>}</div>
  <p>{t('未关联实验设计时，供体及独立重复保持未知。')}</p></>
 }

@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import LiteratureChecks from './LiteratureChecks'
 import {useCallback,useState} from 'react'
 import {translateForLocale,useI18n} from '../../shared/i18n'
@@ -48,7 +49,7 @@ function CitationScope({projectId,outputLanguage,customerSci=false,onVerify,onDe
  {draftId&&<button type="button" disabled={mutation.busy} onClick={loadCurrent}>{t('载入服务器当前版本（替换本地编辑）')}</button>}{draftId&&dirty&&<p className="muted">{t('刷新保留本地编辑与原版本基准；仅主动载入服务器当前版本会替换编辑。')}</p>}
  {readonly&&<p className="warning-panel">{translateForLocale('历史版本，只读。',view?.snapshot.output_language??'zh-CN')}</p>}
  {input&&!readonly&&(!draftId||view)&&<section className="literature-panel"><label>{t('样稿标题')}<input maxLength={200} disabled={mutation.busy} value={input.title} onChange={e=>edit({...input,title:e.target.value})}/></label><label>{t('样稿输出语言')}<select value={input.output_language} disabled={mutation.busy} onChange={e=>edit({...input,output_language:e.target.value as DraftRequest['output_language']})}><option value="zh-CN">{t('简体中文')}</option><option value="en">English</option></select></label><CitationParagraphEditor key={`${draftId||'new'}:${editorRevision??0}`} input={input} onChange={edit} candidates={candidates.data?.items??[]} resolved={view?.snapshot.paragraphs} busy={mutation.busy} onVerify={onVerify}/><button type="button" className="button-primary" disabled={mutation.busy||!input.title.trim()} onClick={()=>void save()}>{t(mutation.busy?'正在保存引用版本……':'保存引用版本')}</button>{dirty&&<p className="muted">{t('有未保存编辑，预览与复制仍对应已保存版本。')}</p>}</section>}
- {mutation.error&&<div role="alert"><p>{t(mutation.error)}</p><button type="button" onClick={reload}>{t('刷新并核对')}</button></div>}{notice&&<p role="status">{t(notice)}</p>}</div><div hidden={taskView!=='output'}>{view&&<CitationSnapshot key={`${view.id}:${view.revision}`} projectId={projectId} view={view} customerSci={customerSci}/>}
+ {mutation.error&&<div role="alert"><p>{t(mutation.error)}</p><button type="button" onClick={reload}>{t('刷新并核对')}</button></div>}{notice&&<ActionToast onDismiss={() => setNotice('')}>{t(notice)}</ActionToast>}</div><div hidden={taskView!=='output'}>{view&&<CitationSnapshot key={`${view.id}:${view.revision}`} projectId={projectId} view={view} customerSci={customerSci}/>}
  </div>
  </section>
 }

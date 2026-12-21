@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import { isEarlierRevision } from '../../shared/api/artifactSubmission'
 import SendAnalysisToWriting from '../manuscripts/SendAnalysisToWriting'
 import { useAnalysisLeaveGuard } from '../analysis/analysisActivityContext'
@@ -154,10 +156,10 @@ function ReportPanel({ base, runId, revision, figureId, explanationId, canGenera
     </dl>}
     <div className="analysis-actions">{(!currentDetailed || failed) && <button type="button" disabled={!allowed} onClick={() => void generate()}>{t(failed ? '重试生成 Word 报告' : reader ? '生成详细报告' : '生成 Word 报告')}</button>}<button type="button" disabled={!sessionValid || loading || submitting || disabled} onClick={() => { setLoading(true); setAttempt(value => value + 1) }}>{t("重新读取报告")}</button>
     {reader && projectId && task && <a href={statisticsReportTaskHref(projectId, task.id, failed ? 'actions' : 'result')}>{t('查看任务')}</a>}</div>
-    {(loading || (needsReport && !error)) && <p role="status">{t("正在读取报告……")}</p>}{submitting && <p role="status">{t("正在提交 Word 报告任务……")}</p>}
+    {(loading || (needsReport && !error)) && <DelayedStatus>{t("正在读取报告……")}</DelayedStatus>}{submitting && <p role="status">{t("正在提交 Word 报告任务……")}</p>}
     {pending && <p role="status">{t(task?.status === 'queued' ? '等待生成 Word 报告……' : '正在生成 Word 报告……')}{t('可以离开页面，回来后继续查看。')}</p>}
     {failed && <p className="warning-panel">{t('Word 报告生成失败。')}{t(apiError({ code: task?.error_code }, '请重新读取报告，核对来源后重试。'))}</p>}
-    {error && <p role="alert" className="error-panel">{t(error)}</p>}
+    {error && <ActionToast tone="error">{t(error)}</ActionToast>}
     {state?.issues?.length ? <ul>{state.issues.map((issue, index) => <li key={index}>{workflowNotice(issue, t)}</li>)}</ul> : null}
     {reports.map(({report: saved, historical}) => {
       const filename = artifactFilename(saved.filename, 'report', saved.id, saved.setup_revision, locale)

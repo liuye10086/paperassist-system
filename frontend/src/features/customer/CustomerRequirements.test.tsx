@@ -64,34 +64,35 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.resetAllMocks(); sessionSt
 it('shows included steps for each selected type while keeping optional analyses independently editable', async () => {
   server()
   const page = await open()
-  expect(screen.queryByRole('group', {name:'标准化分析'})).toBeNull()
+  expect(screen.queryByRole('group', {name:'已包含的分析'})).toBeNull()
+  expect(screen.getByText('必选，可多选')).toBeTruthy()
+  expect(screen.getAllByText('选填').length).toBeGreaterThan(0)
   fireEvent.click(checkbox(singleCell))
   fireEvent.click(checkbox(bulk))
-  const standard = within(screen.getByRole('group', {name:'标准化分析'}))
+  const standard = within(screen.getByRole('group', {name:'已包含的分析'}))
   const stepsFor = (type: string) => within(standard.getByRole('group', {name:type}))
-  expect(stepsFor(singleCell).getByRole('checkbox', {name:'细胞聚类'})).toBeTruthy()
-  expect(stepsFor(bulk).getByRole('checkbox', {name:'样本聚类'})).toBeTruthy()
+  expect(stepsFor(singleCell).getAllByRole('listitem')).toHaveLength(6)
+  expect(stepsFor(bulk).getAllByRole('listitem')).toHaveLength(6)
+  expect(stepsFor(singleCell).getByText('细胞聚类')).toBeTruthy()
+  expect(stepsFor(bulk).getByText('样本聚类')).toBeTruthy()
   const optional = within(screen.getByRole('group', {name:'个性化分析'}))
   const bulkOptional = within(optional.getByRole('group', {name:bulk}))
   const differential = bulkOptional.getByRole('checkbox', {name:'差异表达'}) as HTMLInputElement
   expect(differential.checked).toBe(false)
   fireEvent.click(differential)
-  for (const step of standard.getAllByRole('checkbox') as HTMLInputElement[]) {
-    expect(step.checked).toBe(true)
-    expect(step.matches(':disabled')).toBe(true)
-  }
+  expect(standard.queryByRole('checkbox')).toBeNull()
   fireEvent.click(checkbox(singleCell))
   expect(standard.queryByRole('group', {name:singleCell})).toBeNull()
   expect(differential.checked).toBe(true)
   expect(writes()).toHaveLength(0)
   click('保存草稿')
-  await screen.findByText('草稿已保存。')
+  expect((await screen.findByText('草稿已保存。')).getAttribute('popover')).toBe('manual')
   expect(writes()[0].body.content.scope_items).toHaveLength(2)
   page.unmount()
   await open()
-  expect((screen.getByRole('checkbox', {name:'样本聚类'}) as HTMLInputElement).checked).toBe(true)
+  expect(screen.getByText('样本聚类')).toBeTruthy()
   fireEvent.click(checkbox(bulk))
-  expect(screen.queryByRole('group', {name:'标准化分析'})).toBeNull()
+  expect(screen.queryByRole('group', {name:'已包含的分析'})).toBeNull()
 })
 
 it('shows the included workflow in English when reopening a previously saved choice', async () => {
@@ -102,12 +103,11 @@ it('shows the included workflow in English when reopening a previously saved cho
   setLocale('en')
   try {
     render(<CustomerRequirements projectId={projectId} onSubmitted={vi.fn()}/>)
-    const standard = within(await screen.findByRole('group', {name:'Standard analysis workflow'}))
-    expect(standard.getByRole('checkbox', {name:'Cell clustering'}).matches(':checked:disabled')).toBe(true)
-    expect(standard.getByRole('checkbox', {name:'Sample clustering'}).matches(':checked:disabled')).toBe(true)
-    for (const step of standard.getAllByRole('checkbox') as HTMLInputElement[]) {
-      expect(step.labels?.[0].textContent).not.toMatch(/[\u4e00-\u9fff]/)
-    }
+    const standard = await screen.findByRole('group', {name:'Included analyses'})
+    expect(within(standard).getByText('Cell clustering')).toBeTruthy()
+    expect(within(standard).getByText('Sample clustering')).toBeTruthy()
+    expect(standard.textContent).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(screen.getByRole('button',{name:'Import samples from a table'})).toBeTruthy()
   } finally {
     cleanup()
     setLocale('zh-CN')
@@ -117,6 +117,30 @@ it('shows the included workflow in English when reopening a previously saved cho
 const group = {id:'g1', experiment_id:'trial', name:'对照组'}
 const sample = {id:'s1', experiment_id:'trial', group_id:'g1', file_id:'csv'}
 
+it('keeps the actual sample number and hidden group links when saving and reopening a draft', async () => {
+  server()
+  const first = await open()
+  fireEvent.click(checkbox(excel))
+  click('添加样本分组')
+  fireEvent.change(screen.getByRole('textbox',{name:'分组名称'}),{target:{value:'首组'}})
+  click('样本信息')
+  click('添加样本信息')
+  expect(screen.getByRole('option',{name:'首组'})).toBeTruthy()
+  expect(screen.getByRole('textbox',{name:'样本编号'})).toHaveProperty('value','')
+  fireEvent.change(screen.getByRole('textbox',{name:'样本编号'}),{target:{value:'客户A-001'}})
+  click('保存草稿')
+  await screen.findByText('草稿已保存。')
+  expect(writes()[0].body.content.sample_information).toMatchObject({
+    groups:[{id:'group_1', experiment_id:'experiment_1',name:'首组'}],
+    samples:[{id:'客户A-001',experiment_id:'experiment_1',group_id:'group_1'}],
+  })
+  first.unmount()
+  await open()
+  expect(screen.queryByText('草稿已保存。')).toBeNull()
+  click('样本信息')
+  expect(screen.getByRole('textbox',{name:'样本编号'})).toHaveProperty('value','客户A-001')
+})
+
 it('saves and reopens Excel requirements across languages and submits without species or sample rows', async () => {
   server()
   const onSubmitted = vi.fn()
@@ -124,7 +148,7 @@ it('saves and reopens Excel requirements across languages and submits without sp
   fireEvent.click(checkbox(excel))
   fireEvent.click(checkbox('描述统计'))
   fireEvent.click(checkbox('箱线图'))
-  expect(screen.getByText('仅在数据涉及研究物种时填写。')).toBeTruthy()
+  expect(screen.getByText('研究物种').parentElement?.textContent).toContain('选填')
   click('保存草稿')
   await screen.findByText('草稿已保存。')
   const scope = writes()[0].body.content.scope_items
@@ -205,15 +229,17 @@ it('saves the sample sheet mapping and its file reference together with the cust
  const submitted = vi.fn()
  await open(submitted)
  fireEvent.click(checkbox(bulk))
- click('样本表映射')
+ click('从表格导入样本')
  const sources = within(screen.getByRole('combobox', {name:'样本表来源'}))
  expect(await sources.findByRole('option', {name:'样本.csv'})).toBeTruthy()
  expect(sources.getByRole('option', {name:'分组.xlsx'})).toBeTruthy()
  expect(sources.getByRole('option', {name:'批次.tsv'})).toBeTruthy()
  expect(sources.queryByRole('option', {name:'说明.pdf'})).toBeNull()
- fireEvent.change(screen.getByRole('combobox', {name:'所属实验'}), {target:{value:'trial'}})
+ expect(screen.queryByRole('combobox', {name:'所属实验'})).toBeNull()
  fireEvent.change(screen.getByRole('combobox', {name:'样本表来源'}), {target:{value:'csv'}})
- click('预览样本表映射')
+ expect(screen.queryByDisplayValue('group_id')).toBeNull()
+ expect(screen.queryByText(/工作表名称或序号/)).toBeNull()
+ click('预览样本')
  await screen.findByText('预览样本 1 条')
  click('将预览样本加入草稿')
  expect(writes()).toHaveLength(0)
@@ -261,18 +287,21 @@ it('preserves mapped samples and server edits to separate fields when merging co
  expect(writes()[1].body.content.study_species).toEqual(['大鼠','小鼠'])
 })
 
-it('shows five unfinished analysis types as disabled choices', async () => {
+it('shows all eight analysis types and disables the five under construction', async () => {
   server()
   await open()
   const types = within(screen.getByRole('group', { name: '分析类型' }))
   expect(types.getAllByRole('checkbox')).toHaveLength(8)
+  expect(checkbox(excel).matches(':enabled')).toBe(true)
   expect(checkbox(singleCell).matches(':enabled')).toBe(true)
   expect(checkbox(bulk).matches(':enabled')).toBe(true)
   for (const name of [spatial, '代谢组学分析', '基因组学分析', '多组学联合分析', '肠道菌群16S-rRNA分析']) {
-    const option = types.getByRole('checkbox', { name: `${name} 建设中` }) as HTMLInputElement
-    expect(option.matches(':disabled')).toBe(true)
-    expect(option.checked).toBe(false)
+    const option = types.getByRole('checkbox', { name: `${name} 建设中` })
+    expect(option).toHaveProperty('disabled', true)
+    expect(option).toHaveProperty('checked', false)
   }
+  expect(types.getAllByText('建设中')).toHaveLength(5)
+  expect(writes()).toHaveLength(0)
 })
 
 it('groups dependent choices for every selected type and clears only the deselected type', async () => {
@@ -314,13 +343,15 @@ it('keeps previously selected spatial scopes read-only and preserves them on sav
   ]
   server(version({ ...emptyRequirement(), scope_items: scope }))
   await open()
-  const type = screen.getByRole('checkbox', { name: /^空间转录组分析/ }) as HTMLInputElement
-  for (const option of [type, checkbox('空间区域识别'), checkbox('空间分布图')]) {
-    expect(option.checked).toBe(true)
-    expect(option.matches(':disabled')).toBe(true)
+  const spatialChoice = screen.getByRole('checkbox', {name: spatial + ' 建设中'})
+  expect(spatialChoice).toHaveProperty('checked', true)
+  expect(spatialChoice).toHaveProperty('disabled', true)
+  for (const text of ['空间区域识别', '空间分布图']) {
+    expect(screen.getByText(text)).toBeTruthy()
+    expect(screen.queryByRole('checkbox',{name:text})).toBeNull()
   }
-  const analysis = within(screen.getByRole('group', { name: '个性化分析' }))
-  expect(analysis.getByRole('checkbox', { name: '差异表达' }).matches(':disabled')).toBe(true)
+  expect(screen.getAllByText(spatial)).toHaveLength(1)
+  expect(screen.queryByRole('checkbox', { name: '差异表达' })).toBeNull()
   fireEvent.click(checkbox(bulk))
   click('保存草稿')
   await screen.findByText('草稿已保存。')
@@ -328,6 +359,33 @@ it('keeps previously selected spatial scopes read-only and preserves them on sav
     expect.objectContaining({ id: 'customer.type.bulk', title: 'RNA 转录组学分析（Bulk RNA-seq）' }),
     ...scope,
   ])
+})
+
+it.each([['genomics', '基因组学分析'], ['spatial', spatial]])('explains how to submit a draft with only the unavailable %s type', async (id, title) => {
+  const type = { id: 'customer.type.' + id, title, delivery_kind: 'analysis' }
+  server(version({ ...emptyRequirement(), study_species: ['人类'], scope_items: [type] }))
+  await open()
+  click('提交需求')
+  expect(screen.getByRole('alert').textContent).toBe('已保留原选择，请再选一种已开放的分析类型。')
+  expect(writes()).toHaveLength(0)
+  fireEvent.click(checkbox(excel))
+  click('提交需求')
+  await waitFor(() => expect(writes()[0].body.content.scope_items).toContainEqual(type))
+})
+
+it('shows previously recorded unavailable types without adding excluded ones to the selection', async () => {
+  const scope = [
+    { id: 'customer.type.genomics', title: '基因组学分析', delivery_kind: 'analysis' },
+    { id: 'customer.type.metabolomics', title: '代谢组学分析', delivery_kind: 'analysis', status: 'not_included' },
+  ]
+  server(version({ ...emptyRequirement(), scope_items: scope }))
+  await open()
+  expect(screen.getByRole('checkbox', {name:'基因组学分析 建设中'})).toHaveProperty('checked', true)
+  expect(screen.getByRole('checkbox', {name:'代谢组学分析 建设中'})).toHaveProperty('checked', false)
+  fireEvent.click(checkbox(excel))
+  click('保存草稿')
+  await screen.findByText('草稿已保存。')
+  expect(writes()[0].body.content.scope_items).toEqual([...scope, expect.objectContaining({id:'customer.type.excel_statistics'})])
 })
 
 it('saves readable choices and restores them with legacy fields, delivery types and material references', async () => {

@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef, useState, type Ref } from 'react'
+import ActionToast from '../../shared/components/ActionToast'
+import { useContext, useEffect, useId, useRef, useState, type Ref } from 'react'
+import { ReadPreviews, useReadPreview } from '../../shared/hooks/useReadPreview'
 import { onApiSessionChanged } from '../../shared/api/client'
 import { safeError, useI18n } from '../../shared/i18n'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
@@ -12,8 +14,8 @@ import '../research-intake/requirementLayout.css'
 import { useResearchRead } from '../research-results/api'
 import useResearchDraft from '../research-results/useResearchDraft'
 import {
-  analysisTypeChoices, analysisTypes, buildRequirementContent, deliveryChoices, mergeRequirementInput, onlyExcelStatistics, readRequirementInput,
-  sameRequirementInput, selectedSpecies, speciesChoices, toggleRequirementChoice, type Choice, type RequirementInput,
+  availableTypes, analysisTypes, buildRequirementContent, deliveryChoices, mergeRequirementInput, onlyExcelStatistics, previousAnalyses, readRequirementInput,
+  sameRequirementInput, selectedSpecies, speciesChoices, toggleRequirementChoice, upcomingTypes, type Choice, type RequirementInput,
 } from './customerRequirementChoices'
 import { customerBase, type Progress } from './customerWorkspaceApi'
 import './customerRequirements.css'
@@ -46,26 +48,36 @@ function RequirementsForm({ projectId, headingRef, onSubmitted, registerLeaveGua
   const [reading, setReading] = useState(true)
   const [readAttempt, setReadAttempt] = useState(0)
   const [working, setWorking] = useState(false)
+  const [saved, setSaved] = useState(false)
   const [needsReload, setNeedsReload] = useState(false)
   const [error, setError] = useState('')
   const [{ draft, pending }, setLocal] = useResearchDraft(projectId, 'customer-requirements', emptyLocalState)
   const sessionValid = useRef(true)
   const request = useRef<AbortController | null>(null)
+  const typeField = useRef<HTMLFieldSetElement>(null)
   const speciesField = useRef<HTMLFieldSetElement>(null)
 
-  const baseline = readRequirementInput(root?.current_requirement ?? null)
+  const previews = useContext(ReadPreviews)
+  const preview = useReadPreview(base + '/research-intake', root, !!root || reading)
+  const displayed = root ?? (reading ? preview : null)
+  const baseline = readRequirementInput(displayed?.current_requirement ?? null)
   const input = draft ? {...baseline, ...draft.input} : baseline
   const sampleInformation = input.sampleInformation ?? baseline.sampleInformation
   const files = useResearchRead<{id:string; filename:string}[]>(base+'/files', !!root)
   const sources: MaterialSource[] = [
     ...(Array.isArray(files.data) ? files.data.map(file => ({kind:'file' as const, id:file.id, name:file.filename})) : []),
-    ...(root?.current_requirement?.material_sources ?? []).map(source => ({
+    ...(displayed?.current_requirement?.material_sources ?? []).map(source => ({
       kind:'bio' as const, id:source.bio_dataset_version_id, name:source.dataset_name+' · v'+source.version,
     })),
   ]
-  const selectedTypes = analysisTypes.filter(group => input.selected.includes(group.type.id))
-  const confirmation = root && buildRequirementContent(root, input, 'confirm', t)
+  const selectedTypes = analysisTypes.filter(group => !group.customerChoice.disabledReason && input.selected.includes(group.type.id))
+  const confirmation = displayed && buildRequirementContent(displayed, input, 'confirm', t)
+  const retained = confirmation ? previousAnalyses(confirmation) : []
+  const retainedDetails = retained.filter(choice => choice.parent)
+  const typeRequired = retained.length ? '已保留原选择，请再选一种已开放的分析类型。' : '请选择至少一种分析类型。'
+  const typeNeeded = !input.notes.trim()
   const needsSpecies = !confirmation || !onlyExcelStatistics(confirmation)
+  const speciesRequiredNow = needsSpecies && (selectedTypes.length > 0 || !typeNeeded)
   const standardWorkflows = selectedTypes.filter(group => group.standardSteps.length > 0)
   const conflict = needsReload || !!(draft && root && draft.revision !== root.revision)
   const busy = reading || working
@@ -113,6 +125,7 @@ function RequirementsForm({ projectId, headingRef, onSubmitted, registerLeaveGua
 
   function updateInput(next: RequirementInput) {
     if (!root || busy || pending) return
+    setSaved(false)
     setError('')
     const original = draft?.baseline ?? baseline
     setLocal({ pending: null, draft: sameRequirementInput(next, original) ? null : {
@@ -134,6 +147,7 @@ function RequirementsForm({ projectId, headingRef, onSubmitted, registerLeaveGua
     const controller = new AbortController()
     request.current = controller
     if (!lookup) setLocal({ draft, pending: write })
+    setSaved(false)
     setWorking(true)
     setError('')
     const { key, body } = write
@@ -154,6 +168,7 @@ function RequirementsForm({ projectId, headingRef, onSubmitted, registerLeaveGua
       setLocal(emptyLocalState())
       setNeedsReload(false)
       setRoot(previous => previous && previous.revision <= revision ? { ...previous, revision, current_requirement: version } : previous)
+      setSaved(body.operation === 'save')
       accepted = true
     } catch (cause) {
       if (controller.signal.aborted) return
@@ -170,15 +185,20 @@ function RequirementsForm({ projectId, headingRef, onSubmitted, registerLeaveGua
       if (request.current === controller) request.current = null
       if (!controller.signal.aborted) setWorking(false)
     }
-    if (accepted && body.operation === 'confirm') onSubmitted()
+    if (accepted && body.operation === 'confirm') {
+      previews?.delete(customerBase(projectId) + '/progress')
+      previews?.delete(base + '/research-intake')
+      onSubmitted()
+    }
     else if (accepted && !root) reload()
   }
 
   function save(operation: Operation) {
     if (!root || !confirmation || busy || pending || conflict || request.current) return
     // Preserve submissions from drafts that already contain notes.
-    if (operation === 'confirm' && !selectedTypes.length && !input.notes.trim()) {
-      setError('请选择至少一种分析类型。')
+    if (operation === 'confirm' && typeNeeded && !selectedTypes.length) {
+      setError(typeRequired)
+      typeField.current?.focus()
       return
     }
     if (operation === 'confirm' && needsSpecies && !selectedSpecies(input).length) {
@@ -199,65 +219,69 @@ function RequirementsForm({ projectId, headingRef, onSubmitted, registerLeaveGua
 
   const choiceProps = { selected: input.selected, onChange: (id: string, checked: boolean) => updateInput(toggleRequirementChoice(input, id, checked)) }
   const current = root?.current_requirement
-  const status = draft ? '有未保存的修改。' : current?.operation === 'confirm' ? '需求已提交。' : current ? '草稿已保存。' : '尚未保存需求。'
   const disabled = busy || !!pending
   // B02-2: once an analyst holds the submitted requirement, an update starts a new version for them to re-check.
   const progress = useResearchRead<Progress>(customerBase(projectId) + '/progress', current?.operation === 'confirm')
   const updatesAssigned = current?.operation === 'confirm' && !!progress.data && analystStatuses.has(progress.data.status)
   return <section className="customer-section customer-requirements" aria-labelledby={headingId}>
     <h1 id={headingId} ref={headingRef} tabIndex={-1} className="visually-hidden">{t('选择需求')}</h1>
-    {reading && <p className="visually-hidden" role="status">{t('正在读取需求……')}</p>}
+    {reading && !displayed && <p className="visually-hidden" role="status">{t('正在读取需求……')}</p>}
     {!root && !reading && error && <button type="button" onClick={reload}>{t('重新读取需求')}</button>}
-    {root && <div className="customer-requirements__form" aria-busy={busy}>
+    {displayed && <div className="customer-requirements__form" aria-busy={busy} inert={!root}>
       <div className="customer-requirements__row">
-        <span id={`${headingId}-types`}>{t('分析类型')}</span>
-        <fieldset aria-labelledby={`${headingId}-types`} disabled={disabled}>
-          <ChoiceGroup choices={analysisTypeChoices} {...choiceProps}/>
+        <span><span id={`${headingId}-types`}>{t('分析类型')}</span>
+          <small className={typeNeeded ? 'required' : undefined}>{t(typeNeeded ? '必选，可多选' : '可多选')}</small>
+        </span>
+        <fieldset ref={typeField} tabIndex={-1} aria-labelledby={`${headingId}-types`} disabled={disabled}>
+          <div className="customer-requirements__types">
+            <ChoiceGroup choices={availableTypes} {...choiceProps}/>
+            <ChoiceGroup choices={upcomingTypes} selected={retained.map(choice => choice.id)}/>
+          </div>
+          {retainedDetails.length > 0 && <p className="customer-requirements__retained">
+            {t('已保留原选择')}{retainedDetails.map(choice => <span key={choice.id}>{t(choice.label)}</span>)}
+          </p>}
+          {error === typeRequired && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
         </fieldset>
       </div>
       {standardWorkflows.length > 0 && <div className="customer-requirements__row">
-        <span id={`${headingId}-standard`}>{t('标准化分析')}</span>
-        <fieldset aria-labelledby={`${headingId}-standard`} disabled>
-          <p>{t('以下步骤已包含在所选分析中。')}</p>
+        <span id={`${headingId}-standard`}>{t('已包含的分析')}</span>
+        <fieldset aria-labelledby={`${headingId}-standard`}>
           <div className="customer-requirements__groups">
             {standardWorkflows.map(({type, customerChoice, standardSteps}) =>
               <div key={type.id} className="customer-requirements__group" role="group" aria-label={t(customerChoice.label)}>
                 <h3>{t(customerChoice.label)}</h3>
-                <div className="customer-requirements__choices">
-                  {standardSteps.map(step => <label key={step} className="customer-requirements__choice">
-                    <input type="checkbox" checked readOnly/>
-                    <span>{t(step)}</span>
-                  </label>)}
-                </div>
+                <ul className="customer-requirements__included">
+                  {standardSteps.map(step => <li key={step}>{t(step)}</li>)}
+                </ul>
               </div>)}
           </div>
         </fieldset>
       </div>}
       <div className="customer-requirements__row">
-        <span id={`${headingId}-analyses`}>{t('个性化分析')}</span>
+        <span><span id={`${headingId}-analyses`}>{t('个性化分析')}</span><small>{t('选填')}</small></span>
         <fieldset aria-labelledby={`${headingId}-analyses`} disabled={disabled}>
           {selectedTypes.length === 0 ? <p>{t('选择分析类型后可勾选对应的分析。')}</p> :
             <div className="customer-requirements__groups">
-              {selectedTypes.map(group => <ChoiceGroup key={group.type.id} title={group.customerChoice.label} choices={group.analyses}
-                disabled={!!group.customerChoice.disabledReason} {...choiceProps}/>)}
+              {selectedTypes.map(group => <ChoiceGroup key={group.type.id} title={group.customerChoice.label} choices={group.analyses} {...choiceProps}/>)}
             </div>}
         </fieldset>
       </div>
       <div className="customer-requirements__row">
-        <span id={`${headingId}-deliveries`}>{t('图件与交付')}</span>
+        <span><span id={`${headingId}-deliveries`}>{t('图件与交付')}</span><small>{t('选填')}</small></span>
         <fieldset aria-labelledby={`${headingId}-deliveries`} disabled={disabled}>
           <div className="customer-requirements__groups">
-            {selectedTypes.map(group => <ChoiceGroup key={group.type.id} title={group.customerChoice.label} choices={group.figures}
-              disabled={!!group.customerChoice.disabledReason} {...choiceProps}/>)}
+            {selectedTypes.map(group => <ChoiceGroup key={group.type.id} title={group.customerChoice.label} choices={group.figures} {...choiceProps}/>)}
             <ChoiceGroup title="项目交付" choices={deliveryChoices} {...choiceProps}/>
           </div>
         </fieldset>
       </div>
       <div className="customer-requirements__row">
-        <span id={`${headingId}-species`}>{t('研究物种')}</span>
-        <fieldset ref={speciesField} tabIndex={-1} aria-labelledby={`${headingId}-species`}
-          aria-describedby={`${headingId}-species-help`} disabled={disabled}>
-          <p id={`${headingId}-species-help`}>{t(needsSpecies ? '可多选，提交需求时至少填写一种。' : '仅在数据涉及研究物种时填写。')}</p>
+        <span><span id={`${headingId}-species`}>{t('研究物种')}</span>
+          <small className={speciesRequiredNow ? 'required' : undefined}>
+            {t(!needsSpecies ? '选填' : speciesRequiredNow ? '必选，可多选' : '仅做普通 Excel 统计可不填')}
+          </small>
+        </span>
+        <fieldset className="customer-requirements__species" ref={speciesField} tabIndex={-1} aria-labelledby={`${headingId}-species`} disabled={disabled}>
           <ChoiceGroup choices={speciesChoices} selected={input.species ?? []} onChange={(name, checked) => {
             const selected = new Set(input.species)
             if (checked) selected.add(name)
@@ -268,10 +292,13 @@ function RequirementsForm({ projectId, headingRef, onSubmitted, registerLeaveGua
             <input type="text" value={input.otherSpecies ?? ''} placeholder={t('多个名称用逗号或顿号分隔')}
               onChange={event => updateInput({...input, otherSpecies:event.target.value})}/>
           </label>
-          {error === speciesRequired && <p role="alert" className="error-panel">{t(error)}</p>}
+          {error === speciesRequired && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
         </fieldset>
       </div>
       <div className="customer-requirements__samples">
+        <p className="customer-requirements__sample-hint"><strong>{t('样本资料（选填）')}</strong>
+          {t('先添加样本分组，再填写样本信息或从表格导入。')}
+        </p>
         {files.error && <div className="customer-requirements__source-error">
           <p>{t('样本来源列表读取失败，仍可手动填写样本信息。')}</p>
           <button type="button" disabled={files.loading} onClick={files.refresh}>{t('重新读取材料')}</button>
@@ -283,7 +310,9 @@ function RequirementsForm({ projectId, headingRef, onSubmitted, registerLeaveGua
           }})}/>
       </div>
     </div>}
-    {error && error !== speciesRequired && <p role="alert" className="error-panel">{t(error)}</p>}
+    {error && error !== speciesRequired && error !== typeRequired && (root && !pending
+      ? <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>
+      : <p role="alert" className="error-panel">{t(error)}</p>)}
     {conflict && !pending && <div className="customer-requirements__recovery">
       <p role="status">{t(needsReload
         ? '服务器已有新版本，草稿已保留。重新读取后核对并合并，再保存。'
@@ -307,8 +336,9 @@ function RequirementsForm({ projectId, headingRef, onSubmitted, registerLeaveGua
     {root && updatesAssigned && <p className="customer-requirements__impact" role="note">
       {t('更新后，分析员需要按新需求重新核对。已发布的交付仍可下载。')}
     </p>}
-    {root && <footer className="customer-requirements__actions">
-      {!pending && <span className="customer-requirements__status" role="status">{t(status)}</span>}
+    {displayed && <footer className="customer-requirements__actions">
+      {!pending && draft && <span className="customer-requirements__status" role="status">{t('有未保存的修改。')}</span>}
+      {saved && <ActionToast onDismiss={() => setSaved(false)}>{t('草稿已保存。')}</ActionToast>}
       <button type="button" className="button-accent" disabled={disabled || conflict} onClick={() => save('save')}>{t('保存草稿')}</button>
       <button type="button" className="button-primary" disabled={disabled || conflict} onClick={() => save('confirm')}>
         {t(updatesAssigned ? '更新已提交的需求' : '提交需求')}
@@ -317,24 +347,21 @@ function RequirementsForm({ projectId, headingRef, onSubmitted, registerLeaveGua
   </section>
 }
 
-function ChoiceGroup({ choices, title, selected, onChange, disabled = false }: {
+function ChoiceGroup({ choices, title, selected, onChange }: {
   choices: Choice[]
   title?: string
   selected: string[]
-  onChange: (id: string, checked: boolean) => void
-  disabled?: boolean
+  onChange?: (id: string, checked: boolean) => void
 }) {
   const { t } = useI18n()
   return <div className="customer-requirements__group" role={title ? 'group' : undefined} aria-label={title && t(title)}>
     {title && <h3>{t(title)}</h3>}
     <div className="customer-requirements__choices">
       {choices.map(choice => <label className="customer-requirements__choice" key={choice.id}>
-        <input type="checkbox" checked={selected.includes(choice.id)} disabled={disabled || !!choice.disabledReason}
-          onChange={event => onChange(choice.id, event.target.checked)}/>
-        <span className="customer-requirements__choice-text">
-          <span>{t(choice.label)}</span>
-          {choice.disabledReason && <small className="customer-requirements__choice-status">{t(choice.disabledReason)}</small>}
-        </span>
+        <input type="checkbox" checked={selected.includes(choice.id)} disabled={!!choice.disabledReason}
+          onChange={event => onChange?.(choice.id, event.target.checked)}/>
+        <span>{t(choice.label)}</span>
+        {choice.disabledReason && <small>{t(choice.disabledReason)}</small>}
       </label>)}
     </div>
   </div>

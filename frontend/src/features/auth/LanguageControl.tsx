@@ -1,8 +1,9 @@
+import ActionToast from '../../shared/components/ActionToast'
 import { useEffect, useRef, useState } from 'react'
 import { apiFetch, captureApiSession } from '../../shared/api/client'
 import { apiError, isLocale, safeError, setLocale, useI18n, type Locale } from '../../shared/i18n/auth'
 
-export default function LanguageControl({ userId, disabled = false }: { userId?: string; disabled?: boolean }) {
+export default function LanguageControl({ userId }: { userId?: string }) {
   const { locale, t } = useI18n()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -15,7 +16,7 @@ export default function LanguageControl({ userId, disabled = false }: { userId?:
   }, [])
 
   async function save(value: Locale) {
-    if (active.current || disabled) return
+    if (active.current) return
     setError('')
     if (!userId) { setLocale(value); return }
     const checkSession = captureApiSession()
@@ -48,10 +49,13 @@ export default function LanguageControl({ userId, disabled = false }: { userId?:
   }
 
   return <div className="language-control" aria-busy={busy}>
-      <select aria-label={t('界面语言')} value={locale} disabled={disabled || busy} onChange={event => { if (isLocale(event.target.value)) void save(event.target.value) }}>
+      <select aria-label={t('界面语言')} value={locale} disabled={busy} onChange={event => { if (isLocale(event.target.value)) void save(event.target.value) }}>
         <option value="zh-CN">简体中文</option><option value="en">English</option>
       </select>
     {busy && <span role="status">{t('正在保存语言……')}</span>}
-    {error && <><span role="alert">{t(error)}</span><button type="button" disabled={busy} onClick={() => { if (pending) void save(pending) }}>{t('重试保存语言')}</button></>}
+    {error && <>
+      <ActionToast tone="error">{t(error)}</ActionToast>
+      <button type="button" disabled={busy} onClick={() => { if (pending) void save(pending) }}>{t('重试保存语言')}</button>
+    </>}
   </div>
 }

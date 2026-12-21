@@ -108,7 +108,7 @@ test('offers clearing filters for an empty filtered result', async () => {
 
 test('retains current table results while loading and allows changing filters', async () => {
   const { user, onQueryChange } = setup({ loading: true })
-  expect(screen.getByRole('status').textContent).toContain('正在读取项目列表')
+  expect(screen.queryByText('正在读取项目列表……')).toBeNull()
   expect(screen.getByRole('cell', { name: '药学项目' })).toBeTruthy()
   expect((screen.getByRole('button', { name: '下一页' }) as HTMLButtonElement).disabled).toBe(true)
   await user.selectOptions(screen.getByLabelText('筛选项目类型'), 'sci')

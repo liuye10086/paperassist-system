@@ -1,0 +1,37 @@
+.saved-usage > .admin-account-toolbar { align-items: center; margin-bottom: 12px; }
+.saved-usage > .admin-account-toolbar > button { margin-inline-start: auto; }
+.saved-usage-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 14px 24px;
+  margin: 0;
+  padding: 16px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.saved-usage-meta, .saved-usage-meta > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.saved-usage-meta { column-gap: 32px; margin: 0; }
+.saved-usage :is(.saved-usage-meta, .saved-usage-fields) dd {
+  margin: 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.saved-usage-fields dd { padding-top: 4px; }
+.saved-usage-meta dt, .saved-usage-fields dt, .saved-usage-note {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.saved-usage-note { margin-block: 8px 12px; }
+.saved-usage :is(.saved-usage-filters, .saved-usage-group) { padding: 10px 14px; margin-block: 8px; }
+.saved-usage-filters .saved-usage-fields { margin-top: 12px; }
+@container adminReport (max-width: 540px) {
+  .saved-usage-meta { display: grid; }
+  .saved-usage-meta > div { min-width: 0; }
+}

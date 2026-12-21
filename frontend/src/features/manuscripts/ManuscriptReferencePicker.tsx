@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { useListResult } from '../../shared/hooks/useListResult'
 import { useI18n } from '../../shared/i18n'
 import { useEvidenceResource } from '../literature/evidenceHooks'
 import { basePath, validPage, validReference, type Page, type Reference } from '../literature/literatureApi'
@@ -94,6 +95,7 @@ function ReferencePage({ projectId, active, disabled, selected, onChange, onFind
   const url = active ? `${basePath(projectId)}/references?${params}` : null
   const records = useEvidenceResource<Page<Reference>>(url,
     value => validPage(value, projectId, page, row => validReference(row, projectId)), retry, () => undefined)
+  const displayed = useListResult({ ...records, valid: active }, active, projectId)
 
   function remove(id: string) {
     onChange(selected.filter(entry => entry.project_reference_id !== id))
@@ -119,16 +121,16 @@ function ReferencePage({ projectId, active, disabled, selected, onChange, onFind
         <option value="">{t('全部候选')}</option><option value="shortlisted">{t('已入选')}</option>
       </select>
     </label>
-    {records.loading && <p role="status">{t('正在读取候选文献……')}</p>}
+    {records.loading && !displayed && <p role="status">{t('正在读取候选文献……')}</p>}
     {records.error && <div>
       <p role="alert">{t(records.error)}</p>
       <button type="button" onClick={() => setRetry(version => version + 1)}>{t('重试')}</button>
     </div>}
-    {records.data && <>
-      {records.data.total === 0 ? <p>{t(shortlisted ? '此项目暂无已入选的文献。' : '此项目还没有保存的候选文献。')}</p> : <>
+    {displayed && <>
+      {displayed.total === 0 ? <p>{t(shortlisted ? '此项目暂无已入选的文献。' : '此项目还没有保存的候选文献。')}</p> : <>
         <p>{t('核对摘要后勾选要用于写作的原文，每篇可选一段。')}</p>
-        <div className="manuscript-reference-list" role="region" tabIndex={0} aria-label={t('项目候选文献')}>
-          {records.data.items.map(item => {
+        <div className="manuscript-reference-list" role="region" tabIndex={0} aria-label={t('项目候选文献')} inert={records.loading}>
+          {displayed.items.map(item => {
             const current = selected.find(entry => entry.project_reference_id === item.id)
             return <ReferenceOption key={item.id + ':' + item.source.search_id} item={item} selected={current}
               disabled={disabled || (!current && selected.length >= maxReferences)}
@@ -136,8 +138,8 @@ function ReferencePage({ projectId, active, disabled, selected, onChange, onFind
           })}
         </div>
       </>}
-      {(records.data.total > records.data.page_size || page > 1) && <EvidencePagination page={page}
-        total={records.data.total} size={records.data.page_size} onPage={setPage} label="候选文献分页" />}
+      {(displayed.total > displayed.page_size || displayed.page > 1) && <EvidencePagination page={displayed.page}
+        total={displayed.total} size={displayed.page_size} busy={records.loading} onPage={setPage} label="候选文献分页" />}
     </>}
   </section>
 }

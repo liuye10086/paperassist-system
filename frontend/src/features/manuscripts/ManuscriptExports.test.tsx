@@ -154,6 +154,8 @@ it('generates Word once for an adopted published version with no exports, keyed 
  const {state,fetcher}=wordServer();vi.stubGlobal('fetch',fetcher)
  const onAutoStarted=vi.fn()
  const view=render(<ManuscriptExports {...props} version={adopted} customerSci autoStart onAutoStarted={onAutoStarted}/>)
+ expect(screen.queryByRole('button',{name:'生成 Word'})).toBeNull()
+ expect(screen.queryByText('当前版本尚未生成 Word。')).toBeNull()
  await waitFor(()=>expect(posts(fetcher)).toHaveLength(1))
  const [url,init]=posts(fetcher)[0];expect(url).toBe(base);expect(init?.body).toBe('{}')
  expect(new Headers(init?.headers).get('Idempotency-Key')).toBe('auto-word-v1')

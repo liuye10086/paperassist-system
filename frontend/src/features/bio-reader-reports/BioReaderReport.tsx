@@ -1,4 +1,5 @@
 import DetailDialog from '../../shared/components/DetailDialog'
+import {useListResult} from '../../shared/hooks/useListResult'
 import './reportControls.css'
 import PagedList from '../../shared/components/PagedList'
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
@@ -204,6 +205,8 @@ export function FixedBioReaderReport({projectId,context,start=false,consume,acti
  const valid=(item:BioReportExport)=>item.task?.project_id===projectId&&item.task.id===item.task_id&&item.task.task_type==='research_report'
  const items=history.data?.items.filter(valid)??[]
  const validHistory=history.data?.items.length===items.length
+ const retained=useListResult(history,active&&(!history.data||validHistory),contextUrl)
+ const displayed=history.data??retained
  const canCreate=history.data?.export_state==='available'&&validHistory
   &&items.every(item=>['failed','cancelled'].includes(item.task.status))
  const canSubmit=active&&validHistory&&history.valid&&!history.error&&!history.loading&&history.data!==historyBeforeExport
@@ -226,14 +229,14 @@ export function FixedBioReaderReport({projectId,context,start=false,consume,acti
   {context.workbook_limited&&<p className="muted">{t('Word 可单独下载。大表可在原分析结果中按需下载。')}</p>}
   {!standalone&&<a href={bioReportLink(projectId,context.id,location)}>{t('打开固定报告选材')}</a>}
   {history.error&&<p role="alert">{t(history.error)}</p>}
-  {history.loading&&<p role="status">{t(RESEARCH_LOADING_MESSAGE)}</p>}
+  {history.loading&&!displayed&&<p role="status">{t(RESEARCH_LOADING_MESSAGE)}</p>}
   <button type="button" disabled={history.loading||!history.valid} onClick={history.refresh}>{t('刷新报告版本')}</button>
   {history.data&&history.data.items.length!==items.length&&<p role="alert">{t(reportIdentityError)}</p>}
-  {items.map(item=>{
+  {(history.data?items:retained?.items)?.map(item=>{
    const prefix=`${contextUrl}/reports/${encodeURIComponent(item.id)}`
    const members=item.task.status==='succeeded'?item.members.filter(member=>
     ['docx','xlsx','zip'].includes(member.role)&&member.format===member.role&&member.download_url===`${prefix}/members/${member.role}/download`):[]
-   return <article key={item.id} className="bio-result-block">
+   return <article key={item.id} className="bio-result-block" inert={displayed!==history.data}>
     {item.task.updated_at&&<time dateTime={item.task.updated_at}>{new Date(item.task.updated_at).toLocaleString(locale)}</time>}
     <TaskStatus {...{projectId}} task={item.task} href={taskLink(item.task_id)}/>
     <a href={navigateReport(item.id)}>{t('打开正式报告')}</a>
@@ -252,7 +255,7 @@ export function FixedBioReaderReport({projectId,context,start=false,consume,acti
       onOpen={deliveryTarget?.onDeliveries}/>}
    </article>
   })}
-  {history.data&&<Paging page={page} total={history.data.total} size={history.data.page_size} onPage={setPage}/>}
+  {displayed&&<Paging page={displayed.page} total={displayed.total} size={displayed.page_size} onPage={setPage}/>}
   {(canCreate||updateExpression)&&<GenerateReport key={updateExpression?'expression':scope}
    {...{projectId,active,taskLink,updateExpression}} enabled={canSubmit} start={start&&!updateExpression}
    scope={updateExpression?scope+':expression':scope} recovered={updateExpression?undefined:recovered}

@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {useAnalysisLeaveGuard} from '../analysis/analysisActivityContext'
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {safeError,useI18n} from '../../shared/i18n'
@@ -213,7 +214,7 @@ function Panel({ projectId, taskId, fields, expectedSource, blocked = false, onC
   return <section className="preparation-panel" aria-label={t('需求与计划审核')}>
     <h4>{t('需求与计划审核')}</h4>
     <button disabled={busy || !session} onClick={() => setRefresh(n => n + 1)}>{t('重新读取分析计划')}</button>
-    {error && <p role="alert">{t(error)}</p>}
+    {error && (review ? <ActionToast tone="error">{t(error)}</ActionToast> : <p role="alert">{t(error)}</p>)}
     {review && <>
       <p role="status">{t(statusNames[review.task.status])}</p>
       {review.statistics_task && review.result ? <p>

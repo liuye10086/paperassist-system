@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {useCanViewModelUsage} from '../auth/AuthIdentityContext'
 import {useI18n} from '../../shared/i18n'
 import {reconcileRun} from './api'
@@ -91,7 +92,7 @@ function ProjectCloudWorkspace({projectId,active,onSelectMatrix,registerLeaveGua
   <p>官方文档支持、代码接入与真实运行分别核对。真实云验证未执行；账号、地域、参考与建库适用性仍需核验。</p>
   {!enabled&&<p role="status">未开通/未核验，当前阻塞上传和云分析。{cap?.blockers?.length?'请联系管理员核对云账号、地域和流程配置。':''}</p>}
   {cap&&<p>提供商：{cap.provider} · 地域：{cap.region??'未配置'} · 文档支持：{cap.evidence.documentation_supported?'是':'否'} · 代码接入：{cap.evidence.code_integrated?'是':'否'}</p>}
-  {(error || readError) && <p role="alert">{error || readError}</p>}
+  {(error || readError) && (error && !client.pending ? <ActionToast tone="error">{error || readError}</ActionToast> : <p role="alert">{error || readError}</p>)}
   <button type="button" disabled={!active||!valid||busy} onClick={()=>setAttempt(v=>v+1)}>刷新云状态</button>
   {unknown&&<p>存在结果待确认的请求。<button type="button" disabled={!active||!valid||busy} onClick={()=>void lookup()}>查回原请求</button></p>}
   <fieldset disabled={blocked||!enabled}><legend>FASTQ 分片上传与续传</legend>

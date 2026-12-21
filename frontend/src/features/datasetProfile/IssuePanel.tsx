@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { useEffect, useState } from 'react'
 import { useI18n } from '../../shared/i18n'
 import { isIssuePage, profileBase, profileRequest } from './profileApi'
@@ -20,7 +21,7 @@ export default function IssuePanel({ base, profile, kind, column }: { base: stri
   {kind === 'mixed_type' && <p>{t('类型组成列出本字段所有非缺失成员，不代表每个值有错误。')}</p>}
   {kind === 'outlier' && <><p>{t('异常候选使用 Q1 − 1.5 × IQR 与 Q3 + 1.5 × IQR 阈值。')}</p><p>{t('规则命中仅为异常候选，不代表数值有错误。')}</p></>}
   {kind === 'duplicate' && <p>{t('按首次出现行标识各重复组，列出全部成员，不删除记录。')}</p>}
-  {error ? <p role="alert">{t('问题位置读取失败，请重试。')} <button type="button" onClick={() => { setError(false); setAttempt(n => n + 1) }}>{t('重试问题读取')}</button></p> : !result ? <p role="status">{t('正在读取问题位置……')}</p> : <>
+  {error ? <p role="alert">{t('问题位置读取失败，请重试。')} <button type="button" onClick={() => { setError(false); setAttempt(n => n + 1) }}>{t('重试问题读取')}</button></p> : !result ? <DelayedStatus>{t('正在读取问题位置……')}</DelayedStatus> : <>
    <p>{t('共 {total} 个位置；第 {page} 页，每页 20 条。', { total: result.total, page })}</p>
    {!result.items.length && <p>{t('当前没有此类问题位置。')}</p>}
    <ul className="profile-issue-list">{result.items.map((position, index) => <li key={`${position.row}:${position.column}`}>

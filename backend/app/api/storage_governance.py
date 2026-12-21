@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.config import get_data_dir
 from app.core.exceptions import StorageError
 from app.db.database import database_connection
+from app.domain.account_deletion import DELETED_ACTOR_ID
 from app.domain.admin_operations import require_identity
 from app.domain.storage_governance.service import disk_status,inventory,usage,set_policy,preview_intents
 
@@ -41,11 +42,37 @@ def own_storage(request:Request,project_id:str|None=None):
         return {**usage_preview(db,user_id=user['id'],project_id=project_id), 'disk':disk_status(get_data_dir())}
 
 
+def _policy_rows(db, *, include_labels: bool, audit: bool = False):
+    if audit:
+        fields = '''s.id,s.scope_type,s.scope_id,s.revision,s.actor_user_id,s.reason,
+            s.before_limit_bytes,s.after_limit_bytes,s.before_mode,s.after_mode,s.created_at'''
+        source = 'storage_policy_events s'
+        order = 's.created_at DESC,s.id LIMIT 100'
+    else:
+        fields = 's.scope_type,s.scope_id,s.mode,s.limit_bytes,s.revision,s.updated_at'
+        source = 'storage_policies s'
+        order = 's.scope_type,s.scope_id'
+    params = ()
+    if include_labels:
+        # Match the admin billing directory's project/owner pair. Never read research or file records.
+        fields += ',p.name AS project_name,u.email AS user_email'
+        source += """ LEFT JOIN billing_projects b ON s.scope_type='project' AND b.project_id=s.scope_id
+            LEFT JOIN projects p ON p.id=b.project_id AND p.owner_id=b.user_id
+            LEFT JOIN users u ON u.id=CASE WHEN s.scope_type='user' THEN s.scope_id ELSE p.owner_id END
+                AND u.id<>%s"""
+        params = (DELETED_ACTOR_ID,)
+        if audit:
+            fields += ',actor.email AS actor_email'
+            source += ' LEFT JOIN users actor ON actor.id=s.actor_user_id AND actor.id<>%s'
+            params += (DELETED_ACTOR_ID,)
+    return [dict(row) for row in db.execute(f'SELECT {fields} FROM {source} ORDER BY {order}', params)]
+
+
 @router.get('/admin/storage')
-def admin_storage(request:Request):
+def admin_storage(request:Request, include_labels: bool = False):
     with database_connection() as db:
         require_identity(db,identity(request))
-        policies=[dict(row) for row in db.execute('SELECT scope_type,scope_id,mode,limit_bytes,revision,updated_at FROM storage_policies ORDER BY scope_type,scope_id')]
+        policies = _policy_rows(db, include_labels=include_labels)
         scan=db.execute('SELECT summary FROM storage_inventory_scans WHERE id=1').fetchone()
         return {**usage_preview(db),'disk':disk_status(get_data_dir()),'policies':policies,'inventory':scan['summary'] if scan else None}
 
@@ -91,7 +118,7 @@ def update_storage_policy(request:Request,scope_type:Literal['user','project'],s
 
 
 @router.get('/admin/storage/policy-events')
-def policy_events(request:Request):
+def policy_events(request:Request, include_labels: bool = False):
     with database_connection() as db:
         require_identity(db,identity(request))
-        return {'items':[dict(row) for row in db.execute('SELECT id,scope_type,scope_id,revision,actor_user_id,reason,before_limit_bytes,after_limit_bytes,before_mode,after_mode,created_at FROM storage_policy_events ORDER BY created_at DESC,id LIMIT 100')]}
+        return {'items': _policy_rows(db, include_labels=include_labels, audit=True)}

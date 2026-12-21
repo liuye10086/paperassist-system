@@ -37,12 +37,13 @@ type PageProps = {
   page: number
   total: number
   size: number
+  disabled?: boolean
   onPage: (page:number) => void
   label?: string
   children?: ReactNode
 }
 
-export function PageControls({page:current, total, size, onPage, label, children}:PageProps) {
+export function PageControls({page:current, total, size, onPage, label, children, disabled = false}:PageProps) {
   const {t} = useI18n()
   const pages = Math.ceil(total / size)
   if (pages <= 1 && !children) return null
@@ -53,17 +54,17 @@ export function PageControls({page:current, total, size, onPage, label, children
         ? t('{start}–{end}，共 {count} 条', {start: start + 1, end: Math.min(total, start + size), count: total})
         : t('没有匹配的记录')}</span>
       {pages>1 && <div>
-        <button type="button" aria-label={t('第一页')} disabled={current === 1} onClick={() => onPage(1)}>«</button>
-        <button type="button" aria-label={t('上一页')} disabled={current === 1} onClick={() => onPage(current - 1)}>‹</button>
-        <input key={current} type="number" aria-label={t('跳转到页码')} min="1" max={pages} defaultValue={current}
+        <button type="button" aria-label={t('第一页')} disabled={disabled || current === 1} onClick={() => onPage(1)}>«</button>
+        <button type="button" aria-label={t('上一页')} disabled={disabled || current === 1} onClick={() => onPage(current - 1)}>‹</button>
+        <input key={current} type="number" aria-label={t('跳转到页码')} disabled={disabled} min="1" max={pages} defaultValue={current}
           onKeyDown={e => {if (e.key === 'Enter') {e.preventDefault(); e.currentTarget.blur()}}}
           onBlur={e => {
-            if (e.currentTarget.value && e.currentTarget.validity.valid && e.currentTarget.valueAsNumber !== current) onPage(e.currentTarget.valueAsNumber)
+            if (!disabled && e.currentTarget.value && e.currentTarget.validity.valid && e.currentTarget.valueAsNumber !== current) onPage(e.currentTarget.valueAsNumber)
             else e.currentTarget.value = String(current)
           }}/>
         <small>/ {pages}</small>
-        <button type="button" aria-label={t('下一页')} disabled={current === pages} onClick={() => onPage(current + 1)}>›</button>
-        <button type="button" aria-label={t('最后一页')} disabled={current === pages} onClick={() => onPage(pages)}>»</button>
+        <button type="button" aria-label={t('下一页')} disabled={disabled || current === pages} onClick={() => onPage(current + 1)}>›</button>
+        <button type="button" aria-label={t('最后一页')} disabled={disabled || current === pages} onClick={() => onPage(pages)}>»</button>
       </div>}
     </nav>
 }

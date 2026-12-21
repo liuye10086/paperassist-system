@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import './researchLayout.css'
 import {useEffect,useState} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
@@ -53,7 +54,7 @@ export default function ResearchPublished({
     <h2>{t('正式稿件与历史版本')}</h2>
     <button type="button" onClick={refresh}>{t('刷新正式稿件')}</button>
     {roots.error && <p role="alert">{t(roots.error)}</p>}
-    {detail.loading && <p role="status">{t(RESEARCH_LOADING_MESSAGE)}</p>}
+    {detail.loading && !root && <DelayedStatus>{t(RESEARCH_LOADING_MESSAGE)}</DelayedStatus>}
     {detail.error && <p role="alert">{t(detail.error)}</p>}
     {!roots.loading && !roots.error && roots.data?.items.length === 0 &&
       <p>{t('还没有已发布稿件，请先核对并显式发布事实候选。')}</p>}

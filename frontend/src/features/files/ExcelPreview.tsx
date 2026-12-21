@@ -1,3 +1,5 @@
+import ActionToast from '../../shared/components/ActionToast'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { useI18n, apiError, safeError } from '../../shared/i18n'
 import { workflowNotice } from '../../shared/i18n/workflowMessages'
 import { apiFetch } from '../../shared/api/client'
@@ -222,10 +224,12 @@ export default function ExcelPreview({ projectId, savedFile, onSaved, onBusyChan
       </div>
       {uploadVisible && <form onSubmit={upload} className="upload-panel" aria-busy={busy}>
         <label htmlFor="excel-file">{t("选择 Excel 文件")}</label>
-        <p id="upload-help" className="muted">
-          {config ? t('支持 .xlsx · 单文件上限 {limit}', { limit: fileSize(config.max_upload_bytes, t) }) : t("正在读取上传配置……")}
-          {projectId ? t(" · 原文件将保存在当前项目中，同名上传不会覆盖已有文件。") : t(" · 文件仅用于本次预览，刷新页面后需重新上传。")}
-        </p>
+        <div id="upload-help" className="muted">
+          {config ? <>
+            {t('支持 .xlsx · 单文件上限 {limit}', { limit: fileSize(config.max_upload_bytes, t) })}
+            {projectId ? t(" · 原文件将保存在当前项目中，同名上传不会覆盖已有文件。") : t(" · 文件仅用于本次预览，刷新页面后需重新上传。")}
+          </> : !configError && <DelayedStatus>{t('正在读取上传配置……')}</DelayedStatus>}
+        </div>
         <div className="upload-controls">
           <input id="excel-file" type="file" accept=".xlsx" onChange={chooseFile}
             disabled={busy || !config} aria-describedby="upload-help" />
@@ -239,8 +243,12 @@ export default function ExcelPreview({ projectId, savedFile, onSaved, onBusyChan
       {configError && <div className="error-panel" role="alert">{t(configError)}{' '}
         <button type="button" onClick={() => setConfigAttempt(value => value + 1)}>{t("重试读取配置")}</button>
       </div>}
-      {error && <p ref={previewFeedback} className="error-panel preview-feedback" role="alert">{savedFailure && t('文件已保存，但解析失败：')}{t(error, { limit: config ? fileSize(config.max_upload_bytes, t) : '' })}</p>}
-      {notice && <p className="saved-notice" role="status">{t(notice)}</p>}
+      {error && (savedFile || savedFailure
+        ? <p ref={previewFeedback} className="error-panel preview-feedback" role="alert">
+          {savedFailure && t('文件已保存，但解析失败：')}{t(error, { limit: config ? fileSize(config.max_upload_bytes, t) : '' })}
+        </p>
+        : <ActionToast tone="error" onDismiss={() => setError('')}>{t(error, { limit: config ? fileSize(config.max_upload_bytes, t) : '' })}</ActionToast>)}
+      {notice && <ActionToast onDismiss={() => setNotice('')}>{t(notice)}</ActionToast>}
       {workbook && sheet && <div ref={previewPanel} className="preview-panel">
         <div className="preview-heading">
           <div><h3>{workbook.filename}</h3><p className="muted">{t('已识别 {count} 个工作表', { count: workbook.sheets.length })}</p></div>

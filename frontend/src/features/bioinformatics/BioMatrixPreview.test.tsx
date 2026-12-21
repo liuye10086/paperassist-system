@@ -8,16 +8,19 @@ it('jumps independently along both axes without loading intermediate matrix page
  vi.mocked(apiFetch).mockImplementation(async url=>{
   const q=new URL(String(url),'http://localhost').searchParams
   return Response.json({features:['gene-'+q.get('features_page')],observations:['cell-'+q.get('observations_page')],
-   features_total:64102,observations_total:960,values:[[0]]})
+   features_total:64102,observations_total:960,features_page:Number(q.get('features_page')),observations_page:Number(q.get('observations_page')),values:[[0]]})
  })
  render(<BioMatrixPreview projectId="p1" processedId="processed1"/>)
  fireEvent.click(screen.getByText('预览所选数据层'))
  const features=await screen.findByRole('navigation',{name:'特征分页'})
  fireEvent.click(within(features).getByRole('button',{name:'最后一页'}))
+ expect(screen.getByText('gene-1')).toBeTruthy()
+ expect(within(features).getByText('1–40，共 64102 条')).toBeTruthy()
  await screen.findByText('gene-1603')
  expect(screen.getByText('cell-1')).toBeTruthy()
  const observations=screen.getByRole('navigation',{name:'观测分页'})
  fireEvent.click(within(observations).getByRole('button',{name:'最后一页'}))
+ expect(screen.getByText('cell-1')).toBeTruthy()
  await screen.findByText('cell-48')
  expect(screen.getByText('gene-1603')).toBeTruthy()
  expect(screen.getByText('0')).toBeTruthy()

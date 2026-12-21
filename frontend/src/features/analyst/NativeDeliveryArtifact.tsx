@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {useEffect,useRef,useState} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {createArtifactSubmission,type ArtifactSubmission} from '../../shared/api/artifactSubmission'
@@ -77,9 +78,9 @@ function ArtifactAction({projectId,deliveryTarget,source,name}:Props&{deliveryTa
  }
 
  return <div className="native-delivery-action">
-  {state.filename?<><span role="status">{t('已加入交付候选 · {name}',{name:state.filename})}</span>
+  {state.filename?<><ActionToast>{t('已加入交付候选 · {name}',{name:state.filename})}</ActionToast>
    {deliveryTarget.onDeliveries&&<button type="button" onClick={deliveryTarget.onDeliveries}>{t('打开分析交付')}</button>}</>:
    <button type="button" disabled={state.busy||!state.valid} onClick={()=>void add()}>{t(state.busy?'正在加入交付候选……':'加入交付候选 · {name}',{name})}</button>}
-  {state.error&&<p role="alert">{t(state.error)}</p>}
+  {state.error&&<ActionToast tone="error">{t(state.error)}</ActionToast>}
  </div>
 }

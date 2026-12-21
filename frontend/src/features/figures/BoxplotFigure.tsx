@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import IllustratedReportStep from '../reports/IllustratedReportStep'
 import { useAnalysisLeaveGuard } from '../analysis/analysisActivityContext'
 import SourceSummary from '../analysis/SourceSummary'
@@ -278,7 +279,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
     <div className="section-heading"><h3>{t(figureLabel)}</h3></div>
     <p className="muted">{t(artifactVersion===4?figureKind==='forest'?'将发送本地系数与区间及确认名称；只核对来源与绘图，不独立重算回归。':'将发送必要匿名结局、评分或随访记录与确认编码，独立核对曲线；不发送 ID。':comparison?'只外发纳入组的必要数值与确认标签；配对连接采用匿名顺序，不发送 ID 名称或值。':figureKind==='boxplot'?'仅将所选数值列、分组列的完整记录及绘图标签发送给 OpenAI。生成会调用收费 API；读取已保存图表与下载不会重新生成。':'只发送已确认字段的共同完整数值、标签、单位和方法用于独立核对与绘图；生成调用收费 API，读取与下载不会重新生成。')}</p>
     {config?.configured && !hasCurrentFigure && !originalRecovery && <ArtifactCost config={config} plot/>}
-    {!config && !configError && <p role="status">{t("正在读取 OpenAI 配置……")}</p>}
+    {!config && !configError && <DelayedStatus>{t("正在读取 OpenAI 配置……")}</DelayedStatus>}
     {config && !config.configured && <p className="warning-panel">{t(apiError({ code: config.message_code ?? 'openai_not_configured', params: config.message_params }, '请联系管理员配置 OpenAI API。'))}</p>}
     {configError && <p role="alert" className="error-panel">{t(configError)}</p>}
     {(!config?.configured || configError) && <button type="button" onClick={() => { setConfig(null); setConfigError(''); setConfigAttempt(value => value + 1) }}>{t("重试读取 OpenAI 配置")}</button>}
@@ -305,7 +306,7 @@ function FigurePanel({ base, runId, revision, canGenerate, canExportSavedReport=
     </div>
     {previewing && <div className="external-send-review" aria-busy="true"><p role="status">{t('正在核对发送资料……')}</p><button type="button" onClick={clearReview}>{t('取消')}</button></div>}
     {review && <ExternalSendReview disclosure={review.disclosure} disabled={!allowed} onCancel={clearReview} onConfirm={confirmation => void generate(confirmation)} />}
-    {loading && <p role="status">{t("正在读取图表……")}</p>}
+    {loading && <DelayedStatus>{t("正在读取图表……")}</DelayedStatus>}
     {(submitting || running) && <p role="status">{task ? t(task.status === 'queued' ? '绘图任务已排队，可继续浏览工作台。' : task.status === 'succeeded' ? '正在读取已保存的图表……' : '正在生成图表，可继续浏览工作台。')
       : state?.job ? t(apiError({ code: state.job.message_code ?? `task_${state.job.status}`, params: state.job.message_params }, '任务状态暂不可用。')) : t("正在提交 OpenAI 绘图任务，请稍候……")}</p>}
     {capability === 'unavailable' && <p role="alert">{t('无法核对原绘图任务的恢复方式，请重新读取图表。')}</p>}

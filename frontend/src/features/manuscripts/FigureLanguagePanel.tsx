@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import WritingRecordDetails from './WritingRecordDetails'
 import {useState} from 'react'
 import {useI18n} from '../../shared/i18n'
@@ -116,8 +117,8 @@ function FigureForm({projectId,source,figure,onCreated,confirmOnly,initialLangua
    <button type="button" disabled={!canSave} onClick={()=>void save()}>{t('创建独立图语言版本')}</button>
   </fieldset>
   {!editable&&<p role="alert">{t('此图不支持受限本地重绘；请在项目文件补充独立替代图并明确选择，不得只改语言标签。')}</p>}
-  {op.error&&<p role="alert">{t(op.error)}</p>}
-  {result&&(reviewLanguage?<p role="status">{t('图语言版本已创建，请在语言清单中明确选择。')} {result.title}</p>:<>
+  {op.error&&<ActionToast tone="error">{t(op.error)}</ActionToast>}
+  {result&&(reviewLanguage?<ActionToast>{[t('图语言版本已创建，请在语言清单中明确选择。'),result.title].join(' ')}</ActionToast>:<>
    <WritingRecordDetails title={t('核对新图版本')} items={[{label:t('图'),id:result.id,digest:result.sha256}]}/>
    <p>{t('数据指纹')} {result.data_fingerprint??t('人工替代图，不声明数值等价')} · {t('几何指纹')} {result.geometry_fingerprint??'—'}</p>
    <ManuscriptImage url={result.download_url} title={result.title}/>
@@ -163,6 +164,6 @@ export default function FigureLanguagePanel({projectId,snapshot,onCreated,confir
    <button type="button" disabled={op.busy} onClick={()=>void refresh()}>{t('刷新图语言版本')}</button>
    {versions.map(v=><p key={v.id}>{v.title} · {t(v.output_language==='zh-CN'?'中文':'英文')} · <ProjectDownloadLink href={v.download_url} filename={`${v.id}.png`}>{t('查看图语言版本')}</ProjectDownloadLink></p>)}
   </div>}
-  {op.error&&<p role="alert">{t(op.error)}</p>}
+  {op.error&&<ActionToast tone="error">{t(op.error)}</ActionToast>}
  </section>
 }

@@ -11,6 +11,20 @@ import parsedSources from './fixtures/t2-template-rule-sources.json'
 const profile = { revision:0,school:'示例学校',department:'',major:'',degree_type:'',education_level:'',applicable_version:'',bound_confirmation_id:null }
 const analysis = {rules:[{id:'r1',label:'正文字体',value:'宋体',source:{part:'word/document.xml',path:'/p[2]',text:'正文宋体'}}],chapters:[{id:'c1',title:'绪论',level:1}],sections:[],notes:[],missing:['发布日期未注明'],unsupported:['文字规则仅引用'],identity_fields:[{label:'作者签名',required:true}],conflicts:[{id:'x1',label:'字号冲突',options:[{id:'o1',value:'小四',source:{part:'word/document.xml',path:'/p[4]',text:'小四'}},{id:'o2',value:'五号'}]}]}
 afterEach(()=>{cleanup();vi.unstubAllGlobals();setLocale('zh-CN')})
+it('waits for a confirmed catalogue before reporting a missing or empty template list',async()=>{
+ let release!: (response:Response)=>void
+ const list=new Promise<Response>(resolve=>{release=resolve})
+ vi.stubGlobal('fetch',vi.fn((url:string)=>url.endsWith('/thesis-profile')?Promise.resolve(Response.json(profile)):list))
+ const panel=(templateId:string)=><SchoolTemplates projectId="p1" active customerView navigation={{view:templateId?'detail':'list',templateId}}/>
+ const view=render(panel(''))
+ expect(screen.queryByText(/共 0 个模板版本|还没有模板版本/)).toBeNull()
+ view.rerender(panel('v1'))
+ expect(screen.queryByText(/版本不可用|版本尚未读取/)).toBeNull()
+ await act(async()=>release(Response.json({items:[]})))
+ expect(await screen.findByText('指定学校模板版本不可用。')).toBeTruthy()
+ view.rerender(panel(''))
+ expect(await screen.findByText(/还没有模板版本/)).toBeTruthy()
+})
 function server(){
  let confirmation:null|{id:string}=null;let bound:string|null=null;let queued=false
  const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
@@ -74,7 +88,7 @@ it('guards hidden confirmation drafts and releases the pending guard after a fai
  await screen.findByDisplayValue('绪论');await user.selectOptions(screen.getByLabelText('字号冲突'),'o1')
  expect([...dirty].some(check=>check())).toBe(true);ask.mockReturnValue(true)
  await user.click(screen.getByRole('button',{name:'确认模板规则'}))
- expect([...guards].every(guard=>guard())).toBe(false);expect(alert).toHaveBeenCalled()
+ expect([...guards].every(guard=>guard())).toBe(false);expect(alert).not.toHaveBeenCalled()
  await act(async()=>reject(new TypeError('network')));await screen.findByRole('alert');alert.mockClear();ask.mockClear();ask.mockReturnValue(false)
  view.rerender(<SchoolTemplates projectId="p1" active={false} navigation={{view:'list',templateId:''}} registerLeaveGuard={register}/>);
  expect([...guards].every(guard=>guard())).toBe(false);expect(ask).toHaveBeenCalled();expect(alert).not.toHaveBeenCalled()

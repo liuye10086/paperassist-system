@@ -1,29 +1,110 @@
-import CopyReference from './CopyReference'
 import { useState } from 'react'
-import RequestMetrics from './RequestMetrics'
+import DetailDialog from '../../shared/components/DetailDialog'
 import { useI18n } from '../../shared/i18n'
-import { CoverageNote, DateValue, Filters, Pagination, ReadState, Table } from './OperationsCommon'
-import { accountReviewNames, accountRoleName, timeFields, queryUrl, useOperationsRead, type Audit, type Coverage, type Log, type Page } from './operationsApi'
-type Props={onForbidden:()=>void;auditTarget:string;taskId:string;active?:boolean;linkIntent?:number}
-export default function LogsPanel(props:Props){
- const {t}=useI18n(),{onForbidden,auditTarget,taskId,active=true,linkIntent=0}=props
- const [tab,setTab]=useState<'logs'|'audit'|'metrics'>(auditTarget?'audit':'logs')
- const [visited,setVisited]=useState<string[]>([auditTarget?'audit':'logs'])
- const [target,setTarget]=useState({auditTarget,taskId,linkIntent})
- // Explicit links from account/task details select the corresponding filtered view.
- if(target.auditTarget!==auditTarget||target.taskId!==taskId||target.linkIntent!==linkIntent){setTarget({auditTarget,taskId,linkIntent});if(auditTarget||taskId){const next=auditTarget?'audit':'logs';setTab(next);setVisited(values=>values.includes(next)?values:[...values,next])}}
- function choose(next:'logs'|'audit'|'metrics'){setTab(next);setVisited(values=>values.includes(next)?values:[...values,next])}
- return <section aria-label={t('运行日志')}><h2>{t('运行日志')}</h2><nav className="operations-tabs" aria-label={t('日志视图')}><button aria-pressed={tab==='logs'} onClick={()=>choose('logs')}>{t('请求日志')}</button><button aria-pressed={tab==='audit'} onClick={()=>choose('audit')}>{t('操作审计')}</button>{(<button aria-pressed={tab==='metrics'} onClick={()=>choose('metrics')}>{t('请求指标')}</button>)}</nav>
- {((visited.includes('metrics')))&&<div hidden={(tab!=='metrics')}><RequestMetrics onForbidden={onForbidden} active={active&&((tab==='metrics'))}/></div>}
- {(['logs','audit'] as const).map(name=>(visited.includes(name))&&<div key={name} hidden={tab!==name}><LogRecords key={name==='audit'?auditTarget:taskId} tab={name} onForbidden={onForbidden} active={active&&tab===name} initial={name==='audit'?(auditTarget?{target_user_id:auditTarget}:{}):(taskId?{task_id:taskId}:{})}/></div>)}</section>
+import LogFilters from './LogFilters'
+import { AuditRows, RequestRows } from './LogRows'
+import { CoverageNote, Pagination, ReadState, Table } from './OperationsCommon'
+import { queryUrl, useOperationsList, type Audit, type Coverage, type Log, type Page } from './operationsApi'
+import RequestMetrics from './RequestMetrics'
+import { UsageViewTabs } from './UsageSummaryView'
+import './usageViews.css'
+import './logsPanel.css'
+
+type Props = {
+  onForbidden: () => void
+  auditTarget: string
+  taskId: string
+  active?: boolean
+  linkIntent?: number
+  linkLabel?: string
 }
-function LogRecords({tab,onForbidden,active,initial}:{tab:'logs'|'audit';onForbidden:()=>void;active:boolean;initial:Record<string,string>}){
- const{t}=useI18n();const[filters,setFilters]=useState(initial),[page,setPage]=useState(1)
- const read=useOperationsRead<Page<Log|Audit>&{coverage:Coverage}>(queryUrl(`/api/v1/admin/${tab}`,filters,page),onForbidden,active)
- function auditState(role: string | null, active: boolean | null, review?: Audit['after_review_status']) {
-  if (review) return t(accountReviewNames[review]) + ' / ' + t(role ? accountRoleName(role) : '未分配')
-  const activeName = active === true ? '启用' : active === false ? '停用' : '未知'
-  return `${t(accountRoleName(role))} / ${t(activeName)}`
- }
- return <section aria-label={t(tab==='logs'?'请求日志':'操作审计')}><button disabled={read.loading} onClick={()=>read.reload()}>{t('刷新')}</button><Filters collapsible key={tab} initial={filters} fields={tab==='logs'?[{key:'request_id',label:'请求标识'},{key:'task_id',label:'任务标识'},{key:'user_id',label:'用户标识'},{key:'status',label:'HTTP 状态',type:'number'},...timeFields]:[{key:'target_user_id',label:'目标账号标识'},{key:'actor_user_id',label:'操作者账号标识'},...timeFields]} onApply={value=>{setFilters(value);setPage(1)}}/><ReadState {...read} empty={read.data?.items.length===0}/>{read.data&&<><CoverageNote coverage={read.data.coverage}/>{tab==='logs'?<Table headers={['时间','路由模板','方法 / 状态','耗时','用户标识','任务标识','请求标识','安全错误码']}>{(read.data.items as Log[]).map((item,index)=><tr key={`${item.request_id}:${index}`}><td><DateValue value={item.created_at}/></td><td>{item.route_template??t('未匹配路由')}</td><td>{item.method} / {item.status}</td><td>{item.elapsed_ms} ms</td><td><CopyReference label="用户标识" value={item.user_id}/></td><td><CopyReference label="任务标识" value={item.task_id}/></td><td><CopyReference label="请求标识" value={item.request_id}/></td><td>{item.error_code??'—'}</td></tr>)}</Table>:<Table headers={['生效时间','来源 / 操作人','目标账号标识','变更前','变更后','变更理由','请求标识']}>{(read.data.items as Audit[]).map(item=><tr key={item.id}><td><DateValue value={item.effective_at}/></td><td>{item.source}<small>{item.operator??t('未记录操作人')}</small><small>{item.actor_user_id?<CopyReference label="操作者账号标识" value={item.actor_user_id}/>:t('无 HTTP 账号身份')}</small></td><td><CopyReference label="目标账号标识" value={item.target_user_id}/></td><td>{item.before_role===null&&item.before_active===null?t('创建前不存在'):auditState(item.before_role,item.before_active,item.before_review_status)}</td><td>{auditState(item.after_role,item.after_active,item.after_review_status)}</td><td className="operations-reason">{item.reason}</td><td><CopyReference label="请求标识" value={item.request_id}/></td></tr>)}</Table>}<Pagination page={page} total={read.data.total} onChange={setPage}/></>}</section>
+
+const tabs = [['logs', '请求日志'], ['audit', '操作审计'], ['metrics', '请求指标']]
+const icons = { logs: 'file', audit: 'receipt', metrics: 'chart' } as const
+const requestHeaders = ['时间', '业务操作', '请求类型', '请求结果', '耗时', '操作']
+const auditHeaders = ['生效时间', '来源 / 操作人', '目标账号', '变更前', '变更后', '变更理由', '操作']
+
+export default function LogsPanel({ onForbidden, auditTarget, taskId, active = true, linkIntent = 0, linkLabel = '' }: Props) {
+  const { t } = useI18n()
+  const initialTab = auditTarget ? 'audit' : 'logs'
+  const [tab, setTab] = useState<string>(initialTab)
+  const [visited, setVisited] = useState<string[]>([initialTab])
+  const [target, setTarget] = useState({ auditTarget, taskId, linkIntent })
+
+  function choose(next: string) {
+    setTab(next)
+    setVisited(values => values.includes(next) ? values : [...values, next])
+  }
+
+  // Repeated links select the correct tab while keeping drafts for the same target.
+  if (target.auditTarget !== auditTarget || target.taskId !== taskId || target.linkIntent !== linkIntent) {
+    setTarget({ auditTarget, taskId, linkIntent })
+    if (auditTarget || taskId) choose(initialTab)
+  }
+
+  return <section className="admin-report-panel admin-logs-panel" aria-label={t('运行日志')}>
+    <div className="usage-navigation">
+      <UsageViewTabs label="日志视图" items={tabs} icons={icons} selected={tab} onChange={choose} />
+    </div>
+    {(['logs', 'audit'] as const).map(name => visited.includes(name) && <div key={name} className="log-page" hidden={tab !== name}>
+      <LogRecords tab={name} active={active && tab === name} onForbidden={onForbidden}
+        targetId={name === 'audit' ? auditTarget : taskId} linkIntent={linkIntent} linkLabel={linkLabel} />
+    </div>)}
+    {visited.includes('metrics') && <RequestMetrics onForbidden={onForbidden} active={active && tab === 'metrics'} />}
+  </section>
+}
+
+type RecordProps = {
+  tab: 'logs' | 'audit'
+  onForbidden: () => void
+  active: boolean
+  targetId: string
+  linkIntent: number
+  linkLabel: string
+}
+
+function LogRecords({ tab, onForbidden, active, targetId, linkIntent, linkLabel }: RecordProps) {
+  const { t } = useI18n()
+  const targetKey = tab === 'audit' ? 'target_user_id' : 'task_id'
+  const [link, setLink] = useState({ id: targetId, label: linkLabel, intent: linkIntent, reset: 0 })
+  const [filters, setFilters] = useState<Record<string, string>>(() => targetId ? { [targetKey]: targetId } : {})
+  const [page, setPage] = useState(1)
+  // Only a new link should restore the target. Clearing filters on this tab is still allowed.
+  if (targetId && (link.intent !== linkIntent || link.id !== targetId)) {
+    const changed = filters[targetKey] !== targetId
+    setLink({ id: targetId, label: linkLabel, intent: linkIntent, reset: changed ? link.reset + 1 : link.reset })
+    if (changed) {
+      setFilters({ [targetKey]: targetId })
+      setPage(1)
+    }
+  }
+  const read = useOperationsList<Page<Log | Audit> & { coverage: Coverage }>(
+    queryUrl(`/api/v1/admin/${tab}`, filters, page), onForbidden, active, undefined, filters[targetKey] || '',
+  )
+  const audit = tab === 'audit'
+  const headers = audit ? auditHeaders : requestHeaders
+  const data = active ? read.data : null
+  return <>
+    {data && <div className="log-coverage">
+      <DetailDialog title={t('采集说明')} trigger={t('采集说明')} className="log-coverage-dialog">
+        <CoverageNote coverage={data.coverage} />
+      </DetailDialog>
+    </div>}
+    <section key={link.reset} className={audit ? 'log-records audit-records' : 'log-records request-records'}
+      aria-label={t(audit ? '操作审计' : '请求日志')}>
+      <LogFilters audit={audit} filters={filters} loading={read.loading} reload={read.reload}
+        linkedLabel={link.id && filters[targetKey] === link.id ? link.label : ''}
+        apply={next => { setFilters(next); setPage(1); read.reload() }} />
+      <Table headers={headers} refreshing={read.loading && !!read.data}>
+        {data?.items.length
+          ? audit
+            ? <AuditRows items={data.items as Audit[]} headers={headers} />
+            : <RequestRows items={data.items as Log[]} headers={headers} />
+          : <tr><td className="usage-empty" colSpan={headers.length}>
+            <ReadState {...read} empty={data?.items.length === 0} />
+          </td></tr>}
+      </Table>
+      {data && (data.total > 0 || (data.page ?? page) > 1) && <Pagination disabled={read.loading} page={data.page ?? page} total={data.total} onChange={setPage} />}
+    </section>
+  </>
 }

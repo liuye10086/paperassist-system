@@ -6,6 +6,13 @@ export const purposeLabels = {
   paper: '论文', revision_material: '修订材料',
 } as const
 export type FilePurpose = keyof typeof purposeLabels
+const fileTypes = new Map([
+  ['xlsx', 'Excel 表格'], ['docx', 'Word 文档'], ['pdf', 'PDF 文档'],
+  ['png', 'PNG 图片'], ['jpeg', 'JPEG 图片'], ['jpg', 'JPEG 图片'], ['tif', 'TIFF 图片'], ['tiff', 'TIFF 图片'],
+  ['bio_component', '测序文件'], ['bio_bundle', '测序数据包'],
+])
+export const fileTypeLabel = (type: string) => fileTypes.get(type) ?? '未知类型'
+
 export type ProjectFile = {
   id: string; filename: string; file_type: string; size_bytes: number; uploaded_at: string
   parse_status: 'queued' | 'parsing' | 'parsed' | 'failed' | 'stored'; parse_revision?: number; error: { code: string; message: string } | null

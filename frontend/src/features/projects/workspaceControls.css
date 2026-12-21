@@ -1,0 +1,101 @@
+.admin-status-filters { display: flex; flex-wrap: wrap; gap: 4px; width: fit-content; max-width: 100%; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--secondary); }
+.admin-status-filters button { background: transparent; border-color: transparent; }
+.admin-status-filters button[aria-pressed='true'] { background: var(--card); border-color: var(--border); color: var(--primary); font-weight: 600; }
+.admin-account-toolbar, .admin-account-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.admin-account-toolbar { justify-content: space-between; }
+.admin-account-toolbar > .admin-account-filters { align-self: center; }
+.admin-filter-options, .admin-account-toolbar .admin-search-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  font-size: 13px;
+}
+.admin-search-fields { margin-inline-start: auto; }
+.admin-search-fields input[type=search] { width: 175px; }
+@container (max-width: 500px) {
+  .admin-search-fields { width: 100%; margin: 0; }
+  .admin-search-fields label { flex: 1 1 100%; }
+  .admin-search-fields input[type=search] { flex: 1; width: 0; }
+}
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  :is(.admin-account-list, .admin-selects, .mail-selects, .customer-workbench, .customer-project-form) select,
+  :is(.admin-account-list, .admin-selects, .mail-selects, .customer-workbench, .customer-project-form) select::picker(select) {
+    appearance: base-select;
+  }
+  .admin-account-list :is(.operations-filters, .operations-table-scroll) select,
+  .admin-selects :is(.admin-filter-options, .admin-billing-form, .admin-billing-edit, .analyst-form, .analyst-delivery-row, .analyst-delivery-fields) select,
+  .mail-panel .mail-selects select,
+  :is(.customer-workbench, .customer-project-form) select {
+    position: relative;
+    align-items: center;
+    justify-content: flex-start;
+    text-align: start;
+    text-align-last: start;
+    padding-inline: 10px 26px;
+    cursor: pointer;
+  }
+  :is(.admin-account-list, .admin-selects, .mail-selects, .customer-workbench, .customer-project-form) select:disabled { cursor: not-allowed; }
+  :is(.admin-account-list, .admin-selects, .mail-selects, .customer-workbench, .customer-project-form) select:open { border-color: var(--ring); }
+  :is(.admin-account-list, .admin-selects, .mail-selects, .customer-workbench, .customer-project-form) select::picker-icon {
+    content: '';
+    position: absolute;
+    inset-inline-end: 11px;
+    inset-block-start: 50%;
+    width: 6px;
+    height: 6px;
+    margin: 0;
+    border: solid var(--muted-foreground);
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-70%) rotate(45deg);
+  }
+  :is(.admin-account-list, .admin-selects, .mail-selects, .customer-workbench, .customer-project-form) select:open::picker-icon {
+    border-color: var(--primary);
+    transform: translateY(-30%) rotate(225deg);
+  }
+  :is(.admin-account-list, .admin-selects, .mail-selects, .customer-workbench, .customer-project-form) select::picker(select) {
+    /* Prefer the space below the control before trying the browser's fallback positions. */
+    position-try-order: normal;
+    min-block-size: max-content;
+    min-inline-size: anchor-size(width);
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    color: var(--foreground);
+    box-shadow: 0 6px 18px rgb(32 39 31 / 12%);
+  }
+  :is(.customer-workbench, .customer-project-form) select::picker(select) {
+    position-area: bottom span-right;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+    min-block-size: 0;
+    max-block-size: min(20rem, 45dvh);
+    overflow-y: auto;
+  }
+  .customer-project-form .project-fields select::picker(select) {
+    position-try-fallbacks: none;
+  }
+  :is(.admin-account-list, .admin-selects, .mail-selects, .customer-workbench, .customer-project-form) option {
+    justify-content: flex-start;
+    min-height: 30px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    text-align: start;
+    cursor: pointer;
+  }
+  :is(.admin-account-list, .admin-selects, .mail-selects, .customer-workbench, .customer-project-form) option::checkmark { display: none; }
+  :is(.admin-account-list, .admin-selects, .mail-selects, .customer-workbench, .customer-project-form) option:checked {
+    background: var(--accent-surface);
+    color: var(--accent-foreground);
+    font-weight: 600;
+  }
+  :is(.admin-account-list, .admin-selects, .mail-selects, .customer-workbench, .customer-project-form) option:hover:not(:checked) { background: var(--secondary); }
+  :is(.admin-account-list, .admin-selects, .mail-selects, .customer-workbench, .customer-project-form) option:focus-visible { outline-offset: -2px; }
+}

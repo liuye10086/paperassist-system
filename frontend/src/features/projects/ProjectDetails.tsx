@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import { STANDARD_REQUEST_TIMEOUT_MS } from '../../shared/api/requestTimeouts'
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { apiFetch, captureApiSession } from '../../shared/api/client'
@@ -19,6 +20,7 @@ const initialDraft = (value: string): FieldDraft => ({ saved: value, value, erro
 
 type Props = {
   project: Project; onUpdated: (project: Project) => void; showHeading?: boolean
+  customer?: boolean
   showLanguage?: boolean
   renderHeader?: (language: ReactNode) => ReactNode; registerLeaveGuard?: RegisterLeaveGuard
 }
@@ -27,11 +29,12 @@ export default function ProjectDetails(props: Props) {
   return <ProjectFields key={props.project.id} {...props} />
 }
 
-function ProjectFields({ project, onUpdated, showHeading = true, showLanguage = true, renderHeader, registerLeaveGuard }: Props) {
+function ProjectFields({ project, onUpdated, customer = false, showHeading = true, showLanguage = true, renderHeader, registerLeaveGuard }: Props) {
   const { t } = useI18n()
   const [drafts, setDrafts] = useResearchDraft<Record<Field, FieldDraft>>(project.id, 'project-information', () => ({ name: initialDraft(project.name), research_topic: initialDraft(project.research_topic) }))
   const [busy, setBusy] = useState<{ field: Field; kind: 'save' | 'read' } | null>(null)
   const [languageBusy, setLanguageBusy] = useState(false)
+  const [savedNotice, setSavedNotice] = useState(false)
   const request = useRef<Request | null>(null)
   const inputs = useRef<Record<Field, HTMLInputElement | HTMLTextAreaElement | null>>({ name: null, research_topic: null })
   const uncertain = fields.some(({ key }) => drafts[key].uncertain)
@@ -72,6 +75,7 @@ function ProjectFields({ project, onUpdated, showHeading = true, showLanguage = 
     const current: Request = { controller: new AbortController(), timeout: 0, field, kind }
     const checkSession = captureApiSession()
     request.current = current
+    setSavedNotice(false)
     setBusy({ field, kind }); change(field, { error: '', ...(kind==='save'?{uncertain:true}:{}) })
     current.timeout = window.setTimeout(() => {
       if (request.current !== current) return
@@ -112,6 +116,7 @@ function ProjectFields({ project, onUpdated, showHeading = true, showLanguage = 
       const draft = drafts[field].value
       const unsaved = (kind === 'read' || !!failure) && draft.trim() !== saved
       change(field, unsaved ? { ...initialDraft(saved), value: draft, error: failure } : initialDraft(saved))
+      if (kind === 'save' && !unsaved) setSavedNotice(true)
       if (!failure || data.updated_at !== project.updated_at || fields.some(({ key }) => data[key] !== project[key])) onUpdated(data)
     } catch (cause) {
       if (request.current !== current || current.controller.signal.aborted) return
@@ -126,32 +131,36 @@ function ProjectFields({ project, onUpdated, showHeading = true, showLanguage = 
     event.preventDefault()
     if (request.current || uncertain || languageBusy) return
     const value = drafts[field].value.trim()
-    if (!value) { change(field, { error: '请填写项目名称和研究主题。' }); return }
-    if (value.length > (field === 'name' ? 120 : 500)) { change(field, { error: '项目名称最多 120 字，研究主题最多 500 字。' }); return }
+    if (!value) { change(field, { error: customer ? '请填写项目名称和研究目标。' : '请填写项目名称和研究主题。' }); return }
+    if (value.length > (field === 'name' ? 120 : 500)) { change(field, { error: customer ? '项目名称最多 120 字，研究目标最多 500 字。' : '项目名称最多 120 字，研究主题最多 500 字。' }); return }
     if (value === drafts[field].saved) { change(field, { value, error: '' }); return }
     void submit(field, 'save', value)
   }
 
-  const language = showLanguage ? <ProjectLanguage key={project.id} project={project} onUpdated={onUpdated}
+  const language = showLanguage ? <ProjectLanguage key={project.id} project={project} onUpdated={onUpdated} customer={customer}
     disabled={busy !== null || uncertain} onBusyChange={setLanguageBusy} registerLeaveGuard={registerLeaveGuard} /> : null
   return <div className={renderHeader ? 'project-details project-details-with-header' : 'project-details'}>
     {renderHeader ? renderHeader(language) : showHeading && <><h3>{project.name}</h3><p>{project.research_topic}</p></>}
     <div className={renderHeader ? 'project-info-body' : undefined}>
-      <div className="project-edit-rows">{fields.map(({ key, label, title, maxLength }) => {
+      <div className="project-edit-rows">{fields.map(field => {
+        const { key, maxLength } = field
+        const title = customer && key === 'research_topic' ? '研究目标' : field.title
+        const label = customer && key === 'research_topic' ? '修改研究目标' : field.label
         const draft = drafts[key], blocked = busy !== null || languageBusy
         return <form key={key} className="project-edit-form" aria-label={t(title)} noValidate onSubmit={event => save(key, event)} aria-busy={busy?.field === key}>
           <label>{t(label)}{key === 'name'
             ? <input ref={element => { inputs.current[key] = element }} value={draft.value} onChange={event => change(key, { value: event.target.value })} required maxLength={maxLength} disabled={blocked}/>
             : <textarea ref={element => { inputs.current[key] = element }} value={draft.value} onChange={event => change(key, { value: event.target.value })} required maxLength={maxLength} rows={2} disabled={blocked}/>}</label>
-          <div className="project-edit-actions">
+          {(!customer || draft.value !== draft.saved || draft.uncertain || draft.error) && <div className="project-edit-actions">
             <button type="submit" aria-label={t('保存修改：{field}', { field: t(title) })} disabled={blocked || uncertain || draft.value === draft.saved}>{t(busy?.field === key && busy.kind === 'save' ? '正在保存……' : '保存修改')}</button>
             <button type="button" className="project-edit-cancel" aria-label={t('取消修改：{field}', { field: t(title) })} disabled={blocked || draft.uncertain || (draft.value === draft.saved && !draft.error)} onClick={() => { change(key, { value: draft.saved, error: '' }); focus(key) }}>{t('取消修改')}</button>
             {draft.uncertain && <button type="button" disabled={blocked} onClick={() => void submit(key, 'read')}>{t(busy?.field === key && busy.kind === 'read' ? '正在读取……' : '重新读取项目')}</button>}
-          </div>
-          {draft.error && <p className="error-panel" role="alert">{t(draft.error)}</p>}
+          </div>}
+          {draft.error && <ActionToast tone="error" onDismiss={() => change(key, { error: '' })}>{t(draft.error)}</ActionToast>}
         </form>
       })}</div>
       {!renderHeader && language}
+      {savedNotice && <ActionToast onDismiss={() => setSavedNotice(false)}>{t('项目资料已保存。')}</ActionToast>}
     </div>
   </div>
 }

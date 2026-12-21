@@ -15,10 +15,29 @@ it('reads an enabled PubMed version and preserves its deployment identity when s
  render(<ConfigurationDomainForms domain="ncbi" bundle={bundle} catalog={catalog} onChange={change}/>)
  const toggle=screen.getByRole('checkbox',{name:'启用 PubMed 文献检索'})
  expect((toggle as HTMLInputElement).checked).toBe(true)
+ expect(screen.getByText('NCBI 身份已登记')).toBeTruthy()
+ expect(screen.queryByText(/ncbi-default|deployment-v1/)).toBeNull()
  fireEvent.click(toggle)
  expect(change.mock.calls[0][0].ncbi).toEqual({...bundle.ncbi,enabled:false})
 })
 function Harness({changed}:{changed:(b:ConfigBundle)=>void}){const[bundle,setBundle]=useState(structuredClone(testBundle) as ConfigBundle),[domain,setDomain]=useState<ConfigDomain>('models');return <><nav>{configurationDomains.map(d=><button key={d} onClick={()=>setDomain(d)}>{domainNames[d]}</button>)}</nav><ConfigurationDomainForms domain={domain} bundle={bundle} catalog={testCatalog as ConfigCatalog} onChange={b=>{setBundle(b);changed(b)}}/></>}
+it('keeps business values visible and hides internal references across configuration sections',()=>{
+ const view=render(<Harness changed={()=>{}}/>)
+ expect(screen.getByLabelText('模型名称')).toHaveProperty('value',testBundle.models.writing.execution.policy.model)
+ expect(screen.getByLabelText('价格版本')).toHaveProperty('value',testBundle.models.writing.execution.policy.price.version)
+ expect(screen.getByText('模型凭据已登记')).toBeTruthy()
+ const codes=['openai-default','deployment-v1','sci-writing-v2','manuscript_writing_v2','installed-v1','journal_recommendation_v1','journal-format-v1','school-template-openxml-v1','school-quality-v1','review-documents-v1']
+ for(const key of configurationDomains){
+   fireEvent.click(screen.getByRole('button',{name:domainNames[key]}))
+   for(const code of codes)expect(view.container.textContent).not.toContain(code)
+ }
+ expect(screen.getByText('每行一个字面词，最多20个，每词1至40字。')).toBeTruthy()
+ expect(screen.getByRole('textbox',{name:'字面关键词：实验'})).toBeTruthy()
+ fireEvent.click(screen.getByRole('button',{name:'基础参数'}))
+ expect(screen.getByText('重启 Worker 后生效，请在运行状态中核对实际并发数。')).toBeTruthy()
+ expect(screen.getByText('对新请求生效')).toBeTruthy()
+ expect(screen.queryByText('无需重启')).toBeNull()
+})
 it('edits actual controls in all seven domains without resetting the other domains or fixed gates',()=>{
  const changed=vi.fn();render(<Harness changed={changed}/>);
  fireEvent.change(screen.getByLabelText('输入价格（微美元/百万 Token）'),{target:{value:'25'}})

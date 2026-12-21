@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import PagedList from '../../shared/components/PagedList'
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../../shared/i18n'
@@ -23,7 +24,7 @@ export default function LocationPreview({ base, profile, item }: { base: string;
  }, [rows, error, item.row, item.column])
  return <div className="profile-location" aria-live="polite">
   <p>{t('定位：{position}；每次读取 20 行。', { position: item.coordinate ?? t('第 {row} 行', { row: item.row }) })}</p>
-  {error ? <p role="alert">{t('数据行读取失败，请重试。')} <button type="button" onClick={() => { setError(false); setRows(null); setAttempt(n => n + 1) }}>{t('重试位置读取')}</button></p> : !rows ? <p role="status">{t('正在读取对应数据行……')}</p> : <PagedList items={profile.fields} pageSize={20} initialPage={Math.floor(columnIndex / 20)+1}>
+  {error ? <p role="alert">{t('数据行读取失败，请重试。')} <button type="button" onClick={() => { setError(false); setRows(null); setAttempt(n => n + 1) }}>{t('重试位置读取')}</button></p> : !rows ? <DelayedStatus>{t('正在读取对应数据行……')}</DelayedStatus> : <PagedList items={profile.fields} pageSize={20} initialPage={Math.floor(columnIndex / 20)+1}>
    {fields => <div className="profile-table-scroll" tabIndex={0} role="region" aria-label={t('位置核对，可横向滚动')}>
    <table><caption>{t('位置核对（保留 Excel 原始坐标）')}</caption><thead><tr><th>{t('原始行')}</th>{fields.map(field => <th key={field.column}>{field.letter} · {field.name}</th>)}</tr></thead><tbody>{rows.rows.map(row => <tr key={row.row} className={row.row === item.row ? 'profile-row-selected' : ''}><th scope="row">{row.row}</th>{fields.map((field, index) => { const cell = row.cells.find(c => c.column === field.column); return <td key={field.column} ref={row.row === item.row && (item.column === null ? index === 0 : item.column === field.column) ? targetCell : undefined} data-coordinate={`${field.letter}${row.row}`} className={row.row === item.row && (item.column === null || item.column === field.column) ? 'profile-cell-selected' : ''}><span>{cell?.value === null || !cell ? t('空值') : typeof cell.value === 'boolean' ? t(cell.value ? '真' : '假') : cell.value}</span>{cell && <small>{t(typeLabels[cell.kind] ?? '其他类型')}</small>}</td> })}</tr>)}</tbody></table>
    </div>}

@@ -1,5 +1,6 @@
 import SingleCellRobustness,{type RepeatContext} from './SingleCellRobustness'
 import SingleCellDirectStart from './SingleCellDirectStart'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import SingleCellAnnotationWorkspace from './SingleCellAnnotationWorkspace'
 import SingleCellIntegrationResult from './SingleCellIntegrationResult'
 import type {NativeDeliveryTarget} from '../analyst/NativeDeliveryArtifact'
@@ -45,8 +46,10 @@ export default function BioAnalysisResult({projectId,processedId,tab,onNavigate,
  const restored=fixed.data??undefined
  const restoredAnnotationId=restored?.selection.kind==='processed'?restored.selection.annotation_version_id:null
  if(fixed.error)return <p role="alert">{t(fixed.error)} <button type="button" onClick={fixed.refresh}>{t('重新读取')}</button></p>
- if(active&&fixed.loading)return <p role="status">{t(fixed.loadingMessage)}</p>
- if(!data)return <section className="bio-workspace"><h2>{t('生信分析处理结果')}</h2><p role={read.error?'alert':'status'}>{t(read.error||'正在读取固定版本……')}</p><button onClick={read.reload}>{t('重新读取')}</button></section>
+ if(active&&fixed.loading)return <DelayedStatus>{t(fixed.loadingMessage)}</DelayedStatus>
+ if(!data)return <section className="bio-workspace"><h2>{t('生信分析处理结果')}</h2>
+  {read.error?<><p role="alert">{t(read.error)}</p><button onClick={read.reload}>{t('重新读取')}</button></>:<DelayedStatus>{t('正在读取固定版本……')}</DelayedStatus>}
+ </section>
  if(data.id===processedId&&data.source.schema_version===2)return <TabularAnalysisResult {...{qualityMode,projectId,tab,onNavigate,active,location,deliveryTarget,restored}} result={data as TabularProcessed}/>
  if(data.id!==processedId||!isProcessedBioSource(data.source,projectId)||data.source.processed_dataset_version_id!==processedId)return <p role="alert">{t('固定来源身份不匹配，请重新打开。')}</p>
  const singleCell=data.manifest.assay==='single_cell'

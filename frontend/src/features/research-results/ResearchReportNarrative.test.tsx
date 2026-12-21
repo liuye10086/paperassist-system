@@ -101,6 +101,7 @@ it.each(['research-findings', 'research-figures'])('announces source verificatio
     return Response.json({items: [], total: 0, page: 1, page_size: 20})
   }))
   render(<ResearchReport {...props} onSelect={vi.fn()}/>)
+  expect(screen.queryByText(RESEARCH_LOADING_MESSAGE)).toBeNull()
   const status = await screen.findByRole('status')
   expect(status.textContent).toBe(RESEARCH_LOADING_MESSAGE)
   expect(screen.getByRole('button',{name:'查看报告材料与费用'})).toHaveProperty('disabled',false)

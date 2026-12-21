@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState, type Ref } from 'react'
+import { useContext, useEffect, useRef, useState, type Ref } from 'react'
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import { ReadPreviews } from '../../shared/hooks/useReadPreview'
+import { useStepRead } from './useStepRead'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
+import { useListResult } from '../../shared/hooks/useListResult'
 import { useI18n } from '../../shared/i18n'
 import BioUpload from '../bioinformatics/BioUpload'
 import BatchUpload from '../files/BatchUpload'
@@ -17,15 +21,27 @@ import { paperMaterialKind, paperMaterialsUrl, useMaterialAnalysisPicks, type Pa
 import ReturnBar from './ReturnBar'
 import type { ReturnTarget } from './returnToken'
 
-const uploadKinds = [['documents', '文档与图片'], ['bio', '测序数据与样本表']] as const
-const pageSize = 5
+const uploadKinds = [['bio', '测序数据与样本表'], ['documents', '表格、文档与图片']] as const
+function historyUrl(projectId: string, documents: boolean, page: number) {
+  const filter = documents ? 'outside_document_batches=true' : 'outside_batch_profile=bioinformatics_v1'
+  return `${projectBase(projectId)}/files?page=${page}&page_size=5&${filter}`
+}
+
+// Warm only the default tab's first page. File contents are never fetched here.
+export function UploadPreview({ projectId, writing }: { projectId: string; writing: boolean }) {
+  const previews = useContext(ReadPreviews)
+  const files = historyUrl(projectId, writing, 1)
+  const batches = projectBase(projectId) + (writing ? '/file-batches?page=1&page_size=5' : '/bio-upload-batches?page=1')
+  useStepRead(files, !previews?.has(files))
+  useStepRead(batches, !previews?.has(batches))
+  return null
+}
+
 const fileNatures: Record<string, string> = {
   docx: 'Word 文档', xlsx: 'Excel 表格', pdf: 'PDF 文档',
   png: '图片', jpg: '图片', jpeg: '图片', tif: '图片', tiff: '图片',
   bio_bundle: '测序数据包', bio_component: '测序文件',
 }
-// A supplement holds at most 50 files (接口设计第二节 2); newer uploads come first.
-const supplementPageSize = 50
 
 /** Supplement mode (`step=upload&mode=supplement`): the analyst asked for more materials. */
 export type SupplementMode = {
@@ -74,11 +90,13 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
   const thesis = forWriting === 'thesis'
   const organizing = view.kind === 'organizer'
   const supplementing = !!supplement && !forWriting
+  const previews = useContext(ReadPreviews)
+  const pageSize = supplementing ? 50 : 5
   const groupUploads = view.kind === 'upload' && !supplementing
   const groupWritingUploads = groupUploads && !!forWriting
   const inlineNotes = simpleSci || organizing
   const [noteFile, setNoteFile] = useState<string | null>(null)
-  const [kind, setKind] = useState<'documents' | 'bio'>('documents')
+  const [kind, setKind] = useState<'documents' | 'bio'>(forWriting ? 'documents' : 'bio')
   const [uploading, setUploading] = useState(false)
   const [page, setPage] = useState(1)
   const [editing, setEditing] = useState<{ file: PaperFile; note?: PaperMaterialNote; targets: PaperMaterialTarget[]; prefill?: string } | null>(null)
@@ -88,14 +106,17 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
   const figurePath = thesis ? '/thesis-figures' : '/sci-figures'
   const assembly = useResearchRead<{available:{total:number};groups:{total:number};has_pending:boolean}>(
     projectBase(projectId) + figurePath + '/assembly?page=1&group_page=1&page_size=1', active && checkFigures)
+  const checkingFigures = checkFigures && !assembly.error && (!assembly.data || assembly.loading)
   const skipFigures = checkFigures && assembly.valid && !assembly.error && !assembly.loading &&
     assembly.data?.available?.total === 0 && assembly.data.groups?.total === 0 && assembly.data.has_pending === false
   const filesUrl = projectBase(projectId) + '/files'
-  const historyFilter = kind === 'documents' ? 'outside_document_batches=true' : 'outside_batch_profile=bioinformatics_v1'
-  const files = useResearchRead<FilePage>(`${filesUrl}?page=${page}&page_size=${pageSize}${groupUploads ? `&${historyFilter}` : ''}`, active)
+  const files = useStepRead<FilePage>(groupUploads ? historyUrl(projectId, kind === 'documents', page)
+    : `${filesUrl}?page=${page}&page_size=${pageSize}`, active)
+  const displayedFiles = useListResult(files, active, projectId) ?? (supplementing ? null : files.preview)
+  const changingPage = !!displayedFiles && !files.data
   const recentUploads = useResearchRead<FilePage>(`${filesUrl}?page=1&page_size=${pageSize}`, active && groupUploads && !!onUploaded)
-  const pages = Math.max(1, Math.ceil((files.data?.total ?? 0) / pageSize))
-  const eligibleIds = forWriting ? files.data?.items.filter(file => {
+  const pages = Math.max(1, Math.ceil((displayedFiles?.total ?? 0) / (displayedFiles?.page_size || pageSize)))
+  const eligibleIds = forWriting ? displayedFiles?.items.filter(file => {
     const material = paperMaterialKind(file)
     return material && (forWriting !== 'sci' || material === 'table')
   }).map(file => file.id) ?? [] : []
@@ -103,18 +124,17 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
     active && (groupWritingUploads || eligibleIds.length > 0), undefined, view.kind === 'organizer' ? view.chapterRevision : 0)
   const noteByFile = new Map(notes.data?.items.map(item => [item.file_id, item]))
   const [closed, setClosed] = useState<ClosedSupplement | null>(null)
-  // Newest files first, independent of the history page the customer is looking at.
-  const recent = useResearchRead<FilePage>(`${filesUrl}?page=1&page_size=${supplementPageSize}`, active && supplementing)
   const progress = useResearchRead<Progress>(customerBase(projectId) + '/progress', active && supplementing)
   const supplementVersion = !closed && !progress.error && progress.data?.status === 'needs_materials'
     ? progress.data.requirement_version : null
+  const checkingSupplement = supplementing && !closed && !progress.data && !progress.error
   const refreshFiles = () => {
     files.refresh()
     if (checkFigures) assembly.refresh('invalidate')
     if (groupUploads && onUploaded) recentUploads.refresh()
-    if (supplementing) recent.refresh()
   }
-  const uploadProps = { projectId, embedded: true, customerView: true, registerLeaveGuard, onChanged: refreshFiles, onBusyChange: setUploading }
+  const uploadProps = { projectId, embedded: true, customerView: true, registerLeaveGuard,
+    onChanged: () => { if (supplementing) setPage(1); refreshFiles() }, onBusyChange: setUploading }
   // Newest files come first, so a new upload shows on page 1. Files already there when the page opened do not count.
   const knownFiles = useRef<Set<string> | null>(null)
   const uploaded = useRef(onUploaded)
@@ -159,10 +179,10 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
       : inlineNotes && note?.result ? <p>{note.result}</p> : null
     const actions = <>
       {inlineNotes && !template && !useEditor && allowsNotes && noteFile !== id &&
-        <button type="button" className="button-quiet" disabled={!notes.data || notes.loading || !!notes.error || noteFile !== null}
+        <button type="button" className="button-quiet" disabled={changingPage || !notes.data || notes.loading || !!notes.error || noteFile !== null}
           onClick={() => setNoteFile(id)}>{t(figure ? '设置配图' : note ? '编辑说明' : '添加说明')}</button>}
       {(useEditor || chooseWorksheets) && allowsNotes && <button type="button" className="button-quiet"
-        disabled={!notes.data || !!notes.error || noteFile !== null}
+        disabled={changingPage || !notes.data || !!notes.error || noteFile !== null}
         aria-label={chooseWorksheets ? undefined : t(note ? '编辑 {name} 的图表资料' : '填写 {name} 的图表资料', { name: filename })}
         onClick={() => {
           if (notes.data) setEditing({ file, note, targets: notes.data.targets, prefill: source || undefined })
@@ -172,11 +192,11 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
       details: context || description ? <>{context && <p className="muted">{context}</p>}{description}</> : null }
   }
 
-  const filePagination = !editing && files.data && (page > 1 || pages > 1) && <nav className="customer-pagination" aria-label={t('文件分页')}>
-    <button type="button" onClick={() => setPage(value => value - 1)} disabled={page <= 1 || files.loading || noteFile !== null}>{t('上一页')}</button>
-    <span>{t('第 {page} / {pages} 页 · 共 {count} 个文件', { page, pages, count: files.data.total })}</span>
+  const filePagination = !editing && displayedFiles && (displayedFiles.page > 1 || pages > 1) && <nav className="customer-pagination" aria-label={t('文件分页')} aria-busy={changingPage}>
+    <button type="button" onClick={() => setPage(value => value - 1)} disabled={page <= 1 || changingPage || files.loading || noteFile !== null}>{t('上一页')}</button>
+    <span>{t('第 {page} / {pages} 页 · 共 {count} 个文件', { page: displayedFiles.page, pages, count: displayedFiles.total })}</span>
     <button type="button" onClick={() => setPage(value => value + 1)}
-      disabled={page >= pages || files.loading || noteFile !== null}>{t('下一页')}</button>
+      disabled={page >= pages || changingPage || files.loading || noteFile !== null}>{t('下一页')}</button>
   </nav>
   const notesError = (groupWritingUploads || eligibleIds.length > 0) && notes.error && <p role="alert" className="error-panel">{t(notes.error)}{' '}
     <button type="button" onClick={notes.refresh}>{t('重新读取图表资料')}</button>
@@ -184,10 +204,10 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
   const fileReadStatus = <>
     {files.error && <p role="alert" className="error-panel">{t(files.error)}</p>}
     {notesError}
-    {!files.data && !files.error && <p role="status">{t('正在读取文件列表……')}</p>}
+    {!displayedFiles && !files.error && <DelayedStatus>{t('正在读取文件列表……')}</DelayedStatus>}
   </>
   const materialHistory: MaterialHistory | undefined = groupUploads ? {
-    otherFiles: files.error ? [] : files.data?.items ?? [],
+    otherFiles: displayedFiles?.items ?? [],
     ready: !!files.data && !files.error,
     status: fileReadStatus,
     pagination: filePagination,
@@ -213,44 +233,47 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
         onBack={() => setEditing(null)} onSaved={notes.refresh} onRequirements={onRequirements} />}
       <div hidden={!!editing}>
       {view.kind === 'upload' && (!supplementing || supplementVersion != null) && <>
-        {!forWriting && <div className="customer-switches" role="group" aria-label={t('资料类型')}>
+        {!forWriting && <div className="admin-status-filters" role="group" aria-label={t('资料类型')}>
           {uploadKinds.map(([value, label]) => <button type="button" key={value} aria-pressed={kind === value} disabled={uploading}
-            className="button-quiet" onClick={() => {
+            onClick={() => {
               setKind(value)
               if (!supplementing && value !== kind) setPage(1)
             }}>{t(label)}</button>)}
         </div>}
-        <div hidden={kind !== 'documents'}>
+        <div className="customer-upload-source" hidden={kind !== 'documents'}>
           {onAnalysisResults && <button ref={analysisResultsRef} type="button" className="button-accent" onClick={onAnalysisResults}>{t('从我的分析项目取用成果')}</button>}
           <BatchUpload {...uploadProps} active={active && !editing && kind === 'documents'} onUnavailable={view.onUnavailable}
             writingMaterials={forWriting} materialHistory={kind === 'documents' ? materialHistory : undefined} />
         </div>
-        {!forWriting && <div hidden={kind !== 'bio'}>
+        {!forWriting && <div className="customer-upload-source" hidden={kind !== 'bio'}>
           <BioUpload {...uploadProps} active={active && !editing && kind === 'bio'} materialHistory={kind === 'bio' ? materialHistory : undefined} />
         </div>}
       </>}
-      {supplementing && supplementVersion != null && <>
-        {recent.error && <p role="alert" className="error-panel">{t(recent.error)}</p>}
-        <SupplementForm key={supplementVersion} projectId={projectId} version={supplementVersion} recent={recent.data?.items ?? null}
-          onClosed={reason => { setClosed(reason); if (reason.kind === 'revision') progress.refresh() }} onSubmitted={supplement.onSubmitted} />
-      </>}
-      {!groupUploads && <>
+      {!groupUploads && !checkingSupplement && <>
       <div className="customer-section-heading customer-material-history">
-        <FileListHeading>{t(supplementing ? '项目里已有的文件' : '已上传资料')}</FileListHeading>
+        <FileListHeading>{t(supplementVersion != null ? '本次补交的文件' : supplementing ? '项目里已有的文件' : '已上传资料')}</FileListHeading>
         {(!organizing || files.error) && <button type="button" className="button-quiet" disabled={files.loading} onClick={() => {
           refreshFiles()
           if ((inlineNotes || thesis) && eligibleIds.length > 0) notes.refresh()
         }}>{t('刷新资料')}</button>}
       </div>
       {fileReadStatus}
-      {files.data && !files.error && (files.data.items.length === 0
+      {supplementing && supplementVersion != null ?
+        <SupplementForm key={supplementVersion} projectId={projectId} version={supplementVersion} files={displayedFiles}
+          refreshing={changingPage || files.loading || uploading} pagination={filePagination}
+          onClosed={reason => { setClosed(reason); if (reason.kind === 'revision') progress.refresh() }}
+          onSubmitted={() => {
+            previews?.delete(customerBase(projectId) + '/progress')
+            supplement.onSubmitted()
+          }} />
+        : displayedFiles && (displayedFiles.items.length === 0
         ? <p>{t('此项目还没有文件。')}</p>
-        : <ul className={organizing ? 'customer-list customer-card-list' : 'customer-list'} aria-label={t('已上传资料')}>
-          {files.data.items.map(file => {
+        : <ul className={organizing ? 'customer-list customer-card-list' : 'customer-list'} aria-label={t('已上传资料')} inert={changingPage}>
+          {displayedFiles.items.map(file => {
             const material = describeFile(file.id, file.filename, file.file_type)
             return <li key={file.id}>
               <div><strong>{file.filename}</strong><p className="muted">
-                {t(file.parse_status === 'stored' ? '已上传' : parseStatusLabels[file.parse_status])}
+                <span className="upload-batch-file-state" data-status={file.parse_status}>{t(file.parse_status === 'stored' ? '已上传' : parseStatusLabels[file.parse_status])}</span>
                 {material.context && <> · {material.context}</>}
               </p>{material.description}
               </div>
@@ -265,13 +288,14 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
       </>}
       </div>
     </div>
-    {!groupUploads && filePagination}
+    {!groupUploads && !checkingSupplement && supplementVersion == null && filePagination}
     {view.kind === 'upload' && !supplementing && <footer className="customer-step-actions">
       {uploading && <span role="status" className="muted">{t('文件正在上传，请稍候再继续。')}</span>}
-      <button type="button" className="button-primary" disabled={uploading || noteFile !== null} onClick={skipFigures ? onSkipFigures : view.onContinue}>
-        {t(skipFigures ? thesis ? '下一步 模板与资料整理' : '下一步 模板设定和资源配置'
-          : thesis || simpleSci ? '下一步 图件拼版' : forWriting ? '下一步 稿件与复核' : '下一步 选择需求')}
-      </button>
+      {checkingFigures ? !uploading && <DelayedStatus>{t('正在读取拼版列表……')}</DelayedStatus>
+        : <button type="button" className="button-primary" disabled={uploading || noteFile !== null} onClick={skipFigures ? onSkipFigures : view.onContinue}>
+          {t(skipFigures ? thesis ? '下一步 模板与资料整理' : '下一步 论文模板与配图'
+            : thesis || simpleSci ? '下一步 图件拼版' : forWriting ? '下一步 稿件与复核' : '下一步 选择需求')}
+        </button>}
     </footer>}
   </div>
 }

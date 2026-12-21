@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { safeError } from '../../shared/i18n'
-import { useOperationsRead } from '../operations/operationsApi'
+import { useOperationsList } from '../operations/operationsApi'
 import { IntakeError, intakeRequest, jsonRequest } from '../research-intake/api'
 import { useResearchRead } from '../research-results/api'
 import { adminPath } from './adminContracts'
@@ -14,7 +14,12 @@ export function useBillingSearch<T>(path: 'orders' | 'users' | 'projects', filte
   const { q, ...publicFilters } = filters
   const term = q?.trim()
   const url = adminPath(term ? path + '/search' : path, publicFilters, page)
-  return useOperationsRead<Page<T>>(url, onForbidden, active, term ? JSON.stringify({ q: term }) : undefined)
+  const read = useOperationsList<Page<T>>(url, onForbidden, active, term ? JSON.stringify({ q: term }) : undefined,
+    path + '/' + (publicFilters.user_id ?? ''), {keepOnRefreshError: path === 'orders' && !publicFilters.user_id})
+  // A normal refresh keeps the form. Only a save or explicit discard starts a fresh edit.
+  const [resetting, setResetting] = useState(false)
+  if (resetting && !read.loading) setResetting(false)
+  return { ...read, resetting, resetAndReload: () => { setResetting(true); read.reload() } }
 }
 
 export function useBillingRead<T>(path: string, active = true, poll?: (value: T) => boolean, refreshKey = 0) {

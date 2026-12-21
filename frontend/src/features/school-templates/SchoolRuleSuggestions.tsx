@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {callStates,protocolLabel} from '../../shared/i18n/protocolLabels'
 import DetailDialog from '../../shared/components/DetailDialog'
 import PagedList from '../../shared/components/PagedList'
@@ -137,7 +138,7 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,custom
  }
  return <section aria-label={t('学校规范建议')}>
   <h4>{t('学校规范建议')}</h4>{!frozen&&<p>{t('仅发送明确勾选的规范说明原文；已识别的身份字段来源会排除，原 DOCX 不发送。模型建议须逐项人工决定，不会自动确认或绑定模板。')}</p>}
-  {error&&<p role="status" className="error-panel">{t(error)}</p>}
+  {error&&(!unknown ? <ActionToast tone="error">{t(error)}</ActionToast> : <p role="status" className="error-panel">{t(error)}</p>)}
   {frozen?(!customerView&&<><p>{t('此模板已确认；请基于冻结原件创建修订版后再处理建议。')}</p>{onFork&&<button type="button" disabled={busy||pending} onClick={()=>void onFork()}>{t('基于冻结原件创建修订版')}</button>}</>):<fieldset disabled={busy||pending||unknown}><legend>{t('选择发送的说明原文')}</legend>
    {(item.analysis?.notes??[]).map((note,index)=>{
     const id=typeof note==='string'?undefined:note.id;const text=typeof note==='string'?note:note.text??note.source?.text??readable(note.value??note.message)
@@ -165,7 +166,7 @@ export default function SchoolRuleSuggestions({projectId,item,active,busy,custom
   {!frozen&&preview&&!preview.real_calls_enabled&&<p role="status">{t('真实模型调用已关闭')}</p>}
   {!frozen&&<button type="button" disabled={busy||pending||!eligibleSelection||!preview?.real_calls_enabled||unknown||submitted}
     onClick={()=>void run(create)}>{t('生成规范建议')}</button>}
-  {!frozen&&submitted&&<p role="status">{t('已提交规范建议，请在下方查看进度。')}</p>}
+  {!frozen&&submitted&&<ActionToast>{t('已提交规范建议，请在下方查看进度。')}</ActionToast>}
   {!frozen&&unknown&&<><p role="status">{t('建议请求结果尚未确认；请刷新建议列表核对，勿重复创建。')}</p><button type="button" disabled={busy||pending} onClick={()=>void run(create)}>{t('重试同一建议请求')}</button></>}
   {needsList&&<><button type="button" disabled={busy||pending} onClick={()=>void run(refreshList)}>{t('刷新建议列表')}</button>
   <ul>{views.map((view,index)=><li key={view.id}>{suggestionName(index)} · {t(statuses[view.task.status]??'状态未知')}{internalUsage&&view.model_calls.map(call=><p key={call.id}>{call.model} · {protocolLabel(callStates,call.status,statuses[call.status]??'状态未知')} · {t(call.provider_provenance?provenance[call.provider_provenance]:'调用来源未记录')} · {call.estimated_cost_micro_usd??'—'} micro USD</p>)}</li>)}</ul>

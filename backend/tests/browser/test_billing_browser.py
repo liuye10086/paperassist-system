@@ -944,7 +944,8 @@ def test_admin_price_change_and_receipt_correction_preserve_original_cost_basis(
                     btn(admin, '保存新版单价').click()
                 assert saved.value.ok and saved.value.json()['tool_micro_usd'] == 1500
                 version = saved.value.json()['version']
-                expect(admin.get_by_text('test-model · ' + version, exact=True)).to_be_visible()
+                expect(admin.get_by_text('test-model', exact=True)).to_be_visible()
+                expect(admin.get_by_text(version)).to_have_count(0)
                 return version
 
             original = set_price('2000000')
@@ -952,7 +953,8 @@ def test_admin_price_change_and_receipt_correction_preserve_original_cost_basis(
             assert _balance(pid) == 7_999_800
             revised = set_price('3000000')
             assert original != revised
-            admin.get_by_text('test-model · ' + revised, exact=True).click()
+            admin.get_by_text('test-model', exact=True).click()
+            expect(admin.get_by_text('3000000', exact=True)).to_be_visible()
             capture(admin, 'admin-rates')
             btn(admin, '用户与项目').click()
             btn(admin, '管理项目 ' + title).click()
@@ -968,7 +970,7 @@ def test_admin_price_change_and_receipt_correction_preserve_original_cost_basis(
             assert buyer.request.get(usage_path).status == 403
 
             def reconcile(amount, revision, balance, percent, charged, platform):
-                btn(admin, '核对费用 ' + call['id']).click()
+                btn(admin, '核对费用').click()
                 reference = 'synthetic-receipt-' + str(revision)
                 admin.get_by_label('实际费用（美元）', exact=True).fill(amount)
                 admin.get_by_label('凭证引用', exact=True).fill(reference)
@@ -997,7 +999,8 @@ def test_admin_price_change_and_receipt_correction_preserve_original_cost_basis(
             admin.set_viewport_size({'width': 1366, 'height': 900})
             reconcile('0.000300', 1, 150, 33, 300, 0)
             admin.get_by_text('调用和定价依据', exact=True).click()
-            expect(admin.get_by_text(original, exact=True)).to_be_visible()
+            expect(admin.get_by_text('2000000', exact=True)).to_be_visible()
+            expect(admin.get_by_text(original)).to_have_count(0)
             capture(admin, 'admin-cost-corrected')
             # A new task takes the new price and can spend only the remaining 150 microdollars.
             another = _spend_new_task(context, 'admin-ui-new-rate', 100)

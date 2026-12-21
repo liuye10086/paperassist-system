@@ -1,5 +1,8 @@
 import {useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
+import ActionToast from '../../shared/components/ActionToast'
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import {useListResult} from '../../shared/hooks/useListResult'
 import {apiError, safeError, useI18n} from '../../shared/i18n'
 import {useEvidenceResource} from '../literature/evidenceHooks'
 import {EvidencePagination} from '../literature/LiteratureMaterials'
@@ -13,7 +16,7 @@ import {findPaperDraft, isPaperDraftRejected, isWritingPreviewStale, submitPaper
 import SciLengthTarget from './SciLengthTarget'
 import ThesisLengthTarget from './ThesisLengthTarget'
 import WritingNotice from '../manuscripts/WritingNotice'
-import {validThesisInput, type SchoolPurpose} from '../manuscripts/thesisTypes'
+import {generalThesisOutline, validThesisInput, type SchoolPurpose} from '../manuscripts/thesisTypes'
 import {canonicalJson, frozenWritingEvidence, writableSchoolPurpose} from '../manuscripts/writingLiveTypes'
 import type {Project} from '../projects/projectTypes'
 import {jsonRequest} from '../research-intake/api'
@@ -27,8 +30,8 @@ import ThesisDraftMaterials from './ThesisDraftMaterials'
 import {thesisDraftMaterials} from './thesisGenerationInput'
 import './sciDraftGenerator.css'
 
-type SharedProps = {project: Project; initialSearchId?:string; onOpenProject?: () => void; onOpenOrganizer?: () => void; onOpenMaterials?: () => void; onSubmitted: (manuscriptId: string, revision: number, requestId: string) => void}
-type Props = SharedProps & {settings:SciSettings | null; searchView?: boolean; onOpenResources?: () => void; onSearchChange?: (id:string) => void}
+type SharedProps = {project: Project; initialSearchId?:string; onOpenProject?: () => void; onOpenOrganizer?: () => void; onOpenResources?: () => void; onOpenMaterials?: () => void; onSubmitted: (manuscriptId: string, revision: number, requestId: string) => void}
+type Props = SharedProps & {settings:SciSettings | null; searchView?: boolean; onSearchChange?: (id:string) => void}
 type ThesisProps = SharedProps & {requirements?:ThesisRequirements | null}
 type Ticket = {key: string; input: ManuscriptInput; references: DraftReference[]; manuscriptId?: string; preparedId?: string; revision?: number; needsSkillsConfirmation?: true; writingStarted?: boolean}
 const maxPapers = 20
@@ -146,6 +149,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
   const [readingReference, setReadingReference] = useState<Reference | null>(null)
   const [refresh, setRefresh] = useState(0), [projectRefresh, setProjectRefresh] = useState(0)
   const [busy, setBusy] = useState(''), [error, setError] = useState('')
+  const [literatureError, setLiteratureError] = useState('')
   const [needsEvidence, setNeedsEvidence] = useState(false)
   const [failedRecovery, setFailedRecovery] = useState('')
   const operation = useRef<AbortController | null>(null)
@@ -189,11 +193,12 @@ function Generator({project, settings, requirements, searchView, initialSearchId
   const otherPage = useEvidenceResource<Page<Reference>>(selectedPage || loadingSearch && !selectedOnly ? null : lit + '/references?' + params,
     (v): v is Page<Reference> => readPage(v, page), refresh + (savedSearch?.retrieved_count ?? 0), ignoreDenied, {keepDataOnRefresh: true})
   const records = selectedPage ?? otherPage
+  const displayedRecords = useListResult({...records, valid:search.valid}, selectedOnly || !loadingSearch, JSON.stringify([id, searchId]))
   const candidates = useEvidenceResource<Candidates>(base + '/candidates',
-    (v): v is Candidates => validCandidates(v, id) && (v.project_type === 'thesis') === school, projectRefresh, ignoreDenied)
+    (v): v is Candidates => validCandidates(v, id) && (v.project_type === 'thesis') === school, projectRefresh, ignoreDenied, {keepDataOnRefresh: true})
   const history = useEvidenceResource<{items: Manuscript[]}>(base,
     (v): v is {items: Manuscript[]} => !!v && typeof v === 'object' && 'items' in v &&
-      Array.isArray(v.items) && v.items.every(root => validManuscript(root, id)), projectRefresh, ignoreDenied)
+      Array.isArray(v.items) && v.items.every(root => validManuscript(root, id)), projectRefresh, ignoreDenied, {keepDataOnRefresh: true})
   const current = history.data?.items[0]
   const last = current?.versions.find(version => version.revision === current.current_revision)
   const resultTargetKey = (last?.id ?? '') + '/' + (candidates.data?.thesis?.confirmation_id ?? '')
@@ -226,6 +231,8 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     ...(formalFigures?.map(figure => figure.figure_id) ?? []),
     ...(plan?.kind !== 'research' ? plan?.materials.map(material => material.selection.id) ?? [] : [])]).size
   const readiness = candidates.data?.thesis
+  const generalOutline = school && readiness?.confirmation_id === generalThesisOutline
+  const workingDraft = generalOutline || school && readiness?.length_pending
   const missingDirectory = school && candidates.data && !readiness?.ready
   const chapterInput = thesisMaterial?.input.thesis
   const missing = !school && !settings ? '请先保存项目信息。'
@@ -245,7 +252,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
   const selectionChanged = selectionLoaded && count <= maxPapers && !shortlist.error &&
     (needsSecondPage && secondPage.data?.total !== count || chosenPapers.length !== count ||
       new Set(chosenPapers.map(item => item.id)).size !== count)
-  const loadingMaterials = !materials || !history.data || !selectionLoaded
+  const loadingMaterials = candidates.loading || history.loading || !materials || !history.data || !selectionLoaded
   const ready = !loadingMaterials && !selectionChanged && !missing
   const failed = current?.versions.find(version => version.revision === current.current_revision && version.status === 'failed')
   const savedPapers = new Set(failed?.snapshot.references.map(ref => ref.project_reference_id))
@@ -267,16 +274,20 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     : !searchId ? '此项目还没有保存的候选文献。'
     : savedSearch?.task.status === 'succeeded' ? '本次检索没有返回候选文献。请调整检索词后重试。' : ''
 
-  async function perform(label: string, action: (controller: AbortController) => Promise<void>) {
+  async function perform(label: string, action: (controller: AbortController) => Promise<void>, feedback: 'inline' | 'toast' = 'inline') {
     if (operation.current) return
     const controller = new AbortController()
     operation.current = controller
-    setBusy(label); setError(''); setNeedsEvidence(false)
+    setBusy(label); setError(''); setLiteratureError(''); setNeedsEvidence(false)
     try {await action(controller)}
     catch (cause) {
       if (operation.current === controller && !controller.signal.aborted) {
-        setError(safeError(cause, '本次操作未确认，请重试。'))
-        setNeedsEvidence(cause instanceof TaskRequestError && cause.code === 'thesis_draft_materials_required')
+        const message = safeError(cause, '本次操作未确认，请重试。')
+        if (feedback === 'toast') setLiteratureError(message)
+        else {
+          setError(message)
+          setNeedsEvidence(cause instanceof TaskRequestError && cause.code === 'thesis_draft_materials_required')
+        }
       }
     }
     finally {if (operation.current === controller) {operation.current = null; setBusy('')}}
@@ -310,7 +321,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
       searchKey.current = {signature:'',key:''}
       selectSearch(task.id); setPage(1); setSelectedOnly(false)
       if (retry) search.refresh()
-    })
+    }, 'toast')
   }
   function toggle(reference: Reference) {
     void perform('正在保存文献选择……', async controller => {
@@ -324,7 +335,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
           })
         if (citationKey) setOmittedCitation(citationKey)
       } finally {if (!controller.signal.aborted) refreshPage()}
-    })
+    }, 'toast')
   }
   async function restoreReceipt(saved: Ticket, controller: AbortController) {
     if (!saved.preparedId || !saved.revision) return false
@@ -396,7 +407,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
         attemptKey:saved.key, sciSettings:settings, documentKind:school ? 'thesis' : 'sci', signal,
         onWritingRequest: () => {
           setTicket(current => current && {...current,writingStarted:true})
-          setBusy('正在提交初稿……')
+          setBusy(school ? '正在提交稿件……' : '正在提交初稿……')
         },
       })
       signal.throwIfAborted()
@@ -411,7 +422,10 @@ function Generator({project, settings, requirements, searchView, initialSearchId
       throw cause
     }
   }
+  const showGeneration = (!receiptPending || receiptMissing) &&
+    (!!ticket || !!candidates.data && !!history.data && (!failed || selectionLoaded))
   const literatureResults = <>
+    {literatureError && <ActionToast tone="error" onDismiss={() => setLiteratureError('')}>{t(literatureError)}</ActionToast>}
     <div className="literature-actions">
       <button type="button" className="button-accent" aria-pressed={!selectedOnly}
         onClick={() => {setSelectedOnly(false); setPage(1)}}>{t('检索结果')}</button>
@@ -420,10 +434,10 @@ function Generator({project, settings, requirements, searchView, initialSearchId
       {searchId && <button type="button" className="button-accent"
         onClick={() => {selectSearch(''); setSelectedOnly(false); setPage(1)}}>{t('查看已有候选')}</button>}
     </div>
-    {loadingSearch && <p role="status">{t('正在检索文献……')}</p>}
+    {loadingSearch && <DelayedStatus>{t('正在检索文献……')}</DelayedStatus>}
     {!selectedOnly && searchProblem && busy !== '正在检索文献……' && <p role="alert">{t(searchProblem)}</p>}
-    {records.data && (records.data.items.length ? <ul className="sci-reference-list" role="list" aria-label={t(selectedOnly ? '已选文献' : '检索结果')}>
-      {records.data.items.map(item => {
+    {displayedRecords && (displayedRecords.items.length ? <ul className="sci-reference-list" role="list" aria-busy={records.loading} inert={!records.data} aria-label={t(selectedOnly ? '已选文献' : '检索结果')}>
+      {displayedRecords.items.map(item => {
         const title = item.record.title || t('题名未提供')
         const selected = item.selection.status === 'shortlisted'
         const abstract = item.record.abstract.find(part => part.text.trim())?.text.trim() ?? ''
@@ -441,8 +455,8 @@ function Generator({project, settings, requirements, searchView, initialSearchId
             onChange={() => toggle(item)} />
         </li>
       })}
-    </ul> : emptyMessage && <p>{t(emptyMessage)}</p>)}
-    {records.data && records.data.total > records.data.page_size && <EvidencePagination page={page} total={records.data.total}
+    </ul> : records.data && emptyMessage && <p>{t(emptyMessage)}</p>)}
+    {displayedRecords && displayedRecords.total > displayedRecords.page_size && <EvidencePagination page={displayedRecords.page} total={displayedRecords.total} busy={records.loading}
       onPage={setPage} label="候选文献分页" buttonClassName="button-accent"/>}
   </>
 
@@ -458,9 +472,9 @@ function Generator({project, settings, requirements, searchView, initialSearchId
         {issueNotice}</>}
       {candidates.error ? <p role="alert" className="error-panel">{t(candidates.error)}{' '}
         <button type="button" className="button-accent" onClick={() => setProjectRefresh(value => value + 1)}>{t('重试')}</button></p>
-      : !candidates.data ? <p role="status">{t('正在读取稿件资料……')}</p>
+      : !candidates.data ? !loadingSearch && <DelayedStatus>{t('正在读取稿件资料……')}</DelayedStatus>
       : <><p>{t('生成初稿前，请先核对并使用 SCI 模板。')}</p>
-        <button type="button" className="button-accent" onClick={onOpenOrganizer}>{t('前往模板设定和资源配置')}</button></>}
+        <button type="button" className="button-accent" onClick={onOpenOrganizer}>{t('前往论文模板与配图')}</button></>}
     </section>
   }
 
@@ -468,7 +482,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     {readingReference && <ReferenceDetails reference={readingReference} onClose={() => setReadingReference(null)} />}
     {searchForm}
     {thesisMaterial && candidates.data && <ThesisDraftMaterials candidates={candidates.data} material={thesisMaterial}
-      requirements={requirements ?? null} locked={!!ticket || !!busy} resultChapter={resultChapter}
+      requirements={requirements ?? null} locked={!!ticket || !!busy || candidates.loading || history.loading} resultChapter={resultChapter}
       onTableRole={(file,selected) => setTableRoles(old=>({...old,[file]:selected}))}
       onResultChapter={chapter => setResultTargets(old => ({...old,[resultTargetKey]:chapter}))}
       onChange={(key,purpose) => setPurposes(previous => ({...previous,[key]:purpose}))}/>}
@@ -482,23 +496,24 @@ function Generator({project, settings, requirements, searchView, initialSearchId
     </div>}
     {!school && literatureResults}
     <div className="sci-generate-panel">
-      {school && !ticket && (candidates.data?.thesis?.length_pending
+      {school && !ticket && candidates.data && (candidates.data.thesis?.length_pending
         ? <p className="muted">{t('学校篇幅要求待核对，本次先按学校目录起稿。')}</p>
         : requirements?.length_target && <ThesisLengthTarget target={requirements.length_target}/>)}
       {!school && lengthTarget && <p>{t('本次稿件篇幅要求')} · <SciLengthTarget target={lengthTarget}/></p>}
       {issueNotice}
       {busy && <p role="status">{t(busy)}</p>}
-      {loadingMaterials && !ticket && !busy && !issue && !missing && <p role="status">{t('正在读取稿件资料……')}</p>}
+      {loadingMaterials && !ticket && !busy && !issue && !missing && !loadingSearch && <DelayedStatus>{t('正在读取稿件资料……')}</DelayedStatus>}
       {school && !ticket && <div>
-        <p>{t('可以先用题目和现有资料生成工作稿。学校模板、结果表、图件和文献可随后补充，缺项会标在工作稿里。')}</p>
+        {generalOutline && !missingDirectory && <p>{t('没有学校模板也可以先生成工作稿。')}{' '}
+          {onOpenOrganizer && <button type="button" className="button-accent" onClick={onOpenOrganizer}>{t('前往学校模板')}</button>}</p>}
         {needsThesisResources && <p>{t('有图件尚未配置入稿章节或图注，本次暂不使用这些配置。')}{' '}
-          {onOpenOrganizer && <button type="button" className="button-accent" onClick={onOpenOrganizer}>{t('前往模板与资料整理')}</button>}</p>}
+          {!generalOutline && !missingDirectory && onOpenResources && <button type="button" className="button-accent" onClick={onOpenResources}>{t('前往图件配置')}</button>}</p>}
         {shortlist.error && <p>{t('暂时无法读取已选文献，可以先生成不含这些文献的工作稿。')}</p>}
       </div>}
       {!ticket && missing && <div><p>{t(missing)}</p>{school && onOpenOrganizer && (missingDirectory ||
         thesisMaterial?.unassignedResult && !thesisMaterial.resultChoices ||
         validThesisInput(chapterInput) && !chapterInput.chapter_mappings.some(c => writableSchoolPurpose(c.purpose))) &&
-        <button type="button" className="button-accent" onClick={onOpenOrganizer}>{t('前往模板与资料整理')}</button>}
+        <button type="button" className="button-accent" onClick={onOpenOrganizer}>{t(missingDirectory ? '前往学校模板' : '前往模板与资料整理')}</button>}
         {school && onOpenMaterials && sourceCount > 50 && <button type="button" className="button-accent" onClick={onOpenMaterials}>{t('管理上传材料')}</button>}
         {(needsSciResources || tooManySciFigures) && onOpenResources && <button type="button" className="button-accent" onClick={onOpenResources}>{t('前往资源配置')}</button>}
         {onOpenProject && kind === 'research' && !materials?.hasResult &&
@@ -519,7 +534,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
           {!!figure.title && !!figure.caption && (!academicFigureTitles || figure.caption !== figure.title) && <p>{figure.caption}</p>}
         </li>)}</ul>
       </section>}
-      {(!receiptPending || receiptMissing) && <WritingNotice action="draft" split={school}
+      {showGeneration && <WritingNotice action="draft" split={school}
         estimate={candidates.data?.writing_call_estimate_micro_usd}>
         {ticket ? <p>{t('继续会沿用上次保存的资料和篇幅。要使用当前设置，请返回修改后重新生成。')}</p> :
           <><p>{t('本次使用 {sections} 节已填写内容、{materials} 项关联资料和 {references} 篇文献。', {
@@ -539,10 +554,10 @@ function Generator({project, settings, requirements, searchView, initialSearchId
             if (!await restoreReceipt(ticket, controller)) setCheckedAttempt(ticket.key)
           })}>{t('查看提交结果')}</button>
       </>}
-      {(!receiptPending || receiptMissing) && <button type="button" className="button-accent sci-generate-action" disabled={!!busy || !ticket && !ready}
+      {showGeneration && <button type="button" className="button-accent sci-generate-action" disabled={!!busy || !ticket && !ready}
         onClick={() => void perform('正在整理写作材料……', controller => generate(controller, !!recoverable && !(school && failedRecovery === failed?.id)))}>
         {t(ticket ? '继续本次生成' : recoverable && !(school && failedRecovery === failed?.id)
-          ? '恢复原整理任务并生成初稿' : failed ? '使用当前资料生成' : '生成初稿')}</button>}
+          ? '恢复原整理任务并生成初稿' : failed ? '使用当前资料生成' : workingDraft ? '生成工作稿' : '生成初稿')}</button>}
       {ticket && (!receiptPending || receiptMissing && legacyPreview) &&
         <button type="button" className="button-accent" disabled={!!busy}
           onClick={() => void perform('正在查看提交结果……', controller => returnToMaterials(ticket, controller))}>{t('返回修改')}</button>}

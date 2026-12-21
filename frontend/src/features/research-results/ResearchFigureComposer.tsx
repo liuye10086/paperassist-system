@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import {useListResult} from '../../shared/hooks/useListResult'
 import PagedList from '../../shared/components/PagedList'
 import {factLocationLabel} from './factLabels'
 import {hasPendingResult,useResultSelection} from './resultPending'
@@ -25,10 +27,11 @@ export default function ResearchFigureComposer({projectId,active,selectedId:inco
  if(editorRoute!==selectedId){setEditorRoute(selectedId);setEditingId(hasPendingResult(projectId,'figure',selectedId||'new')?selectedId||'new':'')}
  const current=detail.data?.id===selectedId?detail.data:null,editing=!!selectedId&&editingId===selectedId&&!!current
  const creating=!selectedId&&editingId==='new',listing=!selectedId&&!creating
+ const displayed=useListResult(list,active&&listing,base)
  const back=()=>{setEditingId('');onSelect('')}
  return <section hidden={!active} className="research-panel result-module"><header className="result-panel-heading"><h2>{t('研究单图与组图')}</h2><div>{listing?<><button type="button" onClick={()=>{list.refresh();detail.refresh()}}>{t('刷新图版本')}</button><button type="button" className="button-primary" onClick={()=>setEditingId('new')}>{t('新建研究图')}</button></>:<button type="button" disabled={editorBlocked} onClick={back}>{t('返回图版本列表')}</button>}</div></header>
- {listing&&<div className="result-module-body">{list.error&&<p role="alert">{t(list.error)}</p>}{list.loading&&<p role="status">{t(RESEARCH_LOADING_MESSAGE)}</p>}{list.data&&!list.data.items.length&&<p className="summary-empty">{t('暂无研究图，可复用已有图像创建。')}</p>}<ul className="research-version-list">{list.data?.items.map(f=><li key={f.id}><button type="button" onClick={()=>{onSelect(f.id);setEditingId('');setDetailPanel('preview')}}>{f.config.title||t('研究图')}{readerView?f.task.updated_at&&' · '+new Date(f.task.updated_at).toLocaleString(locale):' · v'+f.revision} · {t(({queued:'待执行',running:'运行中',succeeded:'已完成',failed:'执行失败'} as Record<string,string>)[f.task.status]??f.task.status)}</button></li>)}</ul>{list.data&&<Paging page={page} total={list.data.total} size={20} onPage={setPage}/>}</div>}
- {selectedId&&detail.loading&&<p role="status">{t(RESEARCH_LOADING_MESSAGE)}</p>}{selectedId&&detail.error&&<p role="alert">{t(detail.error)} <button type="button" onClick={detail.refresh}>{t('重新读取')}</button></p>}
+ {listing&&<div className="result-module-body">{list.error&&<p role="alert">{t(list.error)}</p>}{list.loading&&!displayed&&<DelayedStatus>{t(RESEARCH_LOADING_MESSAGE)}</DelayedStatus>}{displayed&&!displayed.items.length&&<p className="summary-empty">{t('暂无研究图，可复用已有图像创建。')}</p>}<ul className="research-version-list" aria-busy={list.loading} inert={displayed!==list.data}>{displayed?.items.map(f=><li key={f.id}><button type="button" onClick={()=>{onSelect(f.id);setEditingId('');setDetailPanel('preview')}}>{f.config.title||t('研究图')}{readerView?f.task.updated_at&&' · '+new Date(f.task.updated_at).toLocaleString(locale):' · v'+f.revision} · {t(({queued:'待执行',running:'运行中',succeeded:'已完成',failed:'执行失败'} as Record<string,string>)[f.task.status]??f.task.status)}</button></li>)}</ul>{displayed&&<Paging page={displayed.page} total={displayed.total} size={20} onPage={setPage}/>}</div>}
+ {selectedId&&detail.loading&&!current&&<DelayedStatus>{t(RESEARCH_LOADING_MESSAGE)}</DelayedStatus>}{selectedId&&detail.error&&<p role="alert">{t(detail.error)} <button type="button" onClick={detail.refresh}>{t('重新读取')}</button></p>}
  {current&&!editing&&<article className="research-result-detail result-detail-workspace"><header className="result-panel-heading"><h3>{current.config.title}{readerView?current.task.updated_at&&' · '+new Date(current.task.updated_at).toLocaleString(locale):' · v'+current.revision}</h3><div>{onWriting&&current.task.status==='succeeded'&&<button type="button" onClick={()=>onWriting({kind:'research_figure_version',id:current.id})}>{t('用于写作')}</button>}<button type="button" onClick={()=>setEditingId(selectedId)}>{t('以此版本另存新图版本')}</button></div></header><TaskStatus projectId={projectId} task={current.task}/>
  <nav className="result-view-tabs" aria-label={t('研究图详情视图')}>{[['preview','图像预览'],['downloads','下载文件'],['sources','来源与参数']].map(([key,label])=><button type="button" key={key} aria-pressed={detailPanel===key} onClick={()=>setDetailPanel(key)}>{t(label)}</button>)}</nav>
  <div className="result-module-body" hidden={detailPanel!=='preview'}><p>{current.config.caption}</p><p>{t('图注语言')} {current.config.language} · {t('图内语言')} {current.config.figure_language}</p>{current.members.filter(m=>m.role==='figure'&&m.format==='png').map(m=><ManuscriptImage key={m.id} url={m.download_url} title={current.config.title} timeoutMs={RESEARCH_TIMEOUT_MS}/>)}</div>
@@ -108,7 +111,7 @@ function FigureMemberPicker({projectId,active,source,value,onChange,onMembers}:{
  useEffect(()=>{if(read.data||read.error)publish()},[read.data,read.error])
  if(!route)return null
  if(read.error)return <p role="alert">{t(read.error)} <button type="button" onClick={read.refresh}>{t('重新读取')}</button></p>
- if(!read.data)return <p role="status">{t(RESEARCH_LOADING_MESSAGE)}</p>
+ if(!read.data)return <DelayedStatus>{t(RESEARCH_LOADING_MESSAGE)}</DelayedStatus>
  if(!options.length)return <p role="alert">{t('所选来源没有可用的 PNG 或 JPEG 图件。')}</p>
  if(!value&&options.length===1)return null
  return <label>{t('选用图件')}<select value={value} onChange={e=>onChange(e.target.value)}><option value="">{t('请选择图件')}</option>

@@ -1,3 +1,5 @@
+import ActionToast from '../../shared/components/ActionToast'
+import { useReadPreview } from '../../shared/hooks/useReadPreview'
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useI18n, apiError } from '../../shared/i18n';
 import { onApiSessionChanged } from '../../shared/api/client';
@@ -54,6 +56,7 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
     const [local, setLocal] = useState<Record<string, string>>({});
     const [refresh, setRefresh] = useState(0);
     const [page, setPage] = useState(1);
+    const [displayedPage, setDisplayedPage] = useState(1);
     const [total, setTotal] = useState<number | null>(null);
     useUploadLeaveGuard(registerLeaveGuard, selection.length > 0, busy, onBusyChange);
     const mounted = useRef(true);
@@ -64,6 +67,8 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
     const registration = useRef<BatchRegistration | null>(null);
     const running = useRef(false);
     const base = `/api/v1/projects/${encodeURIComponent(projectId)}/file-batches`;
+    const preview = useReadPreview<BatchPage>(materialHistory ? `${base}?page=1&page_size=5` : '',
+        displayedPage === 1 && total !== null ? {items: batches, page: 1, page_size: 5, total} : null, !loadError);
     const sessionItems = useRef(new Set<string>());
     const changed = useRef(onChanged);
     changed.current = onChanged;
@@ -159,6 +164,7 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
                 return !!p && Array.isArray(p.items) && p.items.every(b => isBatch(b, projectId)) && p.page === page && p.page_size === 5 && Number.isSafeInteger(p.total) && p.total >= 0;
             }),
             result => {
+                setDisplayedPage(result.page);
                 setTotal(result.total);
                 const currentPage = result.items.map(accept);
                 setBatches(currentPage);
@@ -247,6 +253,7 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
             // A new batch belongs to page one. Resume polling before uploads finish.
             setBatches(current => page === 1 ? [confirmed, ...current.filter(b => b.id !== confirmed.id)].slice(0, 5) : [confirmed]);
             setPage(1);
+            setDisplayedPage(1);
             setRefresh(v => v + 1);
             const controller = new AbortController();
             controllers.current.add(controller);
@@ -299,8 +306,12 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
                 setSending(false);
         }
     }
-    const editLocked = materialHistory?.editing;
-    const visibleBatches = batches.filter(batch => snapshots.current.has(batch.id));
+    const changingPage = page !== displayedPage && !loadError;
+    const editLocked = materialHistory?.editing || changingPage;
+    const previewing = page === 1 && total === null && !batches.length && !!preview;
+    const visibleBatches = previewing ? preview.items.filter(batch => isBatch(batch, projectId)) :
+        loadError && page !== displayedPage ? [] :
+        batches.filter(batch => batch.project_id === projectId && snapshots.current.has(batch.id));
     const historyTitle = t('已上传批次');
 
     function historyRow(item: BatchItem, batch: UploadBatch) {
@@ -348,19 +359,14 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
     const uploadButton = <button type="button" className="button-primary" disabled={busy || editLocked || !selection.length || selection.length > 10}
         onClick={() => void start()}>{t(busy ? '正在上传' : '开始上传')}</button>;
     const showRefresh = !embedded || Boolean(loadError || error || recovery) || batches.length > 0 || Object.values(local).some(Boolean);
-    const batchPagination = total !== null && total > 5 && <nav className="upload-batch-pagination" aria-label={t('上传批次')}>
-        <button type="button" disabled={page === 1 || editLocked} onClick={() => {
-            setBatches([]);
-            setPage(value => value - 1);
-        }}>{t('上一页')}</button>
-        <span>{customerView ? `${page} / ${Math.ceil(total / 5)}` : page}</span>
-        <button type="button" disabled={page * 5 >= total || editLocked} onClick={() => {
-            setBatches([]);
-            setPage(value => value + 1);
-        }}>{t('下一页')}</button>
+    const pageNumber = changingPage ? displayedPage : page;
+    const batchPagination = total !== null && total > 5 && <nav className="upload-batch-pagination" aria-label={t('上传批次')} aria-busy={changingPage}>
+        <button type="button" disabled={page === 1 || editLocked} onClick={() => setPage(value => value - 1)}>{t('上一页')}</button>
+        <span>{customerView ? `${pageNumber} / ${Math.ceil(total / 5)}` : pageNumber}</span>
+        <button type="button" disabled={page * 5 >= total || editLocked} onClick={() => setPage(value => value + 1)}>{t('下一页')}</button>
     </nav>;
 
-    const batchCards = visibleBatches.map(batch => <UploadBatchCard key={batch.id}
+    const batchCards = visibleBatches.map(batch => <UploadBatchCard key={batch.id} refreshing={changingPage || previewing}
         title={`${t('上传批次')} · ${new Date(batch.created_at).toLocaleString(locale)}`} showColumns={!!materialHistory}
         actions={!materialHistory && <p role="status">{t('已解析 {count} / {total}', {
             count: batch.items.filter(item => item.status === 'parsed').length, total: batch.items.length,
@@ -382,7 +388,7 @@ export default function BatchUpload({ projectId, active, onUnavailable, onChange
         </div>}
         {recovery === 'unknown' && <p role="alert">{t('登记结果待确认，请使用原选择重试。')}</p>}
         {selection.length > 10 && <p role="alert">{t('每批最多选择 10 个文件。')}</p>}
-        {error && <p role="alert">{t(error)}</p>}
+        {error && <ActionToast tone="error">{t(error)}</ActionToast>}
         {loadError && <p role={loadError === reconnectMessage ? 'status' : 'alert'}>{t(loadError)}</p>}
         {materialHistory ? <UploadHistory projectId={projectId} history={materialHistory} batchPagination={batchPagination}
             emptyBatches={!loadError && total === 0} onRefresh={() => setRefresh(value => value + 1)}>{batchCards}</UploadHistory>

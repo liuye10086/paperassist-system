@@ -7,7 +7,7 @@ import { ProjectWorkspaceVisibleContext, WorkspaceChromeContext } from '../../sh
 import { safeError, useI18n } from '../../shared/i18n'
 import AdminWorkspace from './AdminWorkspace'
 import UsagePanel from './UsagePanel'
-import StoragePanel from './StoragePanel'
+import StoragePanel, { AnalystStorage } from './StoragePanel'
 import { operationsRequest } from './operationsApi'
 import './operations.css'
 
@@ -96,9 +96,10 @@ export default function OperationsWorkspace({ children }: { children?: ReactNode
   }
 
   const isAdmin = user?.role === 'admin' && valid && (!confirmedIdentity || confirmedIdentity.role === 'admin')
+  const analyst = user?.role === 'analyst' || user?.role === 'user'
   const navigation = hasProjects && <nav className={chrome ? 'account-workspace-nav' : 'operations-nav'} aria-label={t('工作区入口')}>
     <button aria-pressed={view === 'projects'} onClick={() => openWorkspace('projects')}>{t('项目工作区')}</button>
-    {user && valid && <button aria-pressed={view === 'own'} onClick={() => openWorkspace('own')}>{t('本人用量')}</button>}
+    {user && valid && <button aria-pressed={view === 'own'} onClick={() => openWorkspace('own')}>{t(analyst ? '我的存储' : '本人用量')}</button>}
     {isAdmin && <button aria-pressed={view === 'admin'} onClick={() => openWorkspace('admin')}>{t('管理员')}</button>}
   </nav>
 
@@ -114,10 +115,12 @@ export default function OperationsWorkspace({ children }: { children?: ReactNode
       <ProjectWorkspaceVisibleContext.Provider value={view === 'projects'}>{children}</ProjectWorkspaceVisibleContext.Provider>
     </div>}
     {ownOpened && user && valid && <main hidden={view !== 'own'} className="operations-workspace">
-      <h1>{t('本人用量')}</h1>
-      {isAdmin
-        ? <UsagePanel admin={false} onForbidden={forbidden} active={view === 'own'} registerLeaveGuard={registerLeaveGuard} />
-        : <StoragePanel admin={false} onForbidden={forbidden} active={view === 'own'} registerLeaveGuard={registerLeaveGuard} />}
+      {analyst ? <AnalystStorage onForbidden={forbidden} active={view === 'own'} /> : <>
+        <h1>{t('本人用量')}</h1>
+        {isAdmin
+          ? <UsagePanel admin={false} onForbidden={forbidden} active={view === 'own'} registerLeaveGuard={registerLeaveGuard} />
+          : <StoragePanel admin={false} onForbidden={forbidden} active={view === 'own'} registerLeaveGuard={registerLeaveGuard} />}
+      </>}
     </main>}
     {isAdmin && adminOpened && <AdminWorkspace key={user.id} userId={user.id} active={view === 'admin'}
       onForbidden={forbidden} registerLeaveGuard={registerLeaveGuard} onProject={hasProjects ? () => openWorkspace('projects') : undefined} />}

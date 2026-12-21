@@ -9,7 +9,7 @@ import type {RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import useResearchDraft from '../research-results/useResearchDraft'
 import type {Source as ResearchSource} from '../research-results/contracts'
 import {projectBase} from './api'
-import {useInsightRead} from './hooks'
+import {useInsightList,useInsightRead} from './hooks'
 import {kindLabels,type InsightKind,type Page,type Plan,type Result,type Run} from './contracts'
 import {defaultConfig,isInsightView,number,strings} from './state'
 import {bulkPanelFigureType,bulkPanelTab,bulkPlanScope,bulkProcessedMatches,processedPanelLanguage,isBulkEnrichmentFigure,isBulkEnrichmentResult,isBulkFigureType,isReviewedBulkComparison,type BulkPlanSeed} from './bulk'
@@ -51,8 +51,8 @@ function Content({projectId,navigation:n,active,onNavigate,registerLeaveGuard,an
  const comparison=resultRead.data
  const enrichmentSource=singleCellEnrichment&&comparison&&comparison.id===n.resultVersionId&&canUseSingleCellComparison(comparison)?comparison:undefined
  const enrichmentRuntime=capabilities.data?.configured===true&&!capabilities.error&&!capabilities.loading
- const plans=useInsightRead<Page<Plan>>(`${base}/bio-insight-plans?page=${page}&page_size=20`,active&&panel==='history'&&historyPanel==='plans')
- const runs=useInsightRead<Page<Run>>(`${base}/bio-insight-runs?page=${runPage}&page_size=20`,active&&panel==='history'&&historyPanel==='runs',false,v=>v.items.some(r=>['queued','running'].includes(r.task.status)))
+ const plans=useInsightList<Page<Plan>>(`${base}/bio-insight-plans?page=${page}&page_size=20`,active&&panel==='history'&&historyPanel==='plans')
+ const runs=useInsightList<Page<Run>>(`${base}/bio-insight-runs?page=${runPage}&page_size=20`,active&&panel==='history'&&historyPanel==='runs',false,v=>v.items.some(r=>['queued','running'].includes(r.task.status)))
  const visibleRuns=(runs.data?.items??[]).filter(run=>!singleCellEnrichment||['comparison','ora','gsea_prerank'].includes(run.kind))
  const plan=useInsightRead<Plan>(n.planId&&n.planVersionId?`${base}/bio-insight-plans/${n.planId}/versions/${n.planVersionId}`:'',active&&!!n.planVersionId&&panel!=='resources'&&panel!=='environment',true)
  useEffect(()=>onApiSessionChanged(()=>setValid(false)),[])
@@ -128,10 +128,10 @@ function Content({projectId,navigation:n,active,onNavigate,registerLeaveGuard,an
  <div className="insight-history" hidden={panel!=='history'}><header className="analysis-section-heading"><h2>{t('已有计划与运行记录')}</h2><button type="button" onClick={()=>{plans.refresh();runs.refresh()}}>{t('刷新计划与运行')}</button></header>
  <nav className="analysis-page-tabs" aria-label={t('分析历史视图')}>{[['plans','计划版本'],['runs','运行记录']].map(([key,label])=><button type="button" key={key} aria-pressed={historyPanel===key} onClick={()=>setHistoryPanel(key)}>{t(label)}</button>)}</nav><div className="insight-read-panel" hidden={historyPanel!=='plans'}>
  {plan.data&&<div className="intake-actions"><button type="button" onClick={()=>onNavigate({...entry,view:plan.data!.kind==='candidate'?'bio-candidates':plan.data!.kind==='figure'?'bio-insight-result':['ora','gsea_prerank'].includes(plan.data!.kind)?'bio-resources':'bio-insights',fileId:''})}>{t('另建独立计划，保留当前版本')}</button>{plan.data.parent_id&&<button type="button" onClick={()=>onNavigate({...entry,view:'bio-insight-plan',fileId:'',planId:plan.data!.plan_id,planVersionId:plan.data!.parent_id!})}>{t('查看上一计划版本')}</button>}</div>}
-<ReadState {...plans}/>{plans.data&&!plans.data.items.length&&!plan.data&&<p>{t('暂无已保存计划')}</p>}<ul className="insight-history-list">{(plans.data?.items??(plan.data?[plan.data]:[])).map(v=><li key={v.id}><button type="button" onClick={()=>openPlan(v)}>{v.name} · {t(kindLabels[v.kind])} · {t(v.decision==='confirmed'?'已确认':'草稿')}</button></li>)}</ul>{plans.data&&<Paging page={page} total={plans.data.total} size={20} onPage={setPage}/>}
+<ReadState {...plans}/>{plans.data&&!plans.data.items.length&&!plan.data&&<p>{t('暂无已保存计划')}</p>}<ul className="insight-history-list" inert={plans.refreshing}>{(plans.data?.items??(plan.data?[plan.data]:[])).map(v=><li key={v.id}><button type="button" onClick={()=>openPlan(v)}>{v.name} · {t(kindLabels[v.kind])} · {t(v.decision==='confirmed'?'已确认':'草稿')}</button></li>)}</ul>{plans.data&&<Paging disabled={plans.refreshing} page={plans.data.page ?? page} total={plans.data.total} size={20} onPage={setPage}/>}
  </div><div className="insight-read-panel" hidden={historyPanel!=='runs'}>
  {singleCellEnrichment&&<p>{t('请选择已完成的单细胞供者差异结果，并核对匹配的本地基因集。')}</p>}
- <ReadState {...runs}/>{runs.data&&!visibleRuns.length&&<p>{t('暂无运行记录')}</p>}<ul className="insight-history-list">{visibleRuns.map(v=><li key={v.id}><button type="button" onClick={()=>openRun(v)}>{t(kindLabels[v.kind])} · {taskStatusLabel(v.task.status)} · {v.task.created_at?new Date(v.task.created_at).toLocaleString(locale):t('已记录')}</button>{v.result_version_id&&<button type="button" onClick={()=>result(v.result_version_id!)}>{t('查看固定结果')}</button>}</li>)}</ul>{runs.data&&<Paging page={runPage} total={runs.data.total} size={20} onPage={setRunPage}/>}</div></div>
+ <ReadState {...runs}/>{runs.data&&!visibleRuns.length&&<p>{t('暂无运行记录')}</p>}<ul className="insight-history-list" inert={runs.refreshing}>{visibleRuns.map(v=><li key={v.id}><button type="button" onClick={()=>openRun(v)}>{t(kindLabels[v.kind])} · {taskStatusLabel(v.task.status)} · {v.task.created_at?new Date(v.task.created_at).toLocaleString(locale):t('已记录')}</button>{v.result_version_id&&<button type="button" onClick={()=>result(v.result_version_id!)}>{t('查看固定结果')}</button>}</li>)}</ul>{runs.data&&<Paging disabled={runs.refreshing} page={runs.data.page ?? runPage} total={runs.data.total} size={20} onPage={setRunPage}/>}</div></div>
  <div className="insight-read-panel" hidden={panel!=='resources'}>{resourcesVisited&&<InsightResources allowNewAnalysis={allowNewAnalysis} projectId={projectId} active={active&&panel==='resources'} selectedId={n.resourceVersionId} onSelect={id=>{
   const pinned=enrichmentConfig?n.resultVersionId:undefined
   setPanel('resources');setPanelRoute(['bio-resources','','',pinned??'',id??'','','',n.bulkView??''].join(':'))

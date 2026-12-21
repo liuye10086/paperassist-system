@@ -81,7 +81,7 @@
   border-top: 1px solid var(--border);
 }
 .material-upload-history :is(.upload-batch-columns, .upload-batch-file) {
-  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)) minmax(150px, 1.2fr);
 }
 .material-upload-history .upload-batch-columns {
   display: grid;
@@ -102,7 +102,7 @@
   color: var(--muted-foreground);
   font-size: 13px;
 }
-.material-upload-history .upload-batch-file-state {
+:is(.material-upload-history, .customer-materials) .upload-batch-file-state {
   justify-self: center;
   padding: 2px 8px;
   border-radius: 6px;
@@ -111,15 +111,15 @@
   font-size: 12px;
   line-height: 1.6;
 }
-.material-upload-history .upload-batch-file-state:is([data-status='parsed'], [data-status='stored']) {
+:is(.material-upload-history, .customer-materials) .upload-batch-file-state:is([data-status='parsed'], [data-status='stored']) {
   background: var(--success-soft);
   color: var(--success);
 }
-.material-upload-history .upload-batch-file-state:is([data-status='queued'], [data-status='parsing']) {
+:is(.material-upload-history, .customer-materials) .upload-batch-file-state:is([data-status='queued'], [data-status='parsing']) {
   background: var(--info-soft);
   color: var(--info);
 }
-.material-upload-history .upload-batch-file-state:is([data-status='rejected'], [data-status='failed']) {
+:is(.material-upload-history, .customer-materials) .upload-batch-file-state:is([data-status='rejected'], [data-status='failed']) {
   background: var(--destructive-soft);
   color: var(--destructive);
 }

@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import { useEffect, useRef, useState } from 'react'
 import { onApiSessionChanged } from '../../shared/api/client'
 import { apiError, safeError, useI18n } from '../../shared/i18n'
@@ -75,7 +77,7 @@ function Workspace({projectId,fileId,parseId,taskId,onUnavailable,onPublished,ac
  return <section className="ocr-review-workspace" aria-label={t('人工核对工作区')} aria-busy={loading||busy}>
   <h4>{t('对照原图逐条核对')}</h4><p className="warning-panel">{t('人工核对仅确认原图转录，不代表研究事实、单位、数字或统计结论已验证。')}</p>
   <div className="file-actions"><button disabled={busy||loading} onClick={()=>{setLoading(true);setRefresh(n=>n+1)}}>{t('刷新核对状态')}</button>{(dirty||conflict)&&<button disabled={busy||loading} onClick={()=>{dirtyRef.current=false;setDirty(false);setConflict(false);setActionError('');replay.current=null;setEdits(data?.edits??[]);draftBase.current=data;setLoading(true);setRefresh(n=>n+1);setFeedback('')}}>{t('重新读取已保存进度')}</button>}</div>
-  {loading&&!data&&<p role="status">{t('正在读取核对进度……')}</p>}{error&&<p role="alert" className="error-panel">{t(error)}</p>}{actionError&&<p role="alert" className="error-panel">{t(actionError)}</p>}{feedback&&<p role="status">{t(feedback)}</p>}
+  {loading&&!data&&<DelayedStatus>{t('正在读取核对进度……')}</DelayedStatus>}{error&&<p role="alert" className="error-panel">{t(error)}</p>}{actionError&&(!conflict ? <ActionToast tone="error">{t(actionError)}</ActionToast> : <p role="alert" className="error-panel">{t(actionError)}</p>)}{feedback&&(feedback === '进度已保存。' ? <ActionToast onDismiss={() => setFeedback('')}>{t(feedback)}</ActionToast> : <p role="status">{t(feedback)}</p>)}
   {data&&<>
    {data.task.status==='failed'&&<><p role="alert" className="error-panel">{t(apiError({code:data.task.error_code},'核对任务失败，已保存进度保留。请重试原任务。'))}</p>{retryAllowed&&<button className="button-primary" disabled={loading||busy||!!error||conflict} onClick={()=>void decide('retry')}>{t('重试原任务')}</button>}</>}
    {['queued','running'].includes(data.task.status)&&<p role="status">{t('正在保存核对候选或生成版本，请稍候。')}</p>}

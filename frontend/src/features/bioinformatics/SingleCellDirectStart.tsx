@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useState} from 'react'
 import {useI18n} from '../../shared/i18n'
 import useResearchDraft from '../research-results/useResearchDraft'
@@ -61,7 +62,7 @@ function SingleCellStartForm({guided=false,allowNewAnalysis=true,projectId,sourc
   {read.value&&<p>{t(reviewQc?'先对所选矩阵运行质控。确认质控结果后，任务才会继续标准化、降维和聚类。':'填写参数后开始分析，任务会连续执行 QC、标准化、降维和聚类，完成后查看图表与结果。')}</p>}
   {!guided&&<p>{t('来源和参数相同时使用已有分析；修改后建立新分析，已有结果保留。')}</p>}
   {guided?<p>{t(observationMapVersionId?'已关联细胞分组表。':'当前按细胞进行探索，尚未关联供者分组。')}</p>:<p>{t('未知供者不影响探索；cell 不代表独立供者，marker 仅为探索性 cell 群关联。')}</p>}
-  {guided&&!read.value&&!read.error&&<p role="status">{t('正在读取质控参数……')}</p>}
+  {guided&&!read.value&&!read.error&&<DelayedStatus>{t('正在读取质控参数……')}</DelayedStatus>}
   {read.error&&<p role="alert">{t(read.error)} {guided&&read.valid&&<button type="button" onClick={read.reload}>{t('重试')}</button>}</p>}
   {read.value&&<><ul>{blockers.map(v=><li key={v}>{t(resourceReasons[v]??bioConditionLabel(v))}</li>)}</ul>
    {estimate&&<section aria-label="资源估算"><h4>{t('矩阵规模与资源估算')}</h4>

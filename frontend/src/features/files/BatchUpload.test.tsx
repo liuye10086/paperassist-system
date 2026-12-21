@@ -190,6 +190,23 @@ it('replaces the five-batch page when an external new batch displaces an in-flig
  let rows=[make('old-flight','queued'),make('b2'),make('b3'),make('b4'),make('b5')]
  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({items:rows,total:6,page:1,page_size:5})));const view=render(<BatchUpload {...props}/>);await screen.findByText('old-flight.xlsx');rows=[make('new'),...rows.slice(1)];fireEvent.click(screen.getByText('重新读取批次'));await screen.findByText('new.xlsx');expect(view.container.querySelectorAll('article')).toHaveLength(5);expect(screen.queryByText('old-flight.xlsx')).toBeNull()
 })
+it('keeps the displayed batch page until the replacement is ready',async()=>{
+ let finish!:(value: Response)=>void
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>url.includes('page=2')
+   ? new Promise<Response>(resolve=>{finish=resolve})
+   : Response.json({items:[batch([item('one','parsed')])],page:1,page_size:5,total:6})))
+ render(<BatchUpload {...props} customerView/>)
+ const first=await screen.findByText('same.xlsx')
+ fireEvent.click(screen.getByText('下一页'))
+ expect(screen.getByText('same.xlsx')).toBe(first)
+ expect(first.closest('article')?.hasAttribute('inert')).toBe(true)
+ expect(screen.getByText('1 / 2')).toBeTruthy()
+ const second={...batch([{...item('two','parsed'),filename:'another.xlsx'}]),id:'b2'}
+ await act(async()=>finish(Response.json({items:[second],page:2,page_size:5,total:6})))
+ expect(screen.getByText('another.xlsx').closest('article')?.hasAttribute('inert')).toBe(false)
+ expect(screen.getByText('2 / 2')).toBeTruthy()
+})
+
 it('returns to the first authoritative page when starting a batch from page two',async()=>{
  let created=false;let snapshot=batch();const requested:number[]=[]
  const make=(name:string)=>({...batch([{...item(`i-${name}`,'parsed'),filename:`${name}.xlsx`}]),id:name})

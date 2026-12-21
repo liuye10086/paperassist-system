@@ -116,7 +116,11 @@ it('stops hidden polling without aborting a submitted action and retains its err
   expect([...guards].every(guard => guard())).toBe(false)
   expect(confirm).toHaveBeenCalled()
   view.rerender(<ProjectTasks {...props} active />)
-  expect(screen.getByText('恢复请求未确认，请先重新读取任务。')).toBeTruthy()
+  const toast = screen.getByText('恢复请求未确认，请先重新读取任务。')
+  expect(toast.getAttribute('popover')).toBe('manual')
+  await act(async () => { vi.advanceTimersByTime(4500) })
+  expect(toast.isConnected).toBe(false)
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
 })
 
 it('preserves list filters and page while the project tasks view is inactive', async () => {

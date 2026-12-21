@@ -1,5 +1,5 @@
 // B03 task 7: a file that appears after the page opened counts as the material added for the paragraph.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { clearApiSession, setApiSession } from '../../shared/api/client'
 import { canLeaveDrafts, type LeaveGuard } from '../projects/useDraftLeaveGuard'
@@ -17,6 +17,29 @@ beforeEach(() => {
     : Response.json({ items: [], total: 0, page: 1, page_size: 5 })))
 })
 afterEach(() => { cleanup(); clearApiSession(); vi.unstubAllGlobals() })
+
+it('keeps uploaded files visible across pages and upload filters without showing an older response', async () => {
+  let nextPage!: (response: Response) => void, docs!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.includes('outside_document_batches')) return new Promise<Response>(resolve => { docs = resolve })
+    if (url.startsWith(base + '/files?page=2')) return new Promise<Response>(resolve => { nextPage = resolve })
+    if (url.startsWith(base + '/files?')) return Response.json({items, total:6, page:1, page_size:5})
+    return Response.json({items:[], total:0, page:1, page_size:5})
+  }))
+  render(<CustomerMaterials projectId="customer-project-1" onContinue={vi.fn()} onUnavailable={vi.fn()} registerLeaveGuard={() => () => {}} />)
+  const first = await screen.findByText('methods.docx')
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  expect(screen.getByText('methods.docx')).toBe(first)
+  expect(first.closest('article')?.hasAttribute('inert')).toBe(true)
+  expect(screen.getByText('第 1 / 2 页 · 共 6 个文件')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '表格、文档与图片' }))
+  expect(screen.getByText('methods.docx')).toBeTruthy()
+  expect(screen.queryByText('正在读取文件列表……')).toBeNull()
+  await act(async () => docs(Response.json({items:[file('other','other.docx')], total:1, page:1, page_size:5})))
+  await act(async () => nextPage(Response.json({items:[file('late','late.docx')], total:6, page:2, page_size:5})))
+  expect(screen.getByText('other.docx').closest('article')?.hasAttribute('inert')).toBe(false)
+  expect(screen.queryByText('late.docx')).toBeNull()
+})
 
 it('protects active uploads with an inline status and releases navigation once bytes are received', async () => {
   const guards = new Set<LeaveGuard>()
@@ -45,6 +68,7 @@ it('protects active uploads with an inline status and releases navigation once b
   render(<CustomerMaterials projectId="customer-project-1" onContinue={next} onUnavailable={vi.fn()}
     registerLeaveGuard={guard => {guards.add(guard); return () => guards.delete(guard)}} />)
   const button = screen.getByRole('button',{name:'下一步 选择需求'})
+  fireEvent.click(screen.getByRole('button', {name:'表格、文档与图片'}))
   fireEvent.change(screen.getByLabelText('批量选择 Excel / Word / PDF / 图片 文件'),{target:{files:[new File(['a'],'sample.xlsx')]}})
   fireEvent.click(screen.getByRole('button',{name:'开始上传'}))
   await waitFor(() => expect(accept).toBeTypeOf('function'))

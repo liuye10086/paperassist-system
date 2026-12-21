@@ -166,7 +166,7 @@ it('uses the shared thesis chat to upload, revise chapters, ask advice and follo
   expect(api.input()).not.toHaveProperty('draft_advice')
   expect(api.input().instructions).toContain('先概括主要结论，再保留一句局限说明。')
   expect(screen.queryByRole('link', {name:'阅读修改前的全文'})).toBeNull()
-  expect(screen.getByRole('link', {name:'按学校模板下载 Word'}).getAttribute('href')).toContain('/w4/draft-reader/word?revision=1')
+  expect(screen.getByRole('link', {name:'下载初稿 Word'}).getAttribute('href')).toContain('/w4/draft-reader/word?revision=1')
   fireEvent.click(screen.getByRole('button', {name:'调整所选文献'}))
   expect(adjust).toHaveBeenCalledOnce()
   expect(adjust).toHaveBeenCalledWith({...props,requestId:'w4'})
@@ -179,7 +179,7 @@ it('keeps an older thesis readable and offers the new template before a conflict
   vi.stubGlobal('fetch',fetcher)
   render(<SciDraftRevision {...props} thesis onAdjustSources={adjust} onFormal={vi.fn()}/>)
   expect(await screen.findByText(/学校模板已更换/)).toBeTruthy()
-  expect(screen.getByRole('link',{name:'按学校模板下载 Word'}).getAttribute('href')).toContain('/w1/draft-reader/word?revision=1')
+  expect(screen.getByRole('link',{name:'下载初稿 Word'}).getAttribute('href')).toContain('/w1/draft-reader/word?revision=1')
   expect(screen.queryByRole('button',{name:'获取评审建议'})).toBeNull()
   expect(screen.queryByRole('button',{name:'正式审核与 Word'})).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'按当前模板准备新稿'}))
@@ -209,7 +209,7 @@ it('recovers an unscoped thesis receipt created by the previous revision form', 
   fireEvent.click(screen.getByRole('button', {name:'查看提交结果'}))
   await screen.findByRole('heading', {name:'Revised draft w2'})
   expect(api.posts).toEqual([])
-  expect(screen.getByRole('link', {name:'按学校模板下载 Word'}).getAttribute('href')).toContain('/w2/draft-reader/word?revision=1')
+  expect(screen.getByRole('link', {name:'下载初稿 Word'}).getAttribute('href')).toContain('/w2/draft-reader/word?revision=1')
 })
 
 it('keeps thesis editing disabled while generating and for a read-only completed draft', async () => {
@@ -226,7 +226,7 @@ it('keeps thesis editing disabled while generating and for a read-only completed
   fireEvent.click(screen.getByRole('button', {name:'重新读取'}))
   await screen.findByRole('heading', {name:'Original draft'})
   expect(screen.getByRole('button', {name:'发送修改意见'})).toHaveProperty('disabled', true)
-  expect(screen.getByRole('link', {name:'按学校模板下载 Word'})).toBeTruthy()
+  expect(screen.getByRole('link', {name:'下载初稿 Word'})).toBeTruthy()
 })
 
 it('uses the active thesis abstract for a generic request and both for an explicitly bilingual request', () => {

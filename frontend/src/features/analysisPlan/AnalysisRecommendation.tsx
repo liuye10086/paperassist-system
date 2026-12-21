@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {useAnalysisLeaveGuard} from '../analysis/analysisActivityContext'
 import {typeLabels} from '../datasetProfile/profileLabels'
 import {initialModelSelection,modelMethods,type ModelMethod} from '../analysis/modelSelection'
@@ -428,7 +429,7 @@ export default function AnalysisRecommendation({
    {t('预览受限模型建议资料')}
   </button>
  </div>}
- {error&&<p role="alert">{t(error)}</p>}
+ {error&&<ActionToast tone="error">{t(error)}</ActionToast>}
  {unconfirmed&&<>
   <p className="warning-panel">{t('建议提交尚未确认；确认上次提交会复用同一请求。')}</p>
   <button type="button" disabled={disabled||busy} onClick={()=>void requestAdvice('replay')}>

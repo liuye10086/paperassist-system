@@ -1,15 +1,16 @@
+import ActionToast from '../../shared/components/ActionToast'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { safeError, useI18n } from '../../shared/i18n'
 import { intakeRequest, jsonRequest } from '../research-intake/api'
 import useResearchDraft from '../research-results/useResearchDraft'
 import CopyReference from '../operations/CopyReference'
 import { billingBase, useBillingAction } from './api'
-import { grantName, orderFrozen, orderStatus, paymentName, verificationPending, type Order } from './contracts'
+import { customerPaymentName, grantName, orderFrozen, orderStatus, verificationPending, type Order } from './contracts'
 import { OrderSummary, ReadResult } from './OrderDetails'
 import type { BillingRoute } from './route'
 
 type Action = 'declare' | 'query' | 'retry' | 'cancel' | 'reference'
-type Props = { id: string; followGrant?: boolean; navigate: (route: BillingRoute, replace?: boolean) => void; onGranted: (value: Order) => void }
+type Props = { id: string; followGrant?: boolean; navigate: (route: BillingRoute, replace?: boolean) => void; onGranted: (value: Order) => void; onProject: (id: string) => void }
 
 function canEnter(order: Order) {
   return !orderFrozen(order) && order.grant_status === 'granted' && !!order.project_id && ['verified', 'pending'].includes(order.payment_status)
@@ -77,14 +78,15 @@ function PaymentMethod({ order }: { order: Order }) {
     {!qr && !url && (order.test && manual && order.channel === 'alipay'
       ? <div className="billing-placeholder"><span>{t('测试占位图，不可扫码')}</span></div>
       : <p className="billing-warning">{t(manual && order.channel === 'stripe' ? 'Stripe 收款链接尚未配置。' : '暂时无法获取支付信息，请稍后查单。')}</p>)}
+    {manual && order.channel === 'alipay' && <p className="muted">{t('若支付宝支持备注，请仅填写核对编号。若遗漏，可在付款后补充交易号。')}</p>}
     <p className="muted">{t(manual
-      ? order.channel === 'alipay' ? '若支付宝支持备注，请仅填写核对编号。若遗漏，可在付款后补充交易号。' : '支付完成后请返回本页，点击“我已付款”。'
+      ? '支付完成后请返回本页，点击“我已付款”。'
       : '支付平台确认到账后自动开通，可以关闭本页，稍后在“我的订单”查看。')}</p>
     <p className="muted">{t('请勿在付款备注中填写项目名称、研究内容或个人资料。')}</p>
   </>
 }
 
-export default function Payment({ id, followGrant, navigate, onGranted }: Props) {
+export default function Payment({ id, followGrant, navigate, onGranted, onProject }: Props) {
   const { t, locale } = useI18n()
   const [order, setOrder] = useState<Order | null>(null)
   const [failure, setFailure] = useState('')
@@ -277,10 +279,8 @@ export default function Payment({ id, followGrant, navigate, onGranted }: Props)
         {recovery && <p>{t('原订单已保留，请继续开通，无需重新支付。')}</p>}
         {cancelled && <p>{t(placeholder ? '此占位订单已结束。' : '此订单已结束。如果已经支付，请先查单或联系管理员，不要重复付款。')}</p>}
         {frozen && <p className="billing-warning">{t('项目已冻结，仅可查看和下载已有资料。请联系管理员核查。')}</p>}
-        {usable && order.payment_status === 'pending' && <p>{t(placeholder ? '项目已可使用。管理员核销后将释放待核销名额。'
-          : '项目已可使用，管理员正在核对款项。核实后将释放待核销名额。')}</p>}
         <dl className="billing-facts">
-          <div><dt>{t(placeholder ? '核销状态' : '收款状态')}</dt><dd>{t(uncertain ? checkingLabel : paymentName(order))}</dd></div>
+          <div><dt>{t(placeholder ? '核销状态' : '收款状态')}</dt><dd>{t(uncertain ? checkingLabel : customerPaymentName(order))}</dd></div>
           <div><dt>{t('开通状态')}</dt><dd>{t(grantName(order))}</dd></div>
           <div><dt>{t('下单时间')}</dt><dd>{new Date(order.created_at).toLocaleString(locale)}</dd></div>
           {order.verified_at && <div><dt>{t(placeholder ? '核销时间' : '核实时间')}</dt><dd>{new Date(order.verified_at).toLocaleString(locale)}</dd></div>}
@@ -292,11 +292,11 @@ export default function Payment({ id, followGrant, navigate, onGranted }: Props)
             disabled={busy} maxLength={128} autoComplete="off" /></label>
           <button type="submit" disabled={busy || !reference.trim()}>{t('补充交易号')}</button>
         </form>}
-        {updated && (manual || unpaid && !pendingCheck) && <p role="status">{t(manual ? '交易号已保存。' : '暂未确认到账，请稍后查单。')}</p>}
+        {updated && (manual || unpaid && !pendingCheck) && <ActionToast tone={manual ? 'success' : 'info'} onDismiss={() => setUpdated(false)}>{t(manual ? '交易号已保存。' : '暂未确认到账，请稍后查单。')}</ActionToast>}
       </div>
       <OrderSummary selection={order} existing>
         {failure && <div role="alert">{t(failure)} <button type="button" onClick={retry}>{t('重试')}</button></div>}
-        {error && <p className="error-panel" role="alert">{t(error)}</p>}
+        {error && <ActionToast tone="error">{t(error)}</ActionToast>}
         {showDeclaration && <button type="button" className="button-primary" disabled={busy} onClick={() => action('declare')}>
           {t(reDeclare ? '重新申报已付款' : allowed ? '我已付款' : '已经付款，提交核查')}</button>}
         {reDeclare && <button type="button" onClick={() => {
@@ -307,8 +307,8 @@ export default function Payment({ id, followGrant, navigate, onGranted }: Props)
         {!manual && (unpaid || processing || cancelled) && <button type="button" className="button-primary" onClick={() => action('query')}
           disabled={busy || checking}>{t('查询支付结果')}</button>}
         {recovery && <button type="button" className="button-primary" disabled={busy} onClick={() => action('retry')}>{t('继续开通')}</button>}
-        {usable && <button type="button" className="button-primary" disabled={busy} onClick={() => onGranted(order)}>{t('进入项目')}</button>}
-        {order.project_frozen && order.project_id && <button type="button" disabled={busy} onClick={() => onGranted(order)}>{t('只读查看项目')}</button>}
+        {usable && <button type="button" className="button-primary" disabled={busy} onClick={() => onProject(order.project_id!)}>{t('进入项目')}</button>}
+        {order.project_frozen && order.project_id && <button type="button" disabled={busy} onClick={() => onProject(order.project_id!)}>{t('只读查看项目')}</button>}
         {canChange && <button type="button" disabled={busy} onClick={() => action('cancel')}>{t(placeholder ? '取消订单' : '尚未付款，取消订单')}</button>}
         {!interrupted && (cancelled || rejectedDraft) && order.draft_id && <button type="button" disabled={busy}
           onClick={() => navigate({ kind: 'draft', id: order.draft_id! }, true)}>{t('返回原草稿')}</button>}

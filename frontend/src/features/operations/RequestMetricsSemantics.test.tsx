@@ -5,7 +5,7 @@ import RequestMetrics from './RequestMetrics'
 
 vi.mock('./operationsApi',async(importOriginal)=>({
  ...await importOriginal<typeof import('./operationsApi')>(),
- useOperationsRead:()=>({loading:false,error:'',reload:vi.fn(),data:{coverage:{started_at:'2026-10-28T00:00:00Z'},requests:8,errors:2,rate_limited:1,retry_requests:3,resume_requests:1,recovery_operation_unknown_requests:2,model_calls:0,tool_calls:0}}),
+ useOperationsList:()=>({loading:false,error:'',reload:vi.fn(),data:{coverage:{started_at:'2026-10-28T00:00:00Z'},requests:8,errors:2,rate_limited:1,retry_requests:3,resume_requests:1,recovery_operation_unknown_requests:2,model_calls:0,tool_calls:0}}),
 }))
 afterEach(()=>{cleanup();setLocale('zh-CN')})
 it.each(['zh-CN','en'] as const)('explains HTTP intent and historical unknown recovery (%s)',locale=>{

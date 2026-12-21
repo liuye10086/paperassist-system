@@ -1,12 +1,8 @@
 .workbench-shell {
   --workspace-card-padding: clamp(16px, 2vw, 24px);
-  --workspace-content-height: calc(100dvh - var(--topbar-height) - var(--project-nav-space, 0px) - 56px);
-  --workspace-step-height: min(760px, var(--workspace-content-height));
+  --workspace-step-height: calc(100dvh - var(--topbar-height) - var(--project-nav-space, 0px) - 2 * var(--workspace-gutter));
   min-width: 0;
   min-height: 0;
-}
-@media (max-width: 1023px) {
-  .workbench-shell { --workspace-step-height: min(760px, calc(var(--workspace-content-height) - 12px)); }
 }
 
 .workspace-icon { width: 20px; height: 20px; flex: 0 0 auto; }
@@ -122,11 +118,11 @@
 
 .workbench-content {
   margin-inline-start: var(--sidebar-width);
-  padding: 24px var(--page-gutter) 32px;
+  padding: var(--workspace-gutter);
   min-width: 0;
 }
 .workbench-content:focus, .project-workspace > section:focus { outline: none; }
-.workbench-content .project-workspace { max-width: 1440px; margin: 0 auto; min-width: 0; }
+.workbench-content .project-workspace { min-width: 0; }
 .workspace-page-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 20px; }
 .workspace-eyebrow { color: var(--primary); font-size: 12px; font-weight: 600; }
 .workspace-page-heading h1 { font-size: clamp(24px, 2.4vw, 28px); line-height: 1.35; overflow-wrap: anywhere; }
@@ -148,10 +144,6 @@
 .continue-research-copy p { color: var(--muted-foreground); font-size: 13px; overflow-wrap: anywhere; }
 .continue-research-copy time { display: block; margin-top: 8px; font-size: 12px; }
 .continue-research > button { flex: 0 0 auto; }
-.workspace-list-heading { margin: 24px 0 16px; }
-.workspace-list-heading h2 { margin: 0 0 8px; font-size: 20px; }
-.workspace-list-heading p { color: var(--muted-foreground); font-size: 13px; }
-.workspace-footer { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; max-width: 1440px; margin: 20px auto 0; padding-top: 16px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted-foreground); }
 
 .project-dialog-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgb(32 39 31 / 40%); }
 .project-dialog { width: 100%; max-width: 580px; max-height: calc(100dvh - 32px); overflow: auto; padding: 24px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); box-shadow: 0 16px 48px rgb(32 39 31 / 14%); }

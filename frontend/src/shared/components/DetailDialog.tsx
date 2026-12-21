@@ -7,11 +7,12 @@ type Props = {
   title: string
   trigger: ReactNode
   description?: string
+  disabled?: boolean
   className?: string
   children: ReactNode
 }
 
-export default function DetailDialog({title, trigger, description, children, className = ''}: Props) {
+export default function DetailDialog({title, trigger, description, children, disabled, className = ''}: Props) {
   const {t} = useI18n()
   const [open, setOpen] = useState(false)
   const id = useId()
@@ -33,7 +34,7 @@ export default function DetailDialog({title, trigger, description, children, cla
   }
 
   return <>
-    <button ref={button} type="button" className="detail-trigger" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    <button ref={button} type="button" className="detail-trigger" disabled={disabled} aria-haspopup="dialog" onClick={() => setOpen(true)}>
       {trigger}
       <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="m6 3 5 5-5 5"/></svg>
     </button>

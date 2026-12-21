@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useState} from 'react'
 import {useI18n} from '../../shared/i18n'
 import {groupIdentity, type ComparisonGroup} from './analysisSelection'
@@ -38,7 +39,7 @@ export function CodeStatus({error,retry}: {error?:string;retry:()=>void}) {
   const {t} = useI18n()
   return error
     ? <><p role="alert">{t(error)}</p><button type="button" onClick={retry}>{t('重新读取分组选项')}</button></>
-    : <p role="status">{t('正在读取完整表的分组选项……')}</p>
+    : <DelayedStatus>{t('正在读取完整表的分组选项……')}</DelayedStatus>
 }
 
 

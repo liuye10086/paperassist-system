@@ -1,4 +1,5 @@
 import {STANDARD_REQUEST_TIMEOUT_MS} from '../api/requestTimeouts'
+import ActionToast from './ActionToast'
 import { useI18n, apiError, safeError } from '../i18n'
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { apiFetch, captureApiSession, onApiSessionChanged } from '../api/client'
@@ -134,8 +135,8 @@ function DownloadLink({href, filename, children, ariaLabel, className, postBody,
     {busy && <span role="status" className="project-download-feedback muted">
       {t('正在下载……')} {t('大文件可能需要数分钟，请保持页面打开。')}
     </span>}
-    {feedback && <span role={feedback.kind} className={`project-download-feedback ${feedback.kind === 'alert' ? 'error-panel' : 'muted'}`}>
-      {t(feedback.message)}{feedback.notes?.map(note=><span key={note}> {t(note)}</span>)}
-    </span>}
+    {feedback && <ActionToast tone={feedback.kind === 'alert' ? 'error' : 'success'} onDismiss={() => setFeedback(null)}>
+      {[feedback.message, ...(feedback.notes ?? [])].map(note => t(note)).join(' ')}
+    </ActionToast>}
   </>
 }

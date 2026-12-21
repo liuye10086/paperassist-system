@@ -1,4 +1,4 @@
-.intake-workspace { display: flex; flex-direction: column; height: max(480px, calc(100dvh - 116px)); padding: 0; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); overflow: hidden; }
+.intake-workspace { display: flex; flex-direction: column; height: max(400px, var(--workspace-step-height)); padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
 .intake-view-nav { display: flex; flex-wrap: wrap; flex-shrink: 0; gap: 18px; padding: 0 24px; border-bottom: 1px solid var(--border); }
 .intake-view-nav button { padding: 15px 3px 12px; background: transparent; border: 0; border-bottom: 3px solid transparent; border-radius: 0; }
 .intake-view-nav button[aria-pressed='true'] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }

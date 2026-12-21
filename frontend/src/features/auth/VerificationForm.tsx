@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useI18n } from '../../shared/i18n/auth'
 import { authFailure, authRequest, useAccountRequest, validatePassword } from './authRequests'
@@ -182,7 +183,9 @@ export default function VerificationForm({
         onChange={event => { setCode(event.target.value.replace(/\D/g, '')); onClear?.() }} /></label>
       {!assisted && !sentToNew && <button type="button" disabled={disabled || !!cooldown} onClick={send}>{sendLabel}</button>}
     </div>
-    {!assisted && ticket && <p className="auth-help" role="status">{t('请求已受理，请查收邮件并输入六位验证码。')}</p>}
+    {!assisted && ticket && (anonymous
+      ? <p className="auth-help" role="status">{t('请求已受理，请查收邮件并输入六位验证码。')}</p>
+      : <ActionToast key={ticket}>{t('请求已受理，请查收邮件并输入六位验证码。')}</ActionToast>)}
     {!assisted && !sentToNew && <span className="auth-countdown" aria-live="polite">
       {(cooldown || ticket) && (cooldown % 10 === 0 || cooldown <= 3) ? sendLabel : ''}
     </span>}
@@ -197,7 +200,9 @@ export default function VerificationForm({
     </>}
     {purpose === 'login' && <p className="auth-help">{t('未注册的邮箱验证通过后将自动注册。')}</p>}
     {anonymous && ticket && <p className="auth-help">{t('尚未验证邮箱的管理员和分析员，请先用密码登录，在个人设置中验证邮箱。')}</p>}
-    {(error || loginError) && <p role="alert">{t(error || loginError || '')}</p>}
+    {(error || loginError) && (anonymous || assisted
+      ? <p role="alert">{t(error || loginError || '')}</p>
+      : <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>)}
     <button className="button-primary auth-login-submit" type="submit" disabled={!canVerify}>
       {retry ? t('{seconds} 秒后重试', { seconds: retry }) : t(loginBusy ? '正在登录……' : submitLabels[step])}
     </button>

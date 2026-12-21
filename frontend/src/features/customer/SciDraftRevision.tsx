@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {Fragment, useCallback, useEffect, useRef, useState, type UIEvent} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError, useI18n} from '../../shared/i18n'
@@ -219,13 +220,14 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
     }
   }
   const adopted = thesis && visible.data?.published_revision === revision + 1
+  const workingDraft = thesis && !!visible.data?.draft?.thesis_work_draft
   const templateChanged = visible.data?.revision_blocker === 'thesis_template_changed'
   const showConversation = (!adopted && !templateChanged) || !!(source.data?.previous_request_id || draft.history?.length ||
     draft.attemptKey || draft.createdId || feedback || status || error)
   return <div className="sci-revision-workspace">
     <section className="sci-revision-pane sci-revision-preview" aria-label={t('稿件预览')}>
       <header className="sci-revision-heading">
-        <h2>{t(visible.data?.previous_request_id ? '修改稿' : '初稿')}</h2>
+        <h2>{t(workingDraft ? '工作稿' : !thesis && visible.data?.previous_request_id ? '修改稿' : '初稿')}</h2>
         <div className="sci-revision-heading-actions">
           {onAdjustSources && <button type="button" className="sci-revision-adjust-sources" disabled={!!status}
             onClick={()=>onAdjustSources(visibleRequest)}>{t(templateChanged ? '按当前模板准备新稿' : '调整所选文献')}</button>}
@@ -244,7 +246,7 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
     </section>
     {showConversation && <section className="sci-revision-pane" aria-label={t('修改对话')}>
       <header className="sci-revision-heading">
-        <h2>{t('修改初稿')}</h2>
+        <h2>{t(workingDraft ? '修改工作稿' : '修改初稿')}</h2>
         {editable.length > 0 && <p className="sci-revision-scope" title={scopeLabel}>
           <span>{t('目前修改范围：')}</span><strong>{scopeLabel}</strong>
         </p>}
@@ -268,7 +270,7 @@ function RevisionForm({projectId, manuscriptId, revision, requestId, thesis, onA
         {draft.createdId && (completed ? <RevisionReply {...completed}/>
           : <SciDraftProgress {...revisionRequest} read={result} reply sections={editable} onReveal={scrollToLatest}/>)}
         {status && <p className="sci-revision-reply" role="status">{t(status)}</p>}
-        {error && <p className="error-panel" role="alert">{t(error)}</p>}
+        {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
         {awaitingReceipt && !status && <button type="button" className="button-quiet"
           onClick={() => void submit(true)}>{t('查看提交结果')}</button>}
         {draft.createdId && ['failed', 'cancelled'].includes(result.data?.status ?? '') &&

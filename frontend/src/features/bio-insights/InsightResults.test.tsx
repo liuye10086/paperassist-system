@@ -123,6 +123,23 @@ it('keeps readable feature and contrast identities in new sample comparison row 
  fireEvent.click(screen.getByRole('button',{name:'引用此行到研究发现'}))
  expect(select).toHaveBeenCalledWith(expect.objectContaining({source_kind:'bio_insight_result_member',source_id:'m2',sha256:hash,locator:{kind:'row',table:'comparison_results',row_key:{row_key:'opaque-row',feature_id:'bovine',contrast_id:'primary'},column:'p_value'}}))
 })
+it('disables the old result pager until search resolves',async()=>{
+ const result={id:'r1',kind:'comparison',task_id:'t1',summary:{},methods:{},manifest:{},task:{id:'t1',status:'succeeded'},
+   members:[{id:'m1',key:'example',role:'table',format:'tsv',size_bytes:12,download_url:'/download'}]}
+ const rows={key:'example',columns:['name'],items:[{name:'one'}],page:1,page_size:50,total:53,matched_total:53}
+ let finish!:(response:Response)=>void
+ vi.mocked(apiFetch).mockImplementation(async url=>String(url).includes('search=one')
+   ?new Promise<Response>(resolve=>{finish=resolve}):Response.json(String(url).includes('/tables/')?rows:result))
+ render(<InsightResults projectId="p1" resultId="r1" active onResearch={vi.fn()}/>)
+ const next=await screen.findByRole('button',{name:'下一页'})
+ fireEvent.change(screen.getByLabelText('搜索完整结果'),{target:{value:'one'}})
+ fireEvent.click(screen.getByRole('button',{name:'搜索'}))
+ expect(next).toHaveProperty('disabled',true)
+ expect(screen.getByLabelText('跳转到页码')).toHaveProperty('disabled',true)
+ await act(async()=>finish(Response.json({...rows,matched_total:1})))
+ expect(screen.queryByRole('button',{name:'下一页'})).toBeNull()
+ expect(screen.getByText('one')).toBeTruthy()
+})
 it('keeps raw zero/NA with full-table count, server search and exact B03 row handoff',async()=>{
  const hash='a'.repeat(64),select=vi.fn();vi.mocked(apiFetch).mockImplementation(async url=>Response.json(String(url).includes('/tables/')?{key:'differential',columns:['row_key','feature_id','q_within_contrast','reason'],items:[{row_key:'row0',feature_id:'GENE0',q_within_contrast:'0',reason:'NA'}],page:1,page_size:50,total:2000,matched_total:1,sha256:hash,raw_text_values:true}:{id:'r1',kind:'comparison',provenance:'system_computed',inference_scope:'spot_exploratory',summary:{synthetic:true},methods:{},manifest:{},manifest_sha256:hash,task_id:'t1',task:{id:'t1',status:'succeeded'},members:[{id:'m1',key:'differential',format:'tsv',role:'table',sha256:hash,size_bytes:12,download_url:'/download'}]}));render(<InsightResults projectId="p1" resultId="r1" active onResearch={select}/>);const table=await screen.findByRole('table',{name:'完整结果表'});expect(within(table).getByText('0')).toBeTruthy();expect(within(table).getByText('NA')).toBeTruthy();expect(screen.getByText(/2000/)).toBeTruthy();expect(screen.getByText('区域探索',{exact:true})).toBeTruthy();fireEvent.change(screen.getByLabelText('搜索完整结果'),{target:{value:'GENE0'}});fireEvent.click(screen.getByRole('button',{name:'搜索'}));await waitFor(()=>expect(vi.mocked(apiFetch).mock.calls.some(([url])=>String(url).includes('search=GENE0'))).toBe(true));fireEvent.click(screen.getByRole('button',{name:'引用此行到研究发现'}));expect(select).toHaveBeenCalledWith(expect.objectContaining({source_kind:'bio_insight_result_member',source_id:'m1',locator:expect.objectContaining({kind:'row',table:'differential',row_key:{row_key:'row0'}})}))
 })

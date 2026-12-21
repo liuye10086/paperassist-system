@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { clearApiSession, setApiSession } from '../../shared/api/client'
 import StoragePanel from './StoragePanel'
@@ -6,30 +6,35 @@ import StorageDeletion from './StorageDeletion'
 const storage={usage_bytes:80,reserved_bytes:5,unknown_reservation_count:1,unknown_object_count:0,status:'unknown',retention_policy:'retain_all',cleanup_status:'disabled',quota:{mode:'observe_only',limit_bytes:100,revision:2},disk:{status:'unknown',free_bytes:null,total_bytes:null,threshold_bytes:null},policies:[{scope_type:'user',scope_id:'u1',mode:'observe_only',limit_bytes:100,revision:2}]}
 const plan={id:'plan1',project_id:'p1',file_id:null,scope_kind:'project',reason:'Synthetic fixture',manifest_sha256:'a'.repeat(64),state:'preview',physical_deletion_available:false,blockers:['not_registered'],items:[],deleted_object_count:0,deleted_bytes:0}
 let fetcher:ReturnType<typeof vi.fn>
-beforeEach(()=>{setApiSession('csrf','self');fetcher=vi.fn(async(url:string)=>Response.json(url.endsWith('/policy-events')?{items:[]}:url.endsWith('/recovery')?{status:'unavailable'}:storage));vi.stubGlobal('fetch',fetcher)})
+beforeEach(()=>{setApiSession('csrf','self');fetcher=vi.fn(async(url:string)=>Response.json(url.endsWith('/policy-events?include_labels=true')?{items:[]}:url.endsWith('/recovery')?{status:'unavailable'}:storage));vi.stubGlobal('fetch',fetcher)})
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
 it('layers admin storage and only requests audit and recovery when selected',async()=>{
  render(<StoragePanel admin onForbidden={()=>{}} />)
- await screen.findByText('85 bytes / 100 bytes')
+ await screen.findByText('85 字节 / 100 字节')
  expect(screen.getByRole('navigation',{name:'存储工作视图'})).toBeTruthy()
- expect(fetcher.mock.calls.some(([url])=>url.endsWith('/policy-events')||url.endsWith('/recovery'))).toBe(false)
- expect(screen.queryByRole('button',{name:'编辑配额 u1'})).toBeNull()
+ expect(fetcher.mock.calls.map(([url])=>url)).toEqual(['/api/v1/admin/storage'])
+ expect(screen.queryByRole('button',{name:'编辑配额'})).toBeNull()
  fireEvent.click(screen.getByRole('button',{name:'配额政策'}))
- expect(screen.getByRole('button',{name:'编辑配额 u1'})).toBeTruthy()
+ expect(await screen.findByRole('button',{name:'编辑配额'})).toBeTruthy()
+ expect(within(screen.getByRole('table')).getByText('用户')).toBeTruthy()
+ expect(document.body.textContent).not.toContain('u1')
  fireEvent.click(screen.getByRole('button',{name:'配额审计'}))
- await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.endsWith('/policy-events'))).toBe(true))
+ await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.endsWith('/policy-events?include_labels=true'))).toBe(true))
  fireEvent.click(screen.getByRole('button',{name:'恢复回执'}))
- await screen.findByText('恢复回执不可用')
+ const receipt = await screen.findByText('恢复回执不可用')
+ fireEvent.click(screen.getByRole('button',{name:'刷新'}))
+ expect(screen.queryByText('恢复回执不可用')).toBe(receipt)
+ await waitFor(() => expect(screen.getByRole('button',{name:'刷新'})).toHaveProperty('disabled', false))
 })
 it('guards quota drafts and preserves a submitted mutation when switching storage views',async()=>{
  let finish!:(value:Response)=>void
- fetcher.mockImplementation(async(url:string,init?:RequestInit)=>init?.method==='PUT'?new Promise<Response>(resolve=>{finish=resolve}):Response.json(url.endsWith('/policy-events')?{items:[]}:storage))
+ fetcher.mockImplementation(async(url:string,init?:RequestInit)=>init?.method==='PUT'?new Promise<Response>(resolve=>{finish=resolve}):Response.json(url.endsWith('/policy-events?include_labels=true')?{items:[]}:storage))
  const register=vi.fn((_guard:()=>boolean,_dirty?:()=>boolean)=>()=>{})
  render(<StoragePanel admin registerLeaveGuard={register} onForbidden={()=>{}} />)
- await screen.findByText('85 bytes / 100 bytes')
+ await screen.findByText('85 字节 / 100 字节')
  expect(register.mock.calls.at(-1)?.[1]?.()).toBe(false)
  fireEvent.click(screen.getByRole('button',{name:'配额政策'}))
- fireEvent.click(screen.getByRole('button',{name:'编辑配额 u1'}))
+ fireEvent.click(await screen.findByRole('button',{name:'编辑配额'}))
  fireEvent.change(screen.getByLabelText('配额变更理由'),{target:{value:'Explicit quota change'}})
  expect(register.mock.calls.at(-1)?.[1]?.()).toBe(true)
  fireEvent.click(screen.getByRole('button',{name:'保存配额'}))

@@ -66,12 +66,22 @@ export const analysisTypes = [
 
 export const analysisTypeChoices: Choice[] = [
   ...analysisTypes.map(group => group.customerChoice),
-  // These types are displayed before they have supported requirement scopes.
   { id: 'customer.type.metabolomics', label: '代谢组学分析', disabledReason: '建设中' },
   { id: 'customer.type.genomics', label: '基因组学分析', disabledReason: '建设中' },
   { id: 'customer.type.multi_omics', label: '多组学联合分析', disabledReason: '建设中' },
   { id: 'customer.type.gut_16s_rrna', label: '肠道菌群16S-rRNA分析', disabledReason: '建设中' },
 ]
+
+export const availableTypes = analysisTypeChoices.filter(choice => !choice.disabledReason)
+export const upcomingTypes = analysisTypeChoices.filter(choice => choice.disabledReason)
+
+export function previousAnalyses(content: Content) {
+  const selected = new Set(items(content).filter(item => item.status !== 'not_included').map(item => item.id))
+  return upcomingTypes.filter(choice => selected.has(choice.id)).flatMap(type => {
+    const group = analysisTypes.find(entry => entry.type.id === type.id)
+    return group ? [type, ...group.analyses, ...group.figures].filter(choice => selected.has(choice.id)) : [type]
+  })
+}
 
 export const deliveryChoices: Choice[] = [
   { id: 'customer.delivery.word', label: 'Word 报告' },

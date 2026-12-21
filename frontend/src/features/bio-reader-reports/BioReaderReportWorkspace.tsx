@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useI18n} from '../../shared/i18n'
 import type {NativeDeliveryTarget} from '../analyst/NativeDeliveryArtifact'
 import type {AnalysisNavigation} from '../projects/analysisViews'
@@ -37,11 +38,11 @@ export default function BioReaderReportWorkspace({projectId,navigation,deliveryT
  const task=useResearchRead<unknown>(taskId?`/api/v1/tasks/${encodeURIComponent(taskId)}/workspace`:'',!!fixed.data)
  const context=fixed.data
  if(fixed.error)return <p role="alert">{t(fixed.error)} <button type="button" onClick={fixed.refresh}>{t('重新读取')}</button></p>
- if(!context)return fixed.loading?<p role="status">{t(fixed.loadingMessage)}</p>:null
+ if(!context)return fixed.loading?<DelayedStatus>{t(fixed.loadingMessage)}</DelayedStatus>:null
  let recovered
  if(taskId){
   if(task.error)return <p role="alert">{t(task.error)} <button type="button" onClick={task.refresh}>{t('重新读取')}</button></p>
-  if(task.data===null)return <p role="status">{t(task.loadingMessage)}</p>
+  if(task.data===null)return <DelayedStatus>{t(task.loadingMessage)}</DelayedStatus>
   if(!isWorkspace(task.data,projectId,taskId)||task.data.artifacts.bio_reader_report_context_id!==context.id
     ||task.data.task.input_version.kind!=='reader_report_narrative')return <p role="alert">{t(reportIdentityError)}</p>
   const input=task.data.task.input_version

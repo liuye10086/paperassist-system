@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useAnalysisRegisterLeaveGuard} from './analysisActivityContext'
 import {useEffect,useRef,useState} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
@@ -42,7 +43,7 @@ function Artifacts({base,current,selectionScope,disabled,onHistoricalSelection}:
   <section className="statistics-results" aria-label={t('选择已确认结果')}>
    <button type="button" disabled={loading||disabled||!session} onClick={()=>void read()}>{t(items?'重新读取历史已确认结果':'查看历史已确认结果')}</button>
    <p className="muted">{t('仅列出已确认且来源完整的整理数据结果，可继续为历史结果补齐图表和解释。')}</p>
-   {loading&&<p role="status">{t('正在读取历史已确认结果……')}</p>}
+   {loading&&<DelayedStatus>{t('正在读取历史已确认结果……')}</DelayedStatus>}
    {error&&<p role="alert" className="error-panel">{t(error)}</p>}
    {options&&session&&<label>{t('图表与报告所用结果')}<select disabled={loading||disabled} value={selectedId??selected?.id??''} onChange={event=>{const id=event.target.value;setSelectedId(id===currentAvailable?.id?null:id);onHistoricalSelection(!!id&&id!==currentAvailable?.id)}}>
     <option value="">{t('请选择已确认结果')}</option>

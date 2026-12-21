@@ -8,7 +8,6 @@ export const usageViewsMessages:Record<string,string>={
  '配额审计':'Quota audit',
  '恢复回执':'Recovery receipt',
  '受控处置':'Controlled disposal',
- '请核对最新政策及配额审计，再继续编辑。':'Review the latest policies and quota audit before continuing to edit.',
  '用量工作视图':'Usage workspace views',
  '来源口径':'Source provenance',
  '费用核对':'Cost reconciliation',
@@ -18,7 +17,5 @@ export const usageViewsMessages:Record<string,string>={
  '汇总列表':'Summary list',
  '生成参数':'Generation parameters',
  '返回汇总列表':'Back to summary list',
- '请选择一个已保存的汇总。':'Choose a saved summary.',
- '将按当前已应用的用量筛选生成保存汇总。':'Generate a saved summary using the currently applied usage filters.',
  '保存汇总详情':'Saved summary detail',
 }

@@ -85,10 +85,13 @@ it('refreshes the download target when a package becomes ready for an already pu
   vi.stubGlobal('fetch',fetch)
   render(<CustomerDeliveries projectId="history" onSelectSnapshot={vi.fn()} headingRef={createRef()} registerLeaveGuard={guard}/>)
   const refresh=await screen.findByRole('button',{name:'刷新交付'})
-  await screen.findByRole('heading',{name:'补充图件'})
+  const title = await screen.findByRole('heading',{name:'补充图件'})
   ready=true
   fireEvent.click(refresh)
+  expect(screen.getByRole('heading',{name:'补充图件'})).toBe(title)
+  expect(title.closest('section')?.hasAttribute('inert')).toBe(true)
   expect((await screen.findByRole('link',{name:'下载交付 补充图件'})).getAttribute('href')).toBe(base+'/figures-v1/download')
+  expect(title.closest('section')?.hasAttribute('inert')).toBe(false)
   expect(fetch.mock.calls.map(([url])=>url)).toEqual([base,base])
 })
 
@@ -101,6 +104,8 @@ it('refreshes a published package in place without losing a feedback draft or ch
   render(<CustomerDeliveries projectId="history" initialSnapshotId={figures.id} initialDeliveryId={figures.delivery_id}
     onSelectSnapshot={vi.fn()} headingRef={createRef()} registerLeaveGuard={guard}/>)
   const input=await screen.findByRole('textbox',{name:'反馈内容'})
+  expect(screen.getByRole('heading', {name:'本次交付反馈'})).toBeTruthy()
+  expect(screen.queryByRole('heading', {name:'项目留言'})).toBeNull()
   fireEvent.change(input,{target:{value:'未提交的客户反馈'}})
   expect(screen.queryByRole('link',{name:'下载交付包'})).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'刷新交付'}))
@@ -118,6 +123,7 @@ it('does not offer a list download when a response belongs to another delivery',
   }}:
     url.endsWith('/report-v3')?wrong:details['report-v1'])))
   render(<CustomerDeliveries projectId="history" onSelectSnapshot={vi.fn()} headingRef={createRef()} registerLeaveGuard={guard}/>)
+  fireEvent.click(await screen.findByRole('button', { name: '历史版本' }))
   await screen.findByRole('link',{name:'下载交付 血清指标描述报告 第 1 版'})
   expect(screen.queryByRole('link',{name:'下载交付 血清指标比较报告'})).toBeNull()
 })
@@ -129,6 +135,7 @@ it('never turns a foreign, malformed or ambiguous shortcut into a file link',asy
   }
   vi.stubGlobal('fetch',vi.fn(async()=>Response.json({items:[reportV1,reportV3],downloads})))
   render(<CustomerDeliveries projectId="history" onSelectSnapshot={vi.fn()} headingRef={createRef()} registerLeaveGuard={guard}/>)
+  fireEvent.click(await screen.findByRole('button', { name: '历史版本' }))
   const open = await screen.findAllByRole('button',{name:/查看交付/})
   expect(open.map(button => button.textContent)).toEqual(['查看并下载','查看并下载'])
   expect(screen.queryAllByRole('button',{name:/下载交付/})).toHaveLength(0)
@@ -149,15 +156,19 @@ it('groups published snapshots by delivery and marks the newest one as the curre
   const reportGroup = await screen.findByRole('region', { name: '血清指标比较报告' })
   const figureGroup = screen.getByRole('region', { name: '补充图件' })
   expect(screen.getAllByRole('region')).toEqual([reportGroup, figureGroup])
-  const current = within(reportGroup).getByText('当前交付')
+  const current = within(reportGroup).getByText('最新版')
   expect(current.closest('.customer-delivery-row')?.textContent).toContain('第 3 版')
-  expect(within(reportGroup).getAllByText('当前交付')).toHaveLength(1)
-  expect(within(reportGroup).getByRole('heading', { name: '之前发布的版本' })).toBeTruthy()
+  expect(within(reportGroup).getAllByText('最新版')).toHaveLength(1)
+  const history = within(reportGroup).getByRole('button', { name: '历史版本', expanded: false })
+  expect(within(reportGroup).queryByText('血清指标描述报告')).toBeNull()
+  fireEvent.click(history)
   expect(within(reportGroup).getByText('血清指标描述报告')).toBeTruthy()
   expect(versions(reportGroup)).toEqual([`第 3 版 · ${minute(reportV3.published_at)}`, `第 1 版 · ${minute(reportV1.published_at)}`])
-  expect(within(reportGroup).getByText('只列出已发布的版本，版次可能不连续。')).toBeTruthy()
-  expect(within(figureGroup).getByText('当前交付')).toBeTruthy()
-  expect(within(figureGroup).queryByText('之前发布的版本')).toBeNull()
+  expect(within(reportGroup).queryByText(/版次可能不连续/)).toBeNull()
+  fireEvent.click(history)
+  expect(within(reportGroup).queryByText('血清指标描述报告')).toBeNull()
+  expect(within(figureGroup).getByText('最新版')).toBeTruthy()
+  expect(within(figureGroup).queryByRole('button', { name: '历史版本' })).toBeNull()
 })
 
 it('downloads the package or the only file straight from the list and opens the details otherwise', async () => {
@@ -169,6 +180,7 @@ it('downloads the package or the only file straight from the list and opens the 
   expect(pack.textContent).toBe('下载')
   expect(vi.mocked(fetch).mock.calls.map(([url])=>url)).toEqual([base])
   // The older version from before the requirement update stays listed and downloadable (its only file).
+  fireEvent.click(screen.getByRole('button', { name: '历史版本' }))
   const old = await screen.findByRole('link', { name: '下载交付 血清指标描述报告 第 1 版' })
   expect(old.getAttribute('href')).toBe(`${base}/report-v1/members/old/download`)
   // Without a package there is a single path to the individual file downloads.
@@ -183,13 +195,34 @@ it('downloads the package or the only file straight from the list and opens the 
   expect(select).toHaveBeenLastCalledWith('report-v1')
 })
 
+it('returns to the selected page of older versions with the original download link', async () => {
+  const items = [5, 4, 3, 2, 1].map(revision => ({ ...reportV1, id: 'report-v' + revision, revision }))
+  vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+    Response.json(url === base ? { items, downloads: shortcuts } : details['report-v1'])))
+  function View() {
+    const [id, setId] = useState<string | null>(null)
+    return <CustomerDeliveries projectId="history" initialSnapshotId={id ?? undefined}
+      onSelectSnapshot={setId} headingRef={createRef()} registerLeaveGuard={guard} />
+  }
+  render(<View />)
+  fireEvent.click(await screen.findByRole('button', { name: '历史版本' }))
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  const name = '查看交付 血清指标描述报告 第 1 版'
+  fireEvent.click(screen.getByRole('button', { name }))
+  await screen.findByText('旧版报告.docx')
+  fireEvent.click(screen.getByRole('button', { name: '返回交付列表' }))
+  expect(await screen.findByRole('button', { name })).toBe(document.activeElement)
+  expect(screen.getByRole('link', { name: '下载交付 血清指标描述报告 第 1 版' }).getAttribute('href'))
+    .toBe(`${base}/report-v1/members/old/download`)
+})
+
 it('labels the current delivery and versions in English', async () => {
   setLocale('en')
   serveGrouped()
   render(<CustomerDeliveries projectId="history" onSelectSnapshot={vi.fn()} headingRef={createRef()} registerLeaveGuard={guard} />)
   const reportGroup = await screen.findByRole('region', { name: '血清指标比较报告' })
-  expect(within(reportGroup).getByText('Current delivery')).toBeTruthy()
-  expect(within(reportGroup).getByRole('heading', { name: 'Earlier published versions' })).toBeTruthy()
+  expect(within(reportGroup).getByText('Latest version')).toBeTruthy()
+  fireEvent.click(within(reportGroup).getByRole('button', { name: 'Version history' }))
   expect(versions(reportGroup)).toEqual([`Version 3 · ${minute(reportV3.published_at, 'en')}`,
     `Version 1 · ${minute(reportV1.published_at, 'en')}`])
   expect(await screen.findByRole('link', { name: 'Download deliverable 血清指标比较报告' })).toBeTruthy()

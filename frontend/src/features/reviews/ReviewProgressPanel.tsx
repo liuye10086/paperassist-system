@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {useReviewDraftGuard} from './reviewActivityContext'
 import {useEffect,useState} from 'react'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
@@ -28,7 +29,7 @@ function Panel({expanded,projectId,projectType,inputs,rounds,active,customer=fal
  return <section className="review-progress manuscript-panel" aria-label={t('独立用户进展')}>
  {customer?<h3>{t('记录实际进展')}</h3>:<button type="button" onClick={()=>setOpen(v=>!v)} aria-expanded={expanded||open}>{t('记录实际进展')}</button>}
  {(expanded||open)&&<>
- <p>{t('用户独立记录实际阶段与说明。任务成功、补料、继续任务、打开和下载均不会写入进展。')}</p>{!customer&&<p className="warning-panel">{t(projectType==='thesis'?'合成记录，不代表真实送审或评审结论。':'合成记录，不代表真实投稿、录用或发表。')}</p>}{error&&<p role="alert" className="error-panel">{t(error)}</p>}{notice&&<p role="status">{t(notice)}</p>}
+ <p>{t('用户独立记录实际阶段与说明。任务成功、补料、继续任务、打开和下载均不会写入进展。')}</p>{!customer&&<p className="warning-panel">{t(projectType==='thesis'?'合成记录，不代表真实送审或评审结论。':'合成记录，不代表真实投稿、录用或发表。')}</p>}{error&&<ActionToast tone="error">{t(error)}</ActionToast>}{notice&&<ActionToast onDismiss={() => setNotice('')}>{t(notice)}</ActionToast>}
  {projectType==='thesis'&&<p>{t('送审指提交学校评审；评审通过指学校评审结论。请在说明中记录具体环节。')}</p>}{requireTarget&&<p>{t('SCI 已有期刊目标，请明确选择对应目标记录进展。')}</p>}{current&&<p>{t('此范围当前记录')}：{t(names[current.status])} · {current.event_date} · {current.note}</p>}
  <fieldset disabled={busy||!history}><legend>{t(correction?'追加更正记录':'新增独立进展记录')}</legend>{projectType==='sci'&&<label>{t('进展所属期刊目标')}<select value={targetId} disabled={!!correction} onChange={e=>setTargetId(e.target.value)}><option value="">{t('项目整体进展（不指定期刊）')}</option>{inputs?.journal_targets.map(j=><option key={j.id} value={j.id}>{j.label}</option>)}</select></label>}
  <label>{t('实际进展状态')}<select value={status} onChange={e=>setStatus(e.target.value as ProgressStatus)}>{Object.entries(names).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}</select></label><label>{t('进展发生日期')}<input type="date" value={date} onChange={e=>setDate(e.target.value)}/></label><label>{t('进展说明')}<textarea value={note} maxLength={4000} onChange={e=>setNote(e.target.value)}/></label>

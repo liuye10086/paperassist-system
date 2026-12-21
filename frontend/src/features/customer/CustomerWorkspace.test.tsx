@@ -86,7 +86,7 @@ it('creates a customer project, opens five steps, and sends feedback on a publis
       return Response.json({ items: [{ id: `file-${page}`, filename: `资料-${page}.xlsx`, parse_status: 'stored' }],
         total: 6, page, page_size: 5 })
     }
-    if (url.startsWith(base + '/file-batches?')) {
+    if (url.startsWith(base + '/bio-upload-batches?') || url.startsWith(base + '/file-batches?')) {
       return Response.json({ items: [], total: 0, page: 1, page_size: 5 })
     }
     if (url === customer + '/deliveries') return Response.json({ items: [delivery] })
@@ -105,22 +105,33 @@ it('creates a customer project, opens five steps, and sends feedback on a publis
   render(<CustomerWorkspace />)
   // B05 task 9: the project list has its own page heading, which takes focus.
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '我的项目', level: 1 })))
-  const projectPager = screen.getByRole('navigation', { name: '项目分页' })
-  expect(Array.from(projectPager.children, child => child.textContent)).toEqual(['上一页', '共 0 个项目 · 第 1 / 1 页', '下一页'])
+  expect(screen.queryByRole('navigation', { name: '项目分页' })).toBeNull()
   fireEvent.click(screen.getAllByRole('button', { name: '新建项目' })[0])
   const dialog = screen.getByRole('dialog', { name: '新建项目' })
   expect(within(dialog).getByLabelText('项目名称').closest('form')?.classList.contains('project-form')).toBe(true)
+  expect(within(dialog).getByLabelText('项目名称')).toHaveProperty('required', true)
+  expect(within(dialog).getByPlaceholderText('例如，比较两组样本的指标差异。')).toHaveProperty('required', true)
   fireEvent.change(within(dialog).getByLabelText('项目名称'), { target: { value: project.name } })
   fireEvent.change(within(dialog).getByLabelText('研究目标'), { target: { value: project.research_topic } })
   fireEvent.click(within(dialog).getByRole('button', { name: '创建项目' }))
   const firstUpload = await screen.findByRole('heading', { name: '上传资料', level: 1 })
   expect(document.activeElement).toBe(firstUpload)
+  const uploadTypes = within(screen.getByRole('group', { name: '资料类型' }))
+  expect(uploadTypes.getAllByRole('button').map(button => button.textContent)).toEqual(['测序数据与样本表', '表格、文档与图片'])
+  expect(uploadTypes.getByRole('button', { name: '测序数据与样本表', pressed: true })).toBeTruthy()
   expect(window.location.hash).toContain('step=upload')
   fireEvent.click(screen.getByRole('button', { name: /第 1 步：项目资料/ }))
   const detailsHeading = await screen.findByRole('heading', { name: '项目资料', level: 1 })
   expect(screen.queryByRole('heading', { name: project.name })).toBeNull()
   expect(screen.getByRole('textbox', { name: '修改项目名称' })).toHaveProperty('value', project.name)
   expect(document.activeElement).toBe(detailsHeading)
+  const goal = screen.getByRole('textbox', { name: '修改研究目标' })
+  expect(screen.queryByRole('button', { name: /保存修改/ })).toBeNull()
+  fireEvent.change(goal, { target: { value: '一个新的目标' } })
+  expect(screen.getByRole('button', { name: '保存修改：研究目标' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '取消修改：研究目标' }))
+  expect(goal).toHaveProperty('value', project.research_topic)
+  expect(screen.queryByRole('button', { name: /取消修改/ })).toBeNull()
   const stepper = screen.getByRole('navigation', { name: '项目操作步骤' })
   expect(within(stepper).getAllByRole('button')).toHaveLength(5)
   expect(within(stepper).queryByRole('button', { name: /执行分析/ })).toBeNull()
@@ -154,6 +165,7 @@ it('creates a customer project, opens five steps, and sends feedback on a publis
   fireEvent.change(screen.getByRole('textbox', { name: '反馈内容' }), { target: { value: '热图配色清晰。' } })
   fireEvent.click(screen.getByRole('button', { name: '发送反馈' }))
   const receipt = await screen.findByText('反馈已发送。')
+  expect(receipt.getAttribute('popover')).toBe('manual')
   expect(receipt.classList.contains('visually-hidden')).toBe(false)
   expect(receipt.getAttribute('role')).toBe('status')
   await screen.findByText('热图配色清晰。')
@@ -176,6 +188,7 @@ it('preserves Back and Forward after a cancelled departure from an upload', asyn
   const details = window.location.hash
   fireEvent.click(await screen.findByRole('button', { name: '下一步 上传资料' }))
   const upload = window.location.hash
+  fireEvent.click(screen.getByRole('button', { name: '表格、文档与图片' }))
   const input = await screen.findByLabelText('批量选择 Excel / Word / PDF / 图片 文件')
   fireEvent.change(input, { target: { files: [new File(['sample'], 'sample.xlsx')] } })
 
@@ -189,7 +202,7 @@ it('preserves Back and Forward after a cancelled departure from an upload', asyn
   await screen.findByRole('button', { name: '下一步 上传资料' })
   await act(async () => window.history.forward())
   await waitFor(() => expect(window.location.hash).toBe(upload))
-  await screen.findByLabelText('批量选择 Excel / Word / PDF / 图片 文件')
+  await screen.findByRole('button', { name: '测序数据与样本表', pressed: true })
 })
 
 it('keeps a foreign project address outside the customer steps and delivery API', async () => {
@@ -343,16 +356,17 @@ it('creates a thesis with its own requirements after switching away from an SCI 
   })
 })
 
-it('opens an existing published analysis delivery from an older paper project', async () => {
-  const legacy = { ...project, project_type: 'thesis', has_analysis_history: true }
+it.each(['sci','thesis'])('opens an existing published analysis delivery from an older %s project', async project_type => {
+  const legacy = { ...project, project_type, has_analysis_history: true }
   const fetch = vi.fn(async (url: string) => {
     if (url === base) return Response.json(legacy)
     if (url === customer + '/deliveries') return Response.json({ items: [delivery] })
     return new Response(null, { status: 404 })
   })
   vi.stubGlobal('fetch', fetch)
-  window.history.replaceState(null, '', `#customer-project=${project.id}&step=deliveries`)
+  window.history.replaceState(null, '', `#customer-project=${project.id}&step=details`)
   render(<CustomerWorkspace />)
+  fireEvent.click(await screen.findByRole('button', { name: '历史分析交付' }))
   expect(await screen.findByRole('heading', { name: '已发布交付' })).toBeTruthy()
   expect(await screen.findByText(delivery.title)).toBeTruthy()
   const stepper = within(screen.getByRole('navigation', { name: '项目操作步骤' }))
@@ -462,6 +476,7 @@ it('confirms and explicitly binds a Word school template from the thesis custome
 it.each(['research', 'thesis'] as const)('does not fetch SCI modules from a %s deep link', async project_type => {
   const fetch = vi.fn(async (url: string) => {
     if (url === base) return Response.json({ ...project, project_type })
+    if (url === customer + '/progress') return Response.json(needsMaterials)
     if (project_type === 'thesis' && url === base + '/thesis-requirements') {
       return Response.json({ revision: 0, education_level: '', language: 'zh-CN', school: '', title: '', keywords: [], sections: [], template: null })
     }
@@ -474,6 +489,7 @@ it.each(['research', 'thesis'] as const)('does not fetch SCI modules from a %s d
   expect(screen.queryByRole('heading', { name: '期刊适配与 Word' })).toBeNull()
   const expectedRequests = [base, '/api/v1/billing/projects/' + project.id]
   if (project_type === 'thesis') expectedRequests.push(base + '/thesis-requirements')
+  else expectedRequests.push(customer + '/progress')
   await waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toEqual(expectedRequests))
 })
 
@@ -528,115 +544,155 @@ it('keeps the feedback draft and idempotency key after an invalid success receip
   vi.stubGlobal('fetch', fetch)
   const saved = vi.fn()
   render(<CustomerFeedback projectId={project.id} entries={[]} onSaved={saved} />)
-  const input = screen.getByRole('textbox', { name: '反馈内容' }) as HTMLTextAreaElement
+  const input = screen.getByRole('textbox', { name: '留言内容' }) as HTMLTextAreaElement
   fireEvent.change(input, { target: { value: entry.message } })
-  fireEvent.click(screen.getByRole('button', { name: '发送反馈' }))
-  await screen.findByText('反馈发送结果待确认，请重试原请求。')
+  fireEvent.click(screen.getByRole('button', { name: '发送留言' }))
+  await screen.findByText('留言发送结果待确认，请重试发送。')
   expect(input.value).toBe(entry.message)
   expect(saved).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: '重试发送反馈' }))
-  await screen.findByText('反馈已发送。')
+  fireEvent.click(screen.getByRole('button', { name: '重试发送留言' }))
+  await screen.findByText('留言已发送。')
   expect(saved).toHaveBeenCalledOnce()
   const [first, second] = fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get('Idempotency-Key'))
   expect(first).toBeTruthy()
   expect(second).toBe(first)
 })
 
-// B02 task 5: summary landing (接口设计第一节 2–3) and the supplement round trip (第二节 4, 第六节 1).
-const summaryTarget = {
-  delivery_id: null, snapshot_id: null, manuscript_id: null, revision: null, round_id: null, item_id: null,
-  template_version_id: null, view: null, mode: null,
-}
-function landing(kind: string, step: string, target: Partial<Record<keyof typeof summaryTarget, string | number>> = {}) {
-  return { project_id: project.id, project_type: 'research', kind, actor: 'customer', step, target: { ...summaryTarget, ...target },
-    message_key: 'summary.' + kind, message_params: {}, updated_at: project.updated_at }
-}
 const needsMaterials = {
   status: 'needs_materials', requirement_version: 2, submitted_at: project.created_at, updated_at: project.updated_at,
   note: '请补充 6 例对照组的分组表。', feedback: [], submissions: [],
 }
 
-function serveSummary(summary: () => Promise<Response> | Response, extra?: (url: string, init?: RequestInit) => Response | undefined) {
+function serveProject(projectType: string, extra?: (url: string, init?: RequestInit) => Response | undefined) {
+  const item = { ...project, project_type: projectType }
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     const reply = extra?.(url, init)
     if (reply) return reply
-    if (url === base) return Response.json(project)
-    if (url === customer + '/summary') return summary()
+    if (url === base) return Response.json(item)
+    if (url === base + '/sci-settings') return Response.json({ settings: null, revision: 0 })
+    if (url === base + '/thesis-requirements') return Response.json({ revision: 0, language: 'zh-CN', school: '', title: '', keywords: [], sections: [], template: null })
     if (url === customer + '/progress') return Response.json(needsMaterials)
-    const items = url.startsWith('/api/v1/projects?') ? [project] : []
-    return Response.json({ items, total: items.length, page: 1, page_size: 5 })
+    const items = url.startsWith('/api/v1/projects?') ? [item] : []
+    return Response.json({ items, total: items.length, page: 1, page_size: 12 })
   })
   vi.stubGlobal('fetch', fetch)
   return fetch
 }
 
-it('opens the supplement page straight from the project list when the analyst needs materials', async () => {
-  serveSummary(() => Response.json(landing('supplement_needed', 'upload', { mode: 'supplement' })))
-  const push = vi.spyOn(window.history, 'pushState')
+it.each(['research', 'sci', 'thesis'])('opens a %s project at step one without requesting a suggested step', async projectType => {
+  const fetch = serveProject(projectType)
   render(<CustomerWorkspace />)
   fireEvent.click(await screen.findByRole('button', { name: '打开项目 ' + project.name }))
-  const heading = await screen.findByRole('heading', { name: '补交资料', level: 1 })
-  expect(new URLSearchParams(window.location.hash.slice(1)).get('step')).toBe('upload')
-  expect(new URLSearchParams(window.location.hash.slice(1)).get('mode')).toBe('supplement')
-  expect(push).toHaveBeenCalledTimes(1)
-  await waitFor(() => expect(document.activeElement).toBe(heading))
-  expect(await screen.findByText('请补充 6 例对照组的分组表。')).toBeTruthy()
-  expect(screen.queryByRole('link', { name: '返回 任务进度' })).toBeNull()
-})
-
-it('writes delivery targets into the address when the report is ready', async () => {
-  serveSummary(() => Response.json(landing('delivery_ready', 'deliveries', { delivery_id: 'delivery-1', snapshot_id: 'released-1', revision: 3 })),
-    url => url === customer + '/deliveries' ? Response.json({ items: [] }) : undefined)
-  render(<CustomerWorkspace />)
-  fireEvent.click(await screen.findByRole('button', { name: '打开项目 ' + project.name }))
-  await waitFor(() => expect(new URLSearchParams(window.location.hash.slice(1)).get('step')).toBe('deliveries'))
-  const params = new URLSearchParams(window.location.hash.slice(1))
-  expect([params.get('delivery'), params.get('snapshot'), params.get('revision'), params.has('mode')]).toEqual(['delivery-1', 'released-1', '3', false])
-})
-
-it('stays on project details with a retry when the summary cannot be read', async () => {
-  let fail = true
-  const fetch = serveSummary(() => fail
-    ? Response.json({ detail: { code: 'internal_error' } }, { status: 500 })
-    : Response.json(landing('supplement_needed', 'upload', { mode: 'supplement' })))
-  render(<CustomerWorkspace />)
-  fireEvent.click(await screen.findByRole('button', { name: '打开项目 ' + project.name }))
-  expect(await screen.findByText('暂时无法读取项目进度。')).toBeTruthy()
-  expect(screen.getByRole('heading', { name: '项目资料', level: 1 })).toBeTruthy()
-  expect(screen.getByRole('textbox', { name: '修改项目名称' })).toHaveProperty('readOnly', false)
-  fail = false
-  fireEvent.click(screen.getByRole('button', { name: '重新读取' }))
-  expect(await screen.findByRole('heading', { name: '补交资料', level: 1 })).toBeTruthy()
-  expect(fetch.mock.calls.filter(([url]) => url === customer + '/summary')).toHaveLength(2)
-})
-
-it('does not read the summary for an address that already names a step', async () => {
-  window.history.replaceState(null, '', `#customer-project=${project.id}&step=details`)
-  const fetch = serveSummary(() => Response.json(landing('supplement_needed', 'upload', { mode: 'supplement' })))
-  render(<CustomerWorkspace />)
-  await screen.findByRole('heading', { name: '项目资料', level: 1 })
-  await screen.findByRole('textbox', { name: '修改项目名称' })
+  const heading = await screen.findByRole('heading', { name: '项目资料', level: 1 })
+  expect(document.activeElement).toBe(heading)
+  expect(screen.getByRole('button', { name: '第 1 步：项目资料', current: 'step' })).toBeTruthy()
+  expect(window.location.hash).toBe(`#customer-project=${project.id}&step=details`)
   expect(fetch.mock.calls.some(([url]) => url === customer + '/summary')).toBe(false)
 })
 
-it('discards a late summary after the customer picks a step', async () => {
-  let release: (response: Response) => void = () => {}
-  serveSummary(() => new Promise<Response>(resolve => { release = resolve }))
+it('holds the project cards while opening, and drops them if access is denied', async () => {
+  let finish!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === base) return new Promise<Response>(resolve => { finish = resolve })
+    if (url.startsWith('/api/v1/projects?')) return Response.json({ items: [project], total: 1, page: 1, page_size: 12 })
+    return Response.json({ items: [] })
+  }))
+  render(<CustomerWorkspace />)
+  const open = await screen.findByRole('button', { name: '打开项目 ' + project.name })
+  fireEvent.click(open)
+  expect(open.isConnected).toBe(true)
+  expect(open.closest('[inert]')).toBeTruthy()
+  expect(screen.queryByText('正在读取项目……')).toBeNull()
+  expect(screen.queryByLabelText('修改项目名称')).toBeNull()
+  await act(async () => finish(new Response(null, { status: 403 })))
+  expect(open.isConnected).toBe(false)
+  expect(screen.queryByLabelText('修改项目名称')).toBeNull()
+  expect(screen.getByRole('alert')).toBeTruthy()
+})
+
+it('reopens at step one after the customer visits task progress and returns to the list', async () => {
+  serveProject('research')
   render(<CustomerWorkspace />)
   fireEvent.click(await screen.findByRole('button', { name: '打开项目 ' + project.name }))
-  const stepper = await screen.findByRole('navigation', { name: '项目操作步骤' })
-  fireEvent.click(within(stepper).getByRole('button', { name: /任务进度/ }))
-  await screen.findByRole('heading', { name: '任务进度', level: 1 })
-  release(Response.json(landing('supplement_needed', 'upload', { mode: 'supplement' })))
-  await new Promise(resolve => setTimeout(resolve, 20))
-  expect(new URLSearchParams(window.location.hash.slice(1)).get('step')).toBe('progress')
-  expect(screen.getByRole('heading', { name: '任务进度', level: 1 })).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: '第 4 步：任务进度' }))
+  await screen.findByRole('button', { name: '补交资料' })
+  fireEvent.click(screen.getByRole('button', { name: '我的项目' }))
+  fireEvent.click(await screen.findByRole('button', { name: '打开项目 ' + project.name }))
+  await screen.findByRole('button', { name: '第 1 步：项目资料', current: 'step' })
+  expect(window.location.hash).toBe(`#customer-project=${project.id}&step=details`)
+})
+
+it('keeps returning analysis steps visible but read-only until the current project replies', async () => {
+  window.history.replaceState(null, '', `#customer-project=${project.id}&step=requirements`)
+  const waiting = new Map<string, (value: Response) => void>()
+  const seen = new Set<string>()
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === base) return Response.json(project)
+    const data = url === base + '/research-intake' ? { project_id: project.id, revision: 1, deliveries: [] }
+      : url === customer + '/progress' ? needsMaterials
+      : url === customer + '/deliveries' ? { items: [delivery] } : null
+    if (!data) return Response.json([])
+    if (seen.has(url)) return new Promise<Response>(resolve => waiting.set(url, resolve))
+    seen.add(url)
+    return Response.json(data)
+  }))
+  render(<CustomerWorkspace />)
+  const step = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  await screen.findByText('提交需求')
+  step('第 4 步：任务进度')
+  await screen.findByText(needsMaterials.note)
+  step('第 5 步：查看交付')
+  await screen.findByText(delivery.title)
+  step('第 3 步：选择需求')
+  expect(screen.getByText('提交需求')).toHaveProperty('disabled', true)
+  step('第 4 步：任务进度')
+  expect(screen.getByText(needsMaterials.note).closest('[inert]')).toBeTruthy()
+  await act(async () => waiting.get(customer + '/progress')!(Response.json({ ...needsMaterials, note: '更新后的说明' })))
+  expect(screen.getByText('更新后的说明').closest('[inert]')).toBeNull()
+  step('第 5 步：查看交付')
+  expect(screen.getByText(delivery.title).closest('[inert]')).toBeTruthy()
+  await act(async () => waiting.get(customer + '/deliveries')!(Response.json({ items: [] })))
+  expect(screen.queryByText(delivery.title)).toBeNull()
+  expect(screen.getByText('此项目暂无已发布交付。')).toBeTruthy()
+})
+
+it('does not briefly direct a customer to ordinary upload while the supplement status is pending', async () => {
+  let respond!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === base) return Response.json(project)
+    if (url === customer + '/progress') return new Promise<Response>(resolve => { respond = resolve })
+    return Response.json({ items: [] })
+  }))
+  window.history.replaceState(null, '', `#customer-project=${project.id}&step=details`)
+  render(<CustomerWorkspace />)
+  await screen.findByRole('button', { name: '第 1 步：项目资料', current: 'step' })
+  await waitFor(() => expect(respond).toBeTypeOf('function'))
+  expect(screen.queryByRole('button', { name: '下一步 上传资料' })).toBeNull()
+  await act(async () => respond(Response.json(needsMaterials)))
+  expect(screen.getByRole('button', { name: '补交资料' })).toBeTruthy()
+})
+
+it('offers a direct supplement from step one only while the analyst is waiting', async () => {
+  serveProject('research')
+  window.history.replaceState(null, '', `#customer-project=${project.id}&step=details`)
+  render(<CustomerWorkspace />)
+  const upload = await screen.findByRole('button', { name: '补交资料' })
+  expect(screen.getByRole('button', { name: '第 1 步：项目资料', current: 'step' })).toBeTruthy()
+  fireEvent.click(upload)
+  expect(await screen.findByRole('button', { name: '提交补充资料' })).toBeTruthy()
+  expect(screen.getByRole('link', {name:'返回 任务进度'}).getAttribute('href')).toBe(`#customer-project=${project.id}&step=progress`)
+  cleanup()
+  serveProject('research', url => url === customer + '/progress' ? Response.json({ ...needsMaterials, status: 'materials_submitted' }) : undefined)
+  window.history.replaceState(null, '', `#customer-project=${project.id}&step=details`)
+  render(<CustomerWorkspace />)
+  await screen.findByRole('button', { name: '下一步 上传资料' })
+  expect(screen.queryByRole('button', { name: '补交资料' })).toBeNull()
 })
 
 it('supplements materials from progress with a return token and comes back to the submitted state', async () => {
   let progress: Record<string, unknown> = needsMaterials
   let files = [{ id: 'file-old', filename: '历史资料.xlsx', file_type: 'xlsx', parse_status: 'parsed', uploaded_at: project.created_at }]
-  const fetch = serveSummary(() => Response.json(landing('details', 'details')), (url, init) => {
+  const fetch = serveProject('research', (url, init) => {
     if (url === customer + '/progress') return Response.json(progress)
     if (url.startsWith(base + '/files?')) return Response.json({ items: files, total: files.length, page: 1, page_size: 5 })
     if (url === customer + '/material-submissions' && init?.method === 'POST') {
@@ -662,17 +718,26 @@ it('supplements materials from progress with a return token and comes back to th
   await screen.findByRole('heading', { name: '任务进度', level: 1 })
   expect(window.location.hash).toBe(`#customer-project=${project.id}&step=progress`)
   expect(await screen.findByText('已补交，等待核对')).toBeTruthy()
-  expect(screen.getByText(/^已补交 1 个文件 · .+，等待分析员核对$/)).toBeTruthy()
+  expect(screen.getByText('已补交 1 个文件，无需再次提交。')).toBeTruthy()
   expect(fetch.mock.calls.some(([url]) => url === customer + '/summary')).toBe(false)
 })
 
-it('drops the return token when the customer picks a step label from the supplement page', async () => {
-  serveSummary(() => Response.json(landing('details', 'details')))
+it('keeps supplement mode on its current step and resets it when leaving for another step', async () => {
+  serveProject('research')
   window.history.replaceState(null, '', `#customer-project=${project.id}&step=progress`)
   render(<CustomerWorkspace />)
   fireEvent.click(await screen.findByRole('button', { name: '补交资料' }))
   await screen.findByRole('heading', { name: '补交资料', level: 1 })
-  fireEvent.click(within(screen.getByRole('navigation', { name: '项目操作步骤' })).getByRole('button', { name: /上传资料/ }))
+  const stepper = within(screen.getByRole('navigation', { name: '项目操作步骤' }))
+  const original = window.location.hash
+  fireEvent.click(stepper.getByRole('button', { name: '第 2 步：补交资料', current: 'step' }))
+  expect(window.location.hash).toBe(original)
+  expect(await screen.findByRole('button', { name: '提交补充资料' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '测序数据与样本表', pressed: true })).toBeTruthy()
+  fireEvent.click(stepper.getByRole('button', { name: /项目资料/ }))
+  await screen.findByRole('heading', { name: '项目资料', level: 1 })
+  expect(window.location.hash).toBe(`#customer-project=${project.id}&step=details`)
+  fireEvent.click(stepper.getByRole('button', { name: /上传资料/ }))
   await screen.findByRole('heading', { name: '上传资料', level: 1 })
   expect(window.location.hash).toBe(`#customer-project=${project.id}&step=upload`)
 })
@@ -689,6 +754,122 @@ it('shows the customer project list with a heading, twelve projects per page and
   const list = screen.getByRole('region', { name: '项目列表区域' })
   fireEvent.click(within(list).getByRole('button', { name: '新建项目' }))
   expect(screen.getByRole('dialog', { name: '新建项目' })).toBeTruthy()
+})
+
+it('filters, searches, refreshes and clears customer cards without showing a single page pager', async () => {
+  const fetch = vi.fn(async (url: string) => url.startsWith('/api/v1/projects?')
+    ? Response.json({ items: [project], total: 1, page: 1, page_size: 12 }) : Response.json({ items: [] }))
+  vi.stubGlobal('fetch', fetch)
+  render(<CustomerWorkspace />)
+  const list = within(screen.getByRole('region', { name: '项目列表区域' }))
+  const card = within(await list.findByRole('article'))
+  expect(card.getByRole('heading', { name: project.name })).toBeTruthy()
+  expect(card.getAllByRole('button')).toHaveLength(1)
+  expect(card.getByRole('button', { name: '打开项目 客户项目样例' }).textContent).toBe('打开项目')
+  expect(list.queryByRole('navigation', { name: '项目分页' })).toBeNull()
+  fireEvent.click(list.getByRole('button', { name: '分析项目' }))
+  const search = list.getByRole('searchbox', { name: '项目名称' })
+  fireEvent.change(search, { target: { value: ' demo ' } })
+  await waitFor(() => expect(list.getByRole('button', { name: '搜索' })).toHaveProperty('disabled', false))
+  fireEvent.click(list.getByRole('button', { name: '搜索' }))
+  const requests = () => fetch.mock.calls.filter(([url]) => url.startsWith('/api/v1/projects?')).map(([url]) => url)
+  const filtered = '/api/v1/projects?page=1&page_size=12&q=demo&type=research'
+  await waitFor(() => expect(requests().at(-1)).toBe(filtered))
+  await waitFor(() => expect(list.getByRole('button', { name: '刷新' })).toHaveProperty('disabled', false))
+  fireEvent.click(list.getByRole('button', { name: '刷新' }))
+  await waitFor(() => expect(requests().slice(-2)).toEqual([filtered, filtered]))
+  fireEvent.click(list.getByRole('button', { name: '清除筛选' }))
+  expect(search).toHaveProperty('value', '')
+  await waitFor(() => expect(requests().at(-1)).toBe('/api/v1/projects?page=1&page_size=12'))
+})
+
+it('keeps the cards, count and matching balances while filter responses arrive out of order', async () => {
+  const paper = { ...project, id: 'paper', name: '写作项目', project_type: 'sci' }
+  const page = (items: typeof project[]) => Response.json({ items, total: items.length, page: 1, page_size: 12 })
+  let finishResearch!: (response: Response) => void
+  let finishPaper!: (response: Response) => void
+  let finishBalance!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('&type=research')) return new Promise<Response>(resolve => { finishResearch = resolve })
+    if (url.endsWith('&type=sci')) return new Promise<Response>(resolve => { finishPaper = resolve })
+    if (url.startsWith('/api/v1/projects?')) return page([project, paper])
+    if (url.endsWith('?ids=paper')) return new Promise<Response>(resolve => { finishBalance = resolve })
+    return Response.json({ items: [{ project_id: paper.id, kind: 'exempt' }] })
+  }))
+  render(<CustomerWorkspace />)
+  const region = screen.getByRole('region', { name: '项目列表区域' })
+  const list = within(region)
+  const badge = await list.findByText('免付费')
+  const card = list.getByRole('heading', { name: paper.name })
+  const content = list.getByRole('region', { name: '项目列表' })
+  content.scrollTop = 180
+  for (const name of ['分析项目', 'SCI 论文']) {
+    fireEvent.click(list.getByRole('button', { name }))
+    expect(list.getByRole('button', { name, pressed: true })).toBeTruthy()
+    expect(region.getAttribute('aria-busy')).toBe('true')
+    expect(list.queryByText('正在读取项目列表……')).toBeNull()
+    expect(list.getByText('共 2 个项目')).toBeTruthy()
+    expect(list.getByRole('heading', { name: paper.name })).toBe(card)
+    expect(list.getByText('免付费')).toBe(badge)
+    expect(content.scrollTop).toBe(180)
+  }
+  await act(async () => finishPaper(page([paper])))
+  expect(content.scrollTop).toBe(0)
+  expect(list.getByText('共 1 个项目')).toBeTruthy()
+  expect(list.getByText('免付费')).toBe(badge)
+  await act(async () => finishResearch(page([project])))
+  expect(list.queryByText(project.name)).toBeNull()
+  expect(list.getByRole('heading', { name: paper.name })).toBe(card)
+  await act(async () => finishBalance(Response.json({ items: [{ project_id: paper.id, frozen: true }] })))
+  expect(list.getByText('已冻结')).toBeTruthy()
+  expect(region.getAttribute('aria-busy')).toBe('false')
+})
+
+it('keeps the displayed page number until the next page arrives and drops stale cards on failure', async () => {
+  let respond!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (!url.startsWith('/api/v1/projects?')) return Response.json({ items: [] })
+    return new Promise<Response>(resolve => { respond = resolve })
+  }))
+  render(<CustomerWorkspace />)
+  const list = within(screen.getByRole('region', { name: '项目列表区域' }))
+  expect(list.queryByText('正在读取项目列表……')).toBeNull()
+  expect(await list.findByText('正在读取项目列表……')).toBeTruthy()
+  await act(async () => respond(Response.json({ items: [project], total: 13, page: 1, page_size: 12 })))
+  fireEvent.click(list.getByRole('button', { name: '下一页' }))
+  expect(list.getByText('共 13 个项目 · 第 1 / 2 页')).toBeTruthy()
+  expect(list.queryByText('正在读取项目列表……')).toBeNull()
+  await act(async () => respond(Response.json({ items: [project], total: 13, page: 2, page_size: 12 })))
+  expect(list.getByText('共 13 个项目 · 第 2 / 2 页')).toBeTruthy()
+  fireEvent.click(list.getByRole('button', { name: '毕业论文' }))
+  expect(list.getByText('共 13 个项目 · 第 2 / 2 页')).toBeTruthy()
+  await act(async () => respond(Response.json({}, { status: 500 })))
+  expect(list.queryByRole('article')).toBeNull()
+  fireEvent.click(list.getByRole('button', { name: '重试项目列表' }))
+  await act(async () => respond(Response.json({ items: [], total: 0, page: 1, page_size: 12 })))
+  expect(list.getByText('没有匹配的项目。')).toBeTruthy()
+  fireEvent.click(list.getByRole('button', { name: '清除筛选' }))
+  expect(list.getByText('没有匹配的项目。')).toBeTruthy()
+  expect(list.queryByRole('button', { name: '新建项目' })).toBeNull()
+  await act(async () => respond(Response.json({ items: [project], total: 1, page: 1, page_size: 12 })))
+  expect(list.getByRole('article')).toBeTruthy()
+})
+
+it('returns to the last available customer project page after a refresh shrinks the results', async () => {
+  let total = 13
+  serveProject('research', url => {
+    if (!url.startsWith('/api/v1/projects?')) return
+    const page = Number(new URL(url, 'http://testserver').searchParams.get('page'))
+    const items = page === 1 ? [project] : total === 13 ? [{ ...project, name: '末页项目' }] : []
+    return Response.json({ items, total, page, page_size: 12 })
+  })
+  render(<CustomerWorkspace />)
+  fireEvent.click(await screen.findByRole('button', { name: '下一页' }))
+  await screen.findByText('末页项目')
+  total = 12
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+  await screen.findByText('共 12 个项目')
+  expect(screen.getByRole('button', { name: '打开项目 ' + project.name })).toBeTruthy()
 })
 
 it('counts customer pages by twelve projects', async () => {
@@ -725,7 +906,60 @@ it('uses English for the pending project detail read', async () => {
     ? new Promise<Response>(resolve => { finish = resolve })
     : Response.json({ items: [], total: 0, page: 1, page_size: 12 })))
   render(<CustomerWorkspace />)
-  expect(screen.getByRole('status').textContent).toBe('Loading project…')
+  expect(screen.queryByText('Loading project…')).toBeNull()
+  expect((await screen.findByRole('status')).textContent).toBe('Loading project…')
   await act(async () => finish(Response.json(project)))
   expect(screen.queryByText('Loading project…')).toBeNull()
+})
+
+it('keeps a pending save on the same step and reports the confirmed change in a toast', async () => {
+  window.history.replaceState(null, '', '#customer-project=' + project.id + '&step=details')
+  const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
+  let finish!: (response: Response) => void
+  let current = project
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === base && init?.method === 'PATCH') return new Promise<Response>(resolve => { finish = resolve })
+    return Response.json(url === base ? current : { items: [] })
+  }))
+  render(<CustomerWorkspace />)
+  fireEvent.change(await screen.findByLabelText('修改项目名称'), { target: { value: '新名称' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存修改：项目名称' }))
+  fireEvent.click(screen.getByRole('button', { name: '第 2 步：上传资料' }))
+  expect(window.location.hash).toContain('step=details')
+  expect(alert).not.toHaveBeenCalled()
+  expect(screen.getByText(/当前保存请求尚未完成/).matches('.action-toast')).toBe(true)
+  current = { ...project, name: '新名称' }
+  await act(async () => finish(Response.json(current)))
+  expect(screen.getByText('项目资料已保存。').matches('.action-toast')).toBe(true)
+})
+
+it('previews the current SCI file list but waits for the actual next destination', async () => {
+  window.history.replaceState(null, '', '#customer-project=' + project.id + '&step=details')
+  let finishAssembly!: (response: Response) => void
+  let finishFiles!: (response: Response) => void
+  let filesRead = 0
+  const filePage = (filename: string) => Response.json({
+    items: [{id: 'file1', filename, file_type: 'docx', parse_status: 'parsed'}], page: 1, page_size: 5, total: 1,
+  })
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === base) return Response.json({ ...project, project_type: 'sci', file_count: 1 })
+    if (url === base + '/sci-settings') return Response.json({ settings: null, revision: 1 })
+    if (url.startsWith(base + '/files?')) return ++filesRead === 1 ? filePage('旧资料.docx')
+      : new Promise<Response>(resolve => { finishFiles = resolve })
+    if (url.includes('/assembly?')) return new Promise<Response>(resolve => { finishAssembly = resolve })
+    return Response.json({ items: [], total: 0, page: 1, page_size: 5 })
+  }))
+  render(<CustomerWorkspace />)
+  await screen.findByText('此项目尚未填写 SCI 建项资料。')
+  expect(filesRead).toBe(1)
+  fireEvent.click(screen.getByRole('button', { name: '第 2 步：上传资料' }))
+  expect(screen.getByText('旧资料.docx').closest('[inert]')).toBeTruthy()
+  expect(screen.queryByText('正在读取文件列表……')).toBeNull()
+  expect(screen.queryByRole('button', { name: '下一步 图件拼版' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^下一步/ })).toBeNull()
+  expect(screen.queryByText('正在读取拼版列表……')).toBeNull()
+  await act(async () => finishFiles(filePage('最新资料.docx')))
+  expect(screen.getByText('最新资料.docx').closest('[inert]')).toBeNull()
+  await act(async () => finishAssembly(Response.json({available:{total:0},groups:{total:0},has_pending:false})))
+  expect((screen.getByRole('button', { name: '下一步 论文模板与配图' }) as HTMLButtonElement).disabled).toBe(false)
 })

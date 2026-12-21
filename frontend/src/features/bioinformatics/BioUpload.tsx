@@ -1,6 +1,9 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {useEffect,useId,useRef,useState} from 'react'
 import {apiError,useI18n,safeError} from '../../shared/i18n'
 import {getApiUserId,onApiSessionChanged} from '../../shared/api/client'
+import {useListResult} from '../../shared/hooks/useListResult'
+import {useReadPreview} from '../../shared/hooks/useReadPreview'
 import type {BatchItem} from '../files/batchUploadApi'
 import {UploadBatchCard,UploadFileRow,UploadHistory,type MaterialHistory} from '../files/UploadHistory'
 import LocalizedFilePicker from '../files/LocalizedFilePicker'
@@ -30,8 +33,11 @@ function UploadContent({projectId,onChanged,registerLeaveGuard,onBusyChange,acti
  const batch=draft.batch,unknown=draft.unknown
  const [files,setFiles]=useState<File[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[valid,setValid]=useState(true)
  const [batchPage,setBatchPage]=useState(1)
- const batchRead=useResearchRead<{items:Batch[];total:number}>(`${projectBase(projectId)}/bio-upload-batches?page=${batchPage}`,active&&valid)
- const batches=batchRead.data?.items??[],batchTotal=batchRead.data?.total??0
+ const batchUrl=`${projectBase(projectId)}/bio-upload-batches?page=${batchPage}`
+ const batchRead=useResearchRead<{items:Batch[];total:number;page:number}>(batchUrl,active&&valid)
+ const preview=useReadPreview(materialHistory ? batchUrl : '',batchRead.data,valid&&batchRead.valid&&!batchRead.error)
+ const history=useListResult(batchRead,active&&valid,projectId)??preview
+ const batches=history?.items??[],batchTotal=history?.total??0
  const create=useRef<Registration|null>(draft.registration),request=useRef<AbortController|null>(null),live=useRef(true)
  const registrationLocked=!!batch||!!draft.registration
  const setBatch=(value:Batch)=>setDraft(old=>({...old,batch:value}))
@@ -131,10 +137,10 @@ function UploadContent({projectId,onChanged,registerLeaveGuard,onBusyChange,acti
   <button type="button" disabled={busy||!valid} onClick={()=>void check()}>{t('重新读取上传批次')}</button>
   {batch.items.every(item=>!pending(item))&&<button type="button" disabled={busy} onClick={()=>restoreBatch(null)}>{t('开始另一批上传')}</button>}
  </>
- const batchPagination=batchTotal>5&&<nav className="file-pagination" aria-label={t('上传批次')}>
-  <button type="button" disabled={batchPage===1} onClick={()=>setBatchPage(page=>page-1)}>{t('上一页')}</button>
-  <span>{batchPage} / {Math.ceil(batchTotal/5)}</span>
-  <button type="button" disabled={batchPage*5>=batchTotal} onClick={()=>setBatchPage(page=>page+1)}>{t('下一页')}</button>
+ const batchPagination=batchTotal>5&&<nav className="file-pagination" aria-label={t('上传批次')} aria-busy={!batchRead.data}>
+  <button type="button" disabled={!batchRead.data||batchPage===1} onClick={()=>setBatchPage(page=>page-1)}>{t('上一页')}</button>
+  <span>{history?.page} / {Math.ceil(batchTotal/5)}</span>
+  <button type="button" disabled={!batchRead.data||batchPage*5>=batchTotal} onClick={()=>setBatchPage(page=>page+1)}>{t('下一页')}</button>
  </nav>
  const visibleBatches=batch?[batch,...batches.filter(value=>value.id!==batch.id)]:batches
 
@@ -145,7 +151,7 @@ function UploadContent({projectId,onChanged,registerLeaveGuard,onBusyChange,acti
   {customerView?<div className="customer-upload-row">{filePicker}{uploadButton}</div>:filePicker}
   {files.length>0&&(!materialHistory||!batch)&&<ul>{files.filter(Boolean).map((file,index)=><li key={index}>{file.name} · {file.size.toLocaleString()} {t('字节')}</li>)}</ul>}
   {missingLocal&&!error&&<p>{t(reselectMessage)}</p>}
-  {error&&<p role="alert" className="error-panel">{t(error)}</p>}
+  {error&&(error !== reselectMessage ? <ActionToast tone="error">{t(error)}</ActionToast> : <p role="alert" className="error-panel">{t(error)}</p>)}
   {unknown&&<p className="warning-panel">{t('上传结果尚未核实，先读取原批次；保持原文件和请求身份。')}</p>}
   {materialHistory?<UploadHistory projectId={projectId} history={materialHistory} batchPagination={batchPagination}
    emptyBatches={!!batchRead.data&&!batchRead.error&&batchTotal===0&&!batch} onRefresh={batchRead.refresh}>
@@ -153,9 +159,9 @@ function UploadContent({projectId,onChanged,registerLeaveGuard,onBusyChange,acti
    {visibleBatches.map(value=>{
     const current=value.id===batch?.id
     const actions=current?<div className="upload-batch-actions">{batchActions}</div>:
-     value.items.some(pending)&&<button type="button" className="button-quiet" disabled={busy||registrationLocked}
+     value.items.some(pending)&&<button type="button" className="button-quiet" disabled={busy||registrationLocked||!batchRead.data}
       onClick={()=>restoreBatch(value)}>{t('继续上传')}</button>
-    return <UploadBatchCard key={value.id} title={`${t('上传批次')} · ${new Date(value.created_at).toLocaleString(locale)}`} showColumns actions={actions}>
+    return <UploadBatchCard key={value.id} refreshing={!current&&!batchRead.data} title={`${t('上传批次')} · ${new Date(value.created_at).toLocaleString(locale)}`} showColumns actions={actions}>
      {value.items.map((item,index)=><UploadFileRow key={item.id} projectId={projectId} filename={item.filename} fileId={item.file_id}
       status={item.status} material={materialHistory.describe(item.file_id,item.filename,/\.(tar(\.gz)?|tgz)$/i.test(item.filename)?'bio_bundle':'bio_component')}
       error={item.error?apiError(item.error,'文件处理失败，请重试。'):undefined} retry={current&&pending(item)&&retryPicker(item,index)} />)}
@@ -166,7 +172,7 @@ function UploadContent({projectId,onChanged,registerLeaveGuard,onBusyChange,acti
    {(!customerView||batch)&&<div className="intake-actions">{!customerView&&uploadButton}{batchActions}</div>}
    {!batch&&batches.length>0&&<section className="bio-upload-history" aria-label={t('已上传批次')}>
     <h4>{t('已上传批次')}</h4>
-    <div className="bio-upload-history-list">{batches.map(value=><button key={value.id} type="button" disabled={busy||registrationLocked}
+    <div className="bio-upload-history-list">{batches.map(value=><button key={value.id} type="button" disabled={busy||registrationLocked||!batchRead.data}
      onClick={()=>restoreBatch(value)}>{value.items.map(item=>item.filename).join(' · ')}</button>)}</div>
     {batchPagination}
    </section>}

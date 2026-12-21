@@ -7,6 +7,7 @@ export type AdminOrder = Order & {
   reason: string | null; environment: 'test' | 'live' | 'placeholder'
 }
 export type Audit = {
+  actor_email?: string | null; user_email?: string | null; project_name?: string | null
   actor_id: string | null; action: string; reason: string | null; created_at: string
   order_id?: string | null; project_id?: string | null; user_id?: string | null
   transaction_id?: string | null
@@ -31,7 +32,7 @@ export type Buyer = { user_id: string; username: string; exempt: boolean }
 export type AdminProject = Omit<Balance, 'remaining_percent' | 'pending'> & {
   user_id: string; username: string; project_name: string; granted_micro_usd: number; balance_micro_usd: number
 }
-export type LedgerEntry = { order_id: string | null; actor_id: string | null; reason: string | null; delta_micro_usd: number; created_at: string }
+export type LedgerEntry = { actor_email?: string | null; order_id: string | null; actor_id: string | null; reason: string | null; delta_micro_usd: number; created_at: string }
 export type Totals = {
   cost_micro_usd: number; charged_micro_usd: number; platform_micro_usd: number
   pending_count: number; estimated_count: number; actual_count: number; call_count: number
@@ -42,6 +43,7 @@ export type Sales = {
 }
 export type Stats = { sales: Sales[]; usage: Totals; gross_micro_usd: number | null }
 export type Usage = {
+  project_name: string | null; actor_email: string | null; user_email: string | null
   call_id: string; user_id: string; project_id: string; task_id: string; task_type: string; actor_id: string
   model: string; status: string; task_status: string; created_at: string; provider_provenance: string
   provider_object_id: string | null; tool_object_id: string | null; expected_revision: number

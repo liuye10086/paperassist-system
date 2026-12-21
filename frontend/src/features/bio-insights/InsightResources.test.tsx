@@ -7,6 +7,23 @@ import {apiFetch} from '../../shared/api/client'
 import {setLocale} from '../../shared/i18n'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner',onApiSessionChanged:()=>()=>{}}))
 afterEach(cleanup)
+it('waits for the requested page before allowing another jump from the displayed list',async()=>{
+ let finish!: (response: Response) => void
+ const pending = new Promise<Response>(resolve => { finish = resolve })
+ vi.mocked(apiFetch).mockImplementation(async url => {
+  if (String(url).includes('bio-resources?page=2')) return pending
+  const total = String(url).includes('bio-resources?page=1') ? 41 : 0
+  return Response.json({items:[],total,page:1,page_size:20})
+ })
+ render(<InsightResources projectId="p1" active onSelect={vi.fn()}/>)
+ const next = await screen.findByRole('button',{name:'下一页'})
+ fireEvent.click(next)
+ expect(next).toHaveProperty('disabled',true)
+ expect(screen.getByLabelText('跳转到页码')).toHaveProperty('disabled',true)
+ await act(async()=>finish(Response.json({items:[],total:41,page:2,page_size:20})))
+ expect(next).toHaveProperty('disabled',false)
+})
+
 it('identifies an unsupported character on the resource version field before preflight',async()=>{
  vi.mocked(apiFetch).mockImplementation(async()=>Response.json({items:[],total:0,page:1,page_size:20}))
  render(<InsightResources projectId="p1" active onSelect={vi.fn()}/>)

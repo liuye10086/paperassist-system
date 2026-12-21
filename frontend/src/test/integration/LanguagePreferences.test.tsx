@@ -25,7 +25,7 @@ it('switches anonymous login without storing credentials or language in browser 
   expect(localStorage.length).toBe(0)
 })
 
-it.each(['research', 'sci', 'thesis'])('shows English field labels without placeholders when creating a %s project', async projectType => {
+it.each(['research', 'sci', 'thesis'])('shows English labels and an objective example when creating a %s project', async projectType => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/me') ? Response.json(session) : empty(url)))
   render(<App />)
   const sidebar = within(await screen.findByRole('complementary', { name: 'Main navigation' }))
@@ -33,7 +33,7 @@ it.each(['research', 'sci', 'thesis'])('shows English field labels without place
   const form = within(screen.getByRole('dialog'))
   fireEvent.change(form.getByLabelText('Project type'), { target: { value: projectType } })
   expect(form.getByRole('textbox', { name: 'Project name' }).getAttribute('placeholder')).toBeNull()
-  expect(form.getByRole('textbox', { name: 'Research objective' }).getAttribute('placeholder')).toBeNull()
+  expect(form.getByRole('textbox', { name: 'Research objective' }).getAttribute('placeholder')).toBe('For example, compare measurements between two groups.')
 })
 
 it('restores the user language and persists changes without reloading projects or losing drafts', async () => {
@@ -49,12 +49,12 @@ it('restores the user language and persists changes without reloading projects o
   render(<App />)
   const sidebar = within(await screen.findByRole('complementary', { name: 'Main navigation' }))
   fireEvent.click(await sidebar.findByRole('button', { name: 'New project' }))
-  fireEvent.change(screen.getByLabelText('Project name'), { target: { value: '草稿' } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Project name' }), { target: { value: '草稿' } })
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   const before = fetcher.mock.calls.filter(([url]) => url.startsWith('/api/v1/projects')).length
   fireEvent.change(screen.getByLabelText('Interface language'), { target: { value: 'zh-CN' } })
   fireEvent.click(await sidebar.findByRole('button', { name: '新建项目' }))
-  expect((screen.getByLabelText('项目名称') as HTMLInputElement).value).toBe('草稿')
+  expect(screen.getByRole('textbox', { name: '项目名称' })).toHaveProperty('value', '草稿')
   expect(fetcher.mock.calls.filter(([url]) => url.startsWith('/api/v1/projects')).length).toBe(before)
 })
 

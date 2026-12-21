@@ -300,6 +300,8 @@ it.each(['active','completed'])('blocks duplicate export when the %s report is o
  await screen.findByText(/执行失败/)
  expect(screen.queryByRole('button',{name:'生成固定报告与成果包'})).toBeNull()
  click('下一页')
+ expect(screen.getByText(/执行失败/).closest('[inert]')).toBeTruthy()
+ expect(screen.getByLabelText('跳转到页码')).toHaveProperty('value','1')
  await screen.findByText(export_state==='active'?/运行中/:/已完成/)
  click('上一页')
  await screen.findByText(/执行失败/)

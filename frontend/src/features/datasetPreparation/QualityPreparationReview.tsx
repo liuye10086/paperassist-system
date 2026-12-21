@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import useDraftLeaveGuard, {type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import { useState } from 'react'
 import { useI18n } from '../../shared/i18n'
@@ -27,7 +28,7 @@ export default function QualityPreparationReview({ projectId, review, blocked, b
   {review.preview && <QualitySummary summary={review.preview} baseVersion={review.source.dataset_version} />}
  </>
  return <section className="preparation-panel" aria-label={t('质量预览与确认')} aria-busy={busy}><h4>{t('质量预览与确认')}</h4><button type="button" disabled={busy} onClick={onReload}>{t('重新读取整理任务')}</button>
- <SourceSummary source={review.source} /><p role="status">{t(statusNames[review.task.status])}</p><p>{t('锁定直接父版本 v{version}，不会自动切换最新版本。', { version: review.source.dataset_version })}</p>{error && <p role="alert" className="error-panel">{t(error)}</p>}
+ <SourceSummary source={review.source} /><p role="status">{t(statusNames[review.task.status])}</p><p>{t('锁定直接父版本 v{version}，不会自动切换最新版本。', { version: review.source.dataset_version })}</p>{error && <ActionToast tone="error">{t(error)}</ActionToast>}
  {editing ? <><p className="warning-panel">{t('规则已进入编辑；原预览不可确认，重新生成完整预览后再确认。')}</p><QualityEditor projectId={projectId} source={review.source} recipe={draft} onChange={setDraft} disabled={busy || blocked} /></> :
   unchanged && review.preview?.impact_count === 0 ? <>
     <p>{t('未发现缺失、空行、重复或异常候选。未改值，未排除记录。')}</p>

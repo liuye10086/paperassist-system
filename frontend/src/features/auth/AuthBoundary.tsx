@@ -1,7 +1,9 @@
+import ActionToast from '../../shared/components/ActionToast'
+import DelayedStatus, { STATUS_DELAY_MS } from '../../shared/components/DelayedStatus'
 import {STANDARD_REQUEST_TIMEOUT_MS} from '../../shared/api/requestTimeouts'
 import { WorkspaceChromeContext } from '../../shared/components/WorkspaceChromeContext'
 import { AuthIdentityContext } from './AuthIdentityContext'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { apiFetch, clearApiSession, getApiUserId, onApiSessionChanged, onSessionCookieChanged, onSessionExpired, setApiSession } from '../../shared/api/client'
 import './auth.css'
 import AnonymousAccess from './AnonymousAccess'
@@ -40,6 +42,7 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
   const { locale, t } = useI18n()
   const accountActionsId = useId()
   const [status, setStatus] = useState<Status>('restoring')
+  const [workspaceDelay, setWorkspaceDelay] = useState(STATUS_DELAY_MS)
   const [session, setSession] = useState<Session | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState('')
@@ -202,6 +205,7 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
     if (!current) return
     const controller = current.controller
     async function restore(current: AuthRequest) {
+      const startedAt = performance.now()
       setStatus('restoring')
       setError('')
       try {
@@ -223,6 +227,8 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
         setApiSession(restored.csrf_token, restored.user.id)
         setLocale(isLocale(restored.user.ui_language) ? restored.user.ui_language : 'zh-CN')
         setSession(restored)
+        // Restoring the session and loading the role share one waiting indicator.
+        setWorkspaceDelay(Math.max(0, STATUS_DELAY_MS - (performance.now() - startedAt)))
         setStatus('authenticated')
         if (loginFailure.current) {
           loginFailure.current = ''
@@ -273,6 +279,7 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
       setApiSession(restored.csrf_token, restored.user.id)
       setLocale(isLocale(restored.user.ui_language) ? restored.user.ui_language : 'zh-CN')
       setSession(restored)
+      setWorkspaceDelay(STATUS_DELAY_MS)
       setStatus('authenticated')
       channel.current?.postMessage('session_changed')
     } catch (cause) {
@@ -318,7 +325,12 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
     channel.current?.postMessage('session_changed')
   }
 
-  const languageControl = <LanguageControl key={session?.user.id ?? status} userId={status === 'authenticated' ? session?.user.id : undefined} disabled={status === 'restoring'} />
+  const loading = <main className="workspace-loading">
+    <DelayedStatus delayMs={status === 'authenticated' ? workspaceDelay : undefined}>{t('正在加载工作台……')}</DelayedStatus>
+  </main>
+  if (status === 'restoring') return loading
+
+  const languageControl = <LanguageControl key={session?.user.id ?? status} userId={status === 'authenticated' ? session?.user.id : undefined} />
   const brand = <aside className="auth-brand">
     <div className="auth-brand-copy">
       <p className="auth-brand-name">PaperAssist</p>
@@ -333,7 +345,6 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
       <p className="auth-copyright">PaperAssist · {t('科研论文辅助系统')}</p>
     </main></div>
   }
-  if (status === 'restoring') return anonymousShell(<><p role="status">{t('正在恢复会话……')}</p><p className="muted">{t('连接较慢时可能需要数分钟，请保持页面打开。')}</p></>)
   if (status === 'unavailable') return anonymousShell(<section className="login-panel">
     <h2>{t('暂时无法连接')}</h2><p role="alert">{t(error)}</p>
     <button className="button-primary" onClick={() => setAttempt(value => value + 1)}>{t('重试')}</button>
@@ -359,10 +370,14 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
         </div>
         <div className="auth-project-navigation" ref={setNavigationSlot} />
       </header>
-      {error && <p className="auth-session-error" role="alert">{t(error)}</p>}
+      {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
       {settingsOpen && session && <AccountSettings email={session.user.email} onUpdated={accountUpdated}
         onClose={() => { setFocusTarget('account'); setSettingsOpen(false) }} />}
-      <div className="auth-workspace" ref={workspace} tabIndex={-1}><AuthIdentityContext.Provider value={session?.user ?? null}>{children}</AuthIdentityContext.Provider></div>
+      <div className="auth-workspace" ref={workspace} tabIndex={-1}>
+        <AuthIdentityContext.Provider value={session?.user ?? null}>
+          <Suspense fallback={loading}>{children}</Suspense>
+        </AuthIdentityContext.Provider>
+      </div>
     </div></WorkspaceChromeContext.Provider>
   }
   return anonymousShell(<AnonymousAccess key={accessEpoch} busy={busy} error={error} notice={notice}

@@ -1,3 +1,5 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import ActionToast from '../../shared/components/ActionToast'
 import {ReviewActivityContext,useReviewDraftGuard} from './reviewActivityContext'
 import type {RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import {reviewViews,type ReviewView} from '../projects/reviewViews'
@@ -332,7 +334,7 @@ function Reviews({projectId,projectType,active,roundId,initialManuscript,initial
  {!customer&&<header><h2>{t('意见修改')}</h2><p>{t('固定稿件版本，保留逐条原文，整理修改计划与处理决定。')}</p></header>}
  {!customer&&<p className="warning-panel">{t('本批仅使用合成材料与本地具体改文；未调用模型或业务外网，不代表真实科学验收。')}</p>}
  {customer&&round?.synthetic&&<p className="warning-panel">{t('本轮使用合成材料。')}</p>}
- {(error||locationError)&&<p className="error-panel" role="alert">{t(error||locationError)}</p>}{notice&&<p role="status">{t(notice)}</p>}
+ {(error||locationError)&&(error && !blocked ? <ActionToast tone="error">{t(error||locationError)}</ActionToast> : <p className="error-panel" role="alert">{t(error||locationError)}</p>)}{notice&&<ActionToast tone={notice === '服务器记录已更新；未保存草稿已保留，请核对后保存。' ? 'info' : 'success'} onDismiss={() => setNotice('')}>{t(notice)}</ActionToast>}
  <button type="button" disabled={busy} onClick={()=>setRefresh(x=>x+1)}>{t('刷新意见记录')}</button>
  {view&&<nav className="review-view-tabs" aria-label={t('评审工作视图')}>{tabs.map(tab=>
   <button type="button" key={tab} aria-current={view===tab?'page':undefined} onClick={()=>onViewChange?.(tab)}>
@@ -409,7 +411,7 @@ function Reviews({projectId,projectType,active,roundId,initialManuscript,initial
     setRefresh(x=>x+1)
    }}/>}
  </div>
- {roundId&&!round&&!error&&<p role="status">{t('正在读取本轮意见……')}</p>}{round&&<><header className="review-round-heading"><h3 tabIndex={customer?-1:undefined} data-review-return-focus={customer&&active&&view!=='continuation'&&(view!=='plan'||!selectedItem)?true:undefined}>{t('第 {number} 轮',{number:round.round_number})} · {round.title}</h3><p>{round.manuscript.title}{customer?onOpenManuscript&&<>{' · '}<button type="button" className="button-quiet" onClick={()=>onOpenManuscript(round.manuscript,{roundNumber:round.round_number,itemNumber:selectedItem?.number})}>{t('查看原稿')}</button></>:<> · {t('固定版本 {number}',{number:round.manuscript.revision})}</>}</p><p>{t(round.task.status==='succeeded'?'计划已保存，意见待处理':round.task.status==='waiting_input'?'本轮计划等待补充材料':round.task.status==='waiting_confirmation'?'本轮计划等待用户确认':round.task.status==='failed'?'本轮计划执行失败，请查看任务后安全重试。':'本轮计划处理中')}</p><button type="button" onClick={()=>onOpenTask(round.task.id)}>{t(customer?'查看本轮任务':'查看任务与继续本地计划')}</button></header>
+ {roundId&&!round&&!error&&<DelayedStatus>{t('正在读取本轮意见……')}</DelayedStatus>}{round&&<><header className="review-round-heading"><h3 tabIndex={customer?-1:undefined} data-review-return-focus={customer&&active&&view!=='continuation'&&(view!=='plan'||!selectedItem)?true:undefined}>{t('第 {number} 轮',{number:round.round_number})} · {round.title}</h3><p>{round.manuscript.title}{customer?onOpenManuscript&&<>{' · '}<button type="button" className="button-quiet" onClick={()=>onOpenManuscript(round.manuscript,{roundNumber:round.round_number,itemNumber:selectedItem?.number})}>{t('查看原稿')}</button></>:<> · {t('固定版本 {number}',{number:round.manuscript.revision})}</>}</p><p>{t(round.task.status==='succeeded'?'计划已保存，意见待处理':round.task.status==='waiting_input'?'本轮计划等待补充材料':round.task.status==='waiting_confirmation'?'本轮计划等待用户确认':round.task.status==='failed'?'本轮计划执行失败，请查看任务后安全重试。':'本轮计划处理中')}</p><button type="button" onClick={()=>onOpenTask(round.task.id)}>{t(customer?'查看本轮任务':'查看任务与继续本地计划')}</button></header>
  <div hidden={!inView('sources')}>
   {customer?<section aria-label={t('本轮来源原文')}><h4>{t('本轮来源原文')}</h4>{sourceRecords}</section>
    :<details open={!!view}><summary>{t('本轮来源原文')}</summary>{sourceRecords}</details>}

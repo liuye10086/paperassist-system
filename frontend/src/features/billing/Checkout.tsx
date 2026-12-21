@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import { useEffect } from 'react'
 import { useI18n } from '../../shared/i18n'
 import { IntakeError, projectBase } from '../research-intake/api'
@@ -134,21 +135,21 @@ function CheckoutForm({ id, catalog, name, type, topup, onOrder, back, refresh, 
               <input type="radio" name="channel" checked={item.code === channel.code} disabled={!canUse(item)}
                 aria-label={t(channelNames[item.code])} onChange={() => setChoice({ product, channel: item.code })} />
               <span><strong>{t(channelNames[item.code])} · {item.code === 'alipay' ? 'CNY' : 'USD'}</strong>
-                <small>{t(!item.enabled ? '已停用' : blocked ? '等待核销' : !canUse(item) ? '暂未配置'
+                <small>{t(!item.enabled ? '已停用' : blocked ? '暂不可用' : !canUse(item) ? '暂未配置'
                   : item.placeholder_products?.includes(product) ? '占位 · 不扣款' : modeNames[item.mode])}</small>
               </span></label>
           })}</div>
         </fieldset>
-        {full && <p className="billing-warning">{t('已有 {count} 笔待核销订单，核销后可再次使用人工支付。自动支付不受影响。', { count: catalog.pending_count })}</p>}
-        {!full && channel.mode === 'manual' && <p className="muted">{t(placeholder
-          ? '新购和追加共用待核销名额，已使用 {count}/{limit}。'
-          : '人工付款后点击“我已付款”即可开通。待核销名额已使用 {count}/{limit}，新购和追加合并计算。', { count: catalog.pending_count, limit: catalog.limit })}</p>}
+        {full && methods.some(item => item.enabled && item.mode === 'manual' && item.available.includes(product)) &&
+          <p className="billing-warning">{t('有订单正在核对，人工支付暂不可用。请稍后再试，或选择其他可用的支付方式。')}</p>}
+        {!full && channel.mode === 'manual' && !placeholder && canUse(channel) &&
+          <p className="muted">{t('付款后，请在订单详情点击“我已付款”。')}</p>}
         {!topup && <p className="muted">{t('每个项目独立购买。引用本人的已有分析成果免费，新任务使用目标项目的额度。')}</p>}
       </div>
       <OrderSummary selection={summary}>
         {channel.test && <p className="billing-warning">{t('测试环境，请勿真实付款。')}</p>}
         {!canUse(channel) && !choice.submission && <p className="billing-warning">{t('当前商品暂无可用的支付方式。')}</p>}
-        {error && <p className="error-panel" role="alert">{t(error)}</p>}
+        {error && <ActionToast tone="error">{t(error)}</ActionToast>}
         <button type="button" className="button-primary" disabled={busy || !canUse(channel) && !choice.submission}
           onClick={submit}>{t(busy ? '正在创建订单……' : choice.submission ? '重试原订单' : '继续支付')}<span aria-hidden="true">→</span></button>
         {!busy && (error || !canUse(channel)) && <button type="button" onClick={refresh}>{t('刷新支付方式')}</button>}

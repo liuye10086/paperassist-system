@@ -109,7 +109,11 @@ def _usage_rows(db, *, project_id, user_id, start, end, live_only, details=False
         markers = PROVENANCE_MARKERS_JOIN
         projection = 'to_jsonb(flags)'
     order = 'ORDER BY c.created_at DESC,c.id DESC' if details else ''
+    labels = """(SELECT name FROM projects WHERE id=c.project_id) AS project_name,
+            (SELECT email FROM users WHERE id=c.user_id) AS user_email,
+            (SELECT email FROM users WHERE id=b.actor_id) AS actor_email,""" if details else ''
     rows = db.execute(f"""SELECT c.*,t.task_type,t.workflow_version,t.status AS task_status,
+            {labels}
             {projection} AS input_snapshot,
             b.actor_id, e.reason,COALESCE(e.charged_micro_usd,0) AS charged_micro_usd,
             CASE WHEN c.billing_token_estimate_micro_usd IS NULL AND c.actual_token_micro_usd IS NULL
@@ -141,7 +145,7 @@ def _usage_rows(db, *, project_id, user_id, start, end, live_only, details=False
             cached = info.get('cached_tokens') if isinstance(info, dict) else None
             if type(cached) is not int or tokens['input_tokens'] is None or not 0 <= cached <= tokens['input_tokens']:
                 cached = None
-            fields = ('user_id', 'task_id', 'task_type', 'actor_id', 'model', 'status',
+            fields = ('user_id', 'user_email', 'project_name', 'task_id', 'task_type', 'actor_id', 'actor_email', 'model', 'status',
                       'task_status', 'price_snapshot', 'estimated_cost_micro_usd',
                       'actual_token_micro_usd', 'actual_tool_micro_usd')
             result.update({field: row[field] for field in fields})

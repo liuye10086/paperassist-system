@@ -1,11 +1,14 @@
-import {useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref} from 'react'
+import ActionToast from '../../shared/components/ActionToast'
+import DelayedStatus from '../../shared/components/DelayedStatus'
+import {useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
+import {ReadPreviews} from '../../shared/hooks/useReadPreview'
 import {safeError, useI18n, type Locale} from '../../shared/i18n'
 import {isCustomSciSection, maxSciSections, validSciTemplate, type SciSection, type SciTemplate} from '../manuscripts/articleStructure'
 import {WorkspaceIcon} from '../projects/WorkspaceShell'
 import useDraftLeaveGuard, {type RegisterLeaveGuard} from '../projects/useDraftLeaveGuard'
 import {IntakeError, intakeRequest, projectBase} from '../research-intake/api'
-import {useResearchRead} from '../research-results/api'
+import {useStepRead} from './useStepRead'
 import {useSciListDrag} from './useSciListDrag'
 import JournalCatalog from '../journals/JournalCatalog'
 import type { SciSettings } from './sciProjectSettings'
@@ -120,7 +123,8 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
 }) {
   const {t, locale} = useI18n()
   const url = projectBase(projectId) + '/sci-template'
-  const read = useResearchRead<TemplateSettings>(url, true)
+  const previews = useContext(ReadPreviews)
+  const read = useStepRead<TemplateSettings>(url, true)
   const [choice, setChoice] = useState<string | null>(null)
   const [editedSections, setEditedSections] = useState<{templateId: string; sections: SciSection[]} | null>(null)
   const [saving, setSaving] = useState(false)
@@ -134,7 +138,7 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
     return () => {abort(); unsubscribe()}
   }, [])
 
-  const settings = read.data
+  const settings = read.data ?? read.preview
   const journal = settings?.target_journal
   const options = Array.isArray(settings?.templates)
     ? settings.templates.filter(template => validSciTemplate(template) && template.article_type === settings.article_type)
@@ -166,7 +170,7 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
   })
   const review = template?.article_type === 'narrative_review'
   const dirty = !sameSections(sections, savedSections)
-  const locked = saving || read.loading || !read.valid
+  const locked = saving || read.loading || !read.data || !read.valid
   useDraftLeaveGuard(registerLeaveGuard, dirty, saving)
 
   const outline = sections.map(section => {
@@ -213,6 +217,7 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
           review && response.combine_review_topics !== true) {
         throw new Error('模板保存结果待确认，请重试。')
       }
+      previews?.set(url, response)
       const empty = await saveEmptySciResources(projectId, template.id, response.revision, controller.signal)
       if (!controller.signal.aborted) onContinue(empty)
     } catch (cause) {
@@ -230,12 +235,12 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
   const interfaceHeadingField = locale === 'en' ? 'en' : 'zh'
   const outlineLabel = t(formatGuide ? '稿件结构' : '初稿章节')
   return <section className="customer-section sci-template-step">
-    <h1 ref={headingRef} tabIndex={-1} className="visually-hidden">{t('模板设定和资源配置')}</h1>
+    <h1 ref={headingRef} tabIndex={-1} className="visually-hidden">{t('论文模板与配图')}</h1>
     <JournalCatalog projectId={projectId} initialQuery={journal?.name ?? (journal?.choice === 'science' ? 'Science' : '')} />
     <div className="sci-template-panel">
       {read.error ? <p role="alert" className="error-panel">{t(read.error)}{' '}
         <button type="button" onClick={read.refresh}>{t('重试')}</button></p>
-        : !settings ? <p role="status">{t('正在读取 SCI 模板……')}</p>
+        : !settings ? <DelayedStatus>{t('正在读取 SCI 模板……')}</DelayedStatus>
         : !settings.article_type ? <div>
           <p>{t('请先在项目资料中选择论文类型。')}</p>
           <button type="button" onClick={onDetails}>{t('补充 SCI 建项资料')}</button>
@@ -314,7 +319,7 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
           </div>
           {(!complete || !unique) && <p role="alert" className="error-panel">{t('章节标题不能为空，主章节标题不得重复。')}</p>}
         </>}
-      {error && <p role="alert" className="error-panel">{t(error)}</p>}
+      {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
     </div>
     {template && <footer className="customer-step-actions">
       <button type="button" className="button-primary" disabled={!canSave} onClick={() => void applyTemplate()}>

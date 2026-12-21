@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import ReportDeliveryLink from '../analyst/ReportDeliveryLink'
 import ReadableDetails from '../../shared/components/ReadableDetails'
 import PagedList, {PageControls} from '../../shared/components/PagedList'
@@ -6,7 +7,7 @@ import {apiError,useI18n} from '../../shared/i18n'
 import ProjectDownloadLink from '../../shared/components/ProjectDownloadLink'
 import {visibleMembers} from './visibleMembers'
 import type {Member,ResearchTask} from './contracts'
-export function OperationStatus({operation}:{operation:{busy:boolean;unknown:boolean;retryable:boolean;error:string;lookup:()=>Promise<void>;retry:()=>Promise<void>}}){const{t}=useI18n();return <>{operation.busy&&<p role="status">{t('正在处理研究成果……')} {t(RESEARCH_LOADING_MESSAGE)}</p>}{operation.error&&<p className="error-panel" role="alert">{t(operation.error)}</p>}{operation.unknown&&<div className="warning-panel"><p>{t('提交结果待核对。固定输入和原请求身份已保留。')}</p><button type="button" disabled={operation.busy} onClick={()=>void operation.lookup()}>{t('查询原请求结果')}</button>{operation.retryable&&<button type="button" disabled={operation.busy} onClick={()=>void operation.retry()}>{t('用原键重试固定请求')}</button>}</div>}</>}
+export function OperationStatus({operation}:{operation:{busy:boolean;unknown:boolean;retryable:boolean;error:string;lookup:()=>Promise<void>;retry:()=>Promise<void>}}){const{t}=useI18n();return <>{operation.busy&&<p role="status">{t('正在处理研究成果……')} {t(RESEARCH_LOADING_MESSAGE)}</p>}{operation.error&&(!operation.unknown ? <ActionToast tone="error">{t(operation.error)}</ActionToast> : <p className="error-panel" role="alert">{t(operation.error)}</p>)}{operation.unknown&&<div className="warning-panel"><p>{t('提交结果待核对。固定输入和原请求身份已保留。')}</p><button type="button" disabled={operation.busy} onClick={()=>void operation.lookup()}>{t('查询原请求结果')}</button>{operation.retryable&&<button type="button" disabled={operation.busy} onClick={()=>void operation.retry()}>{t('用原键重试固定请求')}</button>}</div>}</>}
 export function Paging(props:{page:number;total:number;size:number;onPage:(p:number)=>void}){
  const {t}=useI18n()
  return <PageControls {...props} label={t('研究成果分页')}/>

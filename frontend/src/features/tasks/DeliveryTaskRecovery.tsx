@@ -1,3 +1,4 @@
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useEffect,useState} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
 import {safeError,useI18n} from '../../shared/i18n'
@@ -36,7 +37,7 @@ function SnapshotRecovery({workspace,active,blocked,registerLeaveGuard,onChanged
   return()=>{live=false;c.abort()}
  },[task.project_id,task.id])
  if(error)return <p role="alert">{t(error)} <button type="button" onClick={retry}>{t('重新读取')}</button></p>
- if(!data)return <p role="status">{t('正在核对固定交付成员……')}</p>
+ if(!data)return <DelayedStatus>{t('正在核对固定交付成员……')}</DelayedStatus>
  if(data.snapshot.members.some(deliveryMemberContainsPdf))return <p>{t('此历史交付包含 PDF，仅保留状态与原请求查询。')} <a href={deliveryHref(task.project_id,data.location.delivery_id,data.location.snapshot_id)}>{t('返回此固定交付快照')}</a></p>
  return <TaskPendingAction workspace={workspace} active={active} blocked={blocked} registerLeaveGuard={registerLeaveGuard} onChanged={onChanged}/>
 }

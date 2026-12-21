@@ -134,6 +134,24 @@ def usage_summary(db,filters, *, group_by=None,page=1,page_size=10,group_page=1,
         group_total=len(groups),group_page=group_page,group_page_size=group_page_size)
 
 
+def group_labels(db, result):
+    """Resolve just the current page for display, outside the saved summary's signed data."""
+    dimension = result.get('group_by')
+    ids = [group['key'] for group in result.get('groups', [])]
+    if not ids:
+        return {}
+    if dimension == 'user':
+        query = 'SELECT id, email AS label FROM users WHERE id=ANY(%s)'
+    elif dimension == 'project':
+        query = """SELECT p.id, p.name AS label FROM billing_projects b
+            JOIN projects p ON p.id=b.project_id AND p.owner_id=b.user_id WHERE p.id=ANY(%s)"""
+    elif dimension == 'task':
+        query = 'SELECT id, task_type AS label, created_at FROM tasks WHERE id=ANY(%s)'
+    else:
+        return {}
+    return {r['id']: dict(label=r['label'], created_at=r.get('created_at')) for r in db.execute(query, (ids,))}
+
+
 class UsageReporting:
     def __init__(self,user_id, *, admin=False):self.user_id=user_id;self.admin=admin
 
@@ -160,6 +178,8 @@ class UsageReporting:
             filters=dict(user_id=user_id,project_id=project_id,task_id=task_id,model=model,start=start,end=end)
             result=usage_summary(db,filters,group_by=group_by,page=page,page_size=page_size,
                                  group_page=group_page,group_page_size=group_page_size)
+            if self.admin:
+                result['group_labels'] = group_labels(db, result)
             return dict(**result,currency='USD',period=period(start,end),
                 coverage=dict(scope='persisted_unified_model_calls',historical_missing_is_zero=False),
                 billing_scope='project',quota={'configured':False})

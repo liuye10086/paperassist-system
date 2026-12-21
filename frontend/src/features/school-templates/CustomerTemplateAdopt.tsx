@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import {useI18n} from '../../shared/i18n'
 import type {Analysis} from './contracts'
 import {conflictPrompt,customerSource,readableRuleValue} from './templateSourceLabel'
@@ -31,7 +32,7 @@ export function AdoptActions({name,change,bound,state,busy,ready,returnPlace,onA
   <button type="button" className="button-primary" disabled={busy} onClick={onRetry}>{t('查看采用结果')}</button>
  </div>
  if(state==='adopted'||bound)return <div className="template-adopt">
-  <p role="status">{state==='adopted'?t('已采用 {name}。',{name}):t('这是当前采用的模板。')}</p>
+  {state === 'adopted' ? <ActionToast>{t('已采用 {name}。',{name})}</ActionToast> : <p role="status">{t('这是当前采用的模板。')}</p>}
   {onContinue&&<button type="button" className="button-primary" onClick={onContinue}>{t('继续 写作资料与引用')}</button>}
  </div>
  if(state==='bindFailed')return <div className="template-adopt">

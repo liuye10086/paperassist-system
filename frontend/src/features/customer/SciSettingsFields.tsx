@@ -49,17 +49,17 @@ export default function SciSettingsFields({ draft, disabled, mode = 'edit', onCh
   </fieldset>
 
   return <fieldset className="sci-settings-fields" disabled={disabled}>
-    <label>{t('论文类型')}<select required value={draft.article_type}
+    <label><span className="customer-required-label">{t('论文类型')}</span><select required value={draft.article_type}
       onChange={event => onChange({ ...draft, article_type: event.target.value as SciSettingsDraft['article_type'] })}>
       <option value="" disabled hidden>{t('请选择论文类型')}</option>
       {Object.entries(articleTypes).map(([value, name]) => <option key={value} value={value}>{t(name)}</option>)}
     </select></label>
-    <label className="sci-settings-title">{t('拟定论文题目')}<input required maxLength={200} value={draft.proposed_title}
+    <label className="sci-settings-title"><span className="customer-required-label">{t('拟定论文题目')}</span><input required maxLength={200} value={draft.proposed_title}
       onChange={event => onChange({ ...draft, proposed_title: event.target.value })} /></label>
     <PaperKeywordFields draft={draft} onChange={value => onChange({ ...draft, ...value })} onError={onError} />
     {!isCreating && bodyLengthFields}
     <div className="sci-journal-field">
-      <span id={journalLabel}>{t('目标期刊')}</span>
+      <span id={journalLabel} className="customer-required-label">{t('目标期刊')}</span>
       <div className="sci-journal-options" role="group" aria-labelledby={journalLabel}>
         {journalRows.map(row => <div className="sci-inline-controls" key={row[0]}>
           {row.map(option => <div className="sci-journal-option" key={option}>

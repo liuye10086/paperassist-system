@@ -28,11 +28,16 @@ function serve({ submit, progressVersion = () => 2, status = 'needs_materials' }
       id: 'submission-1', requirement_version: 2, file_ids: ['file-new'], files: [{ id: 'file-new', name: added.filename }],
       note: null, created_at: time,
     }, { status: 201 })
-    if (url.startsWith(base + '/files?')) return Response.json({ items, total: items.length, page: 1, page_size: 5 })
+    if (url.startsWith(base + '/files?')) {
+      const params = new URL(url, 'http://localhost').searchParams
+      const page = Number(params.get('page'))
+      const page_size = Number(params.get('page_size'))
+      return Response.json({ items: items.slice((page - 1) * page_size, page * page_size), total: items.length, page, page_size })
+    }
     return Response.json({ items: [], total: 0, page: 1, page_size: 5 })
   })
   vi.stubGlobal('fetch', fetch)
-  return { fetch, upload: () => { items = [added, old] } }
+  return { fetch, upload: () => { items = [added, old] }, setFiles: (files: typeof items) => { items = files } }
 }
 
 function show(extra: Partial<{ onSubmitted: () => void; onProgress: () => void; onReturn: (href: string) => void }> = {}, token = false) {
@@ -79,14 +84,55 @@ it('selects files uploaded on this page by default and keeps the button disabled
   await screen.findByText('请补充 6 例对照组的分组表。')
   const submit = screen.getByRole('button', { name: '提交补充资料' }) as HTMLButtonElement
   expect(submit.disabled).toBe(true)
-  expect(screen.getByText('先选择要补交的文件')).toBeTruthy()
+  expect(screen.getByText('上传新文件，或勾选已有文件。')).toBeTruthy()
   const box = await uploadNewFile(server)
   expect(box.checked).toBe(true)
-  expect(screen.queryByRole('checkbox', { name: old.filename })).toBeNull()
+  expect(screen.getByText('已选 1 个文件，请点击“提交补充资料”。')).toBeTruthy()
+  expect(screen.getByRole('checkbox', { name: old.filename })).toHaveProperty('checked', false)
   expect(submit.disabled).toBe(false)
   fireEvent.click(box)
   expect(box.checked).toBe(false)
+  expect(screen.getByText('上传新文件，或勾选已有文件。')).toBeTruthy()
+  expect(screen.queryByText('已选 1 个文件，请点击“提交补充资料”。')).toBeNull()
   expect(submit.disabled).toBe(true)
+})
+
+it('can select an earlier upload after reopening the supplement without uploading again', async () => {
+  const server = serve()
+  show()
+  await uploadNewFile(server)
+  cleanup()
+  const { onSubmitted } = show()
+  const box = await screen.findByRole('checkbox', {name: added.filename})
+  expect(box).toHaveProperty('checked', false)
+  fireEvent.click(box)
+  fireEvent.click(screen.getByRole('button', {name: '提交补充资料'}))
+  await waitFor(() => expect(onSubmitted).toHaveBeenCalledOnce())
+  const [, init] = server.fetch.mock.calls.find(([url]) => url === customer + '/material-submissions')!
+  expect(JSON.parse(String(init?.body)).file_ids).toEqual([added.id])
+})
+
+it('keeps checked files across pages without selecting older files moved onto the first page', async () => {
+  const server = serve()
+  const recent = Array.from({ length: 50 }, (_, i) => file('id-' + i, 'file-' + i + '.xlsx', added.uploaded_at))
+  server.setFiles([...recent, old])
+  const { onSubmitted } = show()
+  fireEvent.click(await screen.findByRole('checkbox', { name: recent[0].filename }))
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  const older = await screen.findByRole('checkbox', { name: old.filename })
+  expect(older).toHaveProperty('checked', false)
+  fireEvent.click(older)
+  fireEvent.click(screen.getByRole('button', { name: '上一页' }))
+  expect(await screen.findByRole('checkbox', { name: recent[0].filename })).toHaveProperty('checked', true)
+  expect(screen.getByText('已选 2 个文件，请点击“提交补充资料”。')).toBeTruthy()
+  const extra = file('old-extra', 'older.xlsx')
+  server.setFiles([...recent.slice(0, 48), old, extra])
+  fireEvent.click(screen.getByRole('button', { name: '刷新资料' }))
+  expect(await screen.findByRole('checkbox', { name: extra.filename })).toHaveProperty('checked', false)
+  fireEvent.click(screen.getByRole('button', { name: '提交补充资料' }))
+  await waitFor(() => expect(onSubmitted).toHaveBeenCalledOnce())
+  const [, init] = server.fetch.mock.calls.find(([url]) => url === customer + '/material-submissions')!
+  expect(JSON.parse(String(init?.body)).file_ids).toEqual([recent[0].id, old.id])
 })
 
 it('submits the selected files once and returns to progress', async () => {
@@ -200,6 +246,7 @@ it('only offers progress for a reopened supplement request that is no longer act
   expect(server.fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
   cleanup()
   render(<CustomerMaterials projectId={projectId} onContinue={vi.fn()} onUnavailable={vi.fn()} registerLeaveGuard={() => () => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Spreadsheets, documents and images' }))
   const ordinaryUpload = await screen.findByLabelText('Select Excel / Word / PDF / image files for batch upload')
   fireEvent.change(ordinaryUpload, { target: { files: [new File(['sample'], 'normal-upload.xlsx')] } })
   expect(await screen.findByText(/normal-upload\.xlsx/)).toBeTruthy()

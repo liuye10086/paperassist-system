@@ -1,4 +1,5 @@
 import PagedList from '../../shared/components/PagedList'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { useEffect, useState } from 'react'
 import { useI18n } from '../../shared/i18n'
 import SourceSummary from '../analysis/SourceSummary'
@@ -25,7 +26,7 @@ function BoundProfile({ base, binding, projectId }: { base: string; binding: Pro
   return () => { active = false; controller.abort() }
  }, [base, selectedBinding, attempt])
  if (error) return <div className="dataset-profile error-panel" role="alert">{t('数据概况读取失败，请重试。')} <button type="button" onClick={() => { setError(false); setAttempt(n => n + 1) }}>{t('重试概况')}</button></div>
- if (!profile) return <p className="dataset-profile" role="status">{t('正在读取字段详细概况……')}</p>
+ if (!profile) return <DelayedStatus>{t('正在读取字段详细概况……')}</DelayedStatus>
  const field = profile.fields.find(f => f.column === fieldColumn)
  return <section className="dataset-profile" aria-label={t('字段详细概况')}>
   <h3>{t('字段详细概况')}</h3><SourceSummary filename={profile.filename} source={profile.source} />

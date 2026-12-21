@@ -1,0 +1,132 @@
+.operations-workspace .mail-panel { padding: 16px; container: mail / inline-size; }
+.mail-panel { font-size: 14px; overflow-wrap: anywhere; }
+.mail-panel .mail-toolbar { align-items: center; margin-bottom: 18px; }
+.mail-toolbar .workspace-icon { width: 17px; height: 17px; }
+.mail-actions, .mail-editor-footer, .mail-history-actions, .mail-section-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.mail-draft { color: var(--warning); font-size: 13px; }
+.mail-panel :is(.operations-note, .error-panel) { margin-block: 12px; }
+.mail-status-strip {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr 1fr 1.4fr;
+  margin: 0;
+  padding: 16px 0;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.mail-status-strip > div { padding-inline: 20px; border-inline-start: 1px solid var(--border); }
+.mail-status-strip > div:first-child { border: 0; }
+.mail-status-strip dt { color: var(--muted-foreground); font-size: 13px; }
+.mail-status-strip dd { margin: 6px 0 0; min-height: 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.mail-status-strip > div:first-child dd { font-weight: 600; }
+.mail-status[data-state=accepted] { --status-ink: var(--success); --status-surface: var(--success-soft); }
+.mail-status[data-state=failed] { --status-ink: var(--destructive); --status-surface: var(--destructive-soft); }
+.mail-status[data-state=unknown] { --status-ink: var(--warning); --status-surface: var(--warning-soft); }
+.mail-failed { color: var(--destructive); font-weight: 600; }
+.mail-section-heading { margin-block: 22px 10px; }
+.mail-panel .mail-section-heading h2 { font-size: 16px; margin: 0; }
+.mail-section-heading small { margin-inline-start: auto; }
+.mail-count {
+  padding: 2px 8px;
+  color: var(--primary);
+  background: var(--accent-surface);
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.mail-panel .operations-table-scroll { margin: 0; font-variant-numeric: tabular-nums; }
+.mail-panel .operations-table-scroll :is(th, td) { text-align: center; padding: 10px; }
+.mail-panel .operations-table-scroll th { font-weight: 500; }
+.mail-panel .operations-table-scroll table { table-layout: fixed; }
+.mail-records .operations-table-scroll table { min-width: 960px; }
+.mail-records th:is(:first-child, :nth-child(4)) { width: 18%; }
+.mail-records th:last-child { width: 120px; }
+.mail-panel .operations-pagination { justify-content: center; margin: 12px 0 0; }
+.mail-empty { display: grid; justify-items: center; gap: 8px; padding: 26px 0; color: var(--muted-foreground); }
+.mail-empty .workspace-icon { width: 26px; height: 26px; color: var(--primary); }
+dialog.mail-record-details { width: min(510px, calc(100% - 32px)); overflow-wrap: anywhere; }
+.mail-record-details dd small { display: block; }
+.mail-record-details .copy-reference { margin-top: 12px; }
+.mail-editor { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+.mail-editor fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 13px;
+}
+.mail-editor legend { font-size: 16px; font-weight: 600; padding-inline: 6px; }
+.mail-template { display: grid; align-content: start; gap: 12px; }
+.admin-workbench .operations-workspace .mail-editor .mail-template label {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.mail-template :is(input, select, textarea) { width: 100%; }
+.mail-template textarea { resize: vertical; line-height: 1.6; min-height: 116px; }
+.mail-selects { display: grid; grid-template-columns: 1.3fr 1fr; gap: 12px; }
+.admin-workbench .operations-workspace .mail-editor .mail-limits > label {
+  grid-template-columns: minmax(0, 1fr) 92px 84px;
+  gap: 6px 12px;
+  min-height: 50px;
+}
+.mail-limits > label + label { border-top: 1px solid var(--border); }
+.mail-limits input { width: 100%; padding: 6px 8px; min-height: 34px; font-variant-numeric: tabular-nums; }
+.admin-workbench .operations-workspace .mail-editor .mail-limits > label > small { grid-column: 3; }
+.mail-preview { margin-top: 16px; padding: 16px; border-radius: 12px; background: var(--secondary); }
+.mail-preview .mail-section-heading { margin-top: 0; }
+.mail-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 0; font: inherit; line-height: 1.6; }
+.mail-editor-footer, .mail-history-actions { justify-content: space-between; }
+.mail-editor-footer { margin-top: 16px; }
+.mail-history-actions { margin-bottom: 12px; }
+@container mail (max-width: 950px) {
+  .mail-editor { grid-template-columns: minmax(0, 1fr); }
+  .mail-status-strip { grid-template-columns: 1fr 1fr; row-gap: 16px; }
+  .mail-status-strip > div:nth-child(odd) { border: 0; }
+  .mail-panel .operations-table-scroll table:has(.mail-empty) { min-width: 0; }
+  .mail-panel table:has(.mail-empty) thead { display: none; }
+}
+@container mail (max-width: 720px) {
+  /* Read the same six metrics down the page, with business and test counts side by side. */
+  .mail-stats .operations-table-scroll table {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr 1fr;
+    grid-template-rows: repeat(6, auto);
+    grid-auto-flow: column;
+    min-width: 0;
+  }
+  .mail-stats :is(thead, tbody, tr) { display: contents; }
+  .mail-panel .mail-stats .operations-table-scroll :is(th, td) {
+    position: static;
+    display: grid;
+    place-content: center;
+    padding: 8px 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .mail-panel .mail-stats .operations-table-scroll :is(th, td):last-child { border-bottom: 0; }
+  .mail-stats td:first-child { background: var(--secondary); font-weight: 500; }
+}
+@container mail (max-width: 620px) {
+  .mail-toolbar .mail-actions { width: 100%; }
+  .mail-toolbar .mail-actions button { margin-inline-start: auto; }
+  .mail-status-strip > div { padding-inline: 12px; }
+  .mail-section-heading small { margin: 0; }
+}
+@container mail (max-width: 460px) {
+  .mail-toolbar .workspace-icon { display: none; }
+  .mail-toolbar nav button { padding-inline: 8px; font-size: 13px; }
+  .mail-selects { grid-template-columns: minmax(0, 1fr); }
+  .admin-workbench .operations-workspace .mail-editor .mail-limits > label {
+    grid-template-columns: 1fr 80px;
+    padding-block: 8px;
+    gap: 2px 8px;
+  }
+  .mail-limits input { grid-row: 1 / 3; grid-column: 2; }
+  .admin-workbench .operations-workspace .mail-editor .mail-limits > label > small { grid-column: 1; }
+}

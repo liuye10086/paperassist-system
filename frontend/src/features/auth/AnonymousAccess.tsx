@@ -1,3 +1,4 @@
+import ActionToast from '../../shared/components/ActionToast'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { useI18n } from '../../shared/i18n/auth'
 import PasswordForm from './PasswordForm'
@@ -57,7 +58,7 @@ export default function AnonymousAccess({ busy, error, notice, onClear, onLogin,
       <button type="button" aria-pressed={mode === 'login'} disabled={busy} onClick={() => switchMode('login')}>{t('验证码登录')}</button>
       <button type="button" aria-pressed={mode === 'password'} disabled={busy} onClick={() => switchMode('password')}>{t('密码登录')}</button>
     </div>
-    {notice && <p role="status">{t(notice)}</p>}
+    {notice && <ActionToast>{t(notice)}</ActionToast>}
     {mode === 'login'
       ? <VerificationForm purpose="login" email={email} onEmail={updateAddress} onLogin={onLogin}
           loginBusy={busy} loginError={error} onClear={onClear} onUpdated={onUpdated} />

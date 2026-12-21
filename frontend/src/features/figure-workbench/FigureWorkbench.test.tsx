@@ -50,7 +50,7 @@ test.each(['new','edited'])('a saved %s configuration waits for the refreshed ve
  finishCheck(Response.json({version_id:saved.version.id,input_sha256:'c'.repeat(64),requires_confirmation:true,check:{population_n:4,valid_n:4,excluded_n:0,missing_y_n:0,excluded:[],method:{kind:'scatter'}}}))
  await waitFor(()=>expect(finishRead).toBeTypeOf('function'))
  expect(screen.queryByRole('alert')).toBeNull()
- expect(screen.getByText('正在读取图表配置……')).toBeTruthy()
+ expect(await screen.findByText('正在读取图表配置……')).toBeTruthy()
  finishRead(Response.json(mode==='new'?{...state,configurations:[saved]}:initial))
  if(mode==='new'){
   expect(await screen.findByRole('button',{name:'独立确认并保存计算'})).toBeTruthy()
