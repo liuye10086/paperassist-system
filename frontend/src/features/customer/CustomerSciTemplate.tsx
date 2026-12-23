@@ -85,7 +85,8 @@ function FormatItem({en, zh, fields, number, children}: FormatField & {
       <span className="sci-template-number" aria-hidden="true">{number}.</span>
       {fields.map(field => <textarea key={field} className="sci-template-title" rows={1} readOnly
         aria-label={t(field === 'zh' ? '第 {number} 项中文标题' : '第 {number} 项英文标题', {number})}
-        lang={field === 'zh' ? 'zh-CN' : 'en'} value={titles[field]} title={titles[field]} />)}
+        lang={field === 'zh' ? 'zh-CN' : 'en'} value={titles[field]}
+        title={field === 'zh' ? t('第 {number} 项中文标题', {number}) : titles[field]} />)}
       {children}
     </div>
   </div>
@@ -126,6 +127,7 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
   const previews = useContext(ReadPreviews)
   const read = useStepRead<TemplateSettings>(url, true)
   const [choice, setChoice] = useState<string | null>(null)
+  const [showChinese, setShowChinese] = useState(false)
   const [editedSections, setEditedSections] = useState<{templateId: string; sections: SciSection[]} | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -195,6 +197,7 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
   }
 
   function addChapter(index: number, level = 1) {
+    setShowChinese(true)
     insertChapter({id: 'sci-section-' + crypto.randomUUID().replaceAll('-', ''), en: '', zh: '', level}, index)
   }
 
@@ -231,7 +234,9 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
   }
 
   const english = language === 'en'
-  const fields = english ? (['en', 'zh'] as const) : (['zh', 'en'] as const)
+  const canCollapse = english && locale === 'en'
+  const collapsed = canCollapse && !showChinese && complete && unique && !error
+  const fields = collapsed ? (['en'] as const) : english ? (['en', 'zh'] as const) : (['zh', 'en'] as const)
   const interfaceHeadingField = locale === 'en' ? 'en' : 'zh'
   const outlineLabel = t(formatGuide ? '稿件结构' : '初稿章节')
   return <section className="customer-section sci-template-step">
@@ -254,9 +259,13 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
               {options.map(option => <option key={option.id} value={option.id}>{t(option.name)}</option>)}
             </select>
           </label>
-          <div className="sci-template-outline">
+          <div className="sci-template-outline" data-english-only={collapsed || undefined}>
             <div className="sci-template-outline-heading">
               <h2>{outlineLabel}</h2>
+              {canCollapse && <button type="button" className="button-quiet" aria-expanded={!collapsed}
+                disabled={!complete || !unique || !!error || locked} onClick={() => setShowChinese(collapsed)}>
+                {t(collapsed ? '显示中文标题' : '隐藏中文标题')}
+              </button>}
               <button ref={addChapterButton} type="button" className="button-accent sci-template-add"
                 onClick={() => addChapter(sections.length - 1)} disabled={locked || sections.length >= maxSciSections}>
                 <WorkspaceIcon name="plus" />{t('添加章节')}
@@ -284,7 +293,8 @@ export default function CustomerSciTemplate({projectId, language, headingRef, re
                           }
                         } : undefined}
                         aria-label={t(field === 'zh' ? '第 {number} 项中文标题' : '第 {number} 项英文标题', {number})}
-                        lang={field === 'zh' ? 'zh-CN' : 'en'} value={section[field]} title={section[field]}
+                        lang={field === 'zh' ? 'zh-CN' : 'en'} value={section[field]}
+                        title={field === 'zh' ? t('第 {number} 项中文标题', {number}) : section[field]}
                         onChange={event => {
                           const text = event.target.value.replace(/[\r\n]/g, '')
                           updateSections(sections.map(row => row.id === section.id ? {...row, [field]: text} : row))

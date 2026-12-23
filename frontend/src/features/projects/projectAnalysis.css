@@ -158,7 +158,7 @@
   .analysis-module-body, .analysis-bio-body { overflow: visible; }
 }
 
-.analyst-execution-card { min-width: 0; }
+.analyst-execution-card { min-width: 0; container: execution / inline-size; }
 .analyst-execution-card > :is(.analysis-workspace, .project-files-page, .intake-workspace),
 .analyst-results-card > .analysis-workspace {
   height: auto;
@@ -267,3 +267,37 @@
 .bulk-import-settings .intake-form fieldset p { margin: 0; color: var(--muted-foreground); }
 .bulk-import-actions { display: grid; justify-items: end; gap: 8px; margin-top: 16px; }
 .bulk-import-actions > p[role='status'] { margin: 0; color: var(--text); }
+
+/* A translated label must not decide whether an entire toolbar moves to the next line. */
+.analyst-execution-card .analyst-material-actions > button:not(.project-back) { min-width: 198px; }
+.analyst-execution-card .analyst-material-actions > .project-back { min-width: 132px; }
+.analyst-execution-card .analysis-page-tabs { display: grid; grid-template-columns: minmax(0, 136px) minmax(0, 186px); }
+.analyst-execution-card .resource-view-nav button { min-width: 128px; }
+.analyst-execution-card .analysis-source-toolbar select { overflow-wrap: anywhere; white-space: normal; }
+.analyst-execution-card .analysis-source-toolbar :is(select, option) { max-width: 100%; overflow-wrap: anywhere; }
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  .analyst-execution-card .analysis-source-toolbar select::picker(select) {
+    min-block-size: 0;
+    max-block-size: min(20rem, 45dvh);
+    max-inline-size: anchor-size(width);
+    overflow-y: auto;
+  }
+}
+.analyst-execution-card .analysis-workflow-nav:has(> button:nth-child(7)) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+}
+.analyst-execution-card .analysis-workflow-nav button { padding-inline: 6px; min-width: 0; }
+@container execution (max-width: 560px) {
+  .analyst-execution-card .analyst-material-actions { width: 100%; }
+  .analyst-execution-card .analyst-material-actions > button:not(.project-back) { flex: 1 1 120px; min-width: 0; min-height: 58px; }
+  .analyst-execution-card .analyst-material-actions .project-back { margin-inline-start: auto; }
+  .analyst-execution-card .analysis-page-tabs { width: 100%; grid-template-columns: 2fr 3fr; }
+  .analyst-execution-card .analysis-page-tabs button { padding-inline: 6px; }
+  .analyst-execution-card .analysis-source-toolbar select { min-height: 64px; }
+  .analyst-execution-card label:not(.intake-check):has(> :is(select, textarea, input:not([type='checkbox'], [type='radio'], [type='hidden']))) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  .analyst-execution-card label:not(.intake-check) > :is(select, textarea, input:not([type='checkbox'], [type='radio'], [type='hidden'])) { grid-column: 1; }
+}

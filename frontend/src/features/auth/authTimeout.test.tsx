@@ -4,8 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import AuthBoundary from './AuthBoundary'
 import { clearApiSession, setApiSession } from '../../shared/api/client'
 
-const session = { user: { id: 'synthetic-a', email: 'a@example.test', role: 'user' }, csrf_token: 'synthetic-token' }
-const other = { user: { id: 'synthetic-b', email: 'b@example.test', role: 'user' }, csrf_token: 'other-token' }
+const session = { user: { id: 'synthetic-a', email: 'a@example.test', role: 'user', ui_language: 'zh-CN' }, csrf_token: 'synthetic-token' }
+const other = { user: { id: 'synthetic-b', email: 'b@example.test', role: 'user', ui_language: 'zh-CN' }, csrf_token: 'other-token' }
 afterEach(() => { cleanup(); clearApiSession(); vi.useRealTimers(); vi.unstubAllGlobals() })
 function mount() { return render(<AuthBoundary><p>Private workspace</p></AuthBoundary>) }
 function login() {
@@ -84,7 +84,7 @@ it('bounds logout without claiming revocation and reconciles its late cookie cle
   expect((screen.getByRole('button', { name: '退出登录' }) as HTMLButtonElement).disabled).toBe(false)
   cookie = null
   await act(async () => { finish(new Response(null, { status: 204 })) })
-  expect(screen.getByLabelText('邮箱')).toBeTruthy()
+  expect(screen.getByLabelText('Email')).toBeTruthy()
   expect(screen.queryByText('Private workspace')).toBeNull()
 })
 
@@ -164,6 +164,6 @@ it('sends throttled activity only for trusted foreground interaction and respect
     expect(new Headers(activity.mock.calls[0][1]?.headers).get('X-CSRF-Token')).toBe('synthetic-token')
     await act(async () => { vi.advanceTimersByTime(60_000); handle(trusted) })
     expect(screen.queryByText('Private workspace')).toBeNull()
-    expect(screen.getByRole('alert').textContent).toContain('会话已失效')
+    expect(screen.getByRole('alert').textContent).toContain('session has expired')
   } finally { vi.restoreAllMocks() }
 })

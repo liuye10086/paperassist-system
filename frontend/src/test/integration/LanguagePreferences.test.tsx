@@ -1,4 +1,6 @@
 import '../preloadWorkspaces'
+import { StrictMode } from 'react'
+import html from '../../../index.html?raw'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../../app/App'
@@ -15,14 +17,35 @@ function empty(url: string) {
   return Response.json({ items: [], total: 0, page: Number(params.get('page')), page_size: Number(params.get('page_size')) })
 }
 
-it('switches anonymous login without storing credentials or language in browser storage', async () => {
+it('serves a brand-only title until the account language is known', () => {
+  const page = new DOMParser().parseFromString(html, 'text/html')
+  expect(page.documentElement.lang).toBe('en')
+  expect(page.title).toBe('PaperAssist')
+})
+
+it('opens in English and allows switching to Chinese without using browser storage', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 401 })))
-  render(<App />)
-  await screen.findByLabelText('邮箱')
-  fireEvent.change(screen.getByLabelText('界面语言'), { target: { value: 'en' } })
-  expect(screen.getByLabelText('Email')).toBeTruthy()
+  render(<StrictMode><App /></StrictMode>)
+  expect(await screen.findByLabelText('Email')).toBeTruthy()
+  expect(screen.getByLabelText('Interface language')).toHaveProperty('value', 'en')
   expect(document.documentElement.lang).toBe('en')
+  expect(document.title).toBe('PaperAssist — Research workspace')
+  fireEvent.change(screen.getByLabelText('Interface language'), { target: { value: 'zh-CN' } })
+  expect(screen.getByLabelText('邮箱')).toBeTruthy()
+  expect(document.documentElement.lang).toBe('zh-CN')
+  expect(document.title).toBe('PaperAssist — 科研论文辅助系统')
   expect(localStorage.length).toBe(0)
+  expect(sessionStorage.length).toBe(0)
+})
+
+it.each([undefined, 'fr', 'zh-CN'])('restores a saved language of %s or falls back to English', async language => {
+  const user = { ...session.user, ui_language: language }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/me') ? Response.json({ ...session, user }) : empty(url)))
+  render(<App />)
+  const chinese = language === 'zh-CN'
+  expect(await screen.findByRole('heading', { name: chinese ? '我的项目' : 'My projects' })).toBeTruthy()
+  expect(document.documentElement.lang).toBe(chinese ? 'zh-CN' : 'en')
+  expect(document.title).toBe(chinese ? 'PaperAssist — 科研论文辅助系统' : 'PaperAssist — Research workspace')
 })
 
 it.each(['research', 'sci', 'thesis'])('shows English labels and an objective example when creating a %s project', async projectType => {
@@ -74,7 +97,7 @@ it('ignores a delayed preference response after logout', async () => {
   let finish!: () => void
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url.endsWith('/me')) return Response.json(session)
-    if (url.endsWith('/preferences')) return new Promise<Response>(resolve => { finish = () => resolve(Response.json({ ui_language: 'en' })) })
+    if (url.endsWith('/preferences')) return new Promise<Response>(resolve => { finish = () => resolve(Response.json({ ui_language: 'zh-CN' })) })
     if (url.endsWith('/logout')) return new Response(null, { status: 204 })
     return empty(url)
   }))
@@ -84,9 +107,9 @@ it('ignores a delayed preference response after logout', async () => {
   await waitFor(() => expect(finish).toBeTypeOf('function'))
   fireEvent.click(screen.getByRole('button', { name: /^(Account|账号)$/ }))
   fireEvent.click(screen.getByRole('button', { name: 'Log out' }))
-  await screen.findByLabelText('邮箱')
+  await screen.findByLabelText('Email')
   await act(async () => finish())
-  expect(document.documentElement.lang).toBe('zh-CN')
+  expect(document.documentElement.lang).toBe('en')
 })
 
 it('saves project output language separately and keeps original project content', async () => {

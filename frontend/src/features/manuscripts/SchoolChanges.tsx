@@ -128,7 +128,7 @@ function ChangePanel({projectId,manuscriptId,version,currentRevision,active,temp
    {upload&&<BatchUpload projectId={projectId} active={active} onUnavailable={clear} onChanged={()=>{setFilePage(1);setRefresh(n=>n+1)}}/>}</>}
    {selected&&<section className="school-change-preview" aria-label={t('匹配与重要差异')}>
     <h4>{templateOnly?<>{t('模板迁移')} · {versionLabel(selected.base_revision)}</>:<>{t(selected.kind==='template_migration'?'模板迁移输入':'用户回传输入')} · {t('父版本 {revision}',{revision:selected.base_revision})}</>}</h4>
-    {selected.original_download_url&&<ProjectDownloadLink href={selected.original_download_url} filename={selected.source.filename??'回传稿.docx'}>{t('下载回传原件')}</ProjectDownloadLink>}
+    {selected.original_download_url&&<ProjectDownloadLink href={selected.original_download_url} filename={selected.source.filename??t('回传稿.docx')}>{t('下载回传原件')}</ProjectDownloadLink>}
     <p>{t(templateOnly?'请为每一章选好在新模板中的位置。没选的内容不会被删掉，但要全部选好才能保存。':'每个有内容的输入章节都须对应目标章节；未分配内容不会静默丢弃。')}</p>
     <fieldset disabled={busy||selected.adopted_revision!==null}><legend>{t('章节匹配')}</legend>{selected.input_sections.map(section=><div key={section.id}>
      <label>{t(templateOnly?'“{title}”放到新模板的哪一章':'{title} · 对应章节',{title:section.title})}<select value={mappings.find(m=>m.input_section_id===section.id)?.chapter_id??''} onChange={e=>{setMappings(old=>[...old.filter(m=>m.input_section_id!==section.id),...(e.target.value?[{input_section_id:section.id,chapter_id:e.target.value}]:[])]);setPreview(null)}}><option value="">{t('未分配')}</option>{selected.target_chapters.map(c=><option key={c.id} value={c.id}>{c.title}</option>)}</select></label>

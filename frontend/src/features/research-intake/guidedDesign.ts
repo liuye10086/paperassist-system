@@ -1,5 +1,13 @@
 import type { Content, Declaration } from './contracts'
 
+export const commonExperimentTypes = ['qPCR / RT-qPCR','Western blot','ELISA','免疫荧光 / 免疫组化','流式细胞术']
+
+// Only the preset buttons generate experiment_<UUID> IDs. Custom rows have user-defined or sequential IDs.
+export function experimentLabel(id: unknown, value: string, t: (label: string) => string) {
+  return typeof id === 'string' && /^experiment_[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)
+    && commonExperimentTypes.includes(value) ? t(value) : value
+}
+
 type Experiment = { id: string; data_type: string }
 export type Group = { id: string; name: string; experiment_id: string }
 type Sample = { id: string; group_id: string }

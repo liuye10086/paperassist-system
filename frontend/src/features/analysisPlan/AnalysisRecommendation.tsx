@@ -42,14 +42,14 @@ function RecommendationDetails({value,labels}:{value:Recommendation;labels:Recor
   </div>}
   {intent&&<div className="warning-panel">
    <h6>{t('研究识别候选（待校对）')}</h6>
-   {intent.objective&&<p>{t('研究目标')}：{intent.objective}</p>}
-   {intent.material_relationship&&<p>{t('材料对应关系')}：{intent.material_relationship}</p>}
-   {intent.field_roles.length>0&&<p>{t('字段角色')}：{intent.field_roles.map(x=>
+   {intent.objective&&<p>{t('研究目标')}{t('：')}{intent.objective}</p>}
+   {intent.material_relationship&&<p>{t('材料对应关系')}{t('：')}{intent.material_relationship}</p>}
+   {intent.field_roles.length>0&&<p>{t('字段角色')}{t('：')}{intent.field_roles.map(x=>
     [x.column,labels['field:'+x.column],t(intentRoles[x.role]??'其他')].join(' · ')).join(' / ')}</p>}
    <Notes title={t('筛选草案（尚未应用）')} items={intent.population_conditions}/>
    <Notes title={t('图型偏好')} items={intent.chart_preferences.map(k=>t(intentCharts[k]??'图型偏好'))}/>
    <Notes title={t('说明重点')} items={intent.explanation_focus}/>
-   <p>{t('输出语言')}：{t(intent.output_language==='en'?'英文':'中文')}</p>
+   <p>{t('输出语言')}{t('：')}{t(intent.output_language==='en'?'英文':'中文')}</p>
    <Notes title={t('冲突需明确校对，不自动更换文件、字段或语言。')} items={intent.conflicts}/>
    <p>{t('依据仅来自实际外发摘要，未读取本地原文或关联材料。')}</p>
    {intent.evidence.map((e,i)=><blockquote key={i}>{e.quote} ({e.start+1}–{e.end})</blockquote>)}
@@ -439,7 +439,7 @@ export default function AnalysisRecommendation({
  {preview&&<div className="external-send-review">
   <h5>{t('发送前检查')}</h5>
   <p>{t('允许方法：描述统计、相关、组间比较、OLS、Logistic、ROC/AUC 与 Kaplan–Meier；编码及推断前提须用户确认。')}</p>
-  <p>{t('输出语言')}：{t(preview.value.output_language==='en'?'英文':'中文')}</p>
+  <p>{t('输出语言')}{t('：')}{t(preview.value.output_language==='en'?'英文':'中文')}</p>
   {preview.value.source_mapping&&<div>
    <h6>{t('本地来源与外发代号对照')}</h6>
    {preview.value.source_mapping.map(x=><p key={x.code}>{x.code} ↔ {x.name}</p>)}

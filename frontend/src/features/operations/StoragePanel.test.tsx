@@ -1,4 +1,4 @@
-import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import StoragePanel from './StoragePanel'
 import {clearApiSession,setApiSession} from '../../shared/api/client'
@@ -9,6 +9,30 @@ async function findQuota(){quotaTab();return screen.findByRole('button',{name:tr
 let calls:ReturnType<typeof vi.fn>
 beforeEach(()=>{setApiSession('csrf','self');calls=vi.fn(async(url:string)=>Response.json(url.endsWith('/policy-events?include_labels=true')?{items:[]}:url.endsWith('/recovery')?{status:'unavailable',synthetic_only:true,retention:'indefinite',backup:{status:'unknown',finished_at:null},restore:{status:'unknown',finished_at:null,duration_seconds:null,verification:'unknown'}}:storageFixture));vi.stubGlobal('fetch',calls)})
 afterEach(()=>{cleanup();vi.unstubAllGlobals();setLocale('zh-CN')})
+it('validates the quota and reason in the active language without losing the draft or sending invalid changes', async () => {
+  setLocale('en')
+  render(<StoragePanel admin onForbidden={vi.fn()} />)
+  fireEvent.click(await findQuota())
+  const modal = within(screen.getByRole('dialog'))
+  const limit = modal.getByLabelText('Quota limit (bytes)')
+  const reason = modal.getByLabelText('Quota change reason')
+  const save = modal.getByRole('button', { name: 'Save quota' })
+  fireEvent.change(reason, { target: { value: 'Keep these settings' } })
+  for (const value of ['', '-1', '0.5', '9007199254740992']) {
+    fireEvent.change(limit, { target: { value } })
+    fireEvent.click(save)
+    expect(modal.getByRole('alert').textContent).toContain('Enter a whole number of bytes')
+  }
+  fireEvent.change(limit, { target: { value: '0' } })
+  fireEvent.change(reason, { target: { value: '  a  ' } })
+  fireEvent.click(save)
+  expect(modal.getByRole('alert').textContent).toContain('Enter a quota change reason of 5 to 500 characters.')
+  act(() => setLocale('zh-CN'))
+  expect(modal.getByRole('alert').textContent).toContain('请填写 5 至 500 字的配额变更理由。')
+  expect(reason).toHaveProperty('value', '  a  ')
+  expect(limit).toHaveProperty('value', '0')
+  expect(calls.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
+})
 it('keeps the aggregate overview compact and distinguishes a deferred ledger from a verified one', async () => {
   calls.mockResolvedValueOnce(Response.json({
     ...storageFixture, quota: {mode: 'observe_only', limit_bytes: null}, reconciliation_status: 'deferred',

@@ -230,6 +230,30 @@ it('never calls the whole queue finished after assigning the last row of page tw
   expect(screen.queryByText('待分配项目已处理完。')).toBeNull()
 })
 
+it('translates default assignment reasons and preserves manually entered revocation notes', async () => {
+  rows = [row('p1', '验收项目', { revision: 3 })]
+  const readList = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (!url.startsWith(base + '/p1/events?')) return readList(url, init)
+    const history = [
+      { reason: '权限管理分配分析员', previous_analyst_email: null, analyst_email: analyst.email },
+      { reason: '权限管理更换分析员', previous_analyst_email: analyst.email, analyst_email: 'second@example.test' },
+      { reason: '权限管理分配分析员', previous_analyst_email: 'second@example.test', analyst_email: null },
+    ]
+    const items = history.map((change, i) => ({ ...change, id: 'event-' + i, revision: i + 1,
+      actor_email: 'operator@example.test', created_at: '2026-12-11T07:00:00Z' }))
+    return Response.json({ page: 1, page_size: 10, total: items.length, items })
+  })
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: '分配记录' }))
+  await screen.findByText('权限管理更换分析员')
+  act(() => setLocale('en'))
+  const dialog = within(screen.getByRole('dialog', { name: 'Assignment history' }))
+  expect(dialog.getByText('Analyst assigned')).toBeTruthy()
+  expect(dialog.getByText('Analyst reassigned')).toBeTruthy()
+  expect(dialog.getByText('权限管理分配分析员')).toBeTruthy()
+})
+
 it('opens the selected project’s paged assignment records, including a revoked assignment, without changing access', async () => {
   rows = [row('p1', '验收项目', { revision: 2 }), row('p2', '另一项目')]
   const readList = fetchMock.getMockImplementation()!

@@ -17,7 +17,7 @@ async function open(role = 'customer', initial = profile, challenge = false) {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
     const path = url.replace('/api/v1/auth/', '')
     const body = JSON.parse(String(init.body || '{}'))
-    if (path === 'me') return Response.json({ user: { id: 'a', email: current.email, role }, csrf_token: 'csrf' })
+    if (path === 'me') return Response.json({ user: { id: 'a', email: current.email, role, ui_language: 'zh-CN' }, csrf_token: 'csrf' })
     requests.push({ path, method: init.method, body })
     if (path === 'profile') {
       if (init.method === 'PATCH') current = { ...current, ...body }

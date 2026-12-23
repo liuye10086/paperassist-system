@@ -29,6 +29,11 @@
   flex-wrap: wrap;
   gap: 8px 12px;
 }
+.storage-governance { --search-label: 136px; --report-tabs: repeat(5, minmax(0, 1fr)); }
+.storage-governance > .usage-navigation { grid-template-columns: minmax(0, 1fr) 80px; }
+.storage-governance > .usage-navigation:has(.button-accent) { grid-template-columns: minmax(0, 1fr) 298px; }
+.storage-governance > .usage-navigation .storage-inline > button { min-width: 78px; }
+.storage-governance > .usage-navigation .storage-inline > .button-accent { width: 208px; max-width: 100%; }
 .storage-governance > .usage-navigation > .storage-inline,
 .storage-overview .storage-inline .detail-trigger { margin-inline-start: auto; }
 .storage-governance .usage-breakdowns header { justify-content: space-between; }
@@ -51,9 +56,10 @@
 }
 .storage-status[data-state=enforced] { --status-ink: var(--info); --status-surface: var(--info-soft); }
 .storage-governance .storage-resume { justify-content: end; margin-bottom: 12px; }
-.storage-records .admin-account-toolbar { align-items: center; margin-bottom: 12px; }
+.storage-records .admin-account-toolbar { margin-bottom: 12px; }
 .storage-records .admin-account-toolbar :is(input, select, button) { font-size: 13px; }
 .storage-governance .storage-records .admin-filter-options select { min-width: 96px; }
+.storage-governance .storage-records .admin-filter-options label { width: 150px; justify-content: space-between; }
 .storage-governance .error-panel { margin-block: 12px; }
 .storage-scope { display: inline-flex; flex-wrap: nowrap; gap: 6px; max-width: 100%; overflow-wrap: anywhere; }
 .storage-scope > span { min-width: 0; }
@@ -87,7 +93,7 @@ dialog.storage-quota-dialog, dialog.storage-audit-dialog { width: min(560px, 94v
   align-content: end;
 }
 .storage-quota-dialog label:last-child { grid-column: 1 / -1; }
-.storage-quota-dialog :is(input, textarea, select) { width: 100%; }
+.storage-quota-dialog :is(input, textarea, select) { width: 100%; min-width: 0; }
 .storage-quota-dialog select { position: relative; padding-inline-end: 26px; text-align: start; }
 .storage-quota-dialog .detail-body > div:last-child { justify-content: end; margin-top: 16px; }
 @container usageDashboard (min-width: 721px) {
@@ -96,19 +102,18 @@ dialog.storage-quota-dialog, dialog.storage-audit-dialog { width: min(560px, 94v
 @container usageDashboard (max-width: 720px) {
   .storage-inventory .usage-highlights > div:nth-child(5) { border: 0; }
 }
+@container adminReport (max-width: 1110px) {
+  .storage-governance > .usage-navigation:has(.button-accent) { grid-template-columns: minmax(0, 1fr); }
+}
 @container adminReport (max-width: 760px) {
+  .storage-governance > .usage-navigation { grid-template-columns: minmax(0, 1fr); }
   .storage-governance .storage-records .operations-table-scroll { max-block-size: none; }
   .storage-governance .storage-records .operations-table-scroll table { min-width: 0; }
+  .storage-records td:has(.storage-scope) { grid-area: 1 / 1 / 2 / -1; }
+  .storage-audit .usage-action { grid-column: 1 / -1; }
   .storage-audit td:nth-child(5) { align-self: center; }
-  .storage-records .admin-account-toolbar { gap: 8px; }
-  .storage-records .admin-search-fields { width: 100%; }
-  .storage-records .admin-search-fields label { flex: 1; }
-  .storage-records .admin-search-fields input[type=search] { flex: 1; width: 0; }
 }
 @container adminReport (max-width: 510px) {
   .storage-quota-dialog fieldset { grid-template-columns: minmax(0, 1fr); }
-  .storage-records .admin-search-fields label { flex-basis: 100%; }
-  .storage-records .admin-search-fields button { flex: 1; }
   .storage-governance .usage-navigation > .storage-inline { margin-top: 4px; }
-  .storage-governance .usage-navigation .usage-view-tabs button:last-child { grid-column: 1 / -1; }
 }

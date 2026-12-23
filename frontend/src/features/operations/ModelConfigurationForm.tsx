@@ -1,3 +1,4 @@
+import AdminDateInput from './AdminDateInput'
 import {useState} from 'react'
 import {useI18n} from '../../shared/i18n'
 import {businessNames,modelBusinesses,type ConfigBundle,type ConfigCatalog,type ModelBusiness,type ModelEntry} from './configurationTypes'
@@ -12,7 +13,10 @@ export default function ModelConfigurationForm({bundle,catalog,onChange}:{bundle
  const sourceNames={installed_code:'系统内置',deployment_policy:'部署政策',synthetic_fixture:'合成验收样例'}
  return <section>
  <label className="configuration-check"><input type="checkbox" disabled={catalog.field_readonly['models.real_calls_enabled']!==false} checked={bundle.models.real_calls_enabled} onChange={e=>onChange({...bundle,models:{...bundle.models,real_calls_enabled:e.target.checked}})}/>{t('允许真实模型调用')}</label>
- <p><span>{t('对新任务生效')}</span> · <span>{t(bundle.models.credential?'模型凭据已登记':'模型凭据未登记')}</span> · <span>{t('真实连通未测试')}</span></p><p>{t('启用配置不会自动发送材料。提交任务时仍需满足部署凭据、外发范围和授权要求。')}</p>
+ <div className="configuration-model-guidance">
+  <p><span>{t('对新任务生效')}</span> · <span>{t(bundle.models.credential?'模型凭据已登记':'模型凭据未登记')}</span> · <span>{t('真实连通未测试')}</span></p>
+  <p>{t('启用配置不会自动发送材料。提交任务时仍需满足部署凭据、外发范围和授权要求。')}</p>
+ </div>
  <label>{t('配置业务')}<select value={business} onChange={e=>setBusiness(e.target.value as ModelBusiness)}>{modelBusinesses.map(key=><option key={key} value={key}>{t(businessNames[key])}</option>)}</select></label>
  {!entry?<><p>{t('此业务尚未配置。')}</p>{installed?<button type="button" onClick={()=>update(structuredClone(installed))}>{t('使用已安装部署基线')}</button>:<p>{t('尚无已登记部署基线，不能创建执行政策。')}</p>}</>:<>
  {business!=='writing'&&<button type="button" onClick={()=>update(null)}>{t('清除此业务配置')}</button>}
@@ -30,7 +34,7 @@ export default function ModelConfigurationForm({bundle,catalog,onChange}:{bundle
  <div className="configuration-fields"><NumberField label="输入 Token 上限" min={1} max={installed?.execution.input_token_allowance??entry.execution.input_token_allowance} value={entry.execution.input_token_allowance} onChange={n=>setExecution({input_token_allowance:n})}/>
  <label>{t('价格来源')}<select value={entry.price_source} onChange={e=>update({...entry,price_source:e.target.value as ModelEntry['price_source']})}>{Object.entries(sourceNames).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}</select></label>
  <label>{t('价格核实状态')}<select value={entry.price_status} onChange={e=>update({...entry,price_status:e.target.value as ModelEntry['price_status'],price_verified_on:null})}><option value="unverified">{t('来源尚未核实')}</option><option value="synthetic">{t('合成价格')}</option></select></label>
- <label>{t('价格核实日期')}<input type="date" disabled={entry.price_status==='unverified'} value={entry.price_verified_on??''} onChange={e=>update({...entry,price_verified_on:e.target.value||null})}/></label></div>
+ <label>{t('价格核实日期')}<AdminDateInput type="date" disabled={entry.price_status==='unverified'} value={entry.price_verified_on??''} onChange={e=>update({...entry,price_verified_on:e.target.value||null})}/></label></div>
  </>}
  <div className="configuration-fields"><NumberField label="常规写作批次提交上限（次）" min={1} max={6} value={bundle.models.batch_max_posts} onChange={n=>onChange({...bundle,models:{...bundle.models,batch_max_posts:n}})}/><NumberField label="最多纠正次数" max={2} value={bundle.models.max_corrections} onChange={n=>onChange({...bundle,models:{...bundle.models,max_corrections:n}})}/></div>
  <p>{t('毕业论文分章写作按已确认的步骤数和最多纠正次数授权。')}</p>

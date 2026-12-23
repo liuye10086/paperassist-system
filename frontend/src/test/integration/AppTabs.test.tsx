@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.location.hash = '' })
-const session = { user: { id: 'a', email: 'customer@paperassist.local', role: 'customer' }, csrf_token: 'csrf' }
+const session = { user: { id: 'a', email: 'customer@paperassist.local', role: 'customer', ui_language: 'zh-CN' }, csrf_token: 'csrf' }
 function empty(url: string) {
   const { pathname, searchParams: parameters } = new URL(url, 'http://localhost')
   return Response.json(['/api/v1/projects', '/api/v1/assigned-projects', '/api/v1/admin/registrations'].includes(pathname)
@@ -19,6 +19,8 @@ async function openTab() {
   try {
     const { default: App } = await import('../../app/App')
     const api = await import('../../shared/api/client')
+    const { setLocale } = await import('../../shared/i18n/core')
+    setLocale('zh-CN')
     return { App, api }
   } finally {
     vi.doUnmock('../../app/workspaces')
@@ -32,7 +34,7 @@ it.each([
 ] as const)('removes both tab workspaces after %s cookie clearing (late=%s)', async (endpoint, late) => {
   const { App: FirstApp, api: firstApi } = await openTab()
   const { App: SecondApp, api: secondApi } = await openTab()
-  const nextSession = { user: { id: 'b', email: 'b@example.com', role: 'customer' }, csrf_token: 'b-csrf' }
+  const nextSession = { user: { id: 'b', email: 'b@example.com', role: 'customer', ui_language: 'zh-CN' }, csrf_token: 'b-csrf' }
   let cookie: typeof session | null = endpoint === 'change-password' ? session : null
   let finish!: () => void
   let passwordSignal: AbortSignal | null | undefined
@@ -96,7 +98,7 @@ it.each([
   window.location.hash = '#private-project'
   await act(async () => { finish() })
   for (const tab of [first, second]) {
-    await tab.findByLabelText('邮箱')
+    await tab.findByLabelText(tab === first && !late ? '邮箱' : 'Email')
     expect(tab.queryByRole('heading', { name: '我的项目' })).toBeNull()
     expect(tab.queryAllByText(/a-private|b-private/)).toHaveLength(0)
     expect(tab.queryByText(nextSession.user.email)).toBeNull()
@@ -112,7 +114,7 @@ for (const late of ['login', 'logout'] as const) {
   it(`rebinds both tab workspaces to shared cookie after late ${late}`, async () => {
     const { App: FirstApp, api: firstApi } = await openTab()
     const { App: SecondApp, api: secondApi } = await openTab()
-    const b = { user: { id: 'b', email: 'b@example.com', role: 'customer' }, csrf_token: 'b-csrf' }
+    const b = { user: { id: 'b', email: 'b@example.com', role: 'customer', ui_language: 'zh-CN' }, csrf_token: 'b-csrf' }
     let cookie: typeof session | null = late === 'logout' ? session : null
     let finish!: () => void
     const mutationTokens: (string | null)[] = []
@@ -181,7 +183,7 @@ for (const late of ['login', 'logout'] as const) {
         await tab.findByText(b.user.email)
         await tab.findByRole('button', { name: '打开项目 b-private' })
       } else {
-        await tab.findByLabelText('邮箱')
+        await tab.findByLabelText('Email')
         expect(tab.queryByRole('heading', { name: '我的项目' })).toBeNull()
       }
       expect(tab.queryAllByText(/a-private/)).toHaveLength(0)

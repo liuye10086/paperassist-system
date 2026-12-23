@@ -126,9 +126,9 @@ export default function ProjectList({ ref, items, total, query, searchDraft, loa
             <td>{assigned ? <strong>{project.name}</strong> :
               <button type="button" className="project-name" onClick={() => onOpen(project.id)}>{project.name}</button>}</td>
             <td><span className="project-type-badge">{t(typeLabels[project.project_type])}</span></td>
-            <td><time dateTime={project.created_at}>{new Date(project.created_at).toLocaleString(locale)}</time></td>
-            <td><time dateTime={project.updated_at}>{new Date(project.updated_at).toLocaleString(locale)}</time></td>
-            <td className="table-number">{project.file_count}</td>
+            <td data-label={assigned ? t('创建时间') : undefined}><time dateTime={project.created_at}>{new Date(project.created_at).toLocaleString(locale)}</time></td>
+            <td data-label={assigned ? t('最近更新时间') : undefined}><time dateTime={project.updated_at}>{new Date(project.updated_at).toLocaleString(locale)}</time></td>
+            <td data-label={assigned ? t('文件数') : undefined} className="table-number">{project.file_count}</td>
             <td><button type="button" className={assigned ? 'assigned-open' : 'project-row-open button-quiet'}
               aria-label={t('打开项目 {name}', { name: project.name })} onClick={() => onOpen(project.id)}>
               {assigned ? t('打开') : <span aria-hidden="true">→</span>}

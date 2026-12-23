@@ -19,7 +19,8 @@ export default function ConfigurationHistory({ view, versions, events, currentId
   const { t, locale } = useI18n()
   const [filter, setFilter] = useState('全部')
   const [input, setInput] = useState('')
-  const [query, setQuery] = useState('')
+  // A submitted date keeps the format the administrator searched for when the UI switches language.
+  const [query, setQuery] = useState({ text: '', locale })
   const [page, setPage] = useState(1)
   const isEvent = view === 'events'
   const filters = isEvent ? ['全部', '启用', '回退'] : ['全部', '当前有效', '其他版本']
@@ -34,15 +35,16 @@ export default function ConfigurationHistory({ view, versions, events, currentId
   }))
   const matches = rows.filter(row => {
     if (filter === '其他版本' ? row.target === currentId : filter !== '全部' && filter !== row.label) return false
-    const content = isEvent ? row.reason : new Date(row.date).toLocaleString(locale)
-    return content.toLocaleLowerCase().includes(query)
+    if (!query.text) return true
+    const content = isEvent ? row.reason : new Date(row.date).toLocaleString(query.locale)
+    return content.toLocaleLowerCase(query.locale).includes(query.text)
   })
   const visiblePage = Math.min(page, Math.max(1, Math.ceil(matches.length / 10)))
   const start = (visiblePage - 1) * 10
   return <section className="configuration-list" aria-label={t(isEvent ? '配置操作事件' : '历史版本')}>
     <form className="admin-account-toolbar" onSubmit={event => {
       event.preventDefault()
-      setQuery(input.trim().toLocaleLowerCase())
+      setQuery({ text: input.trim().toLocaleLowerCase(locale), locale })
       setPage(1)
     }}>
       <div className="usage-view-tabs">

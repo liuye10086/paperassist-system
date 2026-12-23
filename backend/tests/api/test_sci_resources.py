@@ -69,7 +69,7 @@ def resolved_placements(project, owner):
 def test_sci_resources_preserve_legacy_notes_and_stale_placements(kind, target, template_id, chapter_id):
     with TestClient(app) as customer:
         owner = sign_in(customer, 'resource-owner@example.test', 'customer')
-        project = sci_project(customer, kind)
+        project = sci_project(customer, kind, default_output_language='zh-CN')
         resource = project + '/sci-resources'
         empty = customer.get(resource)
         assert empty.status_code == 200, empty.text
@@ -153,7 +153,7 @@ def test_sci_resources_is_customer_owner_scoped():
 def test_sci_resources_follow_edited_figure_and_keep_chapter_order(tmp_path):
     with TestClient(app) as customer:
         owner = sign_in(customer, 'resource-figures@example.test', 'customer')
-        project = sci_project(customer)
+        project = sci_project(customer, default_output_language='zh-CN')
         figures = project + '/sci-figures'
         resource = project + '/sci-resources'
         template = confirm_template(customer, project, 'frontiers-genetics-research-v1', workflow=True)

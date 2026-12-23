@@ -1,3 +1,4 @@
+import AdminDateInput from '../operations/AdminDateInput'
 import ActionToast from '../../shared/components/ActionToast'
 import { useId, useState } from 'react'
 import { useI18n } from '../../shared/i18n'
@@ -141,11 +142,13 @@ function OrderFilters({ filters, apply, loading, reload }: {
       apply(next)
     }}>
     <div className="admin-account-toolbar admin-billing-toolbar">
-      <div className="admin-filter-options">
+      <div className="admin-filter-options admin-order-filters">
         <label>{t('支付渠道')}<select name="channel"><option value="">{t('全部')}</option>
           {Object.entries(channelNames).map(([code, label]) => <option key={code} value={code}>{t(label)}</option>)}</select></label>
         <label>{t('收款状态')}<select name="payment_status"><option value="">{t('全部')}</option>
           {Object.entries(paymentFilters).map(([code, label]) => <option key={code} value={code}>{t(label)}</option>)}</select></label>
+      </div>
+      <div className="billing-row admin-order-filter-actions">
         <MoreFiltersButton expanded={expanded} controls={moreId} count={extraCount} toggle={() => setExpanded(open => !open)} />
         {(expanded || Object.values(filters).some(Boolean)) && <button type="reset" className="button-quiet">{t('清除筛选')}</button>}
       </div>
@@ -154,8 +157,8 @@ function OrderFilters({ filters, apply, loading, reload }: {
     </div>
     <div className="admin-filter-options admin-advanced-filters" hidden={!expanded} id={moreId}>
       <label>{t('金额')}<input inputMode="decimal" name="amount" /></label>
-      <label>{t('起始日期（UTC）')}<input name="start" type="date" /></label>
-      <label>{t('结束日期（UTC）')}<input name="end" type="date" /></label>
+      <label>{t('起始日期（UTC）')}<AdminDateInput name="start" type="date" /></label>
+      <label>{t('结束日期（UTC）')}<AdminDateInput name="end" type="date" /></label>
     </div>
     {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
   </form>
@@ -165,19 +168,26 @@ type OrderListProps = Pick<AdminProps, 'active' | 'onForbidden'> & (
   { readOnly: true; filters: { user_id: string } } | { readOnly?: false; filters?: never }
 )
 
+// Dismissing the notification must not unlock a stale receipt.
+function RefreshError({ error, active }: { error: string; active: boolean }) {
+  const { t } = useI18n()
+  const [dismissed, setDismissed] = useState(false)
+  return dismissed ? null : <ActionToast tone="error" active={active} onDismiss={() => setDismissed(true)}>{t(error)}</ActionToast>
+}
+
 export default function OrderList({ active, onForbidden, filters: fixedFilters, readOnly }: OrderListProps) {
   const { t, locale } = useI18n()
   const [filters, setFilters] = useState<Record<string, string>>({})
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState('')
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<{ number: string; action: string } | null>(null)
   const read = useBillingSearch<AdminOrder>('orders', fixedFilters ?? filters, page, onForbidden, active)
   const locked = read.loading || !!read.error
   function apply(next: Record<string, string>) {
     setFilters(next)
     setPage(1)
     setSelected('')
-    setNotice('')
+    setNotice(null)
     read.reload()
   }
   return <div className="admin-order-list" data-read-only={readOnly || undefined}>
@@ -187,9 +197,11 @@ export default function OrderList({ active, onForbidden, filters: fixedFilters, 
       <h2 className="visually-hidden">{t('订单与核销')}</h2>
       <OrderFilters filters={filters} apply={apply} loading={read.loading} reload={read.reload} />
     </>}
-    {notice && <ActionToast onDismiss={() => setNotice('')}>{notice}</ActionToast>}
+    {notice && <ActionToast onDismiss={() => setNotice(null)}>
+      {t('订单 {number} 已更新，操作为“{action}”。', { number: notice.number, action: t(notice.action) })}
+    </ActionToast>}
     {!read.data ? <ReadResult error={read.error} retry={read.reload} /> : <>
-      {read.error && <ActionToast tone="error" active={active}>{t(read.error)}</ActionToast>}
+      {read.error && <RefreshError key={read.error} error={read.error} active={active} />}
       <div className="admin-billing-list" aria-busy={read.loading} inert={locked}>
         <div className="admin-order-summary admin-billing-columns" aria-hidden="true">
           <span>{t('订单信息')}</span><span>{t('项目与套餐')}</span><span>{t('金额与渠道')}</span><span>{t('收款与开通')}</span>
@@ -217,11 +229,11 @@ export default function OrderList({ active, onForbidden, filters: fixedFilters, 
             {!readOnly && <button type="button" className="button-accent" aria-expanded={!read.resetting && selected === order.id}
               aria-label={t(order.archived ? '查看归档订单 {number}' : '核对订单 {number}', { number: order.number })} onClick={() => {
                 setSelected(selected === order.id ? '' : order.id)
-                setNotice('')
+                setNotice(null)
               }}>{t(selected === order.id ? '收起' : order.archived ? '查看归档' : '核对订单')}</button>}
           </header>
           {!read.resetting && selected === order.id && <CheckOrder order={order} active={active && !locked} onForbidden={onForbidden} reload={read.resetAndReload}
-            saved={action => { setNotice(t('订单 {number} 已更新，操作为“{action}”。', { number: order.number, action: t(actionName(action, order)) })); read.resetAndReload() }} />}
+            saved={action => { setNotice({ number: order.number, action: actionName(action, order) }); read.resetAndReload() }} />}
         </article>)}
       </div>
       <BillingPager label="订单分页" data={read.data} loading={read.loading} change={value => { setSelected(''); setPage(value) }} />
@@ -241,7 +253,7 @@ function CheckOrder({ active, ...props }: ReviewProps & Pick<AdminProps, 'active
   return <div className="admin-billing-inset">
     {isPlaceholder(order) && <p className="billing-warning">{t('占位订单不收款，不计入收入。')}</p>}
     <dl className="operations-facts">
-      <div><dt>{t('授予额度')}</dt><dd>{usd(order.grant_micro_usd)}</dd></div>
+      <div><dt>{t('授予额度')}</dt><dd>{t(usd(order.grant_micro_usd))}</dd></div>
       <div><dt>{t('开通时间')}</dt><dd>{order.granted_at ? new Date(order.granted_at).toLocaleString(locale) : '—'}</dd></div>
       <div><dt>{t(isPlaceholder(order) ? '核销时间' : '核实时间')}</dt><dd>{order.verified_at ? new Date(order.verified_at).toLocaleString(locale) : '—'}</dd></div>
     </dl>
@@ -306,7 +318,7 @@ function ReviewActions({ order, path, onForbidden, saved, reload, active }: Revi
       : '请核实交易号、金额和币种。此订单尚未开通项目。确认未付款时请填写原因，客户可从草稿继续。')}</p>}
     {order.payment_status === 'processing' && !transactionConflict(order) && <p className="muted">{t('支付渠道已受理，等待到账')}</p>}
     {verificationPending(order) && <p className="billing-warning">{t('暂时无法核实支付结果，请查询原订单。请勿重复付款。')}</p>}
-    <div className="billing-row">
+    <div className="admin-payment-actions">
       {manual && canVerify && <>
         {button('verify', !transaction.trim(), 'button-primary')}
         {button('reference', !transaction.trim() || transaction.trim() === order.transaction_id)}

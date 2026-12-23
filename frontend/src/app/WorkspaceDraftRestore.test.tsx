@@ -18,7 +18,7 @@ it('keeps the signed-in owner draft while a lazy workspace loads after a page re
   const key='paperassist.research-draft.v1:owner:p1:sci-revision:m1:w1'
   sessionStorage.setItem(key, JSON.stringify({feedback:'请检查标题'}))
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
-    user:{id:'owner',email:'owner@example.test',role:'customer'}, csrf_token:'test-token',
+    user:{id:'owner',email:'owner@example.test',role:'customer',ui_language:'zh-CN'}, csrf_token:'test-token',
   })))
   const view=render(<StrictMode><App/></StrictMode>)
   expect((await screen.findByRole('main',{name:'修改初稿'})).textContent).toBe('请检查标题')

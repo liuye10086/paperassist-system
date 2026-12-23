@@ -228,7 +228,7 @@ function Results({ active=true, selectedSource, base, savedRevision, savedSelect
         </table>
       </div>
       {rows.some(row => row.statistics.warnings.length > 0) && <ul className="warning-panel">{rows.flatMap((row, index) => row.statistics.warnings.map(note =>
-        <li key={`${index}:${note}`}><strong>{row.label}：</strong><span>{workflowNotice(note, t)}</span></li>))}</ul>}
+        <li key={`${index}:${note}`}><strong>{row.label}{t('：')}</strong><span>{workflowNotice(note, t)}</span></li>))}</ul>}
         </>
       }}</PagedList>
       {descriptive.check.warnings.length > 0 && <ul className="warning-panel">{descriptive.check.warnings.map(note => <li key={note}>{workflowNotice(note, t)}</li>)}</ul>}

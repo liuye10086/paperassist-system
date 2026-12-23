@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from app.auth.mail_service import is_mailbox
-from app.auth.service import normalize_email
+from app.auth.service import DEFAULT_UI_LANGUAGE, normalize_email
 
 
 def mailbox(value):
@@ -31,7 +31,7 @@ class CaptchaInput(StrictInput):
 
 
 class SendInput(StrictInput):
-    language: Language = 'zh-CN'
+    language: Language = DEFAULT_UI_LANGUAGE
     captcha_id: str | None = Field(default=None, max_length=128)
     captcha_answer: str | None = Field(default=None, max_length=32)
 
@@ -61,7 +61,7 @@ class Proof(StrictInput):
 
 class LoginProof(Proof):
     email: Email
-    language: Language = 'zh-CN'
+    language: Language = DEFAULT_UI_LANGUAGE
 
 
 class PasswordProof(Proof):

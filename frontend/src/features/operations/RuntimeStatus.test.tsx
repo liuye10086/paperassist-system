@@ -209,6 +209,8 @@ it.each(['maintenance','service_unavailable'] as const)('the public notice for %
  mock.mockImplementation(async()=>Response.json({status:'normal',reason:'observed_available',observed_at:new Date().toISOString()}))
  await act(async()=>vi.advanceTimersByTime(15_000))
  expect(screen.getByText('最近采样显示服务可用；实际操作仍以响应为准。')).toBeTruthy()
+ act(()=>setLocale('en'))
+ expect(screen.getByText('View service details')).toBeTruthy()
  expect(openProjects).toHaveBeenCalledOnce()
 })
 it('public reads are session independent, legacy normal is unverified, and anonymous maintenance retains the actual login path',async()=>{

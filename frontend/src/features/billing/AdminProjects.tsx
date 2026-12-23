@@ -83,11 +83,11 @@ export default function AdminProjects({ active, onForbidden }: AdminProps) {
         {projects.data.items.map(item => <article className="admin-billing-item" key={item.project_id}>
           <header className="admin-project-overview">
             <div><strong>{item.project_name}</strong><small>{item.username ?? t('已删除账号')}</small></div>
-            <div>{t(kinds[item.kind])}{item.plan && ' · ' + productNames[item.plan]}
+            <div>{t(kinds[item.kind])}{item.plan && ' · ' + t(productNames[item.plan])}
               {item.frozen && <small>{t('已冻结')}</small>}</div>
             {item.kind === 'paid' ? <div>
-              <small>{t('授予额度')} · {usd(item.granted_micro_usd)}</small>
-              <strong>{t('可用额度')} · {usd(item.balance_micro_usd)}</strong>
+              <small>{t('授予额度')} · {t(usd(item.granted_micro_usd))}</small>
+              <strong>{t('可用额度')} · {t(usd(item.balance_micro_usd))}</strong>
             </div> : <span className="billing-chip">{t('免付费')}</span>}
             <button type="button" className="button-accent" aria-expanded={selectedProject === item}
               aria-label={t('管理项目 {name}', { name: item.project_name })}
@@ -137,7 +137,7 @@ function BuyerSettings({ onForbidden, buyer, refreshing, saved, reload }: Pick<A
   buyer: Buyer; refreshing: boolean; saved: () => void; reload: () => void
 }) {
   const { t } = useI18n()
-  const { expected, reason, setReason, stale, run, busy, error, onError } = useStatusChange(buyer.exempt, onForbidden)
+  const { expected, reason, setReason, stale, run, busy, error, setError, onError } = useStatusChange(buyer.exempt, onForbidden)
   return <form className="admin-billing-form" inert={refreshing} onSubmit={event => {
     event.preventDefault()
     if (!refreshing && !stale && reason.trim()) void run(adminBase + '/users/' + encodeURIComponent(buyer.user_id),
@@ -146,8 +146,8 @@ function BuyerSettings({ onForbidden, buyer, refreshing, saved, reload }: Pick<A
     <strong>{buyer.username}</strong>
     <label>{t('免付费变更原因')}<input disabled={busy} readOnly={stale} required value={reason} maxLength={500} onChange={event => setReason(event.target.value)} /></label>
     <button type="submit" disabled={busy || stale || !reason.trim()}>{t(expected ? '取消免付费' : '启用免付费')}</button>
-    <p className="muted">{t('资格变更仅影响之后新建的项目，既有项目和订单保持原状。')}</p>
-    {stale ? <StatusChanged reload={reload} busy={busy} /> : error && <ActionToast tone="error">{t(error)}</ActionToast>}
+    <p className="muted admin-exemption-note">{t('资格变更仅影响之后新建的项目，既有项目和订单保持原状。')}</p>
+    {stale ? <StatusChanged reload={reload} busy={busy} /> : error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
   </form>
 }
 
@@ -161,7 +161,7 @@ function ProjectAccount({ active, onForbidden, project, saved, reload }: Pick<Ad
   const [pending, setPending] = useResearchDraft<{ key: string; digest: string } | null>(
     project.project_id, 'billing-adjustment', () => null)
   const [amount, setAmount] = useState('')
-  const { expected, reason, setReason, stale, run, busy, error, onError } = useStatusChange(project.frozen, onForbidden)
+  const { expected, reason, setReason, stale, run, busy, error, setError, onError } = useStatusChange(project.frozen, onForbidden)
   const delta = minorUnits(amount, 6, true)
   const adjustAllowed = !!delta && delta >= -project.balance_micro_usd
   // An interrupted adjustment may already have committed. Keep only a digest and its request key on reload.
@@ -192,14 +192,14 @@ function ProjectAccount({ active, onForbidden, project, saved, reload }: Pick<Ad
       <button type="button" disabled={busy || stale || !reason.trim()} className={expected ? 'button-accent' : 'button-destructive'}
         onClick={() => act(expected ? 'unfreeze' : 'freeze')}>{t(expected ? '解冻项目' : '冻结项目')}</button>
       {project.kind === 'paid' && <p className="muted">{t('正数增加额度，负数减少额度，最多六位小数。调减不能超过当前余额。')}</p>}
-      {stale ? <StatusChanged reload={reload} busy={busy} /> : error && <ActionToast tone="error">{t(error)}</ActionToast>}
+      {stale ? <StatusChanged reload={reload} busy={busy} /> : error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
     </div>
     <h3>{t('开通、追加与调整记录')}</h3>
     {!ledger.data ? <ReadResult error={ledger.error} retry={ledger.reload} /> : <div className="admin-billing-audit">
       {!ledger.data.items.length && <p className="muted">{t('暂无操作记录。')}</p>}
       {ledger.data.items.map((item, index) => <div key={index} className="billing-row">
         <time>{new Date(item.created_at).toLocaleString(locale)}</time>
-        <strong>{usd(item.delta_micro_usd)}</strong>
+        <strong>{t(usd(item.delta_micro_usd))}</strong>
         <span>{item.reason}</span>
         {item.order_id && <span>{t('关联订单')} · {item.order_id}</span>}
         <span>{item.actor_email ?? t(item.actor_id ? '已删除账号' : '系统')}</span>

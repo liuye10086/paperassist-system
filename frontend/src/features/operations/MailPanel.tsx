@@ -29,6 +29,7 @@ const limits = {
   email_captcha: '同邮箱 15 分钟内触发图形验证的次数', ip_limit: '同 IP 15 分钟内上限',
 }
 const outcomes = { pending: '已受理', accepted: 'SMTP 已接受', failed: '发送失败', unknown: '结果未知' }
+const historyHeaders = ['版本', '操作', '操作人', '变更时间']
 const failures = {
   credentials: 'SMTP 凭据错误', tls: 'TLS 连接失败', timeout: 'SMTP 超时', connection: 'SMTP 连接异常',
   rejected: 'SMTP 拒收', quota: 'SMTP 配额不足', invalid_recipient: '收件地址无效', busy: '发送队列已满',
@@ -111,10 +112,13 @@ function Records({ data, active, refreshing }: { data: Dashboard; active: boolea
     <div className="mail-section-heading"><h2>{t('发送记录')}</h2><span className="mail-count">{data.total}</span></div>
     <Table headers={headers} refreshing={refreshing}>
       {data.records.map(row => <tr key={row.request_id}>
-        <td><DateValue value={row.created_at} /></td><td>{t(row.is_test ? '测试邮件' : '业务邮件')}</td>
-        <td>{t(purposes[row.purpose])}<small>{t(row.language === 'en' ? '英语' : '简体中文')}</small></td><td>{row.recipient_mask}</td>
-        <td>{row.duration_ms ?? '—'}</td><td><Result row={row} /></td>
-        <td>{active && <DetailDialog trigger={t('查看详情')} title={t('发送详情')} description={row.recipient_mask} className="mail-record-details">
+        <td data-label={t(headers[0])}><DateValue value={row.created_at} /></td>
+        <td data-label={t(headers[1])}>{t(row.is_test ? '测试邮件' : '业务邮件')}</td>
+        <td data-label={t(headers[2])}>{t(purposes[row.purpose])}<small>{t(row.language === 'en' ? '英语' : '简体中文')}</small></td>
+        <td data-label={t(headers[3])}>{row.recipient_mask}</td>
+        <td data-label={t(headers[4])}>{row.duration_ms ?? '—'}</td>
+        <td data-label={t(headers[5])}><Result row={row} /></td>
+        <td className="mail-detail-action">{active && <DetailDialog trigger={t('查看详情')} title={t('发送详情')} description={row.recipient_mask} className="mail-record-details">
           <dl>
             <div><dt>{t('发送时间')}</dt><dd><DateValue value={row.created_at} /></dd></div>
             <div><dt>{t('发送状态')}</dt><dd><Result row={row} /></dd></div>
@@ -144,7 +148,9 @@ export default function MailPanel({ active, onForbidden, registerLeaveGuard }: {
   const { data } = read
   const [draft, setDraft] = useState<{ revision: number; settings: Settings } | null>(null)
   const [purpose, setPurpose] = useState<Purpose>('login')
-  const [language, setLanguage] = useState<Language>(locale)
+  // Follow the interface until an administrator chooses or starts working on a specific template.
+  const [selectedLanguage, setLanguage] = useState<Language | null>(null)
+  const language = selectedLanguage ?? locale
   const [preview, setPreview] = useState<Template | null>(null)
   const [notice, setNotice] = useState('')
   const [restore, setRestore] = useState(false)
@@ -187,11 +193,13 @@ export default function MailPanel({ active, onForbidden, registerLeaveGuard }: {
     setDraft({ revision, settings: { ...settings, ...value } })
   }
   function editTemplate(value: Partial<Template>) {
+    setLanguage(language)
     edit({ templates: { ...settings.templates, [purpose]: {
       ...settings.templates[purpose], [language]: { ...template, ...value },
     } } })
   }
   function submit(action: 'preview' | 'test' | 'save' | 'rollback') {
+    if (action === 'preview') setLanguage(language)
     setNotice('')
     setRestore(false)
     void run(async signal => {
@@ -257,7 +265,7 @@ export default function MailPanel({ active, onForbidden, registerLeaveGuard }: {
               {(Object.keys(settings.templates) as Purpose[]).map(key => <option key={key} value={key}>{t(purposes[key])}</option>)}
             </select></label>
             <label>{t('模板语言')}<select value={language} onChange={event => { clearMessages(); setLanguage(event.target.value as Language) }}>
-              <option value="zh-CN">简体中文</option><option value="en">English</option>
+              <option value="zh-CN">{t('简体中文')}</option><option value="en">English</option>
             </select></label>
           </div>
           <label>{t('邮件主题')}<input required maxLength={120} value={template.subject} onChange={event => editTemplate({ subject: event.target.value })} /></label>
@@ -276,7 +284,7 @@ export default function MailPanel({ active, onForbidden, registerLeaveGuard }: {
       </div>
       {stale && !error && <p className="error-panel" role="alert">{t('邮件配置已更新，请刷新后核对。')}</p>}
       {preview && <article className="mail-preview" aria-live="polite">
-        <div className="mail-section-heading"><h2>{t('邮件预览')}</h2><small>{t(purposes[purpose])} · {language}</small></div>
+        <div className="mail-section-heading"><h2>{t('邮件预览')}</h2><small>{t(purposes[purpose])} · {t(language === 'en' ? '英语' : '简体中文')}</small></div>
         <strong>{preview.subject}</strong><pre>{preview.body}</pre>
       </article>}
       <div className="mail-editor-footer">
@@ -293,7 +301,7 @@ export default function MailPanel({ active, onForbidden, registerLeaveGuard }: {
         </div>
       </div>
     </form>}
-    {view === 'history' && <>
+    {view === 'history' && <div className="mail-history">
       <div className="mail-history-actions">
         <span>{t('最近 20 次邮件配置变更')}</span>
         {restore ? <div className="mail-actions">
@@ -302,13 +310,15 @@ export default function MailPanel({ active, onForbidden, registerLeaveGuard }: {
           <button type="button" className="button-primary" onClick={() => submit('rollback')}>{t('确认恢复')}</button>
         </div> : <button type="button" disabled={busy || !!draft || !data.revision} onClick={() => setRestore(true)}>{t('恢复上一版')}</button>}
       </div>
-      <Table headers={['版本', '操作', '操作人', '变更时间']}>
+      <Table headers={historyHeaders}>
         {data.versions.map(item => <tr key={item.revision}>
-          <td>{item.revision}</td><td>{t(item.operation === 'rollback' ? '恢复上一版' : '保存')}</td>
-          <td>{item.actor_mask ?? '—'}</td><td><DateValue value={item.created_at} /></td>
+          <td data-label={t(historyHeaders[0])}>{item.revision}</td>
+          <td data-label={t(historyHeaders[1])}>{t(item.operation === 'rollback' ? '恢复上一版' : '保存')}</td>
+          <td data-label={t(historyHeaders[2])}>{item.actor_mask ?? '—'}</td>
+          <td data-label={t(historyHeaders[3])}><DateValue value={item.created_at} /></td>
         </tr>)}
         {!data.versions.length && <tr><td colSpan={4}><div className="mail-empty"><WorkspaceIcon name="files" />{t('暂无变更记录')}</div></td></tr>}
       </Table>
-    </>}
+    </div>}
   </section>
 }

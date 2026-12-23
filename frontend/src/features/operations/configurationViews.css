@@ -1,9 +1,21 @@
 .configuration-layered .admin-account-toolbar { align-items: center; }
 .configuration-layered .configuration-view[hidden], .configuration-layered fieldset[hidden] { display: none; }
+/* Keep the same tab rows and refresh position in both languages. */
+.configuration-panel > .usage-navigation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px;
+}
+.configuration-panel .usage-navigation .usage-view-tabs {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 1.35fr .78fr 1fr 1.23fr 1.2fr 1.06fr 1.08fr;
+}
+.configuration-panel .usage-navigation .usage-view-tabs button { min-width: 0; padding: 7px 4px; }
+.configuration-panel .admin-account-refresh { width: 100%; }
+.configuration-panel button { max-width: 100%; }
 .configuration-panel .configuration-summary,
 .configuration-summary > div,
-.configuration-actions,
-.configuration-domain-nav {
+.configuration-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
@@ -27,10 +39,11 @@
   background: var(--secondary);
   color: var(--muted-foreground);
   font-size: 13px;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
 }
 .configuration-status[data-current=true] { background: var(--success-soft); color: var(--success); }
-.configuration-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.configuration-status::before { content: ""; flex: 0 0 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .configuration-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -40,31 +53,107 @@
 .configuration-metrics > div { padding: 16px; border: 1px solid var(--border); border-radius: 10px; }
 .configuration-metrics dt, .configuration-panel small, .configuration-switch p { font-size: 13px; color: var(--muted-foreground); }
 .configuration-metrics dd { margin: 6px 0 0; font-size: 20px; font-weight: 600; color: var(--primary); }
-.configuration-list .admin-account-toolbar { margin-bottom: 12px; }
+.configuration-list .admin-account-toolbar {
+  display: grid;
+  grid-template-columns: 318px 116px minmax(0, 1fr);
+  margin-bottom: 12px;
+}
+.configuration-list .usage-view-tabs {
+  display: grid;
+  width: 100%;
+  grid-template-columns: .55fr 1.2fr 1.25fr;
+}
+.configuration-list .usage-view-tabs button { min-width: 0; padding-inline: 4px; }
+.configuration-panel .admin-search-fields { display: grid; grid-template-columns: minmax(0, 1fr) 80px 80px; width: 100%; }
+.configuration-panel .configuration-view .admin-account-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.configuration-view .admin-search-fields { grid-template-columns: minmax(0, 1fr) 80px; }
+.configuration-panel .configuration-view .admin-filter-options label { width: 100%; }
+.configuration-view .admin-filter-options select { width: 100%; min-width: 0; }
+.configuration-view .configuration-actions.admin-filter-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 246px 164px;
+}
+.admin-workbench .operations-workspace .configuration-panel .admin-account-toolbar label,
+.admin-workbench .operations-workspace .configuration-panel .configuration-actions label {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+}
+.admin-workbench .operations-workspace .configuration-panel .configuration-list .admin-search-fields label {
+  grid-template-columns: 6rem minmax(0, 1fr);
+}
+.configuration-panel .admin-account-toolbar .admin-search-fields input[type=search] { width: 100%; }
 .configuration-list .operations-table-scroll table { min-width: 0; }
 .configuration-list .usage-action button { white-space: nowrap; min-height: 32px; padding: 5px 10px; font-size: 13px; }
 .configuration-panel .operations-table-scroll td { white-space: pre-wrap; }
-.configuration-panel .configuration-diff th:last-child { width: auto; }
+.configuration-panel .configuration-diff .operations-table-scroll th:last-child { width: auto; }
 .configuration-diff th[scope=row] { text-align: start; }
 .configuration-placeholder { display: grid; justify-items: center; padding: 24px 12px; color: var(--muted-foreground); }
 .configuration-actions, .configuration-domain-nav { margin: 14px 0; gap: 8px; }
-.configuration-domain-nav button { font-size: 13px; padding: 7px 11px; }
+.configuration-domain-nav { display: grid; grid-template-columns: 1.4fr 1.7fr .6fr 1fr 1fr 1.15fr 1fr; }
+.configuration-domain-nav button { min-width: 0; min-height: 54px; font-size: 13px; padding: 7px 6px; }
 .configuration-domain-nav button[aria-pressed=true] { color: var(--primary); background: var(--accent-surface); border-color: var(--primary); }
-.configuration-view fieldset { margin: 0 0 12px; padding: 16px; min-width: 0; border-radius: 10px; border: 1px solid var(--border); }
+.configuration-view fieldset { margin: 0 0 12px; padding: 16px; min-width: 0; max-width: 100%; border-radius: 10px; border: 1px solid var(--border); }
 .configuration-view fieldset section > :first-child { margin-top: 0; }
 .configuration-view fieldset label, .configuration-switch label { margin: 12px 0; }
+.admin-workbench .operations-workspace .configuration-view fieldset label:not(.configuration-check),
+.admin-workbench .operations-workspace .configuration-switch label:has(textarea) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.admin-workbench .operations-workspace .configuration-view fieldset label:not(.configuration-check) > small { grid-column: 1; }
+.admin-workbench .operations-workspace .configuration-view .configuration-check:has(input) { flex-wrap: nowrap; }
 .configuration-view fieldset :is(input:not([type=checkbox]), select, textarea), .configuration-switch textarea { width: 100%; }
+.configuration-view fieldset select { position: relative; padding-inline-end: 28px; white-space: normal; }
+.configuration-view .operations-facts { grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
 .configuration-view textarea { resize: vertical; min-height: 100px; }
 .configuration-view .configuration-check small { flex-basis: 100%; }
 .configuration-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px 24px; align-items: start; }
 .configuration-view .configuration-fields > label { margin: 0; }
+.configuration-fields + .configuration-fields { margin-top: 14px; }
 .configuration-category { padding: 14px 0; border-bottom: 1px solid var(--border); }
+.configuration-category .configuration-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 218px));
+}
+.configuration-switch .configuration-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(218px, 100%), 1fr));
+}
+.configuration-model-guidance { line-height: 1.6; }
 .configuration-switch { max-width: 840px; margin: 18px 0 0; }
 .configuration-validation, .configuration-view [role=status] { margin-top: 16px; }
 .configuration-validation > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); }
 .configuration-validation > div:first-child { background: var(--secondary); border-radius: 8px; border: 0; }
 .configuration-validation [role=alert] { color: var(--destructive); }
+@container adminReport (max-width: 1340px) {
+  .configuration-panel .usage-navigation .usage-view-tabs .workspace-icon { display: none; }
+  .configuration-panel .usage-navigation .usage-view-tabs button { font-size: 13px; }
+}
+@container adminReport (max-width: 1024px) {
+  .configuration-panel .usage-navigation .usage-view-tabs,
+  .configuration-domain-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .configuration-panel .usage-navigation .usage-view-tabs button,
+  .configuration-domain-nav button { min-height: 54px; }
+  .configuration-panel .configuration-view .admin-account-toolbar { grid-template-columns: minmax(0, 1fr); }
+}
+@container adminReport (max-width: 990px) {
+  .configuration-model-guidance { min-block-size: 3lh; }
+}
+@container adminReport (max-width: 866px) {
+  .configuration-list .admin-account-toolbar { grid-template-columns: minmax(0, 318px) 1fr; }
+  .configuration-list .admin-account-toolbar small { text-align: end; }
+  .configuration-list .admin-search-fields { grid-column: 1 / -1; }
+  .configuration-view .configuration-actions.admin-filter-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .configuration-view .configuration-actions.admin-filter-options label { grid-column: 1 / -1; }
+}
 @container adminReport (max-width: 760px) {
+  .configuration-panel > .usage-navigation { grid-template-columns: minmax(0, 1fr); }
+  .configuration-panel .admin-account-refresh { width: 80px; }
+  .configuration-summary > div { width: 100%; }
+  .configuration-summary button { width: 100%; }
   .configuration-fields { grid-template-columns: minmax(0, 1fr); }
   .configuration-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .configuration-metrics > div { padding: 12px; }
@@ -72,12 +161,41 @@
   .configuration-diff th[scope=row], .configuration-list .usage-action { grid-column: 1 / -1; }
   .configuration-panel .configuration-diff th[scope=row] { padding: 0; text-align: start; }
   .configuration-list .usage-action::before { display: none !important; }
-  .configuration-domain-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@container adminReport (max-width: 510px) {
-  .configuration-panel .usage-navigation .usage-view-tabs button:last-child { grid-column: 1 / -1; }
-  .configuration-list .admin-account-toolbar { gap: 8px; }
-  .configuration-panel .admin-search-fields button { flex: 1; }
-  .configuration-summary button { width: 100%; }
+@container adminReport (max-width: 560px) {
+  .configuration-panel .usage-navigation .usage-view-tabs,
+  .configuration-domain-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .configuration-panel .usage-navigation .usage-view-tabs button:last-child,
+  .configuration-domain-nav button:last-child { grid-column: 1 / -1; min-height: 40px; }
+  .configuration-panel .configuration-list .admin-account-toolbar { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .configuration-list .usage-view-tabs button { min-height: 54px; }
+  .configuration-panel .admin-account-toolbar .admin-search-fields,
+  .configuration-view .configuration-actions.admin-filter-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .configuration-panel .admin-account-toolbar .admin-search-fields label,
+  .configuration-view .admin-search-fields button { grid-column: 1 / -1; }
+  .admin-workbench .operations-workspace .configuration-panel .admin-account-toolbar .admin-filter-options label,
+  .admin-workbench .operations-workspace .configuration-panel .admin-account-toolbar .admin-search-fields label,
+  .admin-workbench .operations-workspace .configuration-panel .configuration-actions label { grid-template-columns: minmax(0, 1fr); }
+  .configuration-view .configuration-actions.admin-filter-options button { min-height: 60px; }
+  .configuration-model-guidance { min-block-size: 5lh; }
+  .configuration-category .configuration-actions button { min-height: 58px; padding-inline: 5px; }
+  .configuration-summary > div { display: grid; justify-items: start; }
   .configuration-view fieldset { padding: 12px; }
+}
+@container adminReport (min-width: 330px) and (max-width: 560px) {
+  .configuration-panel .usage-navigation .usage-view-tabs button,
+  .configuration-list .usage-view-tabs button { min-height: 40px; }
+}
+@container adminReport (max-width: 395px) {
+  .configuration-overview .configuration-summary button { min-height: 58px; }
+}
+@container adminReport (max-width: 329px) {
+  .configuration-model-guidance { min-block-size: 6lh; }
+  .configuration-domain-nav button:nth-child(-n+2) { min-height: 71px; }
+  .configuration-metrics dt { min-height: 3.2em; }
+}
+@container adminReport (max-width: 299px) {
+  .configuration-model-guidance { min-block-size: 8lh; }
+  .configuration-category .configuration-actions { grid-template-columns: minmax(0, 1fr); }
+  .configuration-category .configuration-actions button { min-height: 40px; }
 }

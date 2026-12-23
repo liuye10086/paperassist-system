@@ -19,8 +19,9 @@
   gap: 10px;
 }
 .runtime-toolbar, .operations-workspace .runtime-panel h3 { justify-content: space-between; }
-.runtime-toolbar button { flex: none; }
+.runtime-toolbar button { flex: none; min-width: 80px; }
 .runtime-sample { flex-wrap: wrap; row-gap: 2px; margin-bottom: 3px; }
+.runtime-sample strong { min-height: 1lh; }
 .runtime-sample span, .runtime-panel dt { color: var(--muted-foreground); font-size: 13px; }
 .runtime-panel small {
   display: block;
@@ -79,6 +80,9 @@
 .runtime-capacity { margin-top: 12px; height: 5px; border-radius: 5px; overflow: hidden; background: var(--secondary); }
 .runtime-capacity span { display: block; height: 100%; background: var(--success); }
 
+@container runtimeStatus (max-width: 960px) {
+  .runtime-concurrency dt { min-height: 2lh; }
+}
 @container runtimeStatus (max-width: 720px) {
   .runtime-grid { grid-template-columns: minmax(0, 1fr); }
   .runtime-panel .runtime-services, .runtime-concurrency dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -86,7 +90,11 @@
   .runtime-services > div { padding-inline: 12px; }
   .runtime-grid > section, .runtime-concurrency { padding: 14px 12px; }
 }
-@container runtimeStatus (max-width: 275px) {
+@container runtimeStatus (max-width: 420px) {
+  .runtime-sample { display: grid; }
+  .runtime-grid dt { min-height: 2lh; }
+}
+@container runtimeStatus (max-width: 300px) {
   .runtime-panel dl, .runtime-panel .runtime-services { grid-template-columns: minmax(0, 1fr); }
   .runtime-services > div + div { border-inline-start: 0; }
 }

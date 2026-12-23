@@ -62,7 +62,9 @@ main.operations-workspace { padding:var(--workspace-gutter); }
 }
 .admin-workbench .operations-workspace .operations-filters { align-items: center; }
 .admin-sidebar-tools { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--sidebar-border); }
+.admin-sidebar-tools .workspace-group-children .workspace-nav-item { padding-inline: 7px; gap: 6px; line-height: 1.35; }
 .admin-page-title { font-size: 16px; line-height: 1.35; margin: 0; overflow-wrap: anywhere; }
+.operations-workspace .admin-account-panel:not(.admin-task-panel) { container: accounts / inline-size; }
 .operations-workspace .admin-account-panel {
   display: flex;
   flex-direction: column;
@@ -89,47 +91,133 @@ main.operations-workspace { padding:var(--workspace-gutter); }
 }
 .admin-more-filters[aria-expanded=true] { background: var(--secondary); color: var(--primary); }
 .admin-advanced-filters { padding: 12px 16px; margin-bottom: 12px; border-radius: 10px; background: var(--secondary); }
-.admin-account-list .admin-account-toolbar { justify-content: flex-start; align-items: center; }
 .admin-account-refresh { margin-inline-start: auto; }
-.admin-account-list .operations-filters select { width: 6.25rem; }
-.admin-account-list .operations-filters select:lang(en) { width: 10rem; }
+/* Lay out the same controls in the same slots in both languages. */
+.admin-account-panel:not(.admin-task-panel) .admin-account-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 82px 86px;
+  align-items: center;
+  gap: 10px;
+}
+.admin-account-panel:not(.admin-task-panel) .admin-account-filters .operations-filters { display: contents; }
+.admin-account-panel:not(.admin-task-panel) .admin-account-filters :is(button, input, select) { width: 100%; max-width: none; min-width: 0; }
+.admin-account-panel:not(.admin-task-panel) .admin-account-filters button { padding-inline: 6px; }
+.admin-account-panel.admin-account-list .admin-account-filters {
+  grid-template-columns: minmax(0, 1fr) 186px 226px 82px 86px;
+}
+.admin-workbench .operations-workspace .admin-account-filters .operations-filters label:has(input, select) {
+  grid-template-columns: var(--caption, 96px) minmax(0, 1fr);
+}
+.admin-account-list .operations-filters label:nth-child(2) { --caption: 34px; }
+.admin-account-panel:not(.admin-task-panel) .admin-account-toolbar > .admin-account-filters { flex: 0 1 510px; min-width: 0; }
+.registration-list .operations-filters label { --caption: 125px; }
+.project-assignments .operations-filters label { --caption: 183px; }
+.admin-account-panel .admin-status-filters { display: grid; grid-template-columns: 58px 130px 96px 90px; }
+.project-assignments .admin-status-filters { grid-template-columns: 166px 102px 58px; }
+.admin-account-panel .admin-status-filters button { min-width: 0; padding-inline: 6px; }
+@container accounts (max-width: 930px) {
+  .admin-account-panel:not(.admin-task-panel) .admin-account-toolbar > .admin-account-filters { flex-basis: 100%; }
+  .admin-account-panel.admin-account-list .admin-account-filters {
+    grid-template-columns: minmax(0, 1fr) 154px 146px 78px 82px;
+    align-items: end;
+  }
+  .admin-workbench .operations-workspace .admin-account-list .operations-filters label:has(input, select) {
+    grid-template-columns: minmax(0, 1fr);
+    line-height: 20px;
+  }
+}
+@container accounts (max-width: 650px) {
+  .admin-account-panel:not(.admin-task-panel) .admin-account-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .admin-account-panel .operations-filters label:first-child { grid-column: 1 / -1; }
+  .admin-workbench .operations-workspace .admin-account-filters .operations-filters label:has(input, select) {
+    grid-template-columns: minmax(0, 1fr);
+    line-height: 20px;
+  }
+}
+@container accounts (max-width: 400px) {
+  .registration-list .admin-status-filters { width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .project-assignments .admin-status-filters { width: 100%; grid-template-columns: minmax(0, 1fr) 94px 52px; }
+  .project-assignments .admin-status-filters button { min-height: 54px; line-height: 1.3; }
+}
 .admin-account-panel .operations-table-scroll { flex: 1; min-height: 0; max-block-size: none; margin: 0; }
 .admin-account-panel .operations-table-scroll table { table-layout: fixed; }
 .admin-account-panel .operations-table-scroll :is(th, td) { padding: 5px 10px; text-align: center; }
 .admin-account-panel .operations-table-scroll th { padding-block: 9px; }
 .admin-account-list .operations-table-scroll select {
-  width: min(100%, 6.25rem);
+  width: min(100%, 8.75rem);
   min-height: 32px;
   padding-block: 4px;
   padding-inline: 10px 4px;
 }
-.admin-account-list .operations-table-scroll select:lang(en) { width: min(100%, 8.75rem); }
 .admin-account-panel .error-panel { margin: 0; }
 .admin-account-pager { min-height: 40px; }
 .admin-account-pager .operations-pagination { justify-content: center; margin: 0; }
+.admin-account-pager .operations-pagination button { width: 120px; padding-inline: 6px; }
+.admin-account-pager .operations-pagination span { min-width: 120px; text-align: center; }
+@container (max-width: 404px) {
+  .operations-workspace .operations-pagination { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; }
+  .operations-workspace .operations-pagination span { grid-row: 1; grid-column: 1 / -1; line-height: 20px; text-align: center; }
+  .operations-workspace .operations-pagination button { width: 100%; }
+}
 .admin-account-panel .admin-account-row-selected { background: var(--accent-surface); }
-.admin-account-list { --account-actions-width: 238px; }
-.admin-account-list:lang(en) { --account-actions-width: 368px; }
-.admin-account-list .operations-table-scroll table { min-width: 780px; }
-.admin-account-list .operations-table-scroll table:lang(en) { min-width: 1024px; }
-.admin-account-list th:nth-child(2) { width: 17%; }
-.admin-account-list th:nth-child(3) { width: 16%; }
-.admin-account-list th:nth-child(4) { width: 20%; }
-.admin-account-list th:nth-child(5) { width: calc(var(--account-actions-width) + 32px); }
+.admin-account-list .operations-table-scroll table { min-width: 0; }
+.admin-account-list .operations-table-scroll :is(th, td) { max-width: none; }
+.admin-account-list th:nth-child(2) { width: 15%; }
+.admin-account-list th:nth-child(3) { width: 14%; }
+.admin-account-list th:nth-child(4) { width: 16%; }
+.admin-account-list th:nth-child(5) { width: 398px; }
 .admin-account-actions {
-  display: grid;
-  grid-template-columns: 48px 1fr 48px 48px;
-  width: var(--account-actions-width);
-  margin-inline: auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
   gap: 6px;
 }
-.admin-account-actions:lang(en) { grid-template-columns: 56px 1fr 58px 64px; }
-.admin-account-actions .muted { grid-column: 1 / 3; }
-.admin-account-actions button { white-space: nowrap; }
-.admin-account-assist-button { grid-column: 2; }
-.admin-account-audit-button { grid-column: 3; }
-.admin-account-delete-button { grid-column: 4; color: var(--destructive); }
+.admin-account-actions button { max-width: 100%; width: 56px; }
+.admin-account-actions .admin-account-assist-button { width: 174px; }
+.admin-account-actions .admin-account-delete-button { width: 64px; }
+.admin-account-delete-button { color: var(--destructive); }
+@container accounts (max-width: 1000px) {
+  .admin-account-list th:nth-child(5) { width: 222px; }
+  .admin-account-list th:nth-child(2) { width: 150px; }
+  .admin-account-list th:nth-child(3) { width: 126px; }
+  .admin-account-actions .admin-account-assist-button { order: 1; }
+}
+@container accounts (max-width: 779px) {
+  /* Keep the header in the accessibility tree and repeat field labels in each row. */
+  .admin-account-panel > .operations-table-scroll thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .admin-account-panel > .operations-table-scroll :is(table, tbody) { display: block; width: 100%; min-width: 0; }
+  .admin-account-panel > .operations-table-scroll tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    padding: 12px;
+    gap: 10px;
+  }
+  .admin-account-panel > .operations-table-scroll tbody tr + tr { border-top: 1px solid var(--border); }
+  .admin-account-panel > .operations-table-scroll tbody td {
+    display: block;
+    padding: 0;
+    border: 0;
+    text-align: start;
+    min-width: 0;
+    max-width: none;
+  }
+  .admin-account-panel > .operations-table-scroll td:is(:first-child, :last-child),
+  .registration-list td:nth-child(2), .admin-account-list td:nth-child(4) { grid-column: 1 / -1; }
+  .admin-account-panel td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; color: var(--muted-foreground); font-size: 12px; }
+  .admin-account-list td:nth-child(4)::before { display: inline; margin-inline-end: 8px; }
+  .admin-account-list .operations-table-scroll td select { width: 100%; }
+  .admin-account-actions { justify-content: flex-start; }
+  .admin-account-pager .operations-pagination { gap: 6px; }
+  .admin-account-pager .operations-pagination button { padding-inline: 8px; }
+}
+@container accounts (max-width: 309px) {
+  .admin-account-panel > .operations-table-scroll tbody tr { grid-template-columns: minmax(0, 1fr); }
+}
 :is(.admin-account-delete-dialog, .assignment-dialog) {
   width: min(480px, calc(100% - 32px));
   max-height: calc(100dvh - 32px);
@@ -158,12 +246,6 @@ dialog.registration-details { width: min(540px, calc(100% - 32px)); overflow-wra
 @media (max-width: 760px) {
   .operations-workspace .admin-account-panel { min-height: 520px; }
 }
-@media (max-width: 640px) {
-  .admin-account-toolbar > .admin-account-filters { width: 100%; }
-  .admin-account-filters .operations-filters { display: contents; }
-  .admin-account-list .operations-filters select:lang(en),
-  .admin-account-list .operations-filters select { width: 100%; }
-}
 @media (max-width: 520px) {
   .operations-workspace .admin-account-panel { min-height: 620px; }
 }
@@ -172,11 +254,6 @@ dialog.registration-details { width: min(540px, calc(100% - 32px)); overflow-wra
 }
 .project-assignments > .operations-table-scroll {
   --action-gap: 6px;
-  --assign-width: 92px;
-  --revoke-width: 78px;
-  --history-width: 78px;
-}
-.project-assignments > .operations-table-scroll:lang(en) {
   --assign-width: 128px;
   --revoke-width: 120px;
   --history-width: 148px;
@@ -193,7 +270,7 @@ dialog.registration-details { width: min(540px, calc(100% - 32px)); overflow-wra
   min-width: calc(632px + var(--actions-width));
 }
 .project-assignments > .operations-table-scroll :is(th, td):last-child { max-width: none; }
-.project-assignments > .operations-table-scroll th:nth-child(4):lang(zh) { width: 128px; }
+.project-assignments > .operations-table-scroll th:nth-child(4) { width: 128px; }
 .project-assignments > .operations-table-scroll th:last-child { width: calc(var(--actions-width) + 32px); }
 .assignment-actions {
   display: grid;
@@ -204,11 +281,40 @@ dialog.registration-details { width: min(540px, calc(100% - 32px)); overflow-wra
 .assignment-actions button { white-space: nowrap; }
 .assignment-revoke-button { grid-column: 2; margin-inline-start: var(--action-gap); }
 .assignment-history-button { grid-column: 3; margin-inline-start: var(--action-gap); }
+@container accounts (max-width: 1060px) {
+  .project-assignments > .operations-table-scroll > table { min-width: 0; }
+  .project-assignments > .operations-table-scroll th:last-child { width: 170px; }
+  .assignment-actions { width: auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+  .assignment-actions button { margin: 0; white-space: normal; width: 142px; max-width: 100%; }
+}
 .assignment-dialog { width: min(560px, calc(100% - 32px)); }
 .assignment-history-dialog { width: min(880px, calc(100% - 32px)); }
 .assignment-history-dialog .operations-table-scroll { margin-top: 12px; max-block-size: min(32rem, 56dvh); }
 .assignment-history-dialog .operations-table-scroll table { table-layout: auto; }
 .assignment-history-dialog td[colspan] { height: 3.5rem; }
+.admin-workbench .operations-workspace .assignment-dialog form > label:has(input, textarea) {
+  grid-template-columns: 132px minmax(0, 1fr);
+}
+@media (max-width: 820px) {
+  .assignment-history-dialog .operations-table-scroll :is(table, tbody) { display: block; min-width: 0; width: 100%; }
+  .assignment-history-dialog thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .assignment-history-dialog tbody tr { display: grid; gap: 8px; padding: 12px; }
+  .assignment-history-dialog tbody tr + tr { border-top: 1px solid var(--border); }
+  .assignment-history-dialog .operations-table-scroll tbody td {
+    display: grid; grid-template-columns: minmax(0, 36%) minmax(0, 1fr); gap: 8px;
+    padding: 0; text-align: start; max-width: none; border: none;
+  }
+  .assignment-history-dialog tbody td[data-label]::before { content: attr(data-label); color: var(--muted-foreground); }
+  .assignment-history-dialog .operations-table-scroll tbody td[colspan] { display: block; height: auto; }
+}
+@media (max-width: 560px) {
+  .admin-workbench .operations-workspace .assignment-dialog form > label:has(input, textarea) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .assignment-dialog form > label > :is(input, textarea) { width: 100%; }
+  .assignment-dialog-actions, .admin-account-delete-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .assignment-dialog-actions button { white-space: normal; }
+}
 .assignment-dialog form > label, .assignment-dialog .admin-account-pager { margin-top: 12px; }
 .assignment-candidates {
   display: grid;

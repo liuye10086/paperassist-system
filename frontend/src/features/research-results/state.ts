@@ -9,6 +9,7 @@ export const readerSourceLabel=(kind:SourceKind)=>readerLabels[kind]
 export function readerSourceTitle(s:Pick<SourceItem,'source_id'|'source_kind'|'title'>,t:(v:string)=>string){
  const tail=[' / ',' · ',' '].find(sep=>s.title?.endsWith(sep+s.source_id))
  const title=tail?s.title.slice(0,-(tail.length+s.source_id.length)):s.title===s.source_id?'':s.title
+ if(s.source_kind==='bio_processed_dataset_version'&&tail&&['空间分析 / Spatial analysis','样本定量分析 / Sample quantitative analysis'].includes(title))return t(title)
  if(s.source_kind==='bio_insight_result_version'){
   const result:Record<string,string>={comparison:'差异比较结果',ora:'功能富集结果',gsea_prerank:'基因集富集结果',candidate:'候选基因结果',figure:'分析图件',integration:'联合分析结果'}
   return t(result[title]??readerLabels[s.source_kind])

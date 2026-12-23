@@ -1,3 +1,4 @@
+import AdminDateInput from './AdminDateInput'
 import ActionToast from '../../shared/components/ActionToast'
 import { useId, useState, type FormEvent } from 'react'
 import { useI18n } from '../../shared/i18n'
@@ -64,7 +65,8 @@ export default function LogFilters({ audit, linkedLabel, filters, apply, loading
       <div className="admin-filter-options">
         {audit
           ? <label>{t('操作者账号标识')}<input {...field('actor_user_id')} maxLength={128} /></label>
-          : <label>{t('HTTP 状态')}<input {...field('status')} type="number" min={100} max={599} placeholder={t('全部')} /></label>}
+          : <label>{t('HTTP 状态')}<input {...field('status')} type="number" min={100} max={599} placeholder={t('全部')}
+            onInvalid={event => { event.preventDefault(); setError('请输入 100 至 599 之间的 HTTP 状态码。') }} /></label>}
         <MoreFiltersButton expanded={expanded} controls={moreId} count={extraCount} toggle={() => setExpanded(open => !open)} />
         {(expanded || Object.keys(filters).length > 0 || error) && <button type="reset" className="button-quiet">{t('清除筛选')}</button>}
       </div>
@@ -82,7 +84,8 @@ export default function LogFilters({ audit, linkedLabel, filters, apply, loading
           : <label>{t('任务标识')}<input {...field('task_id')} maxLength={128} /></label>}
         <label>{t('用户标识')}<input {...field('user_id')} maxLength={128} /></label>
       </>}
-      {timeFields.map(({ key, type, label }) => <label key={key}>{t(label)}<input {...field(key)} type={type} /></label>)}
+      {timeFields.map(({ key, type, label }) => <label key={key}>{t(label)}<AdminDateInput {...field(key)} type={type}
+        onInvalid={event => { event.preventDefault(); setExpanded(true); setError('请填写完整的日期和时间。') }} /></label>)}
     </div>
     {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
   </form>

@@ -130,7 +130,7 @@ export default function TabularAnalysisSetup({
    <label>{t('排除特征 ID（每行一个）')}<textarea value={params.exclude_features.join('\n')} onChange={e=>update('exclude_features',lines(e.target.value))}/></label>
    <label>{t('PCA 成分数')}<input type="number" min={2} max={100} value={params.pca_components} onChange={e=>update('pca_components',Number(e.target.value))}/></label>
    <label>{t('随机 seed')}<input type="number" min={0} step={1} value={params.seed} onChange={e=>update('seed',Number(e.target.value))}/></label>
-   <label>{t('输出语言')}<select value={params.output_language} onChange={e=>update('output_language',e.target.value as 'en'|'zh-CN')}><option value="zh-CN">简体中文</option><option value="en">English</option></select></label>
+   <label>{t('输出语言')}<select value={params.output_language} onChange={e=>update('output_language',e.target.value as 'en'|'zh-CN')}><option value="zh-CN">{t('简体中文')}</option><option value="en">English</option></select></label>
   </fieldset>
   </ModuleView>
   <ModuleView id="design" title={t('实验设计')}><DesignVersionPicker key={projectId} projectId={projectId} value={designVersion} sampleIds={info?.sample_ids??[]} onChange={setDesign} disabled={blocked||!current}/><BioDesignLinks projectId={projectId}/></ModuleView>

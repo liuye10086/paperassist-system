@@ -1,7 +1,8 @@
 import { useCallback, useContext, useEffect, useId, useState, type ComponentProps } from 'react'
 import { createPortal } from 'react-dom'
 import { WorkspaceChromeContext } from '../../shared/components/WorkspaceChromeContext'
-import { useI18n } from '../../shared/i18n'
+import ActionToast from '../../shared/components/ActionToast'
+import { message, useI18n } from '../../shared/i18n'
 import { WorkspaceFrame, WorkspaceIcon } from '../projects/WorkspaceShell'
 import type { RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import AccountsPanel from './AccountsPanel'
@@ -31,6 +32,23 @@ const pageNames = {
 } as const
 type Page = keyof typeof pageNames
 
+type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+
+function validationError(field: Field) {
+  const validity = field.validity
+  if (validity.badInput) return field.type === 'number' ? '请填写有效的数字。' : '请填写完整的日期和时间。'
+  if (validity.valueMissing) return '请填写此字段。'
+  if (validity.typeMismatch && field.type === 'email') return '请填写格式正确的邮箱地址。'
+  if (validity.tooShort && 'minLength' in field) return message('请至少填写 {min} 个字符。', { min: field.minLength })
+  if (field instanceof HTMLInputElement) {
+    if (validity.rangeUnderflow) return message('请输入不小于 {min} 的值。', { min: field.min })
+    if (validity.rangeOverflow) return message('请输入不大于 {max} 的值。', { max: field.max })
+    if (validity.stepMismatch) return message('请按 {step} 的步长输入数值。', { step: field.step || 1 })
+    if (validity.patternMismatch && field.name === 'hash') return '请填写 64 位十六进制 SHA-256 值。'
+  }
+  return '请按要求填写此字段。'
+}
+
 const primaryPages = [['accounts', 'home'], ['reviews', 'file'], ['permissions', 'files'], ['billing', 'receipt']] as const
 const toolPages = ['mail', 'tasks', 'usage', 'logs', 'configurations', 'storage', 'runtime'] as const
 
@@ -52,10 +70,12 @@ export default function AdminWorkspace({ userId, active, onForbidden, onProject,
   const rememberAddress = !onProject
   const [page, setPage] = useState<Page>(() => rememberAddress ? addressPage() : 'accounts')
   const [visited, setVisited] = useState<Page[]>([page])
+  const [validation, setValidation] = useState<{ field: Field; error: string } | null>(null)
   const [toolsOpen, setToolsOpen] = useState(() => toolPages.some(value => value === page))
   const [logLink, setLogLink] = useState({ auditTarget: '', taskId: '', linkLabel: '', linkIntent: 0 })
 
   const showPage = useCallback((next: Page) => {
+    setValidation(null)
     setPage(next)
     setVisited(pages => pages.includes(next) ? pages : [...pages, next])
     if (toolPages.some(value => value === next)) setToolsOpen(true)
@@ -111,7 +131,20 @@ export default function AdminWorkspace({ userId, active, onForbidden, onProject,
   return <div hidden={!active}>
     {active && chrome?.navigation && createPortal(pageHeading, chrome.navigation)}
     <WorkspaceFrame className="admin-workbench" homeLabel="返回账号管理" onHome={() => selectPage('accounts')} navigation={renderNavigation}>
-      <div className="operations-workspace">
+      <div className="operations-workspace" onInvalid={event => {
+        // Keep native constraint checks, but use the application language for the first error.
+        if (event.defaultPrevented) return
+        const field = event.target
+        if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement)) return
+        event.preventDefault()
+        if (field.form && field !== field.form.querySelector('input:invalid, select:invalid, textarea:invalid')) return
+        field.focus()
+        setValidation({ field, error: validationError(field) })
+      }} onInput={() => { if (validation) setValidation(null) }}>
+        {validation && createPortal(
+          <ActionToast tone="error" onDismiss={() => setValidation(null)}>{t(validation.error)}</ActionToast>,
+          validation.field.closest('dialog') ?? document.body,
+        )}
         {!chrome?.navigation && pageHeading}
         {visited.includes('reviews') && <div hidden={!shown('reviews')}><RegistrationQueuePanel onForbidden={onForbidden} active={shown('reviews')} /></div>}
         {visited.includes('accounts') && <div hidden={!shown('accounts')}><AccountsPanel {...shared} userId={userId} active={shown('accounts')} onAudit={(id, email) => openLogs(id, '', email)} /></div>}

@@ -156,7 +156,7 @@ function SettingsForm({ original, onForbidden, registerLeaveGuard, saved, reload
           {channel.enabled && channel.mode === 'automatic' && !configured && <p className="billing-warning">{t('当前环境尚未配置自动支付。')}</p>}
         </div>
       })}</div>
-      <p className="muted">{t('人工收款可复用同一张图片，请自行核对收款渠道和金额。支持 PNG 或 JPEG，单张不超过 512 KB 和 900 万像素。')}</p>
+      <p className="muted admin-pricing-note">{t('人工收款可复用同一张图片，请自行核对收款渠道和金额。支持 PNG 或 JPEG，单张不超过 512 KB 和 900 万像素。')}</p>
       <div className="admin-billing-products">
         {base.products.map((original, i) => <FixedProduct key={original.code} value={current.products[i]} original={original}
           change={patch => changeProduct(i, patch)} reading={trackRead} />)}
@@ -194,7 +194,7 @@ function ModelPrices({ active, onForbidden, registerLeaveGuard }: AdminProps) {
   useDraftLeaveGuard(registerLeaveGuard, draft !== priceInputs, busy, false)
   return <section>
     <h3>{t('模型与工具单价')}</h3>
-    <p className="muted">{t('模型单价按每百万 Token 的微美元数填写，工具单价按每次调用的微美元数填写。留空表示未知。新版只影响后续调用。')}</p>
+    <p className="muted admin-pricing-note">{t('模型单价按每百万 Token 的微美元数填写，工具单价按每次调用的微美元数填写。留空表示未知。新版只影响后续调用。')}</p>
     <form className="admin-billing-form" onChange={() => setSaved(false)} onSubmit={event => {
       event.preventDefault()
       const prices = Object.fromEntries(priceKeys.map(key => [key, draft[key] === '' ? null : Number(draft[key])]))

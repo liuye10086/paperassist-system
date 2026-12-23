@@ -28,9 +28,9 @@ const thesisFigure = {id:'saved-figure', title:'登记流程正图', revision:1,
   preview_url:'/api/v1/projects/p1/thesis-figures/saved-figure/members/png/download'}
 
 function open(projectType: 'sci' | 'thesis', params: Record<string, string>, review = false, thesisFigures?: boolean,
-  { noCurrentDraft = false, assemblies = false, pendingAssembly = false, resources = 'stale' } = {}) {
+  { noCurrentDraft = false, assemblies = false, pendingAssembly = false, resources = 'stale', english = false } = {}) {
   const project = { id: 'p1', name: 'Test', project_type: projectType, research_topic: 'Topic', file_count: 0,
-    default_output_language: 'zh-CN', created_at: '2026-11-22T10:00:00Z', updated_at: '2026-11-22T10:00:00Z' }
+    default_output_language: english ? 'en' : 'zh-CN', created_at: '2026-11-22T10:00:00Z', updated_at: '2026-11-22T10:00:00Z' }
   const template = {id:'frontiers-genetics-research-v1', name:'Frontiers in Genetics · Original Research', article_type:review?'narrative_review':'research',
     source_url:'https://www.frontiersin.org/journals/genetics/for-authors/article-types', sections:[
       {id:'title',en:'Title',zh:'标题'},{id:'abstract',en:'Abstract',zh:'摘要'},{id:'introduction',en:'Introduction',zh:'引言'},
@@ -321,6 +321,23 @@ it('loads SCI settings alongside a repeat draft check, but opens only the latest
   expect(screen.queryByRole('button', {name:'补充 SCI 建项资料'})).toBeNull()
   finish(Response.json({draft:{manuscript_id:'paper', revision:5, request_id:'latest'}}))
   expect((await screen.findByRole('region', {name:'修改对话'})).textContent).toBe('latest')
+})
+
+it('collapses Chinese headings only on English projects, retaining edits and revealing required titles', async () => {
+  setLocale('en')
+  open('sci', {step:'sci-template'}, false, undefined, {english:true})
+  await screen.findByDisplayValue('Abstract')
+  expect(screen.queryByDisplayValue('摘要')).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:'Show Chinese headings'}))
+  const abstract = screen.getByDisplayValue('摘要')
+  expect(abstract.title).toBe('Chinese title for item 2')
+  fireEvent.change(abstract, {target:{value:'我的摘要'}})
+  fireEvent.click(screen.getByRole('button', {name:'Hide Chinese headings'}))
+  expect(screen.queryByDisplayValue('我的摘要')).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:'Add chapter'}))
+  expect(screen.getByDisplayValue('我的摘要')).toBeTruthy()
+  expect(screen.getByRole('button', {name:'Hide Chinese headings'})).toHaveProperty('disabled',true)
+  expect(screen.getByLabelText('Chinese title for item 7')).toHaveProperty('value','')
 })
 
 it('labels SCI template actions in English for a Chinese-output project', async () => {

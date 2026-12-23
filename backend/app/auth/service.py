@@ -17,6 +17,9 @@ from app.auth.config import settings
 from app.auth.revocations import invalidate_recovery_codes, revoke_sessions, session_expiry_reason
 
 
+DEFAULT_UI_LANGUAGE = "en"
+
+
 class AccountValidationError(ValueError):
     pass
 
@@ -61,7 +64,7 @@ def _create(email, password, role, bootstrap, operator=None):
     email = normalize_email(email)
     role = canonical_role(role)
     hashed = password_hash(password)
-    result = dict(id=str(uuid4()), email=email, role=role, ui_language="zh-CN")
+    result = dict(id=str(uuid4()), email=email, role=role, ui_language=DEFAULT_UI_LANGUAGE)
     with auth_connection(write=True) as db:
         ensure_schema_current(db)
         if bootstrap and db.execute("SELECT id FROM users LIMIT 1").fetchone():
@@ -70,8 +73,9 @@ def _create(email, password, role, bootstrap, operator=None):
             raise AccountValidationError("邮箱已存在。")
         now = time.time()
         db.execute(
-            "INSERT INTO users (id,email,password_hash,role,active,created_at,updated_at) VALUES (%s,%s,%s,%s,true,%s,%s)",
-            (result["id"], email, hashed, role, now, now),
+            "INSERT INTO users (id,email,password_hash,role,active,ui_language,created_at,updated_at) "
+            "VALUES (%s,%s,%s,%s,true,%s,%s,%s)",
+            (result["id"], email, hashed, role, result["ui_language"], now, now),
         )
         from app.domain.admin_operations import audit_account
         from app.domain.storage_governance.service import initialize_policy

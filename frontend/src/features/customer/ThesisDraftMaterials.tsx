@@ -13,6 +13,7 @@ export default function ThesisDraftMaterials({candidates,requirements,material,o
   const {t} = useI18n()
   const school = candidates.thesis, plan = candidates.paper_plan
   const general = school?.confirmation_id === generalThesisOutline
+  const chapterTitle = (title:string) => general ? t(title) : title
   const directory = general ? [] : school?.template_source_filenames?.length ? school.template_source_filenames :
     requirements?.template?.name ? [requirements.template.name] : []
   const files = new Map(material.sources.map(s => [s.file_id, parsedMaterialLabel(s) ?? s.label]))
@@ -29,7 +30,7 @@ export default function ThesisDraftMaterials({candidates,requirements,material,o
         {directory.map((name, i) => <p key={i} className="muted">{name}</p>)}
         {school && chapters && <ol className="thesis-generation-chapters" role="list" aria-label={outlineLabel} tabIndex={0}>
           {school.chapters.map(row => <li key={row.id} style={{paddingInlineStart:(row.level - 1) * .8 + 'rem'}}>
-            {row.title}{notes.get(row.id) && <p>{notes.get(row.id)}</p>}
+            {chapterTitle(row.title)}{notes.get(row.id) && <p>{notes.get(row.id)}</p>}
           </li>)}
         </ol>}
       </section>}
@@ -44,7 +45,7 @@ export default function ThesisDraftMaterials({candidates,requirements,material,o
       </section>}
     </div>
     {school && chapters?.map((chapter,index) => material.chapterQuestions.has(chapter.chapter_id) && <label className="thesis-purpose"
-      key={chapter.chapter_id}>{school.chapters[index].title}<select disabled={locked} value={chapter.purpose}
+      key={chapter.chapter_id}>{chapterTitle(school.chapters[index].title)}<select disabled={locked} value={chapter.purpose}
         onChange={event => onChange(school.confirmation_id + '/' + chapter.chapter_id,event.target.value as SchoolPurpose)}>
         <option value="">{t('选择章节用途')}</option>
         {schoolPurposes.map(p => <option key={p} value={p}>{t(purposeLabels[p])}</option>)}
@@ -53,7 +54,7 @@ export default function ThesisDraftMaterials({candidates,requirements,material,o
     {material.resultChoices && <label className="thesis-purpose">{t('已有结果属于哪个章节？')}
       <select disabled={locked} value={resultChapter} onChange={e => onResultChapter(e.target.value)}>
         <option value="">{t('请选择章节')}</option>
-        {school?.chapters.filter(c => material.resultChoices?.has(c.id)).map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+        {school?.chapters.filter(c => material.resultChoices?.has(c.id)).map(c => <option key={c.id} value={c.id}>{chapterTitle(c.title)}</option>)}
       </select></label>}
   </section>
 }

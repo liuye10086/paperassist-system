@@ -1,11 +1,31 @@
 import {useState} from 'react'
-import {cleanup,fireEvent,render,screen} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
+import {setLocale} from '../../shared/i18n'
 import AnalysisRequestOptions from './AnalysisRequestOptions'
 import DesignForm from './DesignForm'
 import {emptyDesign,emptyRequirement} from './state'
 import type {Content} from './contracts'
 afterEach(cleanup)
+
+it('shows generated experiment labels in the interface language without rewriting the analyst draft',()=>{
+ const custom={id:'experiment_1',data_type:'流式细胞术示例'}
+ const change=vi.fn()
+ function Form(){
+  const [value,setValue]=useState<Content>({...emptyDesign(),experiments:[custom]})
+  return <DesignForm mode="assignedDesign" value={value} onChange={v=>{change(v);setValue(v)}}/>
+ }
+ setLocale('en')
+ render(<Form/>)
+ fireEvent.click(screen.getByRole('button',{name:'Add Flow cytometry'}))
+ expect(screen.getAllByLabelText<HTMLInputElement>('Data type').map(el=>el.value)).toEqual([custom.data_type,'Flow cytometry'])
+ const tech=screen.getAllByLabelText<HTMLTextAreaElement>('Technology')[1]
+ expect(tech.value).toBe('Flow cytometry')
+ expect(change.mock.calls[0][0].experiments[1]).toMatchObject({data_type:'流式细胞术',technology:{value:'流式细胞术'}})
+ act(()=>setLocale('zh-CN'))
+ expect(tech.value).toBe('流式细胞术')
+ expect(change).toHaveBeenCalledTimes(1)
+})
 
 it('browses research depth without changing requirements and preserves selections across levels',()=>{
  const change=vi.fn();let latest:Content=emptyRequirement()

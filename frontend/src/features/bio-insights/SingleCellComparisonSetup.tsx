@@ -75,6 +75,11 @@ function FixedCellComparison({projectId,config,onChange,sources,active=true,chos
  const labels=cellLabelChoices(ids,labelNames,t).sort((a,b)=>a.label.localeCompare(b.label,locale,{numeric:true}))
  const labelIds=strings(selection.label_ids),conditions=[...new Set(rows.filter(r=>r.retained!==false&&r.condition).map(r=>String(r.condition)))].sort(),overview=compositionOverview(rows,selection.processed_source_id,[num,den],labelIds)
  const selectedNum=selectedSingleCellRows(rows,selection,num),selectedDen=selectedSingleCellRows(rows,selection,den)
+ function conditionCounts(condition:string,selected:Observation[]){
+  return t('{condition} · 细胞 n = {cells} · 已知供者 n = {donors}',{
+   condition,cells:selected.length,donors:new Set(selected.map(row=>row.donor).filter(Boolean)).size,
+  })
+ }
  function condition(side:'numerator'|'denominator',value:string){
   const updated={...config,mapping_confirmed:false,independence_confirmed:false}
   onChange(composition?{...updated,[side]:value}:{...updated,contrasts:contrasts.map(c=>({...c,[side]:{label:value,observation_keys:[]}}))})
@@ -87,8 +92,8 @@ function FixedCellComparison({projectId,config,onChange,sources,active=true,chos
   {t(error?'重试读取细胞、标签与供者':data?'刷新细胞、标签与供者':'读取细胞、标签与供者')}
  </button>
  {busy&&<p role="status">{t('正在读取固定来源……')} <button type="button" onClick={cancel}>{t('取消等待')}</button></p>}
- {error&&<p role="alert">{error}</p>}
- <fieldset><legend>{locale==='en'?'Choose manual labels':'选择人工标签'}</legend>
+ {error&&<p role="alert">{t(error)}</p>}
+ <fieldset><legend>{t('选择人工标签')}</legend>
  {annotation&&<p title={annotation.id}>{t('固定人工注释版本')} · {annotation.name} · {t('第 {number} 版',{number:annotation.version})}</p>}
  <CellLabelDetails labels={labels} rows={rows}/>
  <PagedList items={labels}>{page=>page.map(({id,label})=>
@@ -98,8 +103,8 @@ function FixedCellComparison({projectId,config,onChange,sources,active=true,chos
  <Toggle label="研究者已确认所选标签身份" value={selection.labels_confirmed===true} onChange={v=>updateSelection({...selection,labels_confirmed:v})}/><Field label="人工标签依据" type="textarea" value={text(selection.label_basis)} onChange={v=>updateSelection({...selection,label_basis:v})}/>
  {composition&&config.mode==='descriptive'&&conditions.length===1&&<p>{t('当前仅有一个条件；将分子条件与分母条件选择为同一条件即可描述其组成。')}</p>}
  <div className="insight-grid">{([['numerator','分子条件',num],['denominator','分母条件',den]] as const).map(([side,label,value])=><Field key={side} label={label} value={value} onChange={v=>condition(side,v)}><option value="">{t('请选择')}</option>{[...new Set([...conditions,...(value?[value]:[])])].map(c=><option key={c} value={c}>{c}</option>)}</Field>)}</div>
- {composition?<>{config.mode==='descriptive'&&num&&num===den&&<p className="warning-panel">{t('单条件组成描述；相同条件只计数一次，不计算组间差值、比值或 P 值。')}</p>}<p>{t('分母为所选条件内全部保留细胞，每个细胞计入一次；其他已分配标签、unknown、uncertain、conflict 和 unlabeled 均保留。')}</p>{data&&num&&den&&<><p>分母细胞 n = {overview.totalCells} · 已知供者 n = {overview.donors} · 供者未知细胞 n = {overview.unknownDonorCells}</p><p>{Object.entries(overview.categories).map(([key,n])=>`${key}: ${n}`).join(' · ')}</p></>}<ConfigField {...{config,onChange}} name="mode" label="统计路径" options={{descriptive:'仅描述供者组成',donor_unpaired:'独立供者非配对 propeller',donor_paired:'供者配对 propeller'}}/>{config.mode==='descriptive'&&<p className="warning-panel">{t('供者组成仅描述；不生成 P 值，不将候选标签解释为已确认细胞身份。')}</p>}</>:<><ConfigField {...{config,onChange}} name="mode" label="统计路径" options={{donor_unpaired:'独立供者非配对 pseudobulk / PyDESeq2',donor_paired:'供者配对 pseudobulk / PyDESeq2'}}/><p>{t('以原整数 counts 按供者聚合；固定条件与已分配标签的交集，服务端重新核验。')}</p>
- {data&&labelIds.length>0&&conditions.includes(num)&&conditions.includes(den)&&<p>{num} · 细胞 n = {selectedNum.length} · 已知供者 n = {new Set(selectedNum.map(r=>r.donor).filter(Boolean)).size} / {den} · 细胞 n = {selectedDen.length} · 已知供者 n = {new Set(selectedDen.map(r=>r.donor).filter(Boolean)).size}</p>}
+ {composition?<>{config.mode==='descriptive'&&num&&num===den&&<p className="warning-panel">{t('单条件组成描述；相同条件只计数一次，不计算组间差值、比值或 P 值。')}</p>}<p>{t('分母为所选条件内全部保留细胞，每个细胞计入一次；其他已分配标签、unknown、uncertain、conflict 和 unlabeled 均保留。')}</p>{data&&num&&den&&<><p>{t('分母细胞 n = {cells} · 已知供者 n = {donors} · 供者未知细胞 n = {unknown}',{cells:overview.totalCells,donors:overview.donors,unknown:overview.unknownDonorCells})}</p><p>{Object.entries(overview.categories).map(([key,n])=>`${key}: ${n}`).join(' · ')}</p></>}<ConfigField {...{config,onChange}} name="mode" label="统计路径" options={{descriptive:'仅描述供者组成',donor_unpaired:'独立供者非配对 propeller',donor_paired:'供者配对 propeller'}}/>{config.mode==='descriptive'&&<p className="warning-panel">{t('供者组成仅描述；不生成 P 值，不将候选标签解释为已确认细胞身份。')}</p>}</>:<><ConfigField {...{config,onChange}} name="mode" label="统计路径" options={{donor_unpaired:'独立供者非配对 pseudobulk / PyDESeq2',donor_paired:'供者配对 pseudobulk / PyDESeq2'}}/><p>{t('以原整数 counts 按供者聚合；固定条件与已分配标签的交集，服务端重新核验。')}</p>
+ {data&&labelIds.length>0&&conditions.includes(num)&&conditions.includes(den)&&<p>{conditionCounts(num,selectedNum)} / {conditionCounts(den,selectedDen)}</p>}
  <button type="button" disabled={busy||num===den||!selectedNum.length||!selectedDen.length} onClick={freeze}>{t('固定同类型条件交集')}</button>
  {current&&(current.numerator.observation_keys.length>0||current.denominator.observation_keys.length>0)&&<p>{t('已固定细胞')} · {current.numerator.label}: {current.numerator.observation_keys.length} / {current.denominator.label}: {current.denominator.observation_keys.length}</p>}<div className="insight-grid"><ConfigField {...{config,onChange}} name="species_taxon_id" label="物种 taxonomy ID" type="number" min={1}/><ConfigField {...{config,onChange}} name="namespace" label="特征 ID 命名空间"/><ConfigField {...{config,onChange}} name="reference_version" label="参考／基因 ID 版本"/><ConfigField {...{config,onChange}} name="minimum_total_counts" label="聚合总 counts 预过滤门槛" type="number" min={1}/></div><Toggle label="本次标签基于同一表达数据（探索性限制）" value={config.data_driven_grouping===true} onChange={v=>onChange({...config,data_driven_grouping:v})}/></>}
  {composition&&<SingleCellPlotSize {...{config,onChange}} composition/>}

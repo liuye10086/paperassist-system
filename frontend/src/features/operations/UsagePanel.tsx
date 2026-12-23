@@ -64,7 +64,7 @@ export default function UsagePanel({ admin, onForbidden, active = true, register
   const scope = t('统计口径与范围')
   const combined = t('综合汇总包含所有来源；真实供应商支出请单独查看已证实真实调用。')
 
-  return <section className={admin ? 'admin-report-panel' : 'usage-layered-panel'} hidden={!active} aria-label={t('用量统计')}>
+  return <section className={admin ? 'admin-report-panel admin-usage-panel' : 'usage-layered-panel'} hidden={!active} aria-label={t('用量统计')}>
     {admin ? <div className="admin-account-toolbar usage-navigation">
       {tabs}
       {data && <DetailDialog title={scope} trigger={scope} disabled={read.loading} className="usage-scope-dialog">

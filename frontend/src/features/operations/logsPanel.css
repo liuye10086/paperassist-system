@@ -1,22 +1,27 @@
-.admin-logs-panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.admin-logs-panel { display: grid; grid-template-columns: minmax(0, 1fr) 148px; }
 .admin-logs-panel .log-page { display: contents; }
 .admin-logs-panel :is(.log-records, .usage-metrics) { grid-column: 1 / -1; }
 .admin-logs-panel .log-coverage { align-self: center; margin-bottom: 16px; }
-.log-coverage .detail-trigger { border-color: transparent; }
+.log-coverage .detail-trigger { border-color: transparent; width: 148px; }
 .log-filters { margin-bottom: 12px; }
-.log-filters .admin-account-toolbar { align-items: center; }
 .log-filters :is(button, input) { font-size: 13px; }
-.log-filters input[name=status] { width: 106px; }
-.log-filters input[name=actor_user_id] { width: 175px; }
-.log-filters .admin-search-fields input[type=search] { width: 214px; }
+.admin-logs-panel .log-filters .admin-filter-options:not(.admin-advanced-filters) label {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  width: 190px;
+}
+.admin-logs-panel .audit-records .log-filters .admin-filter-options:not(.admin-advanced-filters) label {
+  grid-template-columns: 109px minmax(0, 1fr);
+  width: 252px;
+}
+.log-filters :is(input[name=status], input[name=actor_user_id]) { width: 100%; }
 .log-filters .admin-advanced-filters {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px 18px;
   margin: 12px 0 0;
 }
-.log-filters .admin-advanced-filters label { white-space: nowrap; }
-.log-filters .admin-advanced-filters input { flex: 1; width: 0; }
+.audit-records .log-filters .admin-advanced-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .log-filters .error-panel { margin: 12px 0 0; }
 .admin-logs-panel .log-records .operations-table-scroll {
   max-block-size: clamp(305px, calc(100dvh - var(--topbar-height) - 265px), 640px);
@@ -27,12 +32,10 @@
 .admin-logs-panel .log-records .operations-table-scroll :is(td, th) { padding-inline: 8px; }
 .admin-logs-panel .log-records .operations-table-scroll th { font-weight: 600; }
 .admin-logs-panel .request-records table { min-width: 750px; }
-.admin-logs-panel .request-records table:lang(en) { min-width: 960px; }
 .request-records th:first-child { width: 17%; }
 .request-records th:nth-child(3), .request-records th:nth-child(5) { width: 10%; }
 .request-records th:nth-child(4) { width: 12%; }
-.admin-logs-panel .request-records .operations-table-scroll th:last-child { width: 216px; }
-.admin-logs-panel .request-records .operations-table-scroll th:last-child:lang(en) { width: 262px; }
+.admin-logs-panel .request-records .operations-table-scroll th:last-child { width: 262px; }
 .admin-logs-panel .request-records .operations-table-scroll td:not([colspan]) { padding-block: 6px; }
 .admin-logs-panel .log-error {
   color: var(--destructive);
@@ -55,13 +58,13 @@
   gap: 10px;
 }
 .log-actions button.copy-reference { max-width: 100%; min-width: 0; }
-.admin-logs-panel .audit-records table { min-width: 870px; }
-.admin-logs-panel .audit-records table:lang(en) { min-width: 1160px; }
-.audit-records th:first-child { width: 17%; }
-.audit-records th:nth-child(2) { width: 16%; }
-.audit-records th:nth-child(3) { width: 19%; }
+.admin-logs-panel .audit-records table { min-width: 750px; }
+.audit-records th:first-child { width: 15%; }
+.audit-records th:nth-child(2) { width: 14%; }
+.audit-records th:nth-child(3) { width: 16%; }
 .audit-records td:is(:nth-child(2), :nth-child(3)) { overflow-wrap: anywhere; }
 .audit-records th:is(:nth-child(4), :nth-child(5)) { width: 13%; }
+.admin-logs-panel .audit-records .operations-table-scroll th:last-child { width: 130px; }
 .audit-records .operations-reason { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .audit-state { display: inline-block; border-radius: 8px; padding: 4px 8px; line-height: 1.5; }
 .log-absent, .audit-state[data-current=false] { color: var(--muted-foreground); }
@@ -84,19 +87,18 @@ dialog.log-details, dialog.log-coverage-dialog { width: min(560px, 94vw); }
 .log-details .http-status { margin-inline-start: 8px; }
 .log-references { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 @container adminReport (max-width: 1080px) {
+  .admin-logs-panel .request-records .operations-table-scroll th:last-child { width: 144px; }
+  .log-actions { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .log-filters .admin-advanced-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-logs-panel .log-filters .admin-account-toolbar,
   .admin-logs-panel .log-filters .admin-filter-options,
   .admin-logs-panel .log-filters .admin-search-fields { gap: 8px; }
   .log-filters button { padding-inline: 10px; }
-  .log-filters input[name=actor_user_id], .log-filters .admin-search-fields input[type=search] { width: 150px; }
   .admin-logs-panel .log-records .operations-table-scroll :is(td, th) { padding-inline: 5px; }
   .audit-state { padding-inline: 4px; }
-  .admin-logs-panel .audit-records .operations-table-scroll th:last-child:lang(zh) { width: 106px; }
 }
 @container adminReport (max-width: 760px) {
-  .admin-logs-panel .log-records .operations-table-scroll table:lang(en),
-  .admin-logs-panel .log-records .operations-table-scroll table:lang(zh) { min-width: 0; }
+  .admin-logs-panel .log-records .operations-table-scroll table { min-width: 0; }
   .admin-logs-panel .log-records .operations-table-scroll tr td:not([colspan]) { padding: 0; }
   .admin-logs-panel .log-records .operations-table-scroll,
   .admin-logs-panel .log-records:has(.admin-more-filters[aria-expanded=true]) .operations-table-scroll { max-block-size: none; }
@@ -116,13 +118,13 @@ dialog.log-details, dialog.log-coverage-dialog { width: min(560px, 94vw); }
   .admin-logs-panel > .usage-navigation { grid-column: 1 / -1; margin-bottom: 10px; }
   .admin-logs-panel .usage-navigation .usage-view-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; display: grid; }
   .admin-logs-panel .log-coverage { grid-column: 1 / -1; justify-self: end; margin-bottom: 8px; }
-  .log-filters .admin-advanced-filters { grid-template-columns: minmax(0, 1fr); }
+  .admin-logs-panel .log-filters .admin-advanced-filters { grid-template-columns: minmax(0, 1fr); }
   .log-filters :is(.admin-filter-options, .admin-search-fields) { width: 100%; }
   .log-filters .admin-account-toolbar label { flex: 1 1 auto; white-space: nowrap; }
-  .log-filters .admin-account-toolbar .admin-search-fields label,
   .audit-records .log-filters .admin-account-toolbar .admin-filter-options label { flex-basis: 100%; }
-  .log-filters .admin-account-toolbar label input[name] { flex: 1; width: 0; }
-  .log-filters .admin-search-fields button { flex: 1; }
   .log-filters .admin-filter-options input[name=status] { min-width: 66px; }
   .log-filters button { padding-inline: 6px; }
+}
+@container adminReport (max-width: 340px) {
+  .admin-logs-panel .usage-navigation .usage-view-tabs button { min-height: 54px; padding: 5px 2px; }
 }

@@ -26,7 +26,7 @@ export default function ModelResults({result:r}:{result:ModelResult}){
  return <div>
  <p>{t('纳入 {count} 条完整观察；排除 {excluded} 行。',{count:r.check.valid_count,excluded:r.check.excluded_count})}</p>
  {r.result_type==='regression' && <>
-   <p>{t('残差自由度')}：{r.statistics.df_residual} · {t('参数数（含截距）')}：{r.statistics.p}</p>
+   <p>{t('残差自由度')}{t('：')}{r.statistics.df_residual} · {t('参数数（含截距）')}{t('：')}{r.statistics.p}</p>
    {table('回归效应（普通 95% 区间）',
      ['效应项','系数 β','标准误','检验统计量','P','95% 置信区间',...(r.selection.method==='logistic'?['优势比 OR','OR 95% 区间']:[])],
      r.statistics.coefficients, c=>[
@@ -45,8 +45,8 @@ export default function ModelResults({result:r}:{result:ModelResult}){
    </>}</dl>
    <section className="analysis-detail">
      <h3>{t('模型诊断')}</h3>
-     <p>{t('秩 / 条件数 / 收敛')}：{r.statistics.diagnostics.rank} / {n(r.statistics.diagnostics.condition_number)} / {t(r.statistics.diagnostics.converged?'是':'否')}</p>
-     {r.statistics.diagnostics.gradient_max!==null && <p>{t('最大梯度')}：{n(r.statistics.diagnostics.gradient_max)}</p>}
+     <p>{t('秩 / 条件数 / 收敛')}{t('：')}{r.statistics.diagnostics.rank} / {n(r.statistics.diagnostics.condition_number)} / {t(r.statistics.diagnostics.converged?'是':'否')}</p>
+     {r.statistics.diagnostics.gradient_max!==null && <p>{t('最大梯度')}{t('：')}{n(r.statistics.diagnostics.gradient_max)}</p>}
      {r.selection.method==='logistic' && <p>{t('Logistic 杠杆值和 Cook 距离未计算；空值不代表无影响观察。')}</p>}
      <DetailDialog title={t('逐行模型诊断')} trigger={t('逐行模型诊断')}>
        {table('逐行模型诊断',['来源行','拟合值','残差','杠杆值','Cook 距离'],r.row_audit.included_rows,(row,i)=>{
@@ -59,7 +59,7 @@ export default function ModelResults({result:r}:{result:ModelResult}){
  </>}
  {r.result_type==='roc' && <>
    <p>AUC = {n(r.statistics.auc)} · {t('阳性')} {r.statistics.positive_n} · {t('阴性')} {r.statistics.negative_n}</p>
-   <p>{t('普通 95% 置信区间')}：{r.statistics.confidence_interval.low===null ? notice(r.statistics.confidence_interval.reason) : `[${n(r.statistics.confidence_interval.low)}, ${n(r.statistics.confidence_interval.high)}]`}</p>
+   <p>{t('普通 95% 置信区间')}{t('：')}{r.statistics.confidence_interval.low===null ? notice(r.statistics.confidence_interval.reason) : `[${n(r.statistics.confidence_interval.low)}, ${n(r.statistics.confidence_interval.high)}]`}</p>
    <DetailDialog title={t('ROC 阈值与曲线数据')} trigger={t('ROC 阈值与曲线数据')}>
      {table('ROC 曲线数据',['阈值','灵敏度','特异度','假阳性率'],r.statistics.points,p=>[
        p.threshold===null ? t(p.threshold_kind==='above_all'?'高于全部评分（端点）':'低于全部评分（端点）') : n(p.threshold),

@@ -1,4 +1,5 @@
-import { apiError, message } from '../../shared/i18n'
+import { apiError } from '../../shared/i18n'
+import { preparedRangeNotice } from '../../shared/i18n/workflowMessages'
 import type {PlanIssue} from './analysisPlanApi'
 import type {AnalysisSelection} from '../analysis/analysisSelection'
 
@@ -76,6 +77,5 @@ export function resolutionDescription(code:string,resolution:string,selection?:A
 export function limitationDescription(value: string, selection?:AnalysisSelection): string {
   if (longPairs(selection) && value==='差值方向为第一组减第二组；配对为前测减后测。') return '差值按已选时点的顺序计算，第一个时点减第二个时点。'
   if (limitations.has(value)) return value
-  const prepared = /^分析使用已确认整理版本的 ([A-Z]+[1-9][0-9]*:[A-Z]+[1-9][0-9]*) 区域，保留区域内空行；普通小数采用 binary64，可能存在浮点误差。$/.exec(value)
-  return prepared ? message('分析使用已确认整理版本的 {range} 区域，保留区域内空行；普通小数采用 binary64，可能存在浮点误差。', { range: prepared[1] }) : '还有未识别的数据检查限制，请重新读取分析计划。'
+  return preparedRangeNotice(value) ?? '还有未识别的数据检查限制，请重新读取分析计划。'
 }

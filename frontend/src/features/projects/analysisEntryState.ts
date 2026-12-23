@@ -1,4 +1,5 @@
 import type {ProjectFile} from '../files/fileLibraryApi'
+import {translateForLocale,type Locale} from '../../shared/i18n'
 import type {MaterialRef,Version} from '../research-intake/contracts'
 import type {AnalysisNavigation} from './analysisViews'
 import {materialPurposes} from '../research-intake/state'
@@ -80,29 +81,31 @@ export function filePreparation(file:ProjectFile,imports:EntryImport[]=[]):Pick<
  return {kind,ready:file.parse_status==='parsed'&&kind==='table',label:labels[file.parse_status]}
 }
 const purposes:Record<string,string[]>={qc:['raw_data'],differential:['raw_data'],multiomics:['raw_data'],validation:['raw_data','existing_results'],enrichment:['existing_results'],candidates:['existing_results'],evidence:['existing_results','protocol','other'],visualization:['existing_results','figures'],delivery:['existing_results','figures','protocol']}
-export function entrySources(version:Version,kind:string,files:ProjectFile[],imports:EntryImport[]=[]):EntrySource[]{
+export function entrySources(version:Version,kind:string,files:ProjectFile[],imports:EntryImport[]=[],locale?:Locale):EntrySource[]{
+ const label=(text:string)=>locale?translateForLocale(text,locale):text
  const refs=[...(version.material_refs??[])]
  for(const item of (version.content.material_checklist??[]) as MaterialRef[]){if(!refs.some(ref=>ref.purpose===item.purpose))refs.push(item)}
  return refs.filter(ref=>!purposes[kind]||purposes[kind].includes(ref.purpose)).map((ref,index)=>{
-  const base={key:`pending:${index}`,label:ref.note||materialPurposes.find(([key])=>key===ref.purpose)?.[1]||ref.purpose,status:'待补充材料关联',ready:false,kind:'missing' as const,purpose:ref.purpose}
+  const purpose=materialPurposes.find(([key])=>key===ref.purpose)?.[1]
+  const base={key:`pending:${index}`,label:ref.note||(purpose?label(purpose):ref.purpose),status:'待补充材料关联',ready:false,kind:'missing' as const,purpose:ref.purpose}
   if(ref.availability!=='provided')return {...base,status:ref.availability==='none'?'尚无材料':'待补充材料'}
   if(ref.file_id){
    const file=files.find(f=>f.id===ref.file_id)
-   if(!file)return {...base,key:'file:'+ref.file_id,label:'关联文件',fileId:ref.file_id,status:'来源不可用，请重新核对材料关联'}
+   if(!file)return {...base,key:'file:'+ref.file_id,label:label('关联文件'),fileId:ref.file_id,status:'来源不可用，请重新核对材料关联'}
    const state=filePreparation(file)
    return {...base,key:'file:'+file.id,label:file.filename,fileId:file.id,kind:state.kind,ready:state.ready,status:state.label}
   }
   if(ref.bio_dataset_version_id){
    const source=version.material_sources?.find(s=>s.bio_dataset_version_id===ref.bio_dataset_version_id)
    if(source)return {...base,key:'bio:'+source.bio_dataset_version_id,label:`${source.dataset_name} · v${source.version}`,kind:'bio-version' as const,ready:true,status:'已发布固定版本，可核对配置',datasetId:source.dataset_id,versionId:source.bio_dataset_version_id}
-   return {...base,key:'bio:'+ref.bio_dataset_version_id,label:'关联数据集版本',versionId:ref.bio_dataset_version_id,status:'来源不可用，请重新核对材料关联'}
+   return {...base,key:'bio:'+ref.bio_dataset_version_id,label:label('关联数据集版本'),versionId:ref.bio_dataset_version_id,status:'来源不可用，请重新核对材料关联'}
   }
   return base
  }).filter((source,index,all)=>all.findIndex(other=>other.key===source.key)===index).flatMap((source):EntrySource[]=>{
   if(source.kind!=='bio-original')return [source]
   const related=imports.filter(item=>item.fileIds.includes(source.fileId!))
   if(!related.length)return [source]
-  return related.map(item=>({...source,key:`${source.key}:import:${item.id}`,label:related.length>1?`${source.label} · ${new Date(item.createdAt).toLocaleString()}`:source.label,importId:item.id,datasetId:item.datasetId,versionId:item.versionId,kind:item.status==='succeeded'&&item.versionId?'bio-version':'bio-original',ready:item.status==='succeeded'&&!!item.versionId,status:importStatus(item)}))
+  return related.map(item=>({...source,key:`${source.key}:import:${item.id}`,label:related.length>1?`${source.label} · ${new Date(item.createdAt).toLocaleString(locale)}`:source.label,importId:item.id,datasetId:item.datasetId,versionId:item.versionId,kind:item.status==='succeeded'&&item.versionId?'bio-version':'bio-original',ready:item.status==='succeeded'&&!!item.versionId,status:importStatus(item)}))
  })
 }
 const table=(view:AnalysisNavigation['view']='setup'):EntryMethod=>({id:'table',label:'表格统计',source:'table',help:'选择已解析的 Excel；分组和原始／整理版本在配置中核对。',navigation:{view,fileId:'',intent:'table'}})

@@ -18,6 +18,7 @@ from starlette.staticfiles import StaticFiles
 
 from app.adapters import payment_gateways as gateway
 from app.auth.service import create_user
+from app.db.database import database_connection
 from app.main import app
 from tests.auth.test_account_roles import PASSWORD
 
@@ -37,6 +38,14 @@ CASES = [
 ]
 
 
+def create_billing_user(name, role):
+    # Billing workflows exercise saved Chinese preferences after the English sign-in screen.
+    user = create_user(name + '@billing.example', PASSWORD, role=role)
+    assert user['ui_language'] == 'en'
+    with database_connection(write=True) as db:
+        db.execute("UPDATE users SET ui_language = 'zh-CN' WHERE id = %s", (user['id'],))
+
+
 @pytest.fixture()
 def local_site(postgres_schema, monkeypatch, tmp_path):
     assert postgres_schema.environment == 'test' and postgres_schema.url.database == 'paperassist_system_test'
@@ -52,9 +61,9 @@ def local_site(postgres_schema, monkeypatch, tmp_path):
     for name in ('TMP', 'TEMP', 'TMPDIR'):
         monkeypatch.setenv(name, str(tmp_path))
     for role in ('admin', 'analyst'):
-        create_user(role + '@billing.example', PASSWORD, role=role)
+        create_billing_user(role, role)
     for name, *_ in CASES:
-        create_user(name + '@billing.example', PASSWORD, role='customer')
+        create_billing_user(name, 'customer')
     monkeypatch.setattr(gateway, 'gateway_configured', lambda *args: False)
     server = uvicorn.Server(uvicorn.Config(site, log_level='warning', access_log=False))
     with socket.socket() as sock:
@@ -88,11 +97,15 @@ def login(browser, url, role, width=1366):
         '**/*', lambda route: route.continue_() if route.request.url.startswith(url + '/') else route.abort()
     )
     page.goto(url)
-    btn(page, '密码登录').click()
+    expect(page.locator('.auth-language select')).to_have_value('en')
+    expect(page.locator('html')).to_have_attribute('lang', 'en')
+    btn(page, 'Password').click()
     page.locator('input[name=email]').fill(role + '@billing.example')
     page.locator('input[name=password]').fill(PASSWORD)
     page.locator('input[name=password]').press('Enter')
     expect(page.locator('input[name=password]')).to_have_count(0, timeout=20000)
+    expect(page.locator('.auth-topbar .language-control select')).to_have_value('zh-CN')
+    expect(page.locator('html')).to_have_attribute('lang', 'zh-CN')
     if role.startswith('buyer'):
         expect(page.locator('.customer-workbench')).to_be_visible(timeout=20000)
     return page
@@ -718,7 +731,7 @@ def test_admin_concurrent_windows_and_anonymous_archive(local_site):
             assert buyer.request.post(url + B + extra_path + '/declare', headers=write, data={}).ok
             buyer.context.close()
 
-            create_user('reviewer@billing.example', PASSWORD, role='admin')
+            create_billing_user('reviewer', 'admin')
             first = login(browser, url, 'admin')
             second = login(browser, url, 'reviewer', 390)
             applied = first.request.post(

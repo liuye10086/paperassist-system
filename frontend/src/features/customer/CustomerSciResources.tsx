@@ -9,6 +9,7 @@ import useDraftLeaveGuard, {type RegisterLeaveGuard} from '../projects/useDraftL
 import {IntakeError, intakeRequest, projectBase} from '../research-intake/api'
 import {RESEARCH_TIMEOUT_MS, useResearchRead} from '../research-results/api'
 import {useSciListDrag} from './useSciListDrag'
+import {sciChapterLabel} from './paperMaterials'
 import './sciFigures.css'
 
 type SciPlacement = {figure_id: string; chapter_id: string; caption: string; title?: string}
@@ -34,7 +35,7 @@ type Props = {projectId: string; registerLeaveGuard: RegisterLeaveGuard; onFigur
 
 export default function CustomerSciResources(props: Props) {
   const {projectId, projectType = 'sci', headingRef, registerLeaveGuard, onTemplate, onFigures, onContinue} = props
-  const {t} = useI18n()
+  const {t, locale} = useI18n()
   const base = projectBase(projectId)
   const thesis = projectType === 'thesis'
   const chapterRevision = props.projectType === 'thesis' ? props.chapterRevision : undefined
@@ -71,7 +72,8 @@ export default function CustomerSciResources(props: Props) {
     (chapterPositions.get(left.chapter_id) ?? chapters.length) - (chapterPositions.get(right.chapter_id) ?? chapters.length))
   const payload = chosen.map(item => ({...item, title:item.title?.trim() || undefined, caption:item.caption.trim()}))
   const figureById = new Map(figures.map(figure => [figure.id, figure]))
-  const chapterById = new Map(chapters.map(chapter => [chapter.id, chapter.label]))
+  const chapterById = new Map(chapters.map(chapter => [chapter.id,
+    thesis ? chapter.label : sciChapterLabel(chapter.id, chapter.label, locale, current?.template_id)]))
   const rowIds = [...new Set([...chosen.map(item => item.figure_id), ...figures.map(figure => figure.id)])]
   const preview = figureById.get(previewId)
   const invalid = chosen.some(item => !chapterById.has(item.chapter_id) || !figureById.has(item.figure_id))
@@ -218,7 +220,7 @@ export default function CustomerSciResources(props: Props) {
                     <option value="">{t('未选用')}</option>
                     {unavailableChapter && <option value={placement.chapter_id} disabled>{t('原章节已失效')}</option>}
                     {!figure && placement.chapter_id && !unavailableChapter && <option value={placement.chapter_id} disabled>{chapterById.get(placement.chapter_id)}</option>}
-                    {figure && chapters.map(chapter => <option value={chapter.id} key={chapter.id}>{chapter.label}</option>)}
+                    {figure && chapters.map(chapter => <option value={chapter.id} key={chapter.id}>{chapterById.get(chapter.id)}</option>)}
                   </select>
                 </label>
                 {!thesis && placement.chapter_id && <label>{t('学术图题（选填）')}

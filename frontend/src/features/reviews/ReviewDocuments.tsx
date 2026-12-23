@@ -92,7 +92,7 @@ function Documents({selectedItemId,onSelectItem,view,onSelectDocument,projectId,
  {view&&<label>{t('当前成果意见')}<select value={chosenItemId} onChange={e=>{setLocalItem(e.target.value);reportedItem.current=`${current.id}:${e.target.value}`;onSelectItem?.(e.target.value)}}>{current.snapshot.items.map(i=><option key={i.item_id} value={i.item_id}>{i.source_label} · {i.original_number||i.number} · {i.original_text}</option>)}</select></label>}
  {view&&selectedItemId&&!current.snapshot.items.some(i=>i.item_id===selectedItemId)&&<p role="alert">{t(customer?'找不到这条意见。请选择本文档中的意见。':'指定成果意见不可用；请核对固定意见编号。')}</p>}
  <fieldset><legend>{t(customer?(reply?'编辑回复':'编辑修改说明'):'编辑当前成果说明')}</legend>
- {reply&&<label>{t(customer?'回复正文语言':'此版本回复语言')}<select disabled={editDisabled} value={editLanguage} onChange={e=>{dirty.current=true;setEditLanguage(e.target.value as 'zh-CN'|'en')}}><option value="zh-CN">中文</option><option value="en">English</option></select></label>}
+ {reply&&<label>{t(customer?'回复正文语言':'此版本回复语言')}<select disabled={editDisabled} value={editLanguage} onChange={e=>{dirty.current=true;setEditLanguage(e.target.value as 'zh-CN'|'en')}}><option value="zh-CN">{t('中文')}</option><option value="en">English</option></select></label>}
  <PagedList key={current.id} items={view?current.snapshot.items.filter(i=>i.item_id===chosenItemId):current.snapshot.items} pageSize={5}>
  {(items,start)=>items.map((i,index)=>{
   const n=view?current.snapshot.items.indexOf(i):start+index

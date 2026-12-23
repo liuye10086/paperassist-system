@@ -1,3 +1,4 @@
+import AdminDateInput from './AdminDateInput'
 import ActionToast from '../../shared/components/ActionToast'
 import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from 'react'
 import { apiError, safeError, useI18n } from '../../shared/i18n'
@@ -73,7 +74,7 @@ function TaskFilters({ filters, apply, loading, reload }: FilterProps) {
       <AdminSearchFields name="user_id" label="用户标识" maxLength={128} loading={loading} reload={reload} />
     </div>
     <div className="admin-filter-options admin-advanced-filters" id={moreId} hidden={!expanded}>
-      {timeFields.map(({ key, label, type }) => <label key={key}>{t(label)}<input name={key} type={type} /></label>)}
+      {timeFields.map(({ key, label, type }) => <label key={key}>{t(label)}<AdminDateInput name={key} type={type} /></label>)}
     </div>
     {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
   </form>

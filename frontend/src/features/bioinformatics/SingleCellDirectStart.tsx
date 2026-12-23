@@ -18,8 +18,6 @@ const fields:[keyof BioRecipeParameters,string,number,number,number][]=[
  ['target_sum','标准化 target sum',1,1000000,1],['hvg_count','HVG 数量',3,10000,1],['pca_components','PCA 成分数',2,100,1],
  ['neighbors','邻居数',2,100,1],['resolution','Leiden resolution',0.01,10,0.01],['seed','随机 seed',0,2147483647,1],['marker_top_n','每 cluster Top marker 数',1,100,1],
 ]
-const number=(value:number|null)=>value===null?'未知':value.toLocaleString('en-US')
-const memory=(bytes:number|null)=>bytes===null?'未知':`${(bytes/1024**2).toFixed(1)} MiB`
 const resourceReasons:Record<string,string>={single_cell_observations_limit:'细胞数超过当前上限。',single_cell_features_limit:'基因数超过当前上限。',single_cell_nnz_limit:'非零元素数超过当前上限。',single_cell_dense_hvg_limit:'HVG 密集块超过当前上限，请减少 HVG 数量或导入较小矩阵。',single_cell_matrix_dimensions_unknown:'矩阵规模未明确，无法估算资源。'}
 
 type Props={guided?:boolean;allowNewAnalysis?:boolean;projectId:string;source:RawBioSource;onNavigate:(n:AnalysisNavigation)=>void;registerLeaveGuard?:RegisterLeaveGuard;initialParams?:BioRecipeParameters;observationMapVersionId?:string|null;designVersionId?:string|null}
@@ -29,7 +27,10 @@ export default function SingleCellDirectStart(props:Props){
  return <SingleCellStartForm key={`${props.projectId}:${scope}`} {...props} scope={scope}/>
 }
 function SingleCellStartForm({guided=false,allowNewAnalysis=true,projectId,source,onNavigate,registerLeaveGuard,initialParams,observationMapVersionId,designVersionId,scope}:Props&{scope:string}){
- const {t}=useI18n(),base=projectBase(projectId)
+ const {t,locale}=useI18n(),base=projectBase(projectId)
+ const number=(value:number|null)=>value===null?t('未知'):value.toLocaleString(locale)
+ const memory=(bytes:number|null)=>bytes===null?t('未知'):`${(bytes/1024**2).toFixed(1)} MiB`
+ const separator=locale==='en'?' · ':'；', space=locale==='en'?' ':'：'
  const read=useBioRead<BioCapabilities>(`${base}/bio-analysis-capabilities?dataset_id=${encodeURIComponent(source.dataset_id)}&version_id=${encodeURIComponent(source.dataset_version_id)}`)
  const [saved,setSaved]=useResearchDraft<Draft>(projectId,scope,()=>({params:initialParams??null,name:'Single-cell exploratory analysis',step:'parameters'}))
  const [advanced,setAdvanced]=useState(!guided)
@@ -65,11 +66,13 @@ function SingleCellStartForm({guided=false,allowNewAnalysis=true,projectId,sourc
   {guided&&!read.value&&!read.error&&<DelayedStatus>{t('正在读取质控参数……')}</DelayedStatus>}
   {read.error&&<p role="alert">{t(read.error)} {guided&&read.valid&&<button type="button" onClick={read.reload}>{t('重试')}</button>}</p>}
   {read.value&&<><ul>{blockers.map(v=><li key={v}>{t(resourceReasons[v]??bioConditionLabel(v))}</li>)}</ul>
-   {estimate&&<section aria-label="资源估算"><h4>{t('矩阵规模与资源估算')}</h4>
-    <p>{number(estimate.matrix.observations)} {t('个细胞')} × {number(estimate.matrix.features)} {t('个基因')}；{resourceAvailable?t('当前资源可用'):t('当前资源不足')}</p>
+   {estimate&&<section aria-label={t('资源估算')}><h4>{t('矩阵规模与资源估算')}</h4>
+    <p>{number(estimate.matrix.observations)} {t('个细胞')} × {number(estimate.matrix.features)} {t('个基因')}{separator}{resourceAvailable?t('当前资源可用'):t('当前资源不足')}</p>
     <section hidden={guided&&!advanced} className="customer-advanced-details"><h4>{t('高级资源详情')}</h4>
-      <p>{t('矩阵非零元素')}：{number(estimate.matrix.nnz)}；{t('原始 CSR')}：{memory(estimate.sparse_bytes)}；{t('当前 HVG 密集块上界')}：{memory(denseValues===null?null:denseValues*4)}（{number(denseValues)} values）</p>
-      <p>{t('当前上限')}：{number(estimate.configured_limits.max_observations)} {t('个细胞')} / {number(estimate.configured_limits.max_features)} {t('个基因')} / {number(estimate.configured_limits.max_entries)} nnz；HVG {number(estimate.configured_limits.max_dense_values)} values；{t('进程内存限制')} {memory(selectedLimits?.memory_bytes??null)}</p>
+      <p>{t('矩阵非零元素')}{space}{number(estimate.matrix.nnz)}{separator}{t('原始 CSR')}{space}{memory(estimate.sparse_bytes)}{separator}
+       {t('当前 HVG 密集块上界')}{space}{memory(denseValues===null?null:denseValues*4)}{t('（{count} 个值）',{count:number(denseValues)})}</p>
+      <p>{t('当前上限')}{space}{number(estimate.configured_limits.max_observations)} {t('个细胞')} / {number(estimate.configured_limits.max_features)} {t('个基因')} / {number(estimate.configured_limits.max_entries)} nnz{separator}
+       {t('HVG {count} 个值',{count:number(estimate.configured_limits.max_dense_values)})}{separator}{t('进程内存限制')} {memory(selectedLimits?.memory_bytes??null)}</p>
       <p>{t('仅为估算：原始 CSR 按 int64 counts 与索引计算，HVG 按当前参数和 float32 计算，QC 后可能减少。未包含 R 模型及校正副本、标准化副本、PCA、邻居、绘图和运行环境开销，不是进程峰值承诺。')}</p>
     </section>
    </section>}
@@ -97,11 +100,11 @@ function SingleCellStartForm({guided=false,allowNewAnalysis=true,projectId,sourc
      <label>{t('最高线粒体比例（0–1）')}<input type="number" min={0} max={1} step="any" disabled={!params.mt_rule.confirmed} value={params.max_mt_fraction??''} onChange={e=>update('max_mt_fraction',e.target.value===''?null:Number(e.target.value))}/></label>
      <SingleCellQcFields params={params} libraries={read.value.single_cell_libraries??[]} onChange={setDraft}/>
      <SingleCellIntegrationFields params={params} onChange={setDraft}/></div>
-     <label>{t('输出语言')}<select value={params.output_language} onChange={e=>update('output_language',e.target.value as 'en'|'zh-CN')}><option value="en">English</option><option value="zh-CN">简体中文</option></select></label>
+     <label>{t('输出语言')}<select value={params.output_language} onChange={e=>update('output_language',e.target.value as 'en'|'zh-CN')}><option value="en">English</option><option value="zh-CN">{t('简体中文')}</option></select></label>
     </fieldset>
     {step==='review'&&<section aria-label={t('分析前核对')}>
      <h4>{t('检查并运行')}</h4><p>{name}</p>
-     <dl className="bio-source"><dt>{t('最低 counts')}</dt><dd>{params.min_counts}</dd><dt>{t('最低检测基因数')}</dt><dd>{params.min_genes}</dd><dt>{t('HVG 数量')}</dt><dd>{params.hvg_count}</dd><dt>{t('输出语言')}</dt><dd>{params.output_language==='en'?'English':'简体中文'}</dd></dl>
+     <dl className="bio-source"><dt>{t('最低 counts')}</dt><dd>{params.min_counts}</dd><dt>{t('最低检测基因数')}</dt><dd>{params.min_genes}</dd><dt>{t('HVG 数量')}</dt><dd>{params.hvg_count}</dd><dt>{t('输出语言')}</dt><dd>{params.output_language==='en'?'English':t('简体中文')}</dd></dl>
      {linkedSamples&&params.donor_design_confirmed&&<p>{t('供者汇总依据')} · {params.independence_basis}</p>}
      {reviewQc?<p>{t('提交后可在运行页核对保留的细胞、过滤记录和有效参数。')}</p>:<>
       <p>{t('流程：细胞质控 → 标准化 → 降维与聚类 → 图表与 Word。')}</p>

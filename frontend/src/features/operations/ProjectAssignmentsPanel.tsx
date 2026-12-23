@@ -44,6 +44,10 @@ type AssignmentEvent = {
 type UpdatedPage = { source: Page<Assignment>; items: Assignment[] }
 type Shared = { active: boolean; onForbidden: () => void }
 
+function assignmentReason(previousAnalyst: string | null) {
+  return previousAnalyst ? '权限管理更换分析员' : '权限管理分配分析员'
+}
+
 const progressNames: Record<string, string> = {
   draft: '待提交需求',
   pending_assignment: '待分配',
@@ -58,9 +62,9 @@ const progressNames: Record<string, string> = {
 const analysisLabels = new Map(analysisTypeChoices.map(choice => [choice.id.slice('customer.type.'.length), choice.label]))
 
 function useAnalysisNames() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   return (project: Assignment) => project.required_analyses?.length
-    ? project.required_analyses.map(key => t(analysisLabels.get(key) ?? '未知')).join('、')
+    ? project.required_analyses.map(key => t(analysisLabels.get(key) ?? '未知')).join(locale === 'en' ? ', ' : '、')
     : '—'
 }
 
@@ -162,12 +166,12 @@ export default function ProjectAssignmentsPanel({ active, onForbidden, registerL
     <Table headers={headers} refreshing={read.loading && !!read.data}>
       {items?.map(project => <tr key={project.id}>
         <td><strong>{project.name}</strong><small>{project.research_topic}</small></td>
-        <td>{project.customer_email}</td>
-        <td>{analysisNames(project)}</td>
-        <td>{t(progressNames[project.progress_status] ?? '未知')}
+        <td data-label={t(headers[1])}>{project.customer_email}</td>
+        <td data-label={t(headers[2])}>{analysisNames(project)}</td>
+        <td data-label={t(headers[3])}>{t(progressNames[project.progress_status] ?? '未知')}
           {project.submitted_version != null && <small>{t('需求版本 {version}', { version: project.submitted_version })}</small>}
         </td>
-        <td>{project.analyst_email ?? t('未分配')}</td>
+        <td data-label={t(headers[4])}>{project.analyst_email ?? t('未分配')}</td>
         <td><div className="assignment-actions">
           {project.project_type === 'research' && <button type="button" aria-haspopup="dialog"
             ref={element => {
@@ -230,12 +234,13 @@ function AssignmentHistory({ project, active, onForbidden, onClose }: Shared & {
     <p id={`${id}-project`}><strong>{project.name}</strong> · {project.customer_email}</p>
     <Table headers={headers} refreshing={read.loading && !!read.data}>
       {read.data?.items.map(event => <tr key={event.id}>
-        <td>{event.revision}</td>
-        <td><DateValue value={event.created_at} /></td>
-        <td>{event.actor_email}</td>
-        <td>{event.previous_analyst_email ?? t('未分配')}</td>
-        <td>{event.analyst_email ?? t('未分配')}</td>
-        <td>{event.reason}</td>
+        <td data-label={t(headers[0])}>{event.revision}</td>
+        <td data-label={t(headers[1])}><DateValue value={event.created_at} /></td>
+        <td data-label={t(headers[2])}>{event.actor_email}</td>
+        <td data-label={t(headers[3])}>{event.previous_analyst_email ?? t('未分配')}</td>
+        <td data-label={t(headers[4])}>{event.analyst_email ?? t('未分配')}</td>
+        <td data-label={t(headers[5])}>{event.analyst_email && event.reason === assignmentReason(event.previous_analyst_email)
+          ? t(event.reason) : event.reason}</td>
       </tr>)}
       {!read.data?.items.length && <tr><td colSpan={headers.length}>
         <ReadState {...read} empty={read.data?.items.length === 0} />
@@ -290,7 +295,7 @@ function AssignmentDialog({ project, mode, active, onForbidden, onClose, registe
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (request.current || analystId === undefined || analystId === project.analyst_id) return
-    const reason = assigning ? (project.analyst_id ? '权限管理更换分析员' : '权限管理分配分析员') : revokeReason.trim()
+    const reason = assigning ? assignmentReason(project.analyst_id) : revokeReason.trim()
     if (!assigning) {
       const characters = Array.from(reason)
       if (characters.length < 5 || characters.length > 500 || characters.some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {

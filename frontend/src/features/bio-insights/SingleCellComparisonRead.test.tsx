@@ -2,6 +2,7 @@ import {StrictMode} from 'react'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import {apiFetch} from '../../shared/api/client'
+import {setLocale} from '../../shared/i18n'
 import SingleCellComparisonSetup from './SingleCellComparisonSetup'
 import {defaultSingleCellDE} from './singleCellComparison'
 import type {Config,Source} from './contracts'
@@ -73,6 +74,17 @@ it('does not request incomplete or inactive inputs and discards data from a supe
  await act(async()=>resolveOld(labels()))
  expect(screen.queryByLabelText('CD4 T cells')).toBeNull()
  expect(screen.getByLabelText('B cells')).toBeTruthy()
+})
+
+it('translates existing errors and donor counts when switching to English',async()=>{
+ vi.mocked(apiFetch).mockImplementationOnce(async()=>Response.json({}, {status:500}))
+  .mockImplementation(async url=>url.includes('/bio_annotation_version/')?labels('CD4 T cells','ann',['c']):matrix())
+ render(editor())
+ const error = await screen.findByRole('alert')
+ act(()=>setLocale('en'))
+ expect(error.textContent).toBe('Unable to load research records. Retry.')
+ fireEvent.click(screen.getByRole('button',{name:'Retry loading cells, labels and donors'}))
+ expect(await screen.findByText(/stim · Cells n = 0 · Known donors n = 0.*ctrl · Cells n = 1/)).toBeTruthy()
 })
 
 it('shows a retry for failed requests and only shows a true zero after a successful read',async()=>{

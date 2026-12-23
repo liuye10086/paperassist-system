@@ -45,7 +45,7 @@ export default function RegistrationQueuePanel({ active, onForbidden }: Props) {
   const url = queryUrl('/api/v1/admin/registrations', filters, page, { review_status: status })
   const read = useOperationsList<Page<RegistrationSummary>>(url, onForbidden, active)
 
-  return <section className="admin-account-panel" aria-label={t('申请历史')}>
+  return <section className="admin-account-panel registration-list" aria-label={t('申请历史')}>
     <div className="admin-account-toolbar">
       <div className="admin-status-filters" role="group" aria-label={t('审核状态')}>
         {reviewStatuses.map(value => <button key={value} type="button" aria-pressed={status === value}
@@ -62,11 +62,11 @@ export default function RegistrationQueuePanel({ active, onForbidden }: Props) {
     <Table headers={headers} refreshing={read.loading && !!read.data}>
       {read.data?.items.map(item => <tr key={item.user_id}>
         <td>{item.display_name}</td>
-        <td>{item.email}</td>
-        <td>{item.organization || t('未填写')}</td>
-        <td><DateValue value={item.submitted_at} /></td>
-        <td>{t(item.role ? accountRoleName(item.role) : '未分配')}</td>
-        <td><ReviewStatus status={item.review_status} /></td>
+        <td data-label={t(headers[1])}>{item.email}</td>
+        <td data-label={t(headers[2])}>{item.organization || t('未填写')}</td>
+        <td data-label={t(headers[3])}><DateValue value={item.submitted_at} /></td>
+        <td data-label={t(headers[4])}>{t(item.role ? accountRoleName(item.role) : '未分配')}</td>
+        <td data-label={t(headers[5])}><ReviewStatus status={item.review_status} /></td>
         <td>{active && <DetailDialog className="registration-details" trigger={t('查看申请')}
           title={t('申请详情')} description={`${item.display_name} · ${item.email}`}>
           <ApplicationDetails item={item} onForbidden={onForbidden} />

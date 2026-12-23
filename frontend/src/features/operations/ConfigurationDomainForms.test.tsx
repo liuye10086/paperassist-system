@@ -1,11 +1,40 @@
 import {useState} from 'react'
-import {cleanup,fireEvent,render,screen} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import ConfigurationDomainForms from './ConfigurationDomainForms'
 import {configurationDomains,domainNames,isBundle,type ConfigBundle,type ConfigCatalog,type ConfigDomain} from './configurationTypes'
 import {testBundle,testCatalog} from './configurationTestFixtures'
 import {setLocale} from '../../shared/i18n'
 afterEach(()=>{cleanup();setLocale('zh-CN')})
+it('identifies literal review settings and keeps the configured wording intact in either language',()=>{
+ const change=vi.fn()
+ const bundle=structuredClone(testBundle)
+ bundle.review.keywords.experiment=['experiment','实验']
+ bundle.review.handling_notes.experiment='保留已确认的说明'
+ render(<ConfigurationDomainForms domain="review" bundle={bundle} catalog={testCatalog} onChange={change}/>)
+ const keywords=screen.getByLabelText('字面关键词：实验')
+ const notes=screen.getByLabelText('处理说明：实验')
+ act(()=>setLocale('en'))
+ expect(screen.getByText(/Keywords and handling notes stay in their original language/)).toBeTruthy()
+ expect(keywords).toHaveProperty('value','experiment\n实验')
+ expect(notes).toHaveProperty('value','保留已确认的说明')
+ expect(change).not.toHaveBeenCalled()
+})
+it.each(configurationDomains)('translates the %s fields in place without editing the saved settings',domain=>{
+ const change=vi.fn()
+ const bundle=structuredClone(testBundle)
+ bundle.schools.heading_aliases.push({text:'Introduction',role:'heading1'})
+ const {container}=render(<ConfigurationDomainForms domain={domain} bundle={bundle} catalog={testCatalog} onChange={change}/>)
+ const control=container.querySelector('input, select, textarea')
+ act(()=>setLocale('en'))
+ expect(container.textContent).not.toMatch(/\p{Script=Han}/u)
+ for(const field of container.querySelectorAll('[aria-label], [placeholder]')){
+  expect(field.getAttribute('aria-label')??'').not.toMatch(/\p{Script=Han}/u)
+  expect(field.getAttribute('placeholder')??'').not.toMatch(/\p{Script=Han}/u)
+ }
+ expect(container.querySelector('input, select, textarea')).toBe(control)
+ expect(change).not.toHaveBeenCalled()
+})
 it('reads an enabled PubMed version and preserves its deployment identity when switching it off',()=>{
  const identity={alias:'ncbi-default',revision:'deployment-v1'} as const
  const bundle={...testBundle,ncbi:{...testBundle.ncbi,enabled:true,identity}}

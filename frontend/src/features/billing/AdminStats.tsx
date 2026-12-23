@@ -1,3 +1,4 @@
+import AdminDateInput from '../operations/AdminDateInput'
 import { useState } from 'react'
 import { useI18n } from '../../shared/i18n'
 import { useOperationsList, usd } from '../operations/operationsApi'
@@ -51,7 +52,7 @@ export default function AdminStats({ active, onForbidden }: AdminProps) {
           {Object.entries(periods).map(([value, label]) => <button key={value} type="button"
             aria-pressed={period === value} onClick={() => setPeriod(value)}>{t(label)}</button>)}
         </div>
-        {period !== 'all' && <label>{t('统计日期（UTC）')}<input type="date" required value={day} onChange={event => setDay(event.target.value)} /></label>}
+        {period !== 'all' && <label>{t('统计日期（UTC）')}<AdminDateInput type="date" required value={day} onChange={event => setDay(event.target.value)} /></label>}
       </div>
       <AdminSearchFields label="项目名称或邮箱" name="project" maxLength={150} loading={projects.loading || loading}
         reload={picking ? projects.reload : reload} />

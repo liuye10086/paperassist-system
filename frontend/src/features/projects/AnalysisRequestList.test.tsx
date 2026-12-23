@@ -2,10 +2,31 @@ import {cleanup,fireEvent,render,screen,within} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import type {Version} from '../research-intake/contracts'
 import AnalysisRequestList from './AnalysisRequestList'
+import AnalysisEntryContext from './AnalysisEntryContext'
+import {setLocale,translate} from '../../shared/i18n'
 
-afterEach(()=>{cleanup();sessionStorage.clear()})
+afterEach(()=>{cleanup();sessionStorage.clear();setLocale('zh-CN')})
 const file=(id:string,status='parsed',type='xlsx')=>({id,filename:id+'.'+type,file_type:type,parse_status:status as 'parsed',size_bytes:10,uploaded_at:'',error:null})
 const version=(kind:string,ids=['one']):Version=>({id:'req1',version:3,operation:'save',content:{schema_version:1,scope_items:[{id:'questionnaire.analysis.'+kind,title:kind,delivery_kind:'analysis',status:'planned'}]},sha256:'hash',created_at:'',material_refs:ids.map(file_id=>({file_id,availability:'provided',purpose:'raw_data'}))})
+it('localizes saved request labels and missing materials without translating a file name or a note',()=>{
+ setLocale('en')
+ const v=version('differential',['one','missing'])
+ v.content.scope_items=[{id:'questionnaire.analysis.differential',title:'差异分析',delivery_kind:'analysis',status:'planned'}]
+ v.material_refs?.push({availability:'none',purpose:'raw_data'},{availability:'none',purpose:'raw_data',note:'统计分析'})
+ render(<AnalysisRequestList assigned version={v} files={[{...file('one'),filename:'单细胞.xlsx'}]} onNavigate={vi.fn()}/>)
+ const row=screen.getByRole('article',{name:translate('差异分析')})
+ expect(row.textContent).toContain(translate('关联文件'))
+ expect(row.textContent).toContain(translate('原始数据'))
+ expect(row.textContent).toContain('单细胞.xlsx')
+ expect(row.textContent).toContain('统计分析')
+})
+it('localizes a fixed parent and child scope title in the analysis context',()=>{
+ setLocale('en')
+ const v=version('qc',[])
+ v.content.scope_items=[{id:'customer.analysis.single_cell.differential',title:'单细胞 RNA 测序数据分析 · 差异表达',delivery_kind:'analysis',status:'planned'}]
+ render(<AnalysisEntryContext navigation={{view:'bio-insights',fileId:'',entry:{scopeItemId:'customer.analysis.single_cell.differential',requirementVersionId:v.id}}} version={v} current={v} loading={false} error="" files={[]} filesUnknown={false} imports={[]} onReload={vi.fn()} onNavigate={vi.fn()} onFile={vi.fn()}/>)
+ expect(document.body.textContent).toContain(translate('单细胞 RNA 测序数据分析')+' · '+translate('差异表达'))
+})
 it('preselects only a unique compatible table and navigates with the saved requirement identity',()=>{
  const onNavigate=vi.fn();render(<AnalysisRequestList version={version('qc')} files={[file('one'),file('pdf','parsed','pdf')]} onNavigate={onNavigate}/> )
  fireEvent.click(screen.getByRole('button',{name:'进入配置'}))

@@ -1,10 +1,25 @@
 import {afterEach,expect,it,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {apiFetch} from '../../shared/api/client'
+import {setLocale} from '../../shared/i18n'
 import SingleCellDirectStart from './SingleCellDirectStart'
 import {capabilitiesFixture,rawFixture} from './spatialFixtures'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:()=>()=>{}}))
-afterEach(()=>{cleanup();vi.clearAllMocks();sessionStorage.clear()})
+afterEach(()=>{cleanup();vi.clearAllMocks();sessionStorage.clear();setLocale('zh-CN')})
+it('shows unknown resource values, QC settings, and integration options in English',async()=>{
+ setLocale('en')
+ vi.mocked(apiFetch).mockResolvedValue(Response.json({...capabilitiesFixture,
+  blockers:['single_cell_matrix_dimensions_unknown'],
+  resource_estimate:{matrix:{observations:null,features:null,nnz:null},sparse_bytes:null,
+    configured_limits:{max_observations:20000,max_features:100000,max_entries:10000000,max_dense_values:20000000,memory_bytes:null}}}))
+ render(<SingleCellDirectStart projectId="p1" source={rawFixture} onNavigate={()=>{}}/>)
+ const estimate=await screen.findByRole('region',{name:'Resource estimate'})
+ expect(estimate.textContent).toContain('Unknown cells × Unknown genes')
+ expect(estimate.textContent).not.toMatch(/[\u4e00-\u9fff：；（）]/)
+ expect(screen.getByRole('region',{name:'Single-cell quality control'})).toBeTruthy()
+ expect(screen.getByRole('checkbox',{name:'Run Harmony batch integration'})).toBeTruthy()
+ expect(document.body.textContent).not.toMatch(/[\u4e00-\u9fff]/)
+})
 it('submits assigned analysis for QC first and opens the run where its candidate is confirmed',async()=>{
  const navigate=vi.fn(),capabilities={...capabilitiesFixture,requires_qc_confirmation:true}
  vi.mocked(apiFetch).mockImplementation(async(_url,init)=>Response.json(init?.method==='POST'?{id:'qc-run',task:{id:'t'}}:capabilities))

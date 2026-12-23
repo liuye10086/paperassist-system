@@ -38,6 +38,18 @@ test('leaving the mobile breakpoint closes the navigation dialog', async () => {
  expect(menu.getAttribute('aria-expanded')).toBe('false')
 })
 
+test('the sidebar home button uses the same icon as the browser tab', async () => {
+ const page = new DOMParser().parseFromString(readFileSync('index.html', 'utf8'), 'text/html')
+ const favicon = page.querySelector('link[rel="icon"]')!.getAttribute('href')
+ const onHome = vi.fn()
+ render(<WorkspaceFrame homeLabel="返回我的项目" onHome={onHome} navigation={() => null}><p>Content</p></WorkspaceFrame>)
+ const logo = screen.getByRole('button', { name: '返回我的项目' }).querySelector('img')
+ expect(logo?.getAttribute('src')).toBe(favicon)
+ expect(logo?.alt).toBe('')
+ await userEvent.setup().click(logo!)
+ expect(onHome).toHaveBeenCalledOnce()
+})
+
 const shellCss = ['auth/auth.css', 'projects/workspace.css', 'operations/operations.css']
   .map(path => readFileSync('src/features/' + path, 'utf8')).join('\n')
 

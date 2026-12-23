@@ -21,6 +21,8 @@ from app.domain.regression.common import NumericError
 
 
 PROJECT_UPDATE_LIMITS = {'name': 120, 'research_topic': 500}
+DEFAULT_PROJECT_OUTPUT_LANGUAGE = 'en'
+_LANGUAGE_UNSET = object()
 
 
 from app.core.exceptions import StorageError
@@ -174,9 +176,12 @@ class ProjectStore(MaterialVisibility):
             raise StorageError("project_not_found", "项目不存在，请刷新项目列表。", 404)
         return dict(row)
 
-    def create_project(self, name: str, research_topic: str, project_type: str, default_output_language: str = 'zh-CN',
+    def create_project(self, name: str, research_topic: str, project_type: str, default_output_language=_LANGUAGE_UNSET,
                        *, delivery_kinds=None, sci_settings=None, thesis_requirements=None, idempotency_key=None,
                        draft_id=None):
+        language_omitted = default_output_language is _LANGUAGE_UNSET
+        if language_omitted:
+            default_output_language = DEFAULT_PROJECT_OUTPUT_LANGUAGE
         if default_output_language not in ('zh-CN', 'en'):
             raise StorageError('project_language_invalid', '项目默认输出语言仅支持中文或英文。', 422)
         from app.domain.research_intake.service import digest, request_key
@@ -202,7 +207,10 @@ class ProjectStore(MaterialVisibility):
             if creation_digest is not None:
                 replay = db.execute('SELECT project_id,creation_digest FROM research_intakes WHERE owner_id=%s AND creation_request_key=%s',(self.owner_id,idempotency_key)).fetchone()
                 if replay:
-                    if replay['creation_digest'] != creation_digest:
+                    # A pre-English-default receipt includes zh-CN even when the caller omitted it.
+                    if replay['creation_digest'] != creation_digest and not (
+                        language_omitted and replay['creation_digest'] == digest(dict(body, default_output_language='zh-CN'))
+                    ):
                         raise StorageError('research_request_conflict','相同请求键已用于不同项目。',409)
                     result = self.project(replay['project_id'])
                     result['_creation_replayed'] = True
@@ -217,6 +225,16 @@ class ProjectStore(MaterialVisibility):
                 raise StorageError('research_requirement_invalid', '分析项目建项须选择数据分析交付。', 422)
             if self.customer:
                 from app.domain.billing.orders import prepare_draft
+                if language_omitted:
+                    # Prefer a retry's own snapshot over an earlier draft being edited.
+                    saved = db.execute("""
+                        SELECT payload->>'default_output_language' AS language FROM billing_drafts
+                        WHERE user_id=%s AND (request_key=%s OR id=%s)
+                        ORDER BY (request_key=%s) DESC LIMIT 1
+                    """, (self.owner_id, idempotency_key, draft_id, idempotency_key)).fetchone()
+                    if saved and saved['language'] == 'zh-CN':
+                        default_output_language = body['default_output_language'] = 'zh-CN'
+                        creation_digest = digest(body)
                 if thesis_requirements is not None:
                     from app.domain.school_templates.thesis_length import validate_new_override
                     validate_new_override(default_output_language, thesis_requirements.get('length_override'))

@@ -1,5 +1,11 @@
-.saved-usage > .admin-account-toolbar { align-items: center; margin-bottom: 12px; }
-.saved-usage > .admin-account-toolbar > button { margin-inline-start: auto; }
+.saved-usage > .admin-account-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 186px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.saved-usage > .admin-account-toolbar > button { min-width: 78px; margin-inline-start: auto; }
+.saved-usage > .admin-account-toolbar > button.button-primary { width: 100%; }
 .saved-usage-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
@@ -31,6 +37,10 @@
 .saved-usage-note { margin-block: 8px 12px; }
 .saved-usage :is(.saved-usage-filters, .saved-usage-group) { padding: 10px 14px; margin-block: 8px; }
 .saved-usage-filters .saved-usage-fields { margin-top: 12px; }
+@container adminReport (max-width: 735px) {
+  .saved-usage > .admin-account-toolbar { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .saved-usage > .admin-account-toolbar > button.button-primary { width: 186px; max-width: 100%; }
+}
 @container adminReport (max-width: 540px) {
   .saved-usage-meta { display: grid; }
   .saved-usage-meta > div { min-width: 0; }

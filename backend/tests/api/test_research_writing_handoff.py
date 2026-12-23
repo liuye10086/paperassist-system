@@ -19,16 +19,23 @@ def prepared(client, kinds=None, title='外部数据事实'):
 
 def test_exact_delivery_handoff_and_no_implicit_manuscript(client):
     base,deliveries,finding=prepared(client)
+    assert client.patch(base+'/language',json={'default_output_language':'en'}).status_code==200
     body=dict(delivery_id=deliveries['sci_draft'],finding_version_ids=[finding['id']])
     response=client.post(base+'/research-results/writing-selection',json=body)
     assert response.status_code==200,response.text
     selected=response.json()
+    assert selected['output_language']==selected['merge_preview']['output_language']=='en'
+    assert selected['merge_preview']['title']=='Research fact draft'
+    chinese=client.post(base+'/research-results/writing-selection',json={**body,'output_language':'zh-CN'})
+    assert chinese.json()['merge_preview']['output_language']=='zh-CN'
+    assert client.patch(base+'/language',json={'default_output_language':'zh-CN'}).status_code==200
     assert selected['document_context']['document_kind']=='sci'
     assert selected['writing_scope']=='results_methods' and selected['can_execute'] is False
     assert selected['sources'][0]['kind']=='research_finding_version'
     assert 'file_id' not in selected['sources'][0]
     narrowed=client.post(base+'/research-results/writing-selection',json={**body,'sections':['results']})
     assert narrowed.status_code==200,narrowed.text
+    assert narrowed.json()['merge_preview']['output_language']=='zh-CN'
     assert narrowed.json()['merge_preview']['research_bridge']['sections']==['results']
     from app.db.database import database_connection
     with database_connection() as db:assert db.execute('SELECT count(*) AS n FROM manuscripts').fetchone()['n']==0
@@ -55,15 +62,23 @@ def test_first_candidate_explicit_publish_duplicate_recovery_and_stale_cas(clien
         raise sys.exc_info()[1]
     monkeypatch.setattr(TaskExecutionStore,'fail',fail)
     base,deliveries,finding=prepared(client)
+    assert client.patch(base+'/language',json={'default_output_language':'zh-CN'}).status_code==200
     body=dict(delivery_id=deliveries['sci_draft'],finding_version_ids=[finding['id']])
     created=client.post(base+'/research-manuscript-candidates',json=body,headers={'Idempotency-Key':'candidate-first'})
     assert created.status_code==201,created.text
     value=created.json();assert value['manuscript_id'] is None and value['base_version_id'] is None
+    assert value['task']['input_version']['output_language']=='zh-CN'
+    assert client.patch(base+'/language',json={'default_output_language':'en'}).status_code==200
+    retried=client.post(base+'/research-manuscript-candidates',json=body,headers={'Idempotency-Key':'candidate-first'})
+    assert retried.status_code==200 and retried.json()['id']==value['id']
+    conflict=client.post(base+'/research-manuscript-candidates',json={**body,'output_language':'en'},headers={'Idempotency-Key':'candidate-first'})
+    assert conflict.status_code==409
     from app.domain.research_results.execution import run_research_task
     done=run_research_task(value['task_id'],1,task_type='research_fact_draft',staging_directory=tmp_path/'stage')
     assert done['status']=='succeeded',done
     saved=client.get(base+'/research-manuscript-candidates/'+value['id']).json()
     assert saved['candidate']['candidate_origin']=='system_fact_draft'
+    assert saved['candidate']['output_language']=='zh-CN'
     from app.db.database import database_connection
     with database_connection() as db:assert db.execute('SELECT count(*) AS n FROM manuscripts').fetchone()['n']==0
     endpoint=base+'/research-manuscript-candidates/'+value['id']+'/publish'
@@ -78,6 +93,8 @@ def test_first_candidate_explicit_publish_duplicate_recovery_and_stale_cas(clien
     assert history.json()['versions'][0]['status']=='published'
     assert client.get(base+'/research-requests/candidate-first?kind=candidate').json()['id']==value['id']
     next_body={**body,'manuscript_id':root,'base_version_id':result['version_id'],'expected_revision':1,'sections':['results']}
+    assert client.post(base+'/research-results/writing-selection',json=next_body).json()['output_language']=='zh-CN'
+    assert client.post(base+'/research-results/writing-selection',json=body).json()['output_language']=='en'
     versions=[]
     for key in ['second','stale']:
         v=client.post(base+'/research-manuscript-candidates',json=next_body,headers={'Idempotency-Key':key}).json()

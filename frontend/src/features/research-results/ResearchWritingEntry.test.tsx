@@ -23,6 +23,37 @@ function fixtureFetch(manuscripts:()=>{items:typeof manuscriptFixture[]}=()=>({i
   return Response.json({items:[],total:0,page:1,page_size:25})
  })
 }
+it('uses the latest project setting until the first edit, then preserves the saved draft',async()=>{
+ vi.stubGlobal('fetch',fixtureFetch())
+ const incomingSource={kind:'research_report_version' as const,id:'report-v1'}
+ const view=render(<ResearchWritingHandoff {...props} active={false} outputLanguage="en"/>)
+ view.rerender(<ResearchWritingHandoff {...props} outputLanguage="zh-CN" incomingSource={incomingSource}/>)
+ fireEvent.click(await screen.findByRole('button',{name:'添加此固定成果'}))
+ fireEvent.click(screen.getByRole('button',{name:'写作设置'}))
+ expect(screen.getByLabelText('输出语言')).toHaveProperty('value','zh-CN')
+ view.rerender(<ResearchWritingHandoff {...props} outputLanguage="en"/>)
+ expect(screen.getByLabelText('输出语言')).toHaveProperty('value','zh-CN')
+})
+it.each([undefined,'en','zh-CN'] as const)('starts a paper with project language %s and remembers manual edits',async outputLanguage=>{
+ const fetcher=fixtureFetch();vi.stubGlobal('fetch',fetcher)
+ const incomingSource={kind:'research_report_version' as const,id:'report-v1'}
+ const view=render(<ResearchWritingHandoff {...props} outputLanguage={outputLanguage} incomingSource={incomingSource}/>)
+ fireEvent.click(await screen.findByRole('button',{name:'添加此固定成果'}))
+ fireEvent.click(screen.getByRole('button',{name:'写作设置'}))
+ const expected=outputLanguage??'en'
+ expect(screen.getByLabelText('输出语言')).toHaveProperty('value',expected)
+ fireEvent.click(screen.getByRole('button',{name:'预览写作材料'}))
+ await screen.findByRole('button',{name:'整理结果与方法，等待核对'})
+ const post=fetcher.mock.calls.find(([url])=>url.endsWith('/writing-selection'))
+ expect(JSON.parse(String(post?.[1]?.body)).output_language).toBe(expected)
+ fireEvent.click(screen.getByRole('button',{name:'写作设置'}))
+ const changed=expected==='en'?'zh-CN':'en'
+ fireEvent.change(screen.getByLabelText('输出语言'),{target:{value:changed}})
+ view.unmount()
+ render(<ResearchWritingHandoff {...props} outputLanguage={outputLanguage}/>)
+ fireEvent.click(screen.getByRole('button',{name:'写作设置'}))
+ expect(screen.getByLabelText('输出语言')).toHaveProperty('value',changed)
+})
 it('adds a fixed incoming report only after explicit action, keeping and deduplicating the existing delivery draft',async()=>{
  sessionStorage.setItem(draftKey,JSON.stringify(oldDraft))
  const fetcher=fixtureFetch();vi.stubGlobal('fetch',fetcher)
@@ -61,6 +92,8 @@ it('pins the chosen manuscript base across refreshed revisions until the user ex
  fireEvent.click(screen.getByRole('button',{name:'写作设置'}))
  await screen.findByRole('option',{name:/Saved draft/})
  fireEvent.change(screen.getByLabelText('要继续编辑的论文'),{target:{value:'m1'}})
+ expect(screen.getByLabelText('输出语言')).toHaveProperty('value',v1.snapshot.output_language)
+ expect(screen.getByLabelText('输出语言')).toHaveProperty('disabled',true)
  fireEvent.click(screen.getByRole('button',{name:'预览写作材料'}))
  await screen.findByRole('button',{name:'整理结果与方法，等待核对'})
  current={...current,current_revision:2,versions:[v1,{...v1,id:'v2',revision:2}]}

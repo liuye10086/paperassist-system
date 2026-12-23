@@ -428,7 +428,7 @@ function Reviews({projectId,projectType,active,roundId,initialManuscript,initial
   </p>}
   <label>{t('查看计划历史')}<select value={history??''} onChange={e=>setHistory(e.target.value?Number(e.target.value):null)}>
    <option value="">{t('当前可编辑计划')}</option>
-   {round.versions.map(v=><option key={v.id} value={v.revision}>{t('计划版本 {number}',{number:v.revision})} · {new Date(v.created_at).toLocaleString()}</option>)}
+   {round.versions.map(v=><option key={v.id} value={v.revision}>{t('计划版本 {number}',{number:v.revision})} · {new Date(v.created_at).toLocaleString(locale)}</option>)}
   </select></label>
   {readonly&&<p>{t('历史计划只读，切回当前计划后可继续修改。')}</p>}
   <fieldset disabled={busy||readonly||['queued','running'].includes(round.task.status)}>

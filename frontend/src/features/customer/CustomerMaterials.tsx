@@ -17,7 +17,7 @@ import { SupplementForm, SupplementRequest, type ClosedSupplement } from './Cust
 import { customerBase, type Progress } from './customerWorkspaceApi'
 import PaperMaterialEditor from './PaperMaterialEditor'
 import SciFileNote from './SciFileNote'
-import { paperMaterialKind, paperMaterialsUrl, useMaterialAnalysisPicks, type PaperFile, type PaperMaterialNote, type PaperMaterialsRead, type PaperMaterialTarget } from './paperMaterials'
+import { paperMaterialKind, paperMaterialsUrl, paperTargetLabel, useMaterialAnalysisPicks, type PaperFile, type PaperMaterialNote, type PaperMaterialsRead, type PaperMaterialTarget } from './paperMaterials'
 import ReturnBar from './ReturnBar'
 import type { ReturnTarget } from './returnToken'
 
@@ -85,7 +85,7 @@ export default function CustomerMaterials({onContinue, onUnavailable, ...props}:
 }
 
 function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, forWriting, onRequirements, onSkipFigures, active = true, supplement, onUploaded, analysisPicks = [], onAnalysisResults, analysisResultsRef }: MaterialsProps & {view: MaterialsView}) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const simpleSci = forWriting === 'sci' && !onRequirements
   const thesis = forWriting === 'thesis'
   const organizing = view.kind === 'organizer'
@@ -165,12 +165,13 @@ function MaterialsContent({ projectId, headingRef, view, registerLeaveGuard, for
     const chooseWorksheets = organizing && file.file_type === 'xlsx' && !template && !linkedTable && !!notes.data?.targets.length
     const pick = forWriting ? analysisPicks.find(item => item.memberNames.includes(file.filename)) : undefined
     const source = pick ? t('来自 {project} · {delivery}', { project: pick.researchProjectName, delivery: pick.deliveryTitle }) : ''
-    const chapter = figure && (note?.target_available && note.target_label
-      ? t('配图章节 · {name}', { name: note.target_label })
-      : note?.target_id && note.target_label ? t('原章节「{name}」已变更，将自动安排', { name: note.target_label })
+    const targetLabel = note?.target_label && paperTargetLabel(note.target_id, note.target_label, locale)
+    const chapter = figure && (note?.target_available && targetLabel
+      ? t('配图章节 · {name}', { name: targetLabel })
+      : note?.target_id && targetLabel ? t('原章节「{name}」已变更，将自动安排', { name: targetLabel })
         : t('配图章节 · 自动安排'))
     const context = [template && !groupWritingUploads && t('学校模板'), chapter,
-      note && useEditor && (note.target_label && note.target_available ? note.target_label : t('待关联')), source]
+      note && useEditor && (targetLabel && note.target_available ? targetLabel : t('待关联')), source]
       .filter(Boolean).join(' · ')
     const description = inlineNotes && noteFile === id
       ? <SciFileNote key={id} projectId={projectId} file={file} note={note} prefill={source}

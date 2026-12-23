@@ -242,7 +242,7 @@ def test_thesis_topic_alone_is_downloadable_as_a_marked_working_draft(monkeypatc
                                             keywords=['campus', 'library', 'reading', 'review'])))
             project = '/api/v1/projects/' + created['id']
         else:
-            project = thesis_project(client)
+            project = thesis_project(client, default_output_language=language)
         if confirmed:
             supplement = REQUIREMENTS
             if length_conflict:
@@ -339,7 +339,7 @@ def test_thesis_customer_supplies_missing_records_before_generating_word(monkeyp
     monkeypatch.setattr('app.adapters.pdf_renderer.update_layout_fields', synthetic_layout_cache)
     with TestClient(app) as client:
         sign_in(client, 'supply-thesis-records@example.test', 'customer')
-        project = thesis_project(client)
+        project = thesis_project(client, default_output_language='zh-CN')
         template = parse_template(client, project, start_template(client, project, 'missing-records'))
         confirmation = request(client, 'POST', project + '/school-templates/' + template['id'] + '/confirm',
                                status=201, key='confirm', json=template_confirmation(template))
@@ -858,7 +858,7 @@ def test_customer_confirms_writes_reviews_and_downloads_frozen_thesis(monkeypatc
         sign_in(client, 'customer-thesis@manuscript.test', 'customer')
         sign_in(foreign, 'foreign-thesis@manuscript.test', 'customer')
         created = request(client, 'POST', '/api/v1/projects', status=201, key='thesis-project', json=dict(
-            name=TITLE, research_topic='合成工程验收', project_type='thesis',
+            name=TITLE, research_topic='合成工程验收', project_type='thesis', default_output_language='zh-CN',
         ))
         project = '/api/v1/projects/' + created['id']
         manuscripts = project + '/manuscripts'

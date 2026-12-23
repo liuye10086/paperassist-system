@@ -3,7 +3,8 @@ import { errorMessages, writingMaterialLocations, writingMaterialReasons } from 
 
 export type Locale = 'zh-CN' | 'en'
 export type Params = Record<string, string | number>
-let locale: Locale = 'zh-CN'
+export const DEFAULT_LOCALE: Locale = 'en'
+let locale: Locale = DEFAULT_LOCALE
 const listeners = new Set<() => void>()
 const errorPrefix = '\u001ePA_ERROR:'
 const messagePrefix = '\u001ePA_MESSAGE:'
@@ -13,7 +14,6 @@ export function setLocale(value: Locale) {
   if (!isLocale(value)) return
   locale = value
   document.documentElement.lang = value
-  document.title = value === 'en' ? 'PaperAssist — Research workspace' : 'PaperAssist — 科研论文辅助系统'
   listeners.forEach(listener => listener())
 }
 

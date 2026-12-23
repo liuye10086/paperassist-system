@@ -18,13 +18,22 @@ from tests.api.test_literature_evidence import post
 from tests.api.test_manuscripts import body
 
 
-def sci_project(client, kind='research', key='sci'):
+def sci_project(client, kind='research', key='sci', **fields):
     settings = SCI_SETTINGS.copy()
     if kind == 'narrative_review':
         settings['article_type'] = kind
         settings.pop('figure_findings')
         settings['review_sections'] = [dict(id='synthetic-section-1', heading='Research themes', content='Synthetic scope')]
-    return project_path(create(client, key, **project_body('sci', sci_settings=settings)))
+    return project_path(create(client, key, **project_body('sci', sci_settings=settings, **fields)))
+
+
+def test_sci_without_a_language_defaults_to_english_finding_labels():
+    with TestClient(app) as client:
+        sign_in(client, 'sci-default-language@example.test', 'customer')
+        project = sci_project(client)
+        assert client.get(project).json()['default_output_language'] == 'en'
+        targets = client.get(project + '/paper-materials').json()['targets']
+        assert [target['label'] for target in targets] == ['Finding 1']
 
 
 def upload_docx(client, project, filename, text):

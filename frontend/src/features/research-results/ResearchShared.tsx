@@ -1,3 +1,4 @@
+import {researchNotice} from './researchDisplay'
 import ActionToast from '../../shared/components/ActionToast'
 import ReportDeliveryLink from '../analyst/ReportDeliveryLink'
 import ReadableDetails from '../../shared/components/ReadableDetails'
@@ -15,7 +16,7 @@ export function Paging(props:{page:number;total:number;size:number;onPage:(p:num
 export function Notices({items,title}:{items?:unknown[];title:string}){
  const{t}=useI18n()
  return items?.length?<section><h4>{t(title)}</h4>
-  <PagedList items={items} pageSize={6}>{(rows,start)=><ul>{rows.map((v,i)=><li key={start+i}><ReadableDetails value={v} readerView/></li>)}</ul>}</PagedList>
+  <PagedList items={items} pageSize={6}>{(rows,start)=><ul>{rows.map((v,i)=><li key={start+i}><ReadableDetails value={typeof v==='string'?researchNotice(v,t):v} readerView/></li>)}</ul>}</PagedList>
  </section>:null
 }
 export function TaskStatus({projectId,task,href}:{projectId:string;task:ResearchTask;href?:string}){

@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import App from '../../app/App'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.location.hash = '' })
-const session = { user: { id: 'a', email: 'customer@paperassist.local', role: 'customer' }, csrf_token: 'csrf' }
+const session = { user: { id: 'a', email: 'customer@paperassist.local', role: 'customer', ui_language: 'zh-CN' }, csrf_token: 'csrf' }
 function empty(url: string) {
   const { pathname, searchParams: parameters } = new URL(url, 'http://localhost')
   return Response.json(['/api/v1/projects', '/api/v1/assigned-projects', '/api/v1/admin/registrations'].includes(pathname)
@@ -38,7 +38,7 @@ it('restores session and retains workspace if logout fails, clearing hash only a
   expect(window.location.hash).toBe('#project-old')
   fetchMock.mockImplementation(async (url: string) => url.endsWith('/logout') ? new Response(null, { status: 204 }) : empty(url))
   fireEvent.click(screen.getByRole('button', { name: '退出登录' }))
-  await waitFor(() => expect(screen.getByLabelText('邮箱')).toBeTruthy())
+  await screen.findByLabelText('Email')
   expect(window.location.hash).toBe('')
 })
 it('blocks workspace during restore and retries a 503', async () => {
@@ -84,15 +84,15 @@ it('unmounts private workspace on expiry and mounts fresh state after a new logi
   await waitFor(() => expect(expire).toBeTypeOf('function'))
   window.location.hash = '#old-private-project'
   expire(new Response(null, { status: 401 }))
-  expect(await screen.findByLabelText('邮箱')).toBeTruthy()
+  expect(await screen.findByLabelText('Email')).toBeTruthy()
   expect(screen.queryByRole('heading', { name: '我的项目' })).toBeNull()
   expect(window.location.hash).toBe('')
-  fireEvent.change(screen.getByLabelText('邮箱'), { target: { value: session.user.email } })
-  fireEvent.click(screen.getByRole('button', { name: '密码登录' }))
-  fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'valid-password-123' } })
-  fireEvent.submit(screen.getByLabelText('密码').closest('form')!)
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: session.user.email } })
+  fireEvent.click(screen.getByRole('button', { name: 'Password' }))
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'valid-password-123' } })
+  fireEvent.submit(screen.getByLabelText('Password').closest('form')!)
   expect(await screen.findByText('还没有项目。新建一个项目，开始数据分析或论文写作。')).toBeTruthy()
-  expect(screen.queryByLabelText('密码')).toBeNull()
+  expect(screen.queryByLabelText('Password')).toBeNull()
 })
 it('does not report expiration to a first anonymous visitor', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 401 })))
@@ -121,10 +121,12 @@ it('removes private workspace before restoring after another tab changes the coo
   await screen.findByText('还没有项目。新建一个项目，开始数据分析或论文写作。')
   act(() => receive(new MessageEvent('message', { data: 'session_changed' })))
   expect(document.querySelector('.auth-page, .authenticated-app')).toBeNull()
+  expect(document.title).toBe('PaperAssist')
   expect(screen.queryByText(session.user.email)).toBeNull()
   await waitFor(() => expect(restore).toBeTypeOf('function'))
   restore(new Response(null, { status: 401 }))
-  expect(await screen.findByLabelText('邮箱')).toBeTruthy()
+  expect(await screen.findByLabelText('Email')).toBeTruthy()
+  expect(document.title).toBe('PaperAssist — Research workspace')
 })
 it('broadcasts only a non-secret session change after login and confirmed logout', async () => {
   const send = vi.fn()
@@ -143,7 +145,7 @@ it('broadcasts only a non-secret session change after login and confirmed logout
   fireEvent.submit(screen.getByLabelText('密码').closest('form')!)
   fireEvent.click(await screen.findByRole('button', { name: '账号' }))
   fireEvent.click(screen.getByRole('button', { name: '退出登录' }))
-  await screen.findByLabelText('验证码')
+  await screen.findByLabelText('Verification code')
   expect(send.mock.calls).toEqual([['session_changed'], ['session_changed']])
 })
 

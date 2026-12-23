@@ -32,6 +32,7 @@
   .admin-account-list :is(.operations-filters, .operations-table-scroll) select,
   .admin-selects :is(.admin-filter-options, .admin-billing-form, .admin-billing-edit, .analyst-form, .analyst-delivery-row, .analyst-delivery-fields) select,
   .mail-panel .mail-selects select,
+  .admin-selects.analysis-source-toolbar select,
   :is(.customer-workbench, .customer-project-form) select {
     position: relative;
     align-items: center;

@@ -1,3 +1,12 @@
+import { bioinformaticsUiMessages } from './bioinformaticsUiMessages'
+import { customerWritingUiMessages } from './customerWritingUiMessages'
+import { bioInsightsMZMessages } from './bioInsightsMZMessages'
+import { bioInsightsALMessages } from './bioInsightsALMessages'
+import { projectWorkflowMessages } from './projectWorkflowMessages'
+import { researchWorkflowMessages } from './researchWorkflowMessages'
+import { analystAnalysisMessages } from './analystAnalysisMessages'
+import { analystResultsMessages } from './analystResultsMessages'
+import { cloudWorkspaceMessages } from './cloudWorkspaceMessages'
 import {platformBatch4Messages} from './platformBatch4Messages'
 import {platformJourneyMessages} from './platformJourneyMessages'
 import {singleCellBatch7Messages} from './singleCellBatch7Messages'
@@ -32,6 +41,8 @@ import { materialViewsMessages } from './materialViewsMessages'
 import { requirementUiMessages } from './requirementUiMessages'
 import { literatureViewsMessages } from './literatureViewsMessages'
 import { operationsMessages } from './operationsMessages'
+import { adminReportsMessages } from './adminReportsMessages'
+import { adminConfigMessages } from './adminConfigMessages'
 import { operationsConfigurationMessages } from './operationsConfigurationMessages'
 import {reviewContinuationMessages} from './reviewContinuationMessages'
 import {reviewRevisionMessages} from './reviewRevisionMessages'
@@ -89,6 +100,15 @@ import { createI18n, interpolate, type Locale, type Params } from './core'
 export { apiError, isLocale, message, setLocale, type Locale, type Params } from './core'
 
 const messages: Record<string, string> = {
+  ...cloudWorkspaceMessages,
+  ...projectWorkflowMessages,
+  ...researchWorkflowMessages,
+  ...analystAnalysisMessages,
+  ...analystResultsMessages,
+  ...bioInsightsALMessages,
+  ...customerWritingUiMessages,
+  ...bioInsightsMZMessages,
+  ...bioinformaticsUiMessages,
   ...readableDetailsMessages,
   ...analystWorkspaceMessages,
   ...customerWorkspaceMessages,
@@ -127,6 +147,8 @@ const messages: Record<string, string> = {
   ...literatureViewsMessages,
   ...operationsConfigurationMessages,
   ...operationsMessages,
+  ...adminReportsMessages,
+  ...adminConfigMessages,
   ...reviewContinuationMessages,
   ...reviewRevisionMessages,
   ...reviewRoundMessages,

@@ -155,7 +155,7 @@ function SheetAnalysis({ base, projectId, fileId, sheetName, dataset, structure,
       }}>
         <option value="">{t("请选择数值列")}</option>
         {profile.columns.map(column => <option key={column.id} value={column.id} disabled={!column.can_be_numeric}>
-          {column.id} · {column.name}（{typeNames[column.type] ? t(typeNames[column.type]) : column.type}）
+          {column.id} · {t('{name}（{type}）', {name:column.name, type:typeNames[column.type] ? t(typeNames[column.type]) : column.type})}
         </option>)}
       </select></label>
       <label>{t("分组列（可选）")}<select value={group} disabled={busy || running} onChange={event => { setGroup(event.target.value); changed() }}>
@@ -177,7 +177,7 @@ function SheetAnalysis({ base, projectId, fileId, sheetName, dataset, structure,
     {checked && <div className="selection-check" aria-live="polite">
       {checked.ready ? <p>{t('可用 {valid} 行，排除 {excluded} 行。', { valid: checked.valid_count, excluded: checked.excluded_count })}</p>
         : <ul className="error-panel">{checked.issues.map(issue => <li key={issue}>{workflowNotice(issue, t)}</li>)}</ul>}
-      {checked.ready && checked.groups.length > 0 && <ul>{checked.groups.map(group => <li key={group.label}>{group.label}：{t('{count} 行', { count: group.count })}</li>)}</ul>}
+      {checked.ready && checked.groups.length > 0 && <ul>{checked.groups.map(group => <li key={group.label}>{group.label}{t('：')}{t('{count} 行', { count: group.count })}</li>)}</ul>}
       {checked.warnings.length > 0 && <ul className="warning-panel">{checked.warnings.map(note => <li key={note}>{workflowNotice(note, t)}</li>)}</ul>}
     </div>}
     {notice && <ActionToast tone={notice === '已保存分析配置，可前往描述统计。' ? 'success' : 'info'} onDismiss={() => setNotice('')}>{t(notice)}</ActionToast>}
@@ -568,20 +568,21 @@ function AnalysisSetupContent({ active = true, projectId, files, onOpenFiles, an
   }
   const selectedId = fileId || localId || ''
   const selected = available.find(file => file.id === selectedId)
+  const workbookLabel = (file: FileSummary) => file.filename + ' · ' + new Date(file.uploaded_at).toLocaleString(locale)
   const [readiness,setReadiness]=useState<Record<string,FileReadiness>>({})
   const onReadiness=useCallback((id:string,value:FileReadiness)=>setReadiness(previous=>previous[id]?.source===value.source&&previous[id]?.configured===value.configured?previous:{...previous,[id]:value}),[])
   const [visitedIds, setVisitedIds] = useState<string[]>([])
   if (selected && !visitedIds.includes(selected.id)) setVisitedIds(ids => [...ids, selected.id])
   return <section className="analysis-setup" aria-label={t('数据分析')}>
     <WorkflowNavigation onOpenFiles={onOpenFiles} readiness={readiness[selectedId]??{source:false,configured:false}} />
-    <div className="analysis-source-toolbar">
-      <label>{t("用于分析的文件")}<select value={selected?.id ?? ''} onChange={event => {
+    <div className={analysisOnly ? 'analysis-source-toolbar admin-selects' : 'analysis-source-toolbar'}>
+      <label>{t("用于分析的文件")}<select title={selected && workbookLabel(selected)} value={selected?.id ?? ''} onChange={event => {
         const id = event.target.value
         if (fileId === undefined || !id) setLocalId(id)
         onFileChange?.(id)
       }}>
         <option value="">{t("请选择已保存文件")}</option>
-        {available.map(file => <option key={file.id} value={file.id}>{file.filename} · {new Date(file.uploaded_at).toLocaleString(locale)}</option>)}
+        {available.map(file => <option key={file.id} value={file.id}>{workbookLabel(file)}</option>)}
       </select></label>
     </div>
     {filesLoading ? <DelayedStatus>{t('正在读取文件列表……')}</DelayedStatus> : filesError && <div className="analysis-file-status">

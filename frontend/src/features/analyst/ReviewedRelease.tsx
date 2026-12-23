@@ -5,7 +5,8 @@ export default function ReviewedRelease({name,disabled,unresolved,onRelease}:{
   name:string; disabled:boolean; unresolved:boolean; onRelease:(title:string)=>void
 }) {
   const {t}=useI18n()
-  const [title,setTitle]=useState(()=>name.slice(0,200))
+  const [editedTitle,setTitle]=useState<string>()
+  const title=editedTitle??name.slice(0,200)
   return <form className="analyst-delivery-row analyst-delivery-publish" onSubmit={event=>{
     event.preventDefault()
     if(!disabled && title.trim()) onRelease(title.trim())

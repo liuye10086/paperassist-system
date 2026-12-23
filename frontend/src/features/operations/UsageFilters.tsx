@@ -1,3 +1,4 @@
+import AdminDateInput from './AdminDateInput'
 import ActionToast from '../../shared/components/ActionToast'
 import { useId, useState, type FormEvent } from 'react'
 import { useI18n } from '../../shared/i18n'
@@ -47,7 +48,8 @@ export default function UsageFilters({ metrics = false, filters, apply, loading,
   }
 
   const dates = timeFields.map(({ key, label, type }) => <label key={key}>
-    {t(label)}<input type={type} name={key} />
+    {t(label)}<AdminDateInput type={type} name={key}
+      onInvalid={event => { event.preventDefault(); setExpanded(true); setError('请填写完整的日期和时间。') }} />
   </label>)
   const clear = (filtered || expanded) && <button type="reset" className="button-quiet">{t('清除筛选')}</button>
 

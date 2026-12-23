@@ -1,3 +1,4 @@
+import {methodDescription,methodLabel,methodParameters} from './researchDisplay'
 import DelayedStatus from '../../shared/components/DelayedStatus'
 import './researchLayout.css'
 import ModuleViews,{ModuleView} from '../../shared/components/ModuleViews'
@@ -122,8 +123,8 @@ function FindingEditor({projectId,active,readerView=false,initialProcessedId,inc
   onChange={sources=>{change({sources,selected_fact_ids:[],selectionInitialized:false,statisticsSha:undefined});setCatalogs([])}}
   onCatalogs={readCatalogs}/>
  {statistics&&showSource&&!catalogs.length&&data?.methods.map(method=><section key={method.id}>
-  <h4>{methodTitle(method,statistics)}</h4><p>{method.description}</p>
-  <ReadableDetails value={method.parameters} readerView={readerView}/>
+  <h4>{methodLabel(methodTitle(method,statistics),t)}</h4><p>{methodDescription(method,locale,t)}</p>
+  <ReadableDetails value={methodParameters(method.parameters,locale)} readerView={readerView}/>
  </section>)}
  </div>
  <h3>{t('选定事实')}</h3>{!facts.length&&<p>{t('选择可引用的事实；来源数值不能在此修改。')}</p>}<div className="field-table-scroll">

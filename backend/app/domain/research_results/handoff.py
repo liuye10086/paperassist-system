@@ -26,6 +26,12 @@ class ResearchHandoffService(ResearchResultsStore):
             base=manuscripts.version(db,project,request.manuscript_id,request.expected_revision)
             if getattr(request,'base_version_id',None) not in (None,base['id']):raise invalid('research_revision_conflict')
             if self.store.require_task(db,base['task_id'])['status']!='succeeded':raise invalid('research_source_incomplete',422)
+        if base:
+            language = base['snapshot_json']['output_language']
+        elif 'output_language' in request.model_fields_set:
+            language = request.output_language
+        else:
+            language = self.store.require_project(db,project)['default_output_language']
         reader=ResearchSourceReader(self.assets);sources=[]
         for kind,ids in [('research_finding_version',request.finding_version_ids),('research_figure_version',request.figure_version_ids),('research_report_version',request.report_version_ids)]:
             for identifier in ids:
@@ -46,7 +52,7 @@ class ResearchHandoffService(ResearchResultsStore):
             else:
                 if thesis is None:raise invalid('research_writing_unavailable',409)
                 from app.domain.manuscripts.contracts import ManuscriptRequest
-                stub=ManuscriptRequest(title='研究成果事实稿',output_language=request.output_language,thesis=thesis,results_groups=[dict(id='research-results',title='研究结果')])
+                stub=ManuscriptRequest(title='研究成果事实稿',output_language=language,thesis=thesis,results_groups=[dict(id='research-results',title='研究结果')])
                 from app.domain.manuscripts.school_binding import freeze_context
                 thesis_context=freeze_context(manuscripts,project,stub,document_context=context)
             for purpose in getattr(request,'sections',['results','materials_and_methods']):
@@ -61,7 +67,7 @@ class ResearchHandoffService(ResearchResultsStore):
         from .fact_draft import FACT_PROJECTION_VERSION
         payload=dict(schema_version=1,fact_projection_version=FACT_PROJECTION_VERSION,method_presentation_version=METHOD_PRESENTATION_VERSION,project_id=project,document_context=context,sources=list(merged.values()),selected_source_ids=[s['id'] for s in sources],
             base_snapshot=previous,base_version_id=base['id'] if base else None,expected_revision=request.expected_revision,
-            output_language=previous['output_language'] if previous else request.output_language,thesis_context=thesis_context,
+            output_language=language,thesis_context=thesis_context,
             thesis=thesis.model_dump(mode='json') if hasattr(thesis,'model_dump') else thesis,
             sections=getattr(request,'sections',['results','materials_and_methods']),manual_notes=getattr(request,'manual_notes',''))
         return payload

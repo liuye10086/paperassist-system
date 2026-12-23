@@ -138,7 +138,7 @@ it('creates a customer project, opens five steps, and sends feedback on a publis
   const [, create] = fetch.mock.calls.find(([url]) => url === '/api/v1/projects')!
   expect(new Headers(create?.headers).get('Idempotency-Key')).toBeTruthy()
   expect(JSON.parse(String(create?.body))).toMatchObject({
-    name: project.name, research_topic: project.research_topic, project_type: 'research', delivery_kinds: ['analysis'],
+    name: project.name, research_topic: project.research_topic, project_type: 'research', default_output_language: 'en', delivery_kinds: ['analysis'],
   })
   fireEvent.click(within(stepper).getByRole('button', { name: /任务进度/ }))
   const progressHeading = await screen.findByRole('heading', { name: '任务进度', level: 1 })
@@ -287,7 +287,7 @@ it('validates SCI inputs, creates a review project, and reads its saved SCI sett
   expect(await screen.findByRole('heading', { name: '上传资料', level: 1 })).toBeTruthy()
   expect(screen.getByRole('button', { name: '第 2 步：上传资料', current: 'step' })).toBeTruthy()
   const [, create] = fetch.mock.calls.find(([url]) => url === '/api/v1/projects')!
-  expect(JSON.parse(String(create?.body))).toMatchObject({ project_type: 'sci', sci_settings: settings })
+  expect(JSON.parse(String(create?.body))).toMatchObject({ project_type: 'sci', default_output_language: 'en', sci_settings: settings })
   expect(JSON.parse(String(create?.body))).not.toHaveProperty('delivery_kinds')
 })
 
@@ -306,8 +306,28 @@ it.each([
   fireEvent.click(screen.getByRole('button',{name:'创建项目'}))
   await waitFor(() => expect(created).toHaveBeenCalledWith(thesis))
   expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({
-    name:value,research_topic:value,project_type:'thesis',default_output_language:'zh-CN',
+    name:value,research_topic:value,project_type:'thesis',default_output_language:'en',
   })
+})
+
+it('retains the saved Chinese language when a billing draft adds thesis requirements', () => {
+  const restored = { id: 'draft-1', created_at: project.created_at, project: {
+    name: project.name, research_topic: project.research_topic, project_type: 'thesis', default_output_language: 'zh-CN',
+  } } as const
+  render(<CustomerProjectCreate restored={restored} onCreated={vi.fn()} onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('checkbox', { name: '同时填写正式写作要求' }))
+  expect(screen.getByLabelText('论文语种')).toHaveProperty('value', 'zh-CN')
+})
+
+it('keeps the selected thesis language when reopening a local draft', () => {
+  const create = <CustomerProjectCreate onCreated={vi.fn()} onClose={vi.fn()} />
+  const view = render(create)
+  fireEvent.change(screen.getByLabelText('项目类型'), { target: { value: 'thesis' } })
+  fireEvent.click(screen.getByRole('checkbox', { name: '同时填写正式写作要求' }))
+  fireEvent.change(screen.getByLabelText('论文语种'), { target: { value: 'zh-CN' } })
+  view.unmount()
+  render(create)
+  expect(screen.getByLabelText('论文语种')).toHaveProperty('value', 'zh-CN')
 })
 
 it('creates a thesis with its own requirements after switching away from an SCI draft', async () => {
@@ -330,14 +350,15 @@ it('creates a thesis with its own requirements after switching away from an SCI 
   const language = screen.getByRole('combobox', { name: '论文语种' })
   expect(within(degree).getAllByRole('option').map(option => option.textContent)).toEqual(['本科', '硕士', '博士'])
   expect(within(language).getAllByRole('option').map(option => option.textContent)).toEqual(['中文', '英文'])
+  expect(language).toHaveProperty('value', 'en')
   fireEvent.change(screen.getByLabelText('项目名称'), { target: { value: thesis.name } })
   fireEvent.change(screen.getByLabelText('研究目标'), { target: { value: thesis.research_topic } })
   fireEvent.click(screen.getByRole('button', { name: '创建项目' }))
   expect(screen.getByRole('alert').textContent).toContain('请选择学位层次。')
   expect(fetch).not.toHaveBeenCalled()
   fireEvent.change(degree, { target: { value: requirements.education_level } })
-  fireEvent.change(language, { target: { value: 'en' } })
   expect(await screen.findByText(/5000–7500/)).toBeTruthy()
+  expect(new URL(fetch.mock.calls[0][0], 'http://localhost').searchParams.get('language')).toBe('en')
   expect(screen.getByRole('spinbutton',{name:'篇幅下限'})).toHaveProperty('value','5000')
   fireEvent.change(screen.getByLabelText('学校名称'), { target: { value: requirements.school } })
   fireEvent.change(screen.getByLabelText('论文题目'), { target: { value: requirements.title } })

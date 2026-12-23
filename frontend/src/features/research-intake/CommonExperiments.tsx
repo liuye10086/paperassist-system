@@ -1,6 +1,6 @@
 import {useI18n} from '../../shared/i18n'
 import type {Content} from './contracts'
-const common=['qPCR / RT-qPCR','Western blot','ELISA','免疫荧光 / 免疫组化','流式细胞术']
+import {commonExperimentTypes as common} from './guidedDesign'
 export default function CommonExperiments({value,onChange,disabled,onAdded}:{value:Content;onChange:(next:Content)=>void;disabled:boolean;onAdded?:()=>void}){
  const {t}=useI18n(),items=(value.experiments??[]) as {id:string;data_type:string}[]
  return <section className="common-experiments"><h3>{t('通用实验')}</h3><p>{t('各研究层级均可使用；添加后补充物种、组织、技术和来源，也可登记自定义实验。')}</p><div className="common-experiment-options">{common.map(name=>{

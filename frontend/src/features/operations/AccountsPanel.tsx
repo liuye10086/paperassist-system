@@ -200,21 +200,21 @@ export default function AccountsPanel({ userId, onForbidden, onAudit, active = t
           <td><span id={emailId}>{item.email}</span>
             {item.email_verified !== undefined && <small>{t(item.email_verified ? '邮箱已验证' : '邮箱未验证')}</small>}
           </td>
-          <td>{editable && role !== null
+          <td data-label={t(headers[1])}>{editable && role !== null
             ? <select aria-label={t('账号角色')} aria-describedby={emailId} value={role} disabled={busy}
               onChange={event => updateDraft(item, { role: event.target.value })}>
               {!accountRoles.some(option => option.value === role) && <option value={role}>{t(accountRoleName(role))}</option>}
               {accountRoles.map(option => <option key={option.value} value={option.value}>{t(option.label)}</option>)}
             </select>
             : t(item.role === null ? '未分配' : accountRoleName(item.role))}</td>
-          <td>{editable
+          <td data-label={t(headers[2])}>{editable
             ? <select aria-label={t('账号状态')} aria-describedby={emailId} value={String(enabled)} disabled={busy}
               onChange={event => updateDraft(item, { enabled: event.target.value === 'true' })}>
               <option value="true">{t('启用')}</option>
               <option value="false">{t('停用')}</option>
             </select>
             : <span className="status-badge account-activity" data-active={item.active}>{t(item.active ? '启用' : '停用')}</span>}</td>
-          <td><DateValue value={item.updated_at} /></td>
+          <td data-label={t(headers[3])}><DateValue value={item.updated_at} /></td>
           <td><div className="admin-account-actions">
             {!editable && !deletable && !canAssist && <span className="muted">{t('只读')}</span>}
             {editable && <button type="button" className="button-primary" aria-label={t('保存账号变更')}

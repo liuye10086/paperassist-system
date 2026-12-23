@@ -376,7 +376,7 @@ def parsed_template(customer, project, name, parser=None):
 
 def bound_thesis(customer, key, parser=None):
     from tests.api.test_customer_thesis_permissions import bind, confirm_template
-    project = project_path(create(customer, key, **project_body('thesis')))
+    project = project_path(create(customer, key, **project_body('thesis', default_output_language='zh-CN')))
     thesis_requirements(customer, project)
     item, file_id = parsed_template(customer, project, key + '-template', parser)
     confirmation, _, _ = confirm_template(customer, project, item, key + '-rules')
@@ -391,7 +391,7 @@ def test_thesis_routes_to_materials_then_the_visible_school_template():
     with TestClient(app) as customer, TestClient(app) as other:
         sign_in(customer, 'thesis-rules@summary.test', 'customer')
         actor = sign_in(other, 'thesis-rules-other@summary.test', 'customer')
-        project = project_path(create(customer, 'thesis-rules', **project_body('thesis')))
+        project = project_path(create(customer, 'thesis-rules', **project_body('thesis', default_output_language='zh-CN')))
         assert landing(customer, project) == ('requirements_needed', 'customer', 'details')
         assert summary(customer, project)['target'] == TARGET
         thesis_requirements(customer, project)
@@ -433,7 +433,7 @@ def test_template_summary_counts_text_decisions_with_and_without_rule_conflicts(
 
     with TestClient(app) as customer:
         sign_in(customer, 'thesis-text-rules@summary.test', 'customer')
-        project = project_path(create(customer, 'thesis-text-rules', **project_body('thesis')))
+        project = project_path(create(customer, 'thesis-text-rules', **project_body('thesis', default_output_language='zh-CN')))
         thesis_requirements(customer, project)
         upload_material(customer, project)
         for parser, key, count in ((text_analysis, 'text-only', 2), (mixed_rules, 'mixed-rules', 3)):

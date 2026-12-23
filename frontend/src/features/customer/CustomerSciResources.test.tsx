@@ -2,6 +2,7 @@ import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-libr
 import {afterEach, expect, it, vi} from 'vitest'
 import CustomerSciResources from './CustomerSciResources'
 import {ReadPreviews} from '../../shared/hooks/useReadPreview'
+import {setLocale} from '../../shared/i18n'
 
 const path = '/api/v1/projects/p1/sci-resources'
 const chapters = [{id:'results', label:'结果'}, {id:'discussion', label:'讨论'}]
@@ -36,6 +37,16 @@ function open(initial: Placement[], conflict = false, projectType: 'sci' | 'thes
 }
 
 afterEach(() => {cleanup(); vi.unstubAllGlobals()})
+
+it('localizes built-in SCI chapters without changing figure names or placement IDs', async () => {
+  setLocale('en')
+  open([{figure_id:'f1', chapter_id:'results', caption:'原图注'}])
+  const card = within((await screen.findByRole('heading', {name:'主图甲'})).closest('li')!)
+  const field = card.getByRole('combobox') as HTMLSelectElement
+  expect(field.value).toBe('results')
+  expect(field.selectedOptions[0].textContent).toBe('Results')
+  expect(card.getByDisplayValue('原图注')).toBeTruthy()
+})
 
 it('saves an academic figure title separately from the original asset name and caption', async () => {
   const {fetcher} = open([{figure_id:'f1', chapter_id:'results', caption:'每个点为一次测量。'}])

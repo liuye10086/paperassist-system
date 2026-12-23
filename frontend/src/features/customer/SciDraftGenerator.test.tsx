@@ -1,7 +1,7 @@
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {getApiUserId} from '../../shared/api/client'
-import {apiError} from '../../shared/i18n'
+import {apiError, setLocale} from '../../shared/i18n'
 import type {Reference} from '../literature/literatureApi'
 import {literatureTask} from '../literature/fixtures'
 import {manuscriptFixture} from '../manuscripts/manuscriptFixtures'
@@ -578,6 +578,25 @@ it.each([2, 50])('counts %i planned review images including section-bound files 
   expect(screen.getByText('map-1.png · Synthesis and limitations')).toBeTruthy()
   expect(screen.getByRole('button', {name:'生成初稿'})).toHaveProperty('disabled', imageCount === 50)
   if (imageCount === 50) expect(screen.getByText('本项目超过单次写作可使用的 50 项资料。')).toBeTruthy()
+})
+
+it('localizes review defaults and parser suffixes without translating filenames or custom headings', async () => {
+  setLocale('en')
+  serve('narrative_review', url => {
+    if (url.endsWith('/manuscripts/candidates')) return Response.json({project_type:'sci', methods_fields:[...methodFields], citation_drafts:[],
+      items:[{kind:'document_version', id:'doc1', file_id:'notes', label:'资料.docx — 文档解析 / Parsed document v1', version:1, allowed_roles:['methods'], download_url:null}],
+      paper_plan:{kind:'narrative_review', title:'Review', keywords:[], sections:[{id:'theme', label:'研究进展', text:''}],
+        materials:[{section_id:'theme', kind:'figure', filename:'原图.png', result:'',
+          selection:{kind:'original', id:'image', file_id:'image', role:'image_observation'}}], token:'a'.repeat(64), omitted_count:0}})
+    if (url.includes('selection=shortlisted')) return Response.json({project_id:'p1', total:1, page:1, page_size:10,
+      items:[{...item,selection:{...item.selection,status:'shortlisted'}}]})
+  })
+  const props = {project:{...project,default_output_language:'zh-CN' as const},onSubmitted:vi.fn()}
+  const {rerender} = render(<SciDraftGenerator {...props} settings={settings}/>)
+  expect((await screen.findByText(/原图.png/)).textContent).toBe('原图.png · Review of the evidence')
+  expect(await screen.findByText('资料.docx — Parsed document v1')).toBeTruthy()
+  rerender(<SciDraftGenerator {...props} settings={{...settings,review_sections:[{id:'topic',heading:'研究进展',content:''}]}}/>)
+  expect(screen.getByText('原图.png · 研究进展')).toBeTruthy()
 })
 
 it('lists configured SCI figures and sends recovery to resources while a placement needs repair', async () => {

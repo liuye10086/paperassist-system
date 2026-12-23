@@ -1,3 +1,4 @@
+import {researchNotice} from './researchDisplay'
 import {useI18n} from '../../shared/i18n'
 import ReadableDetails from '../../shared/components/ReadableDetails'
 import PagedList from '../../shared/components/PagedList'
@@ -19,7 +20,7 @@ export default function ReportFacts({facts,statistics,selection,showLocations,so
  const showChecks=!!statistics||!!selection||!!showLocations
  const common=statistics?facts[0]?.limitations?.filter(text=>facts.every(f=>f.limitations?.includes(text)))??[]:[]
  return <>
-  {[...new Set([...sourceLimitations,...common])].map(text=><p key={text}>{text}</p>)}
+  {[...new Set([...sourceLimitations,...common])].map(text=><p key={text}>{researchNotice(text,t)}</p>)}
   <PagedList items={facts} pageSize={20}>{(rows,start)=><table className="report-fact-table"><thead><tr>
    {selection&&<th>{t('选择')}</th>}<th>{t('项目')}</th><th>{t('结果')}</th><th>{t('单位')}</th>
    {showChecks&&<th>{t('核对状态与来源')}</th>}{showLocations&&<th>{t('来源与精确位置')}</th>}
@@ -32,7 +33,7 @@ export default function ReportFacts({facts,statistics,selection,showLocations,so
      checked={selection.ids.includes(f.id)} onChange={event=>selection.toggle(f.id,event.target.checked)}/></td>}
     <th scope="row">{label}{context&&<small>{context}</small>}</th><td>{value}</td><td>{f.unit||'—'}</td>
     {showChecks&&<td>{[checks[f.verification_status],origins[f.origin]].filter(Boolean).map(text=>t(text)).join(' · ')||'—'}
-     {f.limitations?.filter(text=>!common.includes(text)).map((text,index)=><small key={index}>{text}</small>)}</td>}
+     {f.limitations?.filter(text=>!common.includes(text)).map((text,index)=><small key={index}>{researchNotice(text,t)}</small>)}</td>}
     {showLocations&&<td>{f.locator?.field_path||<ReadableDetails value={f.locator} readerView/>}<small><ReadableDetails value={f.raw_value} readerView/></small></td>}
    </tr>
   })}</tbody></table>}</PagedList>
@@ -97,7 +98,7 @@ function ReportDisclosureFacts({facts,start}:{facts:ReportDisclosureFact[];start
     {fact.source&&<small><ReadableDetails value={fact.source} readerView/></small>}
     {fact.comparison&&<small>{t('比较')} · <ReadableDetails value={fact.comparison} readerView/></small>}
     {fact.feature_names&&<ReadableDetails value={fact.feature_names} readerView/>}
-    {!!fact.limitations?.length&&<ReadableDetails value={fact.limitations} readerView/>}
+    {!!fact.limitations?.length&&<ReadableDetails value={fact.limitations.map(text=>researchNotice(text,t))} readerView/>}
    </td>
   </tr>
  })}</tbody></table>

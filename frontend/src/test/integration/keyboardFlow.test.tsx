@@ -5,7 +5,7 @@ import AuthBoundary from '../../features/auth/AuthBoundary'
 import ProjectDetails from '../../features/projects/ProjectDetails'
 import { clearApiSession } from '../../shared/api/client'
 
-const session = { user: { id: 'synthetic-a', email: 'a@example.test', role: 'user' }, csrf_token: 'synthetic-token' }
+const session = { user: { id: 'synthetic-a', email: 'a@example.test', role: 'user', ui_language: 'zh-CN' }, csrf_token: 'synthetic-token' }
 const project = { id: 'synthetic-p', name: 'Synthetic project', research_topic: 'Synthetic topic', project_type: 'sci' as const,
   file_count: 0, created_at: '2026-10-05T00:00:00Z', updated_at: '2026-10-05T00:00:00Z' }
 afterEach(() => { cleanup(); clearApiSession(); vi.unstubAllGlobals() })

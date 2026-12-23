@@ -80,8 +80,8 @@ export default function ConfigurationsPanel({onForbidden,active=true,registerLea
          :<button disabled={locked||draftUncertain||dirty||!!pending} onClick={()=>void run(async signal=>{adopt(await writeVersion('/baseline',signal,{}),'草稿已建立。');setPane('selected')})}>{t('从已安装设置创建基线草稿')}</button>}
      </div>
      <dl className="configuration-metrics">
-       <div><dt>{t('真实模型调用')}</dt><dd>{t(overview.models.real_calls_enabled?'已开启':'已关闭')}</dd></div>
-       <div><dt>{t('PubMed 文献检索')}</dt><dd>{t(overview.ncbi.enabled?'已开启':'已关闭')}</dd></div>
+       <div><dt>{t('真实模型调用')}</dt><dd>{t(overview.models.real_calls_enabled?'启用':'停用')}</dd></div>
+       <div><dt>{t('PubMed 文献检索')}</dt><dd>{t(overview.ncbi.enabled?'启用':'停用')}</dd></div>
        <div><dt>{t('任务并发数')}</dt><dd>{overview.basic.worker_concurrency}</dd></div>
        <div><dt>{t('最大行数（行）')}</dt><dd>{overview.basic.max_rows.toLocaleString()}</dd></div>
      </dl>

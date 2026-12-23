@@ -61,6 +61,19 @@ function mount(reply?: (path: string, init?: RequestInit) => Response | Promise<
   return fetch
 }
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+function checkToastLocale() {
+  vi.useFakeTimers()
+  try {
+    act(() => setLocale('en'))
+    expect(screen.getByRole('alert').textContent).not.toMatch(/\p{Script=Han}/u)
+    act(() => { vi.advanceTimersByTime(5000) })
+    expect(screen.queryByRole('alert')).toBeNull()
+    act(() => setLocale('zh-CN'))
+    expect(screen.queryByRole('alert')).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+}
 const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
 const uploadQr = (name: string, data: BlobPart, type = 'image/png') => fireEvent.change(screen.getByLabelText(name),
   { target: { files: [new File([data], 'qr', { type })] } })
@@ -467,6 +480,10 @@ it('opens the independent admin module, filters immutable minor-unit amounts and
   await waitFor(() => expect(sent(fetch, '/orders/o1/verify')).toEqual({ transaction_id: 'testReference',
     expected_transaction_id: null, expected_payment_status: 'pending' }))
   expect(fetch.mock.calls.some(([url]) => url.endsWith('/retry'))).toBe(false)
+  await screen.findByText(`订单 ${record.number} 已更新，操作为“核实到账”。`)
+  act(() => setLocale('en'))
+  expect(screen.getByText(`Order ${record.number} updated with “Verify payment”.`)).toBeTruthy()
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/verify'))).toHaveLength(1)
 })
 
 it('requires a reason before rejecting a payment and supports correcting that decision', async () => {
@@ -530,6 +547,7 @@ it('retains the review after a failed refresh but locks actions until the receip
   fail = true
   fireEvent.click(refresh)
   expect((await screen.findByRole('alert')).classList.contains('action-toast')).toBe(true)
+  checkToastLocale()
   expect(screen.getByLabelText('渠道交易号').closest('[inert]')).toBeTruthy()
   expect(screen.getByRole('button', {name:'核实到账'})).toHaveProperty('disabled', true)
   fail = false
@@ -1093,6 +1111,37 @@ const stateChanges = [
   { buyer: false, initial: false, open: '管理项目 原项目', label: '项目操作原因', before: '冻结项目', after: '解冻项目' },
   { buyer: false, initial: true, open: '管理项目 原项目', label: '项目操作原因', before: '解冻项目', after: '冻结项目' },
 ]
+it.each(stateChanges.filter(row => !row.initial))('translates the $label error once and preserves the reason', async ({open,label,before}) => {
+  mount(path => {
+    if (path === '/users/u1' || path === '/projects/p1/freeze') {
+      return Response.json({ detail: { code: 'billing_unavailable' } }, { status: 503 })
+    }
+  })
+  click('用户与项目')
+  fireEvent.click(await screen.findByRole('button', { name: open }))
+  change(label, '待复核')
+  click(before)
+  await screen.findByRole('alert')
+  checkToastLocale()
+  expect(screen.getByLabelText(label)).toHaveProperty('value', '待复核')
+})
+
+it('translates unknown amounts in order, project and ledger details', async () => {
+  setLocale('en')
+  mount(path => {
+    const page = (item: unknown) => Response.json({ items: [item], page: 1, page_size: 10, total: 1 })
+    if (path.startsWith('/orders?')) return page({ ...order, grant_micro_usd: null })
+    if (path.startsWith('/projects?')) return page({ ...project, granted_micro_usd: null, balance_micro_usd: null })
+    if (path.startsWith('/projects/p1/ledger?')) return page({ created_at: created, delta_micro_usd: null })
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Review order PTEST' }))
+  expect(await screen.findByText('Unknown', { selector: 'dd' })).toBeTruthy()
+  click('Users and projects')
+  fireEvent.click(await screen.findByRole('button', { name: 'Manage project 原项目' }))
+  await screen.findByText('Unknown', { selector: 'strong' })
+  expect(screen.getByText('Available credits · Unknown')).toBeTruthy()
+  expect(screen.queryByText(/未知/)).toBeNull()
+})
 it.each(stateChanges.filter(row => !row.initial))('keeps a draft $label across a refresh of the same record', async ({buyer,open,label,before}) => {
   mount()
   click('用户与项目')
@@ -1317,12 +1366,30 @@ it('keeps the management tabs, filters and cost reconciliation fully translated'
   setLocale('en')
   mount()
   const panel = screen.getByRole('region', { name: 'Billing management' })
-  const translated = () => expect(panel.textContent?.replaceAll('原项目', '').replaceAll('开通记录', '').replaceAll('等待流水', '')).not.toMatch(/[\u3400-\u9fff]/)
+  const translated = () => {
+    const labels = [...panel.querySelectorAll('[aria-label], [title], [placeholder], [alt]')].flatMap(element =>
+      ['aria-label', 'title', 'placeholder', 'alt'].map(name => element.getAttribute(name)))
+    // Preserve the project name, ledger notes and the operator's reason verbatim.
+    const copy = [panel.textContent, ...labels].join(' ').replaceAll('原项目', '').replaceAll('开通记录', '').replaceAll('等待流水', '')
+    expect(copy).not.toMatch(/\p{Script=Han}/u)
+  }
   fireEvent.click(await screen.findByRole('button', { name: 'Review order PTEST' }))
   await screen.findByText('等待流水')
+  click('More filters')
+  change('Payment status', 'unpaid')
+  change('Order reference or user', 'PTEST')
+  act(() => setLocale('zh-CN'))
+  expect(screen.getByLabelText('收款状态')).toHaveProperty('value', 'unpaid')
+  expect(screen.getByLabelText('核对编号或用户')).toHaveProperty('value', 'PTEST')
+  act(() => setLocale('en'))
   translated()
   click('Plans and payment settings')
   await screen.findByLabelText('Model name')
+  change('Basic Stripe price (USD)', '19.5')
+  act(() => setLocale('zh-CN'))
+  expect(screen.getByLabelText('Basic Stripe 价格（美元）')).toHaveProperty('value', '19.5')
+  act(() => setLocale('en'))
+  click('Discard changes')
   translated()
   click('Users and projects')
   fireEvent.click(await screen.findByRole('button', { name: 'Manage project 原项目' }))

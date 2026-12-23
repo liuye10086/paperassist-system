@@ -29,7 +29,8 @@ from tests.integration.test_review_uploaded_figures import image_upload
 def design_project(client):
     basics = dict(thesis_type='design', school='合成学校', title='组合图设计说明', education_level='本科',
                   keywords=['设计', '配图', '版式', '章节'])
-    return project_path(create(client, 'design', **project_body('thesis', thesis_requirements=basics)))
+    return project_path(create(client, 'design', **project_body(
+        'thesis', default_output_language='zh-CN', thesis_requirements=basics)))
 
 
 def write_illustrated_chapters(task, bundle):

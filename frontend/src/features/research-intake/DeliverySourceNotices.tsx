@@ -146,12 +146,12 @@ function NoticeDetails({snapshot,memberLabel}:NoticeProps) {
   const {t}=useI18n()
   const rows=useMemo(()=>groupedNotices(snapshot),[snapshot])
   return <PagedList items={rows} pageSize={20}>{(page,start)=>page.map(({label,value,facts,scopes,files},i)=><div key={start+i}>
-      {files.length>0&&page[i-1]?.files!==files&&<h5>{files.map(memberLabel).join('、')}</h5>}
+      {files.length>0&&page[i-1]?.files!==files&&<h5>{files.map(memberLabel).join(t('、'))}</h5>}
       <dl><div>
         <dt>{t(label)}{facts.length>0&&<PagedList items={factRanges(facts)} pageSize={20}>
           {numbers=><span>{t('事实 {numbers}',{numbers:numbers.join(', ')})}</span>}
         </PagedList>}
-          {scopes.some(n=>n>0)&&<> · <span>{scopes.map(n=>n?t('来源 {number}',{number:n}):t('研究成果')).join('、')}</span></>}
+          {scopes.some(n=>n>0)&&<> · <span>{scopes.map(n=>n?t('来源 {number}',{number:n}):t('研究成果')).join(t('、'))}</span></>}
         </dt>
         <dd><ReadableDetails value={value} readerView/></dd>
       </div></dl>

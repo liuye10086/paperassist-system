@@ -1,12 +1,13 @@
 import {useState} from 'react'
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {setApiSession,clearApiSession} from '../../shared/api/client'
+import {setLocale,translate} from '../../shared/i18n'
 import ResearchSources from './ResearchSources'
 import ResearchWritingHandoff from './ResearchWritingHandoff'
 import type {Source} from './contracts'
 beforeEach(()=>{setApiSession('csrf','owner');sessionStorage.clear()})
-afterEach(()=>{cleanup();vi.unstubAllGlobals();clearApiSession()})
+afterEach(()=>{cleanup();vi.unstubAllGlobals();clearApiSession();setLocale('zh-CN')})
 const item=(id:string,title:string,kind='analysis_run')=>({source_id:id,title,source_kind:kind,status:'succeeded',sha256:'a'.repeat(64),created_at:'',version:1})
 it('retains project-scoped selected source names across pages and reopening',async()=>{
  vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json({items:[item(url.includes('page=2')?'source-b':'source-a',url.includes('page=2')?'样本 B':'样本 A')],total:26,page:url.includes('page=2')?2:1,page_size:25})))
@@ -18,6 +19,9 @@ it('retains project-scoped selected source names across pages and reopening',asy
  expect(screen.getByRole('button',{name:'加入固定来源'})).toHaveProperty('disabled',true)
  expect(screen.queryByRole('status')).toBeNull()
  await screen.findByRole('option',{name:/样本 B/});expect(screen.getByText(/样本 A/)).toBeTruthy();expect(document.body.textContent).not.toContain('source-a')
+ act(()=>setLocale('en'))
+ expect(screen.getByText(/样本 A/).textContent).toContain(translate('已完成'))
+ act(()=>setLocale('zh-CN'))
  first.unmount();const reopened=render(<Harness/>);await waitFor(()=>expect(screen.getAllByText(/样本 A/).length).toBeGreaterThan(0));expect(selected[0].source_id).toBe('source-a');vi.mocked(fetch).mockImplementation(()=>new Promise(()=>{}));reopened.rerender(<Harness projectId="p2"/>);expect(screen.queryByText(/样本 A/)).toBeNull();expect(screen.getByText(/已选固定来源 1/)).toBeTruthy()
 })
 it('drops choices from a different source kind while the new source list loads',async()=>{
@@ -37,5 +41,8 @@ it('retains named writing selections across pages and reopening without exposing
  const props={projectId:'p1',deliveryId:'sci',active:true,onCandidate:vi.fn()};const first=render(<ResearchWritingHandoff {...props}/>);fireEvent.click(await screen.findByRole('checkbox',{name:/研究图 A/}));fireEvent.click(screen.getByRole('button',{name:'添加选中的材料'}));fireEvent.click(screen.getAllByRole('button',{name:'下一页'})[0])
  expect(screen.getByRole('checkbox',{name:/研究图 A/})).toHaveProperty('disabled',true)
  await screen.findByRole('checkbox',{name:/研究图 B/});expect(screen.getByText(/研究图 A/)).toBeTruthy();expect(document.body.textContent).not.toContain('figure-a')
+ act(()=>setLocale('en'))
+ expect(screen.getByText(/研究图 A/).textContent).toContain(translate('已完成'))
+ act(()=>setLocale('zh-CN'))
  first.unmount();render(<ResearchWritingHandoff {...props}/>);await waitFor(()=>expect(screen.getAllByText(/研究图 A/).length).toBeGreaterThan(0));expect(screen.getByRole('button',{name:'从本交付草稿移除'})).toBeTruthy()
 })

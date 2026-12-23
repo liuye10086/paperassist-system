@@ -114,6 +114,8 @@ const cliReasons = new Map([
 
 function AuditReason({ item }: { item: Audit }) {
   const { t } = useI18n()
+  if (item.source === 'web' && item.before_role && !item.before_review_status && !item.after_review_status
+    && item.reason === '账号管理更新') return t(item.reason)
   const action = item.source === 'cli' && cliReasons.get(item.reason)
   return action ? t(action) : item.reason
 }

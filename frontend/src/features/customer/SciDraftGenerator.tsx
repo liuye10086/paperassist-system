@@ -4,11 +4,13 @@ import ActionToast from '../../shared/components/ActionToast'
 import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useListResult} from '../../shared/hooks/useListResult'
 import {apiError, safeError, useI18n} from '../../shared/i18n'
+import {parsedMaterialLabel} from '../../shared/parsedMaterialLabel'
 import {useEvidenceResource} from '../literature/evidenceHooks'
 import {EvidencePagination} from '../literature/LiteratureMaterials'
 import {basePath, literatureRequest, validPage, validReference, validSearch, type Page, type Reference, type Search} from '../literature/literatureApi'
 import {suggestManualPubMedQuery, suggestPubMedQuery} from '../literature/pubmedKeywords'
 import {articleHeading} from '../manuscripts/articleStructure'
+import {sciChapterLabel} from './paperMaterials'
 import {useAnalysisWritingTransfer} from '../manuscripts/analysisWritingTransfer'
 import {emptyInput, manuscriptBase, validCandidates, validManuscript, type Candidates, type Manuscript, type ManuscriptInput} from '../manuscripts/manuscriptTypes'
 import {defaultPaperFiles, preparePaperDraft, type DraftReference} from '../manuscripts/preparePaperDraft'
@@ -121,7 +123,7 @@ function ReferenceDetails({reference, onClose}: {reference: Reference; onClose: 
 }
 
 function Generator({project, settings, requirements, searchView, initialSearchId, onSearchChange, onSubmitted, onOpenProject, onOpenOrganizer, onOpenResources, onOpenMaterials}: Props & {requirements?:ThesisRequirements | null}) {
-  const {t} = useI18n()
+  const {t, locale} = useI18n()
   const id = project.id, lit = basePath(id), base = manuscriptBase(id)
   const school = project.project_type === 'thesis'
   const scope = school ? 'thesis-simple-' : 'sci-simple-'
@@ -222,6 +224,12 @@ function Generator({project, settings, requirements, searchView, initialSearchId
   const academicFigureTitles = plan?.sci_figure_title_version === 1
   const tooManySciFigures = !school && (formalFigures?.length ?? 0) > maxSciFigures
   const reviewFigures = !formalFigures && !needsSciResources && plan?.kind === 'narrative_review' ? plan.materials.filter(material => material.kind === 'figure') : []
+  function reviewFigureHeading(id:string) {
+    const section = plan?.sections.find(section => section.id === id)
+    if (!section) return articleHeading('narrative_review', id, locale === 'en' ? locale : project.default_output_language ?? 'zh-CN')
+    return settings && 'review_sections' in settings && !settings.review_sections.length && section.label === '研究进展'
+      ? t(section.label) : section.label
+  }
   const sourceLabels = school ? [] : materials?.input.sources.flatMap(source => {
     if (materials.parsing.some(file => file.file_id === source.file_id)) return []
     const candidate = candidates.data?.items.find(item => item.id === source.id && item.kind === source.kind)
@@ -524,13 +532,13 @@ function Generator({project, settings, requirements, searchView, initialSearchId
       {!ticket && reviewFigures.length > 0 && <details className="sci-planned-figures">
         <summary>{t('本次配图（{count} 张）', {count:reviewFigures.length})}</summary>
         <ul>{reviewFigures.map((figure, i) => <li key={figure.selection.id}>{academicFigureTitles
-          ? [`${t('图')} ${i+1}`,figure.result].filter(Boolean).join(' ') : figure.filename} · {plan?.sections.find(section =>
-          section.id === figure.section_id)?.label ?? articleHeading('narrative_review', figure.section_id, project.default_output_language ?? 'zh-CN')}</li>)}</ul>
+          ? [`${t('图')} ${i+1}`,figure.result].filter(Boolean).join(' ') : figure.filename} · {reviewFigureHeading(figure.section_id)}</li>)}</ul>
       </details>}
       {!ticket && !!formalFigures?.length && <section className="sci-planned-figures" aria-label={t('本次配图（{count} 张）', {count:formalFigures.length})}>
         <h3>{t('本次配图（{count} 张）', {count:formalFigures.length})}</h3>
         <ul>{formalFigures.map((figure, i) => <li key={figure.figure_id}>
-          <strong>{figure.title || [`${t('图')} ${i+1}`,figure.caption].filter(Boolean).join(' ')}</strong> · <span>{figure.chapter_label}</span>
+          <strong>{figure.title || [`${t('图')} ${i+1}`,figure.caption].filter(Boolean).join(' ')}</strong> · <span>{school ? figure.chapter_label :
+            sciChapterLabel(figure.chapter_id,figure.chapter_label,locale,plan?.sci_template?.id)}</span>
           {!!figure.title && !!figure.caption && (!academicFigureTitles || figure.caption !== figure.title) && <p>{figure.caption}</p>}
         </li>)}</ul>
       </section>}
@@ -543,7 +551,7 @@ function Generator({project, settings, requirements, searchView, initialSearchId
           })}</p>
           {selectionLoaded && !selectionChanged && chosenPapers.length > 0 && <ol>{chosenPapers.map(ref => <li key={ref.id}>{ref.record.title} · PMID {ref.pmid}</li>)}</ol>}
           {sourceLabels.length > 0 && <ul>{sourceLabels.map(source =>
-            <li key={source.id}>{source.label}</li>)}</ul>}</>}
+            <li key={source.id}>{parsedMaterialLabel(source) ?? source.label}</li>)}</ul>}</>}
       </WritingNotice>}
       {!ticket && failed && !recoverable && ready && <p>{t('当前资料已变更，请使用当前资料生成。')}</p>}
       {receiptPending && <>{receiptMissing

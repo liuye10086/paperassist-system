@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { clearApiSession, setApiSession } from '../../shared/api/client'
 import { setLocale } from '../../shared/i18n'
@@ -58,6 +58,55 @@ it('keeps the mail toolbar in place during the first read and honors the chosen 
   click('模板与限制')
   await screen.findByLabelText('发件人名称')
   expect(screen.getByRole('navigation', { name: '邮件服务导航' })).toBe(toolbar)
+})
+
+it('follows the interface language until a template is selected, edited or previewed', async () => {
+  window.history.replaceState(null, '', '#admin=mail')
+  fetch.mockResolvedValueOnce(Response.json({
+    ...dashboard,
+    settings: { ...dashboard.settings, templates: { login: { en: template, 'zh-CN': { subject: '中文模板', body: '验证码 {code}' } } } },
+  }))
+  mount()
+  await screen.findByText('s***@e***')
+  click('模板与限制')
+  const subject = screen.getByLabelText('邮件主题')
+  expect(subject).toHaveProperty('value', '中文模板')
+  act(() => setLocale('en'))
+  expect(screen.getByLabelText('Subject')).toBe(subject)
+  expect(subject).toHaveProperty('value', 'Test title')
+  fill('Subject', 'A new subject')
+  act(() => setLocale('zh-CN'))
+  expect(subject).toHaveProperty('value', 'A new subject')
+  fireEvent.change(screen.getByRole('combobox', { name: '模板语言' }), { target: { value: 'zh-CN' } })
+  act(() => setLocale('en'))
+  expect(subject).toHaveProperty('value', '中文模板')
+  click('Preview email')
+  await screen.findByText('Code SAMPLE')
+  expect(payload(base + '/preview')).toMatchObject({ language: 'zh-CN' })
+  expect(screen.getByText(/· Simplified Chinese/)).toBeTruthy()
+})
+
+it('updates compact mail records, open delivery details and history labels in place', async () => {
+  window.history.replaceState(null, '', '#admin=mail')
+  fetch.mockResolvedValueOnce(Response.json({ ...dashboard, versions: [
+    { operation: 'rollback', revision: 2, actor_mask: 'p***@m***', created_at: '2026-12-17T00:00:00Z' },
+  ] }))
+  mount()
+  const recipient = await screen.findByText('p***@d***')
+  click('查看详情')
+  const dialog = screen.getByRole('dialog')
+  act(() => setLocale('en'))
+  expect(recipient.dataset.label).toBe('Recipient')
+  expect(screen.getByRole('dialog', { name: 'Email details' })).toBe(dialog)
+  expect(dialog.textContent).not.toMatch(/\p{Script=Han}/u)
+  expect(within(dialog).getByRole('button', { name: 'Copy Request ID' })).toBeTruthy()
+  click('Close details')
+  click('Configuration history')
+  const changeTime = screen.getByRole('table').querySelector('time')!.closest('td')!
+  expect(changeTime.dataset.label).toBe('Changed at')
+  act(() => setLocale('zh-CN'))
+  expect(changeTime.dataset.label).toBe('变更时间')
+  expect(fetch).toHaveBeenCalledTimes(1)
 })
 it('requires preview before saving a revision and separates business and test evidence', async () => {
   mount()
@@ -139,6 +188,7 @@ it('uses the active template to send only to the administrator and supports roll
   expect(screen.getByRole('button', { name: 'Overview' })).toBeTruthy()
   expect(screen.getByText('SMTP timeout')).toBeTruthy()
   click('Templates and limits')
+  expect(screen.getByRole('option', { name: 'Simplified Chinese' })).toHaveProperty('value', 'zh-CN')
   click('Send test email')
   await waitFor(() => expect(payload(base + '/test')).toEqual({ expected_revision: 2, purpose: 'login', language: 'en' }))
   await screen.findByText('SMTP accepted the test email. Check your inbox or spam folder.')
@@ -160,11 +210,18 @@ it('retains a stale draft until discarded, hides raw SMTP errors and respects a 
   await screen.findByText('邮件配置已更新，请刷新后核对。')
   expect(screen.getByLabelText('发件人名称')).toHaveProperty('value', 'Draft name')
   expect(screen.queryByText('SENSITIVE')).toBeNull()
+  act(() => setLocale('en'))
+  expect(screen.getByText('The email settings have changed. Refresh to review them.')).toBeTruthy()
+  expect(screen.getByLabelText('Sender name')).toHaveProperty('value', 'Draft name')
+  act(() => setLocale('zh-CN'))
   click('放弃邮件修改')
   fetch.mockResolvedValueOnce(Response.json({ detail: { code: 'mail_test_rate_limited', message: 'SENSITIVE' } },
     { status: 429, headers: { 'Retry-After': '42' } }))
   click('发送测试邮件')
   expect(await screen.findByRole('button', { name: '42 秒后可重试' })).toHaveProperty('disabled', true)
+  act(() => setLocale('en'))
+  expect(screen.getByRole('button', { name: /Retry in \d+ seconds/ })).toHaveProperty('disabled', true)
+  expect(screen.getByText('Too many attempts. Try again in 42 seconds.')).toBeTruthy()
   expect(screen.queryByText('SENSITIVE')).toBeNull()
 })
 

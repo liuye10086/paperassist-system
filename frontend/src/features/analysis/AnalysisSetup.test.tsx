@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import AnalysisSetup from './AnalysisSetup'
+import { setLocale } from '../../shared/i18n'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear() })
 
@@ -91,6 +92,21 @@ async function chooseFile(user: ReturnType<typeof userEvent.setup>) {
   if (!versions.value) { await user.selectOptions(versions, 's1'); await user.selectOptions(screen.getByLabelText('分析工作表'), 'd1') }
   await screen.findByLabelText('数值列')
 }
+
+test('the full workbook name and local upload time remain available after changing language', async () => {
+  api({existing:true})
+  const file = {...files[0], filename:'Workbook with a particularly long file name - 我的数据.xlsx'}
+  const {container} = render(<AnalysisSetup projectId="p1" files={[file]} />)
+  const picker = screen.getByLabelText<HTMLSelectElement>('用于分析的文件')
+  for (const language of ['zh-CN', 'en'] as const) {
+    act(() => setLocale(language))
+    expect(picker.title).toBe(file.filename + ' · ' + new Date(file.uploaded_at).toLocaleString(language))
+    expect(picker.title).toBe(picker.selectedOptions[0].textContent)
+    expect(container.contains(picker)).toBe(true)
+  }
+  await userEvent.setup().selectOptions(picker, '')
+  expect(picker.title).toBe('')
+})
 
 test('statistics reads the only eligible workbook and its saved result without navigating or submitting', async () => {
   const mock = api({ existing: true, existingResult: true })

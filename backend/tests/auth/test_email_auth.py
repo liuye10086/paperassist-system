@@ -68,6 +68,21 @@ def sign_in(client, inbox, email=EMAIL):
     return response.json()['user']
 
 
+@pytest.mark.parametrize(('options', 'expected'), [({}, 'en'), ({'language': 'zh-CN'}, 'zh-CN')])
+def test_signup_uses_default_or_selected_language_for_mail_and_workspace(inbox, options, expected):
+    with TestClient(app, headers=HEADERS) as client:
+        requested = client.post(AUTH+'email-code/request', json=dict(email=EMAIL, purpose='login', **options))
+        assert requested.status_code == 202
+        request_id = requested.json()['request_id']
+        sent = inbox[request_id]
+        assert sent['language'] == expected
+        proof = dict(email=EMAIL, request_id=request_id, code=sent['code'], **options)
+        response = client.post(AUTH+'email-code/login', json=proof)
+        assert response.status_code == 200
+        assert response.json()['user']['ui_language'] == expected
+        assert client.get(AUTH+'me').json()['user']['ui_language'] == expected
+
+
 def test_new_customer_and_profile(inbox):
     with TestClient(app, headers=HEADERS) as client:
         proof = request_code(client, inbox, EMAIL.upper())
@@ -79,6 +94,7 @@ def test_new_customer_and_profile(inbox):
         response = client.post(AUTH+'email-code/login', json=body)
         assert response.status_code == 200, response.text
         assert response.json()['user']['role'] == 'customer'
+        assert response.json()['user']['ui_language'] == 'en'
         client.headers.update(write_headers(response))
         assert client.post(AUTH+'email-code/login', json=body).status_code == 400
         profile = client.get(AUTH+'profile').json()
@@ -110,12 +126,13 @@ def test_staff_password_then_bind_only(inbox, role, monkeypatch):
 
 def test_pending_activation_invalidates_old_password(inbox):
     with database_connection(write=True) as db:
-        db.execute("""INSERT INTO users (id,email,password_hash,role,active,review_status,created_at,updated_at)
-                      VALUES ('applicant',%s,%s,NULL,false,'pending',1,1)""", (EMAIL, password_hash(PASSWORD)))
+        db.execute("""INSERT INTO users (id,email,password_hash,role,active,review_status,ui_language,created_at,updated_at)
+                      VALUES ('applicant',%s,%s,NULL,false,'pending','zh-CN',1,1)""", (EMAIL, password_hash(PASSWORD)))
         db.execute("INSERT INTO account_registrations VALUES ('applicant','Name','Lab','historical')")
     with TestClient(app, headers=HEADERS) as client:
         user = sign_in(client, inbox)
         assert user['id'] == 'applicant' and user['role'] == 'customer'
+        assert user['ui_language'] == 'zh-CN'
         assert login(client, EMAIL).status_code == 401
         assert not client.get(AUTH+'profile').json()['has_password']
         with database_connection() as db:

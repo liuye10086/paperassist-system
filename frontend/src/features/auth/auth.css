@@ -186,6 +186,19 @@
 
 .language-control select { min-height: 36px; max-width: 130px; }
 .language-control [role='status'] { display: block; font-size: 12px; max-width: 260px; margin-top: 6px; }
+.auth-topbar .language-control { position: relative; }
+.auth-topbar .language-control [role='status'] {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  width: max-content;
+  max-width: min(240px, 70vw);
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+}
 
 .authenticated-app:has(.auth-project-navigation > .project-steps) { --project-nav-space: 57px; }
 .auth-topbar {

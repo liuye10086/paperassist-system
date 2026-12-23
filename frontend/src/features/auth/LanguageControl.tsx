@@ -1,4 +1,5 @@
 import ActionToast from '../../shared/components/ActionToast'
+import DelayedStatus from '../../shared/components/DelayedStatus'
 import { useEffect, useRef, useState } from 'react'
 import { apiFetch, captureApiSession } from '../../shared/api/client'
 import { apiError, isLocale, safeError, setLocale, useI18n, type Locale } from '../../shared/i18n/auth'
@@ -52,7 +53,7 @@ export default function LanguageControl({ userId }: { userId?: string }) {
       <select aria-label={t('界面语言')} value={locale} disabled={busy} onChange={event => { if (isLocale(event.target.value)) void save(event.target.value) }}>
         <option value="zh-CN">简体中文</option><option value="en">English</option>
       </select>
-    {busy && <span role="status">{t('正在保存语言……')}</span>}
+    {busy && <DelayedStatus>{t('正在保存语言……')}</DelayedStatus>}
     {error && <>
       <ActionToast tone="error">{t(error)}</ActionToast>
       <button type="button" disabled={busy} onClick={() => { if (pending) void save(pending) }}>{t('重试保存语言')}</button>

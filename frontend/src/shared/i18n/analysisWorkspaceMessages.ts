@@ -10,7 +10,7 @@ export const analysisWorkspaceMessages:Record<string,string> = {
  '报告与集合':'Reports and collections', '组织固定结果，预览并导出报告。':'Organize fixed results, preview and export reports.',
  '成果视图':'Artifact views', '成果列表':'Artifacts', '成果详情':'Artifact details', '排版导出记录':'Layout exports',
  '先选择成果，再查看对应来源、固定版本与下载。':'Select an artifact to inspect its source, fixed version, and download.',
- '共 {total} 项':'{total} items', '字节':'bytes', '查看成果 {name}':'View artifact {name}',
+ '共 {total} 项':'Total: {total}', '字节':'bytes', '查看成果 {name}':'View artifact {name}',
  '成果类型':'Artifact type', '版本状态':'Version status', '冻结集合版本':'Frozen collection version',
  '字段配置版本':'Field configuration revision', '集合版本':'Collection version', '导出版本':'Export revision',
  '文件大小':'File size', '分析引擎':'Analysis engine', '查看固定来源与校验标识':'View fixed source and verification identifiers',

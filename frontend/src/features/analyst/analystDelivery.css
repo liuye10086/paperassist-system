@@ -11,7 +11,13 @@
 .analyst-delivery .analyst-project-details-heading { flex-wrap: wrap; }
 .analyst-delivery-panel > .module-views { margin: 0; }
 .analyst-delivery-panel .module-views > nav { border: 0; padding: 2px 0; }
-.analyst-delivery-panel > .module-views > nav { flex: 0 0 auto; }
+.analyst-delivery-panel { container: delivery / inline-size; }
+.analyst-delivery-panel > .module-views > nav {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 116px) minmax(0, 196px) minmax(0, 164px);
+}
+.analyst-delivery-panel .module-views > nav > button { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 .analyst-delivery-panel > .module-views > .module-view-content {
   flex: 1;
   min-height: 0;
@@ -91,6 +97,9 @@
 }
 .analyst-delivery-fields > label:has(textarea) { align-items: start; }
 .analyst-delivery-fields textarea { min-height: 54px; resize: vertical; }
+.analyst-delivery-publish > button { min-width: min(100%, 164px); }
+.analyst-delivery-publish .analyst-delivery-hint { flex: 1 1 100%; }
+.analyst-delivery-fields > label:not(.analyst-delivery-check) { line-height: 1.35; }
 .analyst-delivery-check { display: flex; align-items: center; gap: 6px; }
 .analyst-delivery-review, .analyst-delivery-history {
   display: grid;
@@ -123,6 +132,19 @@
 .analyst-delivery-records dl { margin: 0; }
 .analyst-delivery-records dl > div { display: grid; grid-template-columns: var(--project-detail-label-width) minmax(0, 1fr); gap: 6px 12px; }
 .analyst-delivery-records dd { margin: 0; overflow-wrap: anywhere; }
+@container delivery (max-width: 540px) {
+  .analyst-delivery-panel > .module-views > nav { grid-template-columns: 1fr 1.5fr 1fr; }
+  .analyst-delivery-panel .module-views > nav > button { padding: 6px 4px; line-height: 1.35; min-height: 52px; }
+  .analyst-delivery-fields > label:not(.analyst-delivery-check), .analyst-delivery-row > label,
+  .analyst-delivery-records dl > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .analyst-delivery-fields { gap: 14px; }
+  .analyst-delivery-publish .analyst-delivery-hint { min-block-size: 2lh; }
+  .analyst-delivery-review > .analyst-delivery-bar { flex-direction: column; align-items: start; }
+}
+@container delivery (max-width: 390px) {
+  .analyst-delivery-module > .analyst-delivery-bar { flex-direction: column; align-items: start; }
+  .analyst-delivery-module > .analyst-delivery-bar .analyst-delivery-actions { align-self: end; }
+}
 @media (max-width: 600px) {
   .analyst-delivery-card .analyst-project-details-heading { margin-bottom: 8px; }
   .analyst-delivery-panel > .module-views > .module-view-content { overflow: auto; }

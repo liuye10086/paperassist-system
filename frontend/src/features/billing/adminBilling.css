@@ -1,15 +1,19 @@
 .operations-workspace .admin-billing {
-  --billing-action-width: 90px;
+  --billing-action-width: 144px;
   min-width: 0;
   padding: 16px;
   overflow-wrap: anywhere;
   container: billingAdmin / inline-size;
 }
-.admin-billing:lang(en) { --billing-action-width: 144px; }
-.admin-billing-tabs { margin-block-end: 20px; }
+.admin-billing .admin-billing-tabs {
+  display: grid;
+  grid-template-columns: 1.24fr 1.44fr 1.04fr 1fr;
+  width: min(100%, 816px);
+  margin-block-end: 20px;
+}
 .admin-billing-tabs .workspace-icon { width: 17px; height: 17px; }
 .admin-billing :is(button, input, select) { font-size: 13px; }
-.admin-billing .admin-billing-tabs button { font-size: 14px; }
+.admin-billing .admin-billing-tabs button { font-size: 14px; padding-inline: 6px; min-width: 0; }
 .admin-billing .admin-billing-toolbar { align-items: center; margin-block-end: 12px; }
 .admin-billing .admin-billing-toolbar h3 {
   display: flex;
@@ -18,12 +22,46 @@
   font-size: 16px;
   margin: 0;
 }
-.admin-billing .admin-filter-options select { width: 94px; }
-.admin-billing .admin-filter-options select[name=payment_status] { width: 166px; }
-.admin-filter-options:lang(en) select[name=payment_status] { width: 244px; white-space: normal; }
-.admin-billing .admin-filter-options input[type=date] { width: 150px; }
-.admin-billing .admin-filter-options input[name=amount] { width: 120px; }
+/* Reserve the same tracks in both languages, including the longest payment status. */
+.admin-billing .admin-search-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px 82px;
+  width: min(100%, 520px);
+}
+.admin-workbench .operations-workspace .admin-billing :is(.admin-filter-options, .admin-search-fields) > label {
+  display: grid;
+  grid-template-columns: var(--billing-label, 146px) minmax(0, 1fr);
+}
+.admin-billing .admin-search-fields input[type=search] { width: 100%; }
+.admin-order-list .admin-billing-toolbar { justify-content: flex-start; }
+.admin-order-filters label:has([name=channel]) { --billing-label: 102px; width: 204px; }
+.admin-order-filters label:has([name=payment_status]) { --billing-label: 92px; width: 424px; }
+.admin-order-filter-actions button { width: 146px; padding-inline: 6px; }
+.admin-order-filter-actions button[type=reset] { width: 96px; }
+.admin-billing .admin-filter-options :is(select, option), .admin-billing-form select { white-space: normal; }
+.admin-billing select::picker(select) {
+  min-block-size: 0;
+  max-block-size: min(20rem, 45dvh);
+  max-inline-size: anchor-size(width);
+  overflow-y: auto;
+}
+.admin-billing .admin-filter-options .admin-status-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 248px;
+}
+.admin-billing .admin-filter-options .admin-status-filters button { padding-inline: 4px; }
+.admin-billing .admin-filter-options label:has(input[type=date]) { --billing-label: 132px; width: 296px; }
+.admin-billing .admin-advanced-filters label:has(input[type=date]) { --billing-label: 102px; width: 266px; }
+.admin-billing .admin-advanced-filters label:has(input[name=amount]) { --billing-label: 54px; width: 182px; }
 .admin-project-toolbar { border-top: 1px solid var(--border); margin-top: 20px; padding-top: 16px; }
+.admin-project-toolbar .admin-filter-options { min-width: 80px; }
+.admin-project-toolbar .admin-filter-options:has(> button) {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr) 186px;
+  width: min(100%, 516px);
+}
+.admin-project-toolbar .admin-filter-options > span { min-width: 0; }
 .admin-billing .billing-chip {
   display: inline-flex;
   width: fit-content;
@@ -35,7 +73,7 @@
 .admin-order-summary small.billing-chip { display: flex; }
 .admin-billing-form {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 178px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 196px), 1fr));
   align-items: end;
   gap: 12px;
   padding: 16px;
@@ -43,8 +81,8 @@
   border-radius: 10px;
   background: var(--secondary);
 }
-.admin-billing-form p { grid-column: 1 / -1; }
-.admin-billing-form > button { justify-self: start; max-width: 100%; }
+.admin-billing-form > :is(p, .error-panel) { grid-column: 1 / -1; }
+.admin-billing-form > button { width: 100%; }
 .admin-workbench .operations-workspace .admin-billing :where(.admin-billing-form, .admin-billing-edit) label:has(> :is(input:not([type=checkbox]), select)) {
   grid-template-columns: minmax(0, 1fr);
   font-size: 13px;
@@ -110,9 +148,18 @@
 .admin-billing .admin-order-summary>*, .admin-billing .admin-project-overview>* { min-width: 0; }
 .admin-order-identity > strong { font-family: ui-monospace, Consolas, monospace; font-size: 14px; user-select: all; }
 .admin-billing-inset { margin-block-start: 16px; padding-block-start: 12px; border-top: 1px solid var(--border); }
-.admin-billing-inset > .billing-row { margin-block: 12px 18px; }
+.admin-billing-inset > :is(.billing-row, .admin-payment-actions) { margin-block: 12px 18px; }
+.admin-payment-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 206px), 1fr));
+  gap: 10px;
+}
+.admin-payment-actions > button:only-child { justify-self: start; min-width: min(100%, 148px); }
+.admin-payment-actions:has(.button-destructive) > button { min-height: 56px; }
 .admin-billing .admin-billing-inset h3 { font-size: 16px; }
-.admin-billing-edit { display: grid; gap: 16px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.admin-billing-edit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.admin-billing-edit > .billing-row { display: grid; grid-template-columns: minmax(0, 188px) minmax(0, 144px); gap: 8px; }
+.admin-billing-edit > .billing-row button { padding-inline: 8px; }
 .admin-billing-products, .admin-billing-channels { display: grid; gap: 16px; align-items: stretch; }
 .admin-billing-products { grid-template-columns: repeat(auto-fit, minmax(min(100%, 238px), 1fr)); }
 .admin-billing-channels { grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); }
@@ -120,15 +167,21 @@
 .admin-billing .admin-billing-channels h3 { margin: 0; }
 .admin-billing-channels .billing-facts > div { grid-template-columns: minmax(0, 1fr) fit-content(50%); font-variant-numeric: tabular-nums; }
 .admin-billing-product legend { padding-inline: 6px; font-size: 17px; color: var(--primary); font-weight: 600; }
-.admin-billing-qr { display: grid; gap: 8px; min-width: 0; border-top: 1px solid var(--border); padding-top: 12px; }
+.admin-billing-qr { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; border-top: 1px solid var(--border); padding-top: 12px; }
 .admin-billing-qr img { width: min(100%, 120px); height: auto; display: block; }
+.admin-billing-qr .localized-upload-file-control { min-width: 0; max-width: 100%; }
 .admin-billing-qr button { max-width: 100%; white-space: normal; }
-.admin-billing .admin-billing-users { display: flex; flex-wrap: wrap; gap: 8px; }
-.admin-billing-users button { padding: 6px 12px; min-height: 36px; max-width: 100%; }
+.admin-billing .admin-billing-users { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 284px), 1fr)); gap: 8px; }
+.admin-billing-users button { padding: 6px 12px; min-height: 40px; min-width: 0; justify-content: space-between; text-align: start; }
+.admin-billing-users button .billing-chip { width: 108px; justify-content: center; }
 .admin-billing-users button > span:first-child { min-width: 0; }
 .admin-billing-users button[aria-pressed=true] { color: var(--primary); border-color: var(--primary); background: var(--accent-surface); }
 .admin-billing-metrics > div { padding: 14px; border-radius: 10px; background: var(--secondary); }
 .admin-billing .admin-billing-metrics dd { font-size: 16px; font-weight: 600; }
+/* Give the instructions room to wrap without moving the fields below them. */
+@container billingAdmin (max-width: 920px) {
+  .admin-pricing-note { min-block-size: 2lh; }
+}
 @container billingAdmin (max-width: 800px) {
   .admin-billing .admin-billing-columns { display: none; }
   .admin-billing-list :is(.admin-order-summary, .admin-project-overview),
@@ -137,18 +190,56 @@
   .admin-project-overview > button { grid-column: 2; grid-row: 1; }
   .admin-project-overview > :nth-child(3) { justify-self: end; text-align: end; }
 }
+@container billingAdmin (max-width: 760px) {
+  .admin-billing .admin-billing-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-billing-channels .admin-billing-item > small { min-block-size: 2lh; }
+  .admin-billing .admin-advanced-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .admin-workbench .admin-billing .admin-advanced-filters label:has(input[name]) { width: 100%; grid-template-columns: minmax(0, 1fr); }
+}
+@container billingAdmin (max-width: 650px) {
+  .admin-billing .admin-billing-toolbar > :is(.admin-search-fields, .admin-order-filters) { width: 100%; }
+  .admin-billing .admin-order-filters label:has(select[name]) { width: 100%; --billing-label: 146px; }
+  .admin-billing form > .operations-note { min-block-size: calc(2lh + 20px); }
+}
 @container billingAdmin (max-width: 500px) {
-  .admin-billing .admin-billing-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   .admin-billing .admin-billing-tabs button { padding-inline: 5px; font-size: 13px; }
-  .admin-billing .admin-filter-options label { flex: 1 1 100%; justify-content: space-between; }
-  .admin-billing .admin-filter-options :is(input[type=date], input[name=amount], select[name]) { width: 60%; max-width: 60%; }
+  .admin-billing-tabs .workspace-icon { display: none; }
+  .admin-billing .admin-search-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-billing .admin-search-fields label { grid-column: 1 / -1; }
+  .admin-project-toolbar .admin-filter-options:has(> button) { grid-template-columns: minmax(0, 1fr); }
+  .admin-project-toolbar .admin-filter-options > button { justify-self: start; width: 186px; }
+  .admin-pricing-note { min-block-size: 3lh; }
+  .admin-exemption-note { min-block-size: 2lh; }
+  .admin-billing .admin-advanced-filters { grid-template-columns: minmax(0, 1fr); }
+  .admin-billing .admin-order-filters label:has(select[name]) { --billing-label: 106px; }
+  .admin-billing .admin-filter-options label:has(input[type=date]) { width: 100%; }
+  .admin-workbench .admin-billing .admin-advanced-filters label:has(input[name]) { grid-template-columns: 106px minmax(0, 1fr); }
   .admin-billing .admin-billing-form, .admin-billing .admin-billing-item { padding: 12px; }
   .admin-billing .admin-billing-inset .admin-billing-item { padding: 8px; }
   .admin-billing .operations-facts { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 }
-@container billingAdmin (max-width: 380px) {
-  .admin-billing-tabs .workspace-icon { display: none; }
-  .admin-billing-list .admin-project-overview { grid-template-columns: minmax(0, 1fr) auto; }
+@container billingAdmin (max-width: 440px) {
+  .admin-order-filters select[name=payment_status]:has(:is([value=unpaid], [value=verified], [value=rejected]):checked) { min-height: 60px; }
+}
+@container billingAdmin (max-width: 420px) {
+  .admin-billing .admin-billing-tabs button:nth-child(-n+2) { min-height: 56px; }
+  .admin-billing-list .admin-project-overview > :first-child { grid-column: 1 / -1; }
+  .admin-billing-list .admin-project-overview > button { grid-column: 1 / -1; grid-row: auto; }
   .admin-order-summary { gap: 8px 14px; }
   .admin-order-identity, .admin-order-project { grid-column: 1 / -1; }
+}
+@container billingAdmin (max-width: 336px) {
+  .admin-billing form > .operations-note { min-block-size: calc(3lh + 20px); }
+  .admin-pricing-note { min-block-size: 4lh; }
+  .admin-billing-edit > .billing-row { grid-template-columns: minmax(0, 1fr); }
+  .admin-exemption-note { min-block-size: 3lh; }
+  .admin-order-summary > :nth-child(3) small:first-of-type { min-block-size: 2lh; }
+  .admin-billing-users button { padding-inline: 8px; }
+  .admin-billing-users button .billing-chip { width: 98px; padding-inline: 6px; }
+}
+@container billingAdmin (max-width: 326px) {
+  .admin-workbench .operations-workspace .admin-billing :is(.admin-filter-options, .admin-search-fields) > label:has(input, select) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
 }

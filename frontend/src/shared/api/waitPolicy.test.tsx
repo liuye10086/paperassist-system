@@ -6,6 +6,7 @@ import {taskRequest} from '../../features/tasks/taskApi'
 import {intakeRequest} from '../../features/research-intake/api'
 import {researchRequest} from '../../features/research-results/api'
 import AuthBoundary from '../../features/auth/AuthBoundary'
+import {setLocale} from '../i18n/auth'
 import {clearApiSession,setApiSession} from './client'
 beforeEach(()=>{setApiSession('csrf','owner');vi.useFakeTimers()})
 afterEach(()=>{cleanup();vi.clearAllTimers();vi.useRealTimers();vi.unstubAllGlobals();clearApiSession()})
@@ -20,23 +21,27 @@ it.each(['task','intake','research'])('aborts %s only at its final bounded deadl
  const deadline=kind==='research'?RESEARCH_REQUEST_TIMEOUT_MS:STANDARD_REQUEST_TIMEOUT_MS,fetch=responseAfter(deadline+1000),controller=new AbortController();const p=(kind==='task'?taskRequest('/api/v1/projects/p/tasks',controller,valid,'Read failed'):kind==='intake'?intakeRequest('/api/v1/projects/p/research-intake'):researchRequest('/api/v1/projects/p/research-reports')).catch(error=>error);await vi.advanceTimersByTimeAsync(deadline-1);expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(false);await vi.advanceTimersByTimeAsync(1);expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);expect(await p).toBeInstanceOf(Error)
 })
 it('delays the loading indicator and only opens the workspace after a slow restore succeeds', async () => {
-  responseAfter(20000, {user:{id:'slow-user',email:'slow@example.test',role:'user'},csrf_token:'confirmed'})
+  setLocale('en')
+  responseAfter(20000, {user:{id:'slow-user',email:'slow@example.test',role:'user',ui_language:'zh-CN'},csrf_token:'confirmed'})
   render(<AuthBoundary><p>Confirmed workspace</p></AuthBoundary>)
   await act(() => vi.advanceTimersByTimeAsync(449))
   expect(screen.queryByRole('status')).toBeNull()
   await act(() => vi.advanceTimersByTimeAsync(1))
-  expect(screen.getByRole('status').textContent).toBe('正在加载工作台……')
+  expect(screen.getByRole('status').textContent).toBe('PaperAssist')
+  expect(document.title).toBe('PaperAssist')
   expect(document.querySelector('.auth-page')).toBeNull()
   await act(() => vi.advanceTimersByTimeAsync(15550))
   expect(screen.queryByRole('alert')).toBeNull()
   expect(screen.queryByText('Confirmed workspace')).toBeNull()
   await act(() => vi.advanceTimersByTimeAsync(4000))
   expect(screen.getByText('Confirmed workspace')).toBeDefined()
+  expect(document.title).toBe('PaperAssist — 科研论文辅助系统')
   expect(screen.queryByRole('status')).toBeNull()
 })
 
 it.each([300, 800])('shares one loading delay across a %d ms session restore and the lazy workspace', async restoreMs => {
-  responseAfter(restoreMs, {user:{id:'slow-user',email:'slow@example.test',role:'user'},csrf_token:'confirmed'})
+  setLocale('en')
+  responseAfter(restoreMs, {user:{id:'slow-user',email:'slow@example.test',role:'user',ui_language:'zh-CN'},csrf_token:'confirmed'})
   const Workspace = lazy(async () => {
     await new Promise(resolve => window.setTimeout(resolve, 1000))
     return { default: () => <p>Loaded workspace</p> }
@@ -45,9 +50,10 @@ it.each([300, 800])('shares one loading delay across a %d ms session restore and
   await act(() => vi.advanceTimersByTimeAsync(Math.min(restoreMs, 449)))
   expect(screen.queryByRole('status')).toBeNull()
   await act(() => vi.advanceTimersByTimeAsync(450 - Math.min(restoreMs, 449)))
-  expect(screen.getByRole('status').textContent).toBe('正在加载工作台……')
+  expect(screen.getByRole('status').textContent).toBe(restoreMs > 450 ? 'PaperAssist' : '正在加载工作台……')
   if (restoreMs > 450) await act(() => vi.advanceTimersByTimeAsync(restoreMs - 450))
   expect(screen.getAllByRole('status')).toHaveLength(1)
+  expect(screen.getByRole('status').textContent).toBe('正在加载工作台……')
   await act(() => vi.advanceTimersByTimeAsync(1000))
   expect(screen.queryByRole('status')).toBeNull()
   expect(screen.getByText('Loaded workspace')).toBeDefined()

@@ -8,6 +8,15 @@
 .intake-workspace .intake-version-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; background: transparent; color: var(--text); font-size: 12px; }
 .intake-main-body { flex: 1; min-height: 0; overflow: hidden; }
 .intake-view-nav .design-tools { align-self: center; width: auto; max-width: 100%; margin-inline-start: auto; }
+.intake-view-nav:has(.design-tools) {
+  display: grid;
+  grid-template-columns: minmax(0, 166px) minmax(0, 108px) minmax(0, 1fr);
+}
+.intake-view-nav select.design-tools { width: min(100%, 174px); }
+@media (max-width: 615px) {
+  .intake-view-nav:has(.design-tools) { grid-template-columns: 3fr 2fr; padding-bottom: 8px; }
+  .intake-view-nav select.design-tools { grid-column: 1 / -1; width: 100%; }
+}
 .assigned-design-guide {
   height: 100%;
   overflow: auto;
@@ -22,7 +31,13 @@
 .design-guide-groups { width: 100%; margin-block-start: 12px; border-collapse: collapse; text-align: start; }
 .design-guide-groups th, .design-guide-groups td { padding: 7px 12px; overflow-wrap: anywhere; text-align: start; border-bottom: 1px solid var(--border); }
 .design-guide-groups thead { color: var(--secondary-foreground); background: var(--secondary); }
-.design-guide-missing { margin-block-start: 12px; padding: 16px; border-radius: 8px; background: var(--secondary); }
+.design-guide-missing { container: sampleGuide / inline-size; margin-block-start: 12px; padding: 16px; border-radius: 8px; background: var(--secondary); }
+@container sampleGuide (max-width: 730px) {
+  .design-guide-missing > p { min-block-size: 2lh; }
+}
+@container sampleGuide (max-width: 390px) {
+  .design-guide-missing > p { min-block-size: 3lh; }
+}
 .design-guide-missing .analyst-material-request { margin: 12px 0 0; padding: 0; background: transparent; }
 .assigned-design-guide label { display: grid; gap: 6px; min-width: 0; }
 .design-guide-inputs, .design-guide-pair { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-block-start: 12px; }

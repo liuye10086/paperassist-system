@@ -368,7 +368,7 @@ function SnapshotFacts({snapshot:s,candidates}:{snapshot:DeliverySnapshot;candid
       s.changes.replaced.length&&`${t('替换')} ${s.changes.replaced.length}`].filter(Boolean).join(' · ')}</p>}
    </ModuleView>
    <ModuleView id="source" title={t('质量与限制')}>
-    <p>{t('本次必需格式')} {s.required_formats.map(format=>t(formatName(format))).join('、')||t('未指定')}</p>
+    <p>{t('本次必需格式')} {s.required_formats.map(format=>t(formatName(format))).join(t('、'))||t('未指定')}</p>
     <PagedList items={s.members} pageSize={4}>{rows=>rows.map(m=><div key={m.id} className="analyst-delivery-records">
      <h4>{memberLabel(m)}</h4><DeliveryMemberDetails snapshot={s} member={m}/>
     </div>)}</PagedList>
@@ -378,7 +378,7 @@ function SnapshotFacts({snapshot:s,candidates}:{snapshot:DeliverySnapshot;candid
  return <section aria-label={t('冻结成员与缺口核对')}><h4>{t(completenessLabels[s.completeness])}</h4><p>{t('版本')} {s.revision} · {t(stageName(s.stage))} · {t(modeName(s.mode))} · {t(s.sha256?'交付记录已保存':'预览尚未冻结')}</p>
  {review}
  <ModuleViews label={t('冻结成员与缺口核对')} lazy><ModuleView id="members" title={t('所选成员')}><PagedList items={s.members} pageSize={8}>{rows=><ul>{rows.map(m=><li key={m.id}><strong>{memberLabel(m)}</strong> · {t(formatName(m.format))} · {t(languageName(m.language))} {t(reviewName(m.review_mode))}{m.download_url&&!retiredCandidate(m)&&<ProjectDownloadLink href={m.download_url} filename={memberLabel(m)}>{t('下载已有成员')} {memberLabel(m)}</ProjectDownloadLink>}<DeliveryMemberDetails snapshot={s} member={m}/></li>)}</ul>}</PagedList></ModuleView>
- <ModuleView id="quality" title={t('质量与限制')}><p>{t('本次必需格式')} {s.required_formats.map(format=>t(formatName(format))).join('、')||t('未指定')}</p><p>{t('最终交付阶段、任务成功与格式齐备均不自动代表客户接受。')}</p></ModuleView>
+ <ModuleView id="quality" title={t('质量与限制')}><p>{t('本次必需格式')} {s.required_formats.map(format=>t(formatName(format))).join(t('、'))||t('未指定')}</p><p>{t('最终交付阶段、任务成功与格式齐备均不自动代表客户接受。')}</p></ModuleView>
  <ModuleView id="changes" title={t('版本变更')}><p>{s.change_note} · {s.opinion_round}</p><p>{t('新增')} {s.changes.added.length} · {t('移除')} {s.changes.removed.length} · {t('替换')} {s.changes.replaced.length}</p><p>{s.changes.reason}</p>{s.opinion_round_binding&&<><h4>{t('意见轮次绑定说明')}</h4><ReadableDetails value={s.opinion_round_binding}/></>}</ModuleView></ModuleViews></section>
 }
 

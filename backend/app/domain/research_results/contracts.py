@@ -278,7 +278,7 @@ class ResearchHandoffRequest(StrictModel):
     report_version_ids: list[Identifier] = Field(default_factory=list,max_length=20)
     manuscript_id: Identifier | None = None
     expected_revision: int = Field(default=0,ge=0,lt=2147483647)
-    output_language: Language = 'zh-CN'
+    output_language: Language = Field(default='en', description='新稿未指定时沿用项目输出语言，续写沿用原稿语言。')
     thesis: ThesisSelection | None = None
     base_version_id: Identifier | None = None
     sections: list[Section] = Field(default_factory=lambda:['results','materials_and_methods'],min_length=1,max_length=2)

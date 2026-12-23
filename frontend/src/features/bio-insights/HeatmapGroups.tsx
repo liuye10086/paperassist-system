@@ -98,7 +98,7 @@ export default function HeatmapGroups({projectId,config,onChange,sources,result}
    {singleCell&&<p>{t('手动分组使用处理版本的全部保留细胞，不限于差异比较选定的细胞类型。')}</p>}
    <button type="button" disabled={!pid||busy} onClick={()=>void load()}>{t('读取热图完整观测')}</button>
    {busy&&<p role="status">{t('正在核验固定来源，大文件可能需要数分钟。')}</p>}
-   {error&&<p role="alert">{error}</p>}
+   {error&&<p role="alert">{t(error)}</p>}
    <Field label="热图分组字段" value={field} onChange={v=>{setField(v);setValue('')}}>{['cluster','condition','donor','section'].map(k=><option key={k}>{k}</option>)}</Field>
    <Field label="热图固定分组" value={value} onChange={setValue}><option value="">{t('请选择')}</option>{[...new Set(rows.map(r=>String(r[field]??'')))].filter(Boolean).map(v=><option key={v}>{v}</option>)}</Field>
    <Field label="热图组显示名" value={label} onChange={setLabel}/>

@@ -8,7 +8,7 @@ export const analysisEntryMessages:Record<string,string>={
  '正在准备修订交付，已发布的文件保持不变。':'Preparing a revision. Previously published files are unchanged.',
  '需求或报告已变化，请重新选择文件。':'The request or report has changed. Select the files again.',
  '正在核对交付内容……':'Checking delivery contents…',
- '发布后将保存本次交付版本，客户可立即下载清单中的文件。':'Publishing saves this version and gives the customer immediate access to the listed files.',
+ '发布后将保存本次交付版本，客户可立即下载清单中的文件。':'Publishing saves this version and lets the customer download these files immediately.',
  '仅保存交付版本':'Save version without publishing',
  '仍有缺口或人工未决项，请核对上方清单。发布后客户可以下载所列文件。':'Review the outstanding items above. Publishing makes the listed files available to the customer.',
  '已核对未决项，发布给客户':'Publish with the reviewed outstanding items',

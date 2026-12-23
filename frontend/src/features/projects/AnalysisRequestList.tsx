@@ -8,6 +8,7 @@ import useResearchDraft from '../research-results/useResearchDraft'
 import {useI18n} from '../../shared/i18n'
 import type {ProjectFile} from '../files/fileLibraryApi'
 import type {Version} from '../research-intake/contracts'
+import {localizedScopeTitle} from '../research-intake/analysisRequestChoices'
 import type {AnalysisNavigation} from './analysisViews'
 import {analysisScopes,customerRequestGroups,entryMethods,entrySources,scopeKind,sourceNavigation,type AnalysisScope,type EntryMethod,type EntrySource,type EntryImport} from './analysisEntryState'
 
@@ -22,7 +23,7 @@ export default function AnalysisRequestList(props:Props){
  return <RequestList key={`${getApiUserId()}:${props.projectId??props.version.project_id??'unscoped'}:${props.version.id}:${props.scopeId??'all'}`} {...props}/>
 }
 function RequestList(props:Props){
- const {t}=useI18n(),allScopes=analysisScopes(props.version),groups=customerRequestGroups(allScopes,props.scopeId)
+ const {t,locale}=useI18n(),allScopes=analysisScopes(props.version),groups=customerRequestGroups(allScopes,props.scopeId)
  const claimed=new Set(groups.flatMap(group=>[group.parent.id,...group.choices.map(item=>item.scope.id)]))
  const delivery=props.onDeliveries&&allScopes.find(scope=>scope.id==='customer.delivery.package'&&(!props.scopeId||scope.id===props.scopeId))
  if(delivery)claimed.add(delivery.id)
@@ -60,12 +61,12 @@ function RequestList(props:Props){
     </li>)}</ul>}
   </article>})}</div>}
   {delivery&&<div className="intake-actions"><button type="button" onClick={props.onDeliveries}>{t('打开分析交付')}</button></div>}
-  {props.focused&&scopes.length>1&&<nav className="analysis-task-picker" aria-label={t('选择本次任务')}>{scopes.map(scope=><button type="button" key={scope.id} aria-pressed={scope.id===current} onClick={()=>setSelected(scope.id)}>{t(scope.title)}</button>)}</nav>}
+  {props.focused&&scopes.length>1&&<nav className="analysis-task-picker" aria-label={t('选择本次任务')}>{scopes.map(scope=><button type="button" key={scope.id} aria-pressed={scope.id===current} onClick={()=>setSelected(scope.id)}>{localizedScopeTitle(scope,locale)}</button>)}</nav>}
   {scopes.filter(scope=>!props.focused||scope.id===current).map(scope=><RequestRow key={scope.id} {...props} scope={scope}/>)}
  </section>
 }
 function RequestRow({projectId,version,scope,files,filesLoading,filesError,imports,importsUnknown,onNavigate,onFile,onRequirements,onUpload,assigned}:Props&{scope:AnalysisScope}){
- const {t}=useI18n(),kind=scopeKind(scope),sources=entrySources(version,kind,files,imports),methods=entryMethods(kind)
+ const {t,locale}=useI18n(),kind=scopeKind(scope),sources=entrySources(version,kind,files,imports,locale),methods=entryMethods(kind)
  const [choice,setChoice]=useResearchDraft(projectId??version.project_id??'unscoped',`analysis-choice:${version.id}:${scope.id}`,()=>({method:'',source:''}))
  const chosenMethod=choice.method,chosenSource=choice.source
  // Only the declared raw data type can disambiguate QC or a table comparison.
@@ -83,8 +84,9 @@ function RequestRow({projectId,version,scope,files,filesLoading,filesError,impor
  const missing=!!method&&method.source!=='module'&&!candidates.length
  const status=unread?'材料状态尚未核实':!method?'需选择分析方式':method.source==='module'?'待在配置中核对适用来源':missing?'待补充适用材料':!source?'需选择本项来源':source.status
  function open(){if(!method||!canConfigure)return;const entry={requirementVersionId:version.id,scopeItemId:scope.id};let next={...method.navigation,entry};if(method.source==='table')next={...next,fileId:source!.fileId!};if(method.source==='bio')next={...next,...sourceNavigation(source!)};onNavigate(next)}
- return <article className="analysis-request-row" aria-label={scope.title}>
-  <header><h4>{t(scope.title)||t('未命名分析需求')}</h4><span className="analysis-preparation-status">{t(status)}</span></header>
+ const title=localizedScopeTitle(scope,locale)||t('未命名分析需求')
+ return <article className="analysis-request-row" aria-label={title}>
+  <header><h4>{title}</h4><span className="analysis-preparation-status">{t(status)}</span></header>
   <PagedList items={sources} pageSize={5}>{rows=><ul className="analysis-entry-sources">{rows.map(item=><li key={item.key}><span>{item.label}</span><small>{t(unread?'材料状态尚未核实':item.status)}</small>{item.fileId&&onFile&&<button type="button" className="button-quiet" onClick={()=>onFile(item.fileId!)}>{t('查看关联文件')}</button>}</li>)}</ul>}</PagedList>
   {!unread&&!sources.length&&<p>{t(assigned?'尚未关联本项材料，可在分析配置中选择项目已有来源。':'尚未关联本项用途的材料；可返回需求补充，或在配置中选择已有来源。')}</p>}
   {methods.length>1&&<label>{t('分析方式')}<select aria-label={t('分析方式')} value={method?.id??''} onChange={e=>setChoice({method:e.target.value,source:''})}><option value="">{t('请选择')}</option>{methods.map(m=><option key={m.id} value={m.id}>{t(m.label)}</option>)}</select></label>}

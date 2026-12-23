@@ -12,7 +12,7 @@ import { useSessionActivity } from './useSessionActivity'
 import { authFailure } from './authRequests'
 import type { LoginCredentials } from './VerificationForm'
 import LanguageControl from './LanguageControl'
-import { apiError, isLocale, message, setLocale, useI18n, type Locale } from '../../shared/i18n/auth'
+import { DEFAULT_LOCALE, apiError, isLocale, message, setLocale, useI18n, type Locale } from '../../shared/i18n/auth'
 
 type Session = { user: { id: string; email: string; role: string; ui_language?: Locale }; csrf_token: string }
 type Status = 'restoring' | 'unavailable' | 'anonymous' | 'authenticated'
@@ -62,6 +62,12 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
   const sessionCancellation = useRef<number | undefined>(undefined)
   const workspace = useRef<HTMLDivElement | null>(null)
   const [focusTarget, setFocusTarget] = useState<'account' | 'workspace'>('workspace')
+
+  // A restored account may use a different language from the sign-in page.
+  useLayoutEffect(() => {
+    document.title = status === 'restoring' ? 'PaperAssist'
+      : locale === 'en' ? 'PaperAssist — Research workspace' : 'PaperAssist — 科研论文辅助系统'
+  }, [status, locale])
 
   useLayoutEffect(() => {
     if (settingsOpen) return
@@ -128,7 +134,7 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
     window.clearTimeout(current.timeout); activeRequest.current = null; setBusy(false)
   }
 
-  const reset = (language: Locale = 'zh-CN') => {
+  const reset = (language: Locale = DEFAULT_LOCALE) => {
     cancelRequest()
     loginFailure.current = ''
     setNotice('')
@@ -162,7 +168,6 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
     })
     const restoreCookieSession = () => {
       clearApiSession()
-      setLocale('zh-CN')
       reset()
       setBusy(false)
       setError('')
@@ -196,7 +201,7 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
       channel.current = null
       // StrictMode may clean up before the first authenticated restore.
       if (getApiUserId() !== null) clearApiSession()
-      setLocale('zh-CN')
+      setLocale(DEFAULT_LOCALE)
     }
   }, [])
 
@@ -225,7 +230,7 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
         finishRequest(current)
         setFocusTarget('workspace')
         setApiSession(restored.csrf_token, restored.user.id)
-        setLocale(isLocale(restored.user.ui_language) ? restored.user.ui_language : 'zh-CN')
+        setLocale(isLocale(restored.user.ui_language) ? restored.user.ui_language : DEFAULT_LOCALE)
         setSession(restored)
         // Restoring the session and loading the role share one waiting indicator.
         setWorkspaceDelay(Math.max(0, STATUS_DELAY_MS - (performance.now() - startedAt)))
@@ -277,7 +282,7 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
       finishRequest(current)
       setFocusTarget('workspace')
       setApiSession(restored.csrf_token, restored.user.id)
-      setLocale(isLocale(restored.user.ui_language) ? restored.user.ui_language : 'zh-CN')
+      setLocale(isLocale(restored.user.ui_language) ? restored.user.ui_language : DEFAULT_LOCALE)
       setSession(restored)
       setWorkspaceDelay(STATUS_DELAY_MS)
       setStatus('authenticated')
@@ -325,8 +330,10 @@ export default function AuthBoundary({ children }: { children: ReactNode }) {
     channel.current?.postMessage('session_changed')
   }
 
-  const loading = <main className="workspace-loading">
-    <DelayedStatus delayMs={status === 'authenticated' ? workspaceDelay : undefined}>{t('正在加载工作台……')}</DelayedStatus>
+  const loading = <main className="workspace-loading" aria-busy="true">
+    <DelayedStatus delayMs={status === 'authenticated' ? workspaceDelay : undefined}>
+      {status === 'restoring' ? 'PaperAssist' : t('正在加载工作台……')}
+    </DelayedStatus>
   </main>
   if (status === 'restoring') return loading
 

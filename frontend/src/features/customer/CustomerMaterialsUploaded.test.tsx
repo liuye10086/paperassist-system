@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { clearApiSession, setApiSession } from '../../shared/api/client'
+import { setLocale } from '../../shared/i18n'
 import { canLeaveDrafts, type LeaveGuard } from '../projects/useDraftLeaveGuard'
 import CustomerMaterials from './CustomerMaterials'
 
@@ -16,7 +17,27 @@ beforeEach(() => {
     ? Response.json({ items, total: items.length, page: 1, page_size: 5 })
     : Response.json({ items: [], total: 0, page: 1, page_size: 5 })))
 })
-afterEach(() => { cleanup(); clearApiSession(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); clearApiSession(); setLocale('zh-CN'); vi.unstubAllGlobals() })
+
+it('translates built-in SCI targets beside uploaded tables while keeping custom titles', async () => {
+  setLocale('en')
+  items = [file('first', 'table-a.docx'), file('second', 'table-b.docx')]
+  const notes = items.map(({id}, index) => ({
+    id: 'note-' + id, file_id: id, revision: 1, result: '', target_available: true,
+    target_id: 'sci:figure:' + id, target_label: index ? '自定标题' : '发现 2',
+  }))
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.startsWith(base + '/paper-materials')) return Response.json({items: notes, targets: []})
+    const rows = url.startsWith(base + '/files?') ? items : []
+    return Response.json({items: rows, total: rows.length, page: 1, page_size: 5})
+  }))
+  render(<CustomerMaterials projectId="customer-project-1" forWriting="sci" onRequirements={vi.fn()}
+    onContinue={vi.fn()} onUnavailable={vi.fn()} registerLeaveGuard={() => () => {}} />)
+  expect(await screen.findByText('Finding 2')).toBeTruthy()
+  expect(screen.getByText('自定标题')).toBeTruthy()
+  act(() => setLocale('zh-CN'))
+  expect(screen.getByText('发现 2')).toBeTruthy()
+})
 
 it('keeps uploaded files visible across pages and upload filters without showing an older response', async () => {
   let nextPage!: (response: Response) => void, docs!: (response: Response) => void

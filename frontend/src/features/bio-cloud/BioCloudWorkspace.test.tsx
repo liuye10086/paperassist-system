@@ -3,6 +3,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import BioCloudWorkspace from './BioCloudWorkspace'
 import {setApiSession} from '../../shared/api/client'
+import {setLocale} from '../../shared/i18n'
 import {PART_SIZE,cloudStorageKey} from './cloud'
 import type {Capabilities} from './cloud'
 const profile={id:'profile',name:'STARsolo',species:'human',chemistries:['v3'],engine:'STARsolo',reference_id:'ref',account_verified:true}
@@ -11,6 +12,16 @@ const outputs=[{role:'matrix',file_id:'m',filename:'matrix.mtx.gz'},{role:'featu
 function network(cap:Capabilities=capabilities,runs:unknown[]=[]){const mock=vi.fn().mockImplementation(async(url:string,init?:RequestInit)=>Response.json(url.endsWith('/capabilities')?cap:url.endsWith('/uploads')?{items:[{id:'u1',filename:'r1.fastq.gz',status:'completed'},{id:'u2',filename:'r2.fastq.gz',status:'completed'}]}:url.endsWith('/runs')&&init?.method==='POST'?{id:'run1',status:'queued',outputs:[]}:url.endsWith('/runs')?{items:runs}:{}));vi.stubGlobal('fetch',mock);return mock}
 beforeEach(()=>{sessionStorage.clear();setApiSession('csrf','alice')})
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
+it('shows English controls and system statuses without translating sample names',async()=>{
+ setLocale('en')
+ network(capabilities,[{id:'run1',sample_id:'样本原名',library_id:'L1',engine:'STARsolo',status:'completed',outputs}])
+ const {container}=render(<BioCloudWorkspace projectId="p" active onSelectMatrix={()=>{}}/>)
+ await screen.findByText('STARsolo · human · ref')
+ expect(screen.getByLabelText('Library ID')).toBeTruthy()
+ expect(screen.getByRole('button',{name:'Refresh cloud status'})).toBeTruthy()
+ expect(container.textContent).toContain('样本原名')
+ expect(container.textContent?.replace('样本原名','')).not.toMatch(/\p{Script=Han}/u)
+})
 it('isolates client, form, and request identity when another project is opened',async()=>{
  const mock=network()
  const view=render(<BioCloudWorkspace projectId="first" active onSelectMatrix={()=>{}}/>)

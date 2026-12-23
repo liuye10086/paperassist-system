@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { SciDraftReader } from './SciDraftReader'
 import ThesisChapterContinuation from './ThesisChapterContinuation'
 import {bundleFixture} from '../manuscripts/writingLiveFixtures'
+import {setLocale} from '../../shared/i18n'
 
 const props = { projectId: 'project1', manuscriptId: 'paper1', requestId: 'first', revision: 2, onRevise: vi.fn() }
 const url = '/api/v1/projects/project1/manuscripts/paper1/writing-requests/first/draft-reader'
@@ -29,6 +30,14 @@ it('places linked citation numbers before Chinese punctuation and preserves the 
   expect(link.closest('p')?.textContent).toBe('建议保留记录[2]。 Kim提出另一种方法。')
   fireEvent.click(link)
   expect(screen.getByText(citation.excerpts[0].quote)).toBeTruthy()
+})
+
+it('lists upcoming chapter titles with English punctuation without rewriting their content', async () => {
+  setLocale('en')
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...detail,status:'running',draft:null,
+    chapter_progress:{completed:2,total:4,next:['用户章名','Discussion']}})))
+  render(<SciDraftReader {...props} thesis/>)
+  expect((await screen.findByText(/Discussion/)).textContent).toContain('用户章名, Discussion')
 })
 
 it('displays saved stages while a thesis is being written', async () => {

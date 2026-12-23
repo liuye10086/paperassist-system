@@ -26,6 +26,15 @@ beforeEach(()=>{setApiSession('csrf','admin');revision=1;active='v1';pass=true;c
  return Response.json(versions.find(v=>v.id===id))
  });vi.stubGlobal('fetch',mock)})
 afterEach(()=>{cleanup();vi.unstubAllGlobals();setLocale('zh-CN')})
+it('keeps model and PubMed switches distinct from a closed record when the locale changes', async () => {
+ const {container}=render(<ConfigurationsPanel onForbidden={forbidden}/>)
+ await screen.findByText('真实模型调用')
+ const metrics=container.querySelector<HTMLElement>('.configuration-metrics')!
+ const initialRequests=mock.mock.calls.length
+ act(()=>setLocale('en'))
+ expect(within(metrics).getAllByText('Disabled')).toHaveLength(2)
+ expect(mock).toHaveBeenCalledTimes(initialRequests)
+})
 it('shows the configuration tabs immediately without flashing loading or an empty history', async () => {
  render(<ConfigurationsPanel onForbidden={forbidden}/>)
  fireEvent.click(screen.getByRole('button', { name: '版本列表' }))
@@ -84,6 +93,10 @@ it('clears privileged work on 403 and ignores a response consumed after a sessio
 it('keeps the reason on revision conflict, reloads current and requires a new reviewed intent',async()=>{
  await copy();await validate();fireEvent.change(configurationField('配置变更理由'),{target:{value:'Reviewed concurrent change'}});conflict=true
  fireEvent.click(configurationButton('启用此修订'));await screen.findByText('当前配置已被修改，请重新读取并核对后再启用。');expect(screen.queryByText('SECRET')).toBeNull();expect(screen.getByLabelText('配置变更理由')).toHaveProperty('value','Reviewed concurrent change')
+ act(()=>setLocale('en'))
+ expect(screen.getByText('The active configuration changed. Reload and review it before activating.')).toBeTruthy()
+ expect(screen.getByLabelText('Configuration change reason')).toHaveProperty('value','Reviewed concurrent change')
+ act(()=>setLocale('zh-CN'))
  await waitFor(()=>expect((configurationButton('启用此修订') as HTMLButtonElement).disabled).toBe(false));fireEvent.click(configurationButton('启用此修订'));await screen.findByText('配置已切换，仅影响以后新操作。');expect(keys[0]).not.toBe(keys[1]);const calls=mock.mock.calls.filter(([url])=>url.endsWith('/activate'));expect(JSON.parse(calls[1][1].body).expected_revision).toBe(2)
 })
 it('rolls back only a previously active version using a newly validated revision',async()=>{
@@ -158,6 +171,8 @@ it('keeps a submitted save alive while hidden and accepts its result before resu
 it('clears retained layered controls, reasons and binding evidence after a session change',async()=>{
  render(<ConfigurationsPanel onForbidden={forbidden}/>);const nav=screen.getByRole('navigation',{name:'配置治理视图'});fireEvent.click(within(nav).getByRole('button',{name:'所选版本'}));fireEvent.click(await findConfigurationButton('复制为草稿'));await screen.findByText('草稿已建立。');fireEvent.click(within(nav).getByRole('button',{name:'启用与回退'}));fireEvent.change(configurationField('配置变更理由'),{target:{value:'Privileged retained reason'}});fireEvent.click(within(nav).getByRole('button',{name:'运行绑定'}));fireEvent.change(configurationField('绑定对象标识'),{target:{value:'private-task'}});fireEvent.click(configurationButton('搜索'));await screen.findByText('历史对象缺少配置绑定依据')
  act(()=>clearApiSession());expect(screen.queryByLabelText('配置治理')).toBeNull();expect(screen.queryByDisplayValue('Privileged retained reason')).toBeNull();expect(screen.queryByDisplayValue('private-task')).toBeNull();expect(screen.getByText('管理员权限已变化，请核对账号权限。')).toBeTruthy()
+ act(()=>setLocale('en'))
+ expect(screen.getByText('Your administrator permissions have changed. Check your account permissions.')).toBeTruthy()
 })
 it('cancels pane-specific diff reads while retaining comparison criteria and completed evidence',async()=>{
  let finish!:(response:Response)=>void;let diffSignal:AbortSignal|undefined;const previous=mock.getMockImplementation()!
@@ -169,6 +184,22 @@ it('cancels pane-specific diff reads while retaining comparison criteria and com
 it('keeps the limited history coverage visible in the events pane',async()=>{
  render(<ConfigurationsPanel onForbidden={forbidden}/>);await findConfigurationButton('刷新');fireEvent.click(within(screen.getByRole('navigation',{name:'配置治理视图'})).getByRole('button',{name:'操作事件'}))
  const events=screen.getByRole('region',{name:'配置操作事件'});expect(within(events).getByText('最近 100 条')).toBeTruthy()
+})
+
+it('retains a date-filtered revision when the date display language changes', async () => {
+ versions.push({...testVersion('v2'),created_at:'2025-01-15T00:00:00Z'})
+ render(<ConfigurationsPanel onForbidden={forbidden}/>)
+ await findConfigurationButton('选择配置版本 1')
+ const history=within(screen.getByRole('region',{name:'历史版本'}))
+ const date=new Date(versions[1].created_at)
+ const search=history.getByRole('searchbox')
+ fireEvent.change(search,{target:{value:date.toLocaleString('zh-CN')}})
+ fireEvent.click(history.getByRole('button',{name:'搜索'}))
+ expect(history.getAllByRole('row')).toHaveLength(2)
+ act(()=>setLocale('en'))
+ expect(search).toHaveProperty('value',date.toLocaleString('zh-CN'))
+ expect(history.getByText(date.toLocaleString('en'))).toBeTruthy()
+ expect(history.getAllByRole('row')).toHaveLength(2)
 })
 
 it('keeps version filters local, conceals technical values and opens the matching revision',async()=>{

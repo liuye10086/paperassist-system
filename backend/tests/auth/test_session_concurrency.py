@@ -121,10 +121,10 @@ def test_waiting_session_read_uses_current_account_state(active, observed_sessio
             pending = executor.submit(resolve_session, token)
             assert started.wait(timeout=3)
             wait_for_blocker(pids[-1], blocker)
-            db.execute("UPDATE users SET active = %s, ui_language = 'en', role = 'admin' WHERE id = %s", (active, identity["user"]["id"]))
+            db.execute("UPDATE users SET active = %s, ui_language = 'zh-CN', role = 'admin' WHERE id = %s", (active, identity["user"]["id"]))
         result = pending.result(timeout=3)
         if active:
-            assert result["user"] == {**identity["user"], "ui_language": "en", "role": "admin"}
+            assert result["user"] == {**identity["user"], "ui_language": "zh-CN", "role": "admin"}
         else:
             assert result is None
             with database_connection() as db:
@@ -181,7 +181,7 @@ def test_expiry_revocation_does_not_deadlock_with_preferences(monkeypatch):
         resolving_future = executor.submit(service.resolve_session, token)
         try:
             assert resolving.wait(timeout=3)
-            preferences_future = executor.submit(service.update_preferences, token, identity["csrf_token"], "en")
+            preferences_future = executor.submit(service.update_preferences, token, identity["csrf_token"], "zh-CN")
             assert preferences_started.wait(timeout=3)
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:
@@ -204,4 +204,4 @@ def test_expiry_revocation_does_not_deadlock_with_preferences(monkeypatch):
     with database_connection() as db:
         assert db.execute("SELECT token_hash FROM sessions").fetchone() is None
         assert [row["reason"] for row in db.execute("SELECT reason FROM session_revocations")] == ["absolute_expired"]
-        assert db.execute("SELECT ui_language FROM users").fetchone()["ui_language"] == "zh-CN"
+        assert db.execute("SELECT ui_language FROM users").fetchone()["ui_language"] == "en"

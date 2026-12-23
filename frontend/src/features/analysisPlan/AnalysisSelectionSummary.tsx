@@ -19,7 +19,7 @@ export default function AnalysisSelectionSummary({selection, check}: {
         fields={check?.selected_fields.map(f => ({column:f.letter, name:f.name}))} groups={check?.selection_check?.groups}/>
     case 'correlation':
       return <p><strong>{selection.method === 'pearson' ? 'Pearson' : 'Spearman'}</strong> · {
-        t(selection.mode === 'pair' ? '单对相关 / 散点图' : '探索矩阵 / 热力图')} · {selection.columns.join('、')}</p>
+        t(selection.mode === 'pair' ? '单对相关 / 散点图' : '探索矩阵 / 热力图')} · {selection.columns.join(t('、'))}</p>
     default:
       return <ModelSelectionSummary value={selection}/>
   }

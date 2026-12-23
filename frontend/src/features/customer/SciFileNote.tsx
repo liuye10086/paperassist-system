@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { safeError, useI18n } from '../../shared/i18n'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import { intakeRequest } from '../research-intake/api'
-import { paperMaterialsUrl, type PaperFile, type PaperMaterialNote, type PaperMaterialTarget } from './paperMaterials'
+import { paperMaterialsUrl, paperTargetLabel, type PaperFile, type PaperMaterialNote, type PaperMaterialTarget } from './paperMaterials'
 
 export default function SciFileNote({ projectId, file, note, figureTargets, prefill, registerLeaveGuard, onDone }: {
   projectId: string; file: PaperFile; note?: PaperMaterialNote; registerLeaveGuard: RegisterLeaveGuard
@@ -11,7 +11,7 @@ export default function SciFileNote({ projectId, file, note, figureTargets, pref
   prefill?: string
   onDone: (saved: boolean) => void
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [baseline] = useState(note)
   const [id] = useState(() => note?.id ?? crypto.randomUUID())
   const [value, setValue] = useState(note?.result ?? prefill ?? '')
@@ -41,7 +41,7 @@ export default function SciFileNote({ projectId, file, note, figureTargets, pref
   return <form className="sci-file-note" onSubmit={event => { event.preventDefault(); void save() }}>
     {figureTargets && <label>{t('入稿章节')}<select value={targetId ?? ''} disabled={busy} onChange={event => setTargetId(event.target.value || null)}>
       <option value="">{t('自动安排')}</option>
-      {figureTargets.map(target => <option key={target.id} value={target.id}>{target.label}</option>)}
+      {figureTargets.map(target => <option key={target.id} value={target.id}>{paperTargetLabel(target.id, target.label, locale)}</option>)}
     </select></label>}
     <label>{t(figureTargets ? '图注与出处（选填）' : '文件说明（选填）')}<textarea rows={2} maxLength={20000} value={value} disabled={busy}
       onChange={event => setValue(event.target.value)} /></label>

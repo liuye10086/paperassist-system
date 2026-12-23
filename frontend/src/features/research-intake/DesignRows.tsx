@@ -1,6 +1,7 @@
 import { useI18n } from '../../shared/i18n'
 import type { Content, Declaration } from './contracts'
 import DeclaredField from './DeclaredField'
+import { experimentLabel } from './guidedDesign'
 import type { MaterialSource } from './MaterialReferences'
 
 type Row = Record<string, unknown>
@@ -65,6 +66,7 @@ export default function DesignRows({kind, value, sources, disabled, readOnly, cu
         {spec.fields.map(([field, label, declared]) => {
           if (customer && (field === 'experiment_id' || kind === 'groups' && field === 'id' || declared)) return null
           if (declared) return <DeclaredField key={field} label={label} disabled={disabled} value={item[field] as Declaration | undefined}
+            displayValue={field === 'technology' ? experimentLabel(item.id, (item[field] as Declaration | undefined)?.value ?? '', t) : undefined}
             onChange={v => update(index, {[field]:v})}/>
           if (kind === 'samples' && field === 'group_id' && (customer || groups.length)) {
             return <label key={field}>{t(label)}<select value={String(item.group_id ?? '')} onChange={e => {
@@ -77,8 +79,9 @@ export default function DesignRows({kind, value, sources, disabled, readOnly, cu
           if (customerSamples && field === 'id') return <label key={field}>{t('样本编号')}
             <input maxLength={128} value={String(item.id ?? '')} placeholder={t('请填写原表中的样本编号')}
               onChange={e => update(index, {id:e.target.value})}/></label>
+          const text = String(item[field] ?? '')
           return <label key={field}>{t(label)}<input maxLength={field === 'id' || field.endsWith('_id') ? 128 : 500}
-            value={String(item[field] ?? '')} onChange={e => update(index, {[field]:e.target.value})}/></label>
+            value={field === 'data_type' ? experimentLabel(item.id, text, t) : text} onChange={e => update(index, {[field]:e.target.value})}/></label>
         })}
         {kind === 'samples' && <label>{t(customer ? '来源文件或数据集（选填）' : '来源文件或数据集版本')}<select value={item.file_id ? 'file:'+item.file_id : item.bio_dataset_version_id ? 'bio:'+item.bio_dataset_version_id : ''}
           onChange={e => {

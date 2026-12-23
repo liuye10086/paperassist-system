@@ -2,7 +2,7 @@ import './researchLayout.css'
 import type {WritingSource} from '../projects/projectNavigation'
 import {useEffect,useRef,useState} from 'react'
 import {onApiSessionChanged} from '../../shared/api/client'
-import {useI18n} from '../../shared/i18n'
+import {useI18n,type Locale} from '../../shared/i18n'
 import type {AnalysisNavigation,ArtifactNavigation} from '../projects/analysisViews'
 import type {ManuscriptView,SchoolTemplateNavigation} from '../projects/manuscriptViews'
 import type {ProjectSection} from '../projects/WorkspaceShell'
@@ -23,7 +23,7 @@ import './research.css'
 const ResearchFigureComposer = deferredPanel(() => import('./ResearchFigureComposer'), p => !!p.active)
 const ResearchWritingHandoff = deferredPanel(() => import('./ResearchWritingHandoff'), p => !!p.active)
 
-type Props={analysisOnly?:boolean;writingSource?:WritingSource;writingDeliveryId?:string;onWritingSource?:(source:WritingSource)=>void;onWritingDelivery?:(id:string)=>void;onReturnSource?:()=>void;onOpenTask?:(id:string)=>void;sectionBlocked?:(section:ProjectSection)=>string;preferredDeliveryKind?:'sci_draft'|'thesis_draft';onManageServices?:()=>void;projectId:string;projectType:'research'|'sci'|'thesis';active:boolean;section:ProjectSection;analysis:AnalysisNavigation;artifact:ArtifactNavigation;manuscriptView:ManuscriptView;candidateId?:string;manuscriptId:string;revision:number;onAnalysis:(v:AnalysisNavigation)=>void;onArtifact:(v:ArtifactNavigation)=>void;onManuscriptView:(v:ManuscriptView)=>void;onCandidate:(id:string)=>void;onPublished:(id:string,revision:number,view?:ManuscriptView)=>void;registerLeaveGuard?:RegisterLeaveGuard;schoolNavigation:SchoolTemplateNavigation;onSchoolNavigate:(v:SchoolTemplateNavigation)=>void}
+type Props={outputLanguage?:Locale;analysisOnly?:boolean;writingSource?:WritingSource;writingDeliveryId?:string;onWritingSource?:(source:WritingSource)=>void;onWritingDelivery?:(id:string)=>void;onReturnSource?:()=>void;onOpenTask?:(id:string)=>void;sectionBlocked?:(section:ProjectSection)=>string;preferredDeliveryKind?:'sci_draft'|'thesis_draft';onManageServices?:()=>void;projectId:string;projectType:'research'|'sci'|'thesis';active:boolean;section:ProjectSection;analysis:AnalysisNavigation;artifact:ArtifactNavigation;manuscriptView:ManuscriptView;candidateId?:string;manuscriptId:string;revision:number;onAnalysis:(v:AnalysisNavigation)=>void;onArtifact:(v:ArtifactNavigation)=>void;onManuscriptView:(v:ManuscriptView)=>void;onCandidate:(id:string)=>void;onPublished:(id:string,revision:number,view?:ManuscriptView)=>void;registerLeaveGuard?:RegisterLeaveGuard;schoolNavigation:SchoolTemplateNavigation;onSchoolNavigate:(v:SchoolTemplateNavigation)=>void}
 export default function ResearchWorkspace(props: Props) {
   const artifacts = props.section === 'artifacts'
   return <div className={artifacts ? 'result-research-host' : undefined}
@@ -77,7 +77,7 @@ function Content(p:Props){
  <OnFirstVisit active={reports}>
    <ResearchReport reportReturn={p.artifact.reportReturn} readerView={p.analysisOnly} canCreate initialFinding={reportFinding??undefined} onWriting={writingEnabled?p.onWritingSource:undefined} projectId={p.projectId} active={reports} selectedId={p.artifact.view==='research-reports'?p.artifact.artifactId:''} onSelect={id=>p.onArtifact({view:'research-reports',artifactId:id,kind:'',page:1})} registerLeaveGuard={p.registerLeaveGuard}/>
  </OnFirstVisit>
- {deliveries.map(d=><ResearchWritingHandoff incomingSource={p.writingSource} onReturnSource={p.onReturnSource} key={d.id} projectId={p.projectId} deliveryId={d.id} active={writing&&deliveryId===d.id} onCandidate={id=>{setCandidate(id);p.onCandidate(id)}} registerLeaveGuard={p.registerLeaveGuard}/>)}
+ {deliveries.map(d=><ResearchWritingHandoff outputLanguage={p.outputLanguage} incomingSource={p.writingSource} onReturnSource={p.onReturnSource} key={d.id} projectId={p.projectId} deliveryId={d.id} active={writing&&deliveryId===d.id} onCandidate={id=>{setCandidate(id);p.onCandidate(id)}} registerLeaveGuard={p.registerLeaveGuard}/>)}
  {review&&!candidate&&<p>{t('生成事实候选后在这里核对，正式稿件在显式发布后建立。')}</p>}{candidate&&<OnFirstVisit active={review}>
    <ResearchCandidateReview key={candidate} projectId={p.projectId} candidateId={candidate} active={review} onPublished={p.onPublished} registerLeaveGuard={p.registerLeaveGuard}/>
  </OnFirstVisit>}

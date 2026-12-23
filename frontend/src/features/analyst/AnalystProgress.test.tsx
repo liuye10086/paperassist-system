@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { clearApiSession, setApiSession } from '../../shared/api/client'
+import { setLocale } from '../../shared/i18n'
 import AnalystProgress, { AnalystWorkspaceFeedback } from './AnalystProgress'
 import useAnalystWorkspace from './useAnalystWorkspace'
 
@@ -32,7 +33,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock)
   window.localStorage.clear()
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); clearApiSession() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); clearApiSession(); setLocale('zh-CN') })
 
 function Harness() {
   const workspace = useAnalystWorkspace('p1', 2)
@@ -53,6 +54,21 @@ it('shows the customer resubmission with notes and download links', async () => 
   expect(card.getByRole('link', { name: '下载 补充说明.docx' }).getAttribute('href')).toBe('/api/v1/projects/p1/files/f2/download')
   expect(card.queryByLabelText('更新进度')).toBeNull()
   expect(card.getByRole('button', { name: '继续分析' }).className).toContain('button-primary')
+})
+
+it('switches resubmission labels, timestamp and placeholders while preserving submitted text and the current note', async () => {
+  render(<Harness/>)
+  const note = await screen.findByLabelText('给客户的说明')
+  fireEvent.change(note, { target: { value: '未发送的说明' } })
+  act(() => setLocale('en'))
+  expect(screen.getByText('Materials resubmitted, awaiting review')).toBeTruthy()
+  expect(screen.getByText(/^The customer resubmitted/).textContent).toContain(new Date(submittedAt).toLocaleString('en'))
+  expect(screen.getByText('Customer note: 第 4 例样本编号已更正。')).toBeTruthy()
+  expect(screen.getByText('补充说明.docx')).toBeTruthy()
+  expect(screen.getByLabelText('Note to the customer')).toHaveProperty('value', '未发送的说明')
+  expect(note).toHaveProperty('placeholder', 'Describe the files or sample information the customer should provide.')
+  expect(screen.getByRole('button', {name: 'Request more materials again'})).toBeTruthy()
+  expect(writes()).toHaveLength(0)
 })
 
 it('continues the analysis from a resubmission', async () => {

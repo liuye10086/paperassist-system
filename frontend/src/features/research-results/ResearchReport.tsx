@@ -1,3 +1,4 @@
+import {methodDescription,methodLabel,methodParameters} from './researchDisplay'
 import DelayedStatus from '../../shared/components/DelayedStatus'
 import {useListResult} from '../../shared/hooks/useListResult'
 import {visibleMembers} from './visibleMembers'
@@ -65,7 +66,7 @@ export default function ResearchReport({projectId,active,selectedId:incomingId,o
  <nav className="result-view-tabs" aria-label={t('研究报告详情视图')}>{[['preview','内容预览'],['downloads','下载文件'],['sources','来源与方法'],['activity','处理记录']].map(([key,label])=><button type="button" key={key} aria-pressed={detailPanel===key} onClick={()=>setDetailPanel(key)}>{t(label)}</button>)}</nav>
  <div className="result-module-body" hidden={detailPanel!=='preview'}>
  {detailPanel==='preview'&&word.length>0&&<Members items={word} report={{project:projectId,id:current.id}} title={readerView?current.content.title||t('分析报告'):undefined} showDetails={false}/>}
- {current.content.reader_report&&<ReportNarrativeView result={current.content.reader_report} draft={false}/>} {!native&&<><section><h5>{t('结果')}</h5><ReportFacts facts={current.content.finding.content.facts} statistics={statistics} sourceLimitations={statistics?finding?.limitations:undefined}/><h5>{t('材料与方法')}</h5><PagedList items={current.content.finding.content.methods} pageSize={6}>{rows=>rows.map(m=><p key={m.id}>{methodTitle(m,statistics)} · {m.description}</p>)}</PagedList></section>{notices}</>}</div>
+ {current.content.reader_report&&<ReportNarrativeView result={current.content.reader_report} draft={false}/>} {!native&&<><section><h5>{t('结果')}</h5><ReportFacts facts={current.content.finding.content.facts} statistics={statistics} sourceLimitations={statistics?finding?.limitations:undefined}/><h5>{t('材料与方法')}</h5><PagedList items={current.content.finding.content.methods} pageSize={6}>{rows=>rows.map(m=><p key={m.id}>{methodLabel(methodTitle(m,statistics),t)} · {methodDescription(m,locale,t)}</p>)}</PagedList></section>{notices}</>}</div>
  <div className="result-module-body" hidden={detailPanel!=='downloads'}><h4>{t('报告成员')}</h4>{!current.members.length&&<p>{t('任务成功后显示真实成员与下载。')}</p>}<Members items={current.members} report={{project:projectId,id:current.id}} title={readerView?current.content.title||t("分析报告"):undefined} showDetails={false} containsPdf={!!current.content.included_pdf||hasPdfPackageMembers((current.manifest?.package_manifest as {members?:unknown}|undefined)?.members)}/></div>
  {detailPanel==='sources'&&<div className="result-module-body">
   <ResearchSourceChanges readerView={readerView} key={current.id} projectId={projectId} sources={[{source_kind:'research_report_version',source_id:current.id,locator:{kind:'object'}}]}/>
@@ -75,9 +76,9 @@ export default function ResearchReport({projectId,active,selectedId:incomingId,o
    {t('结果表 {number}',{number:start+i+1})} · {String(v.expected_rows??'—')} {t('行')}
   </li>)}</ul>}</PagedList>
   <PagedList items={current.content.finding.content.methods} pageSize={3}>{rows=>rows.map(m=><section className="research-detail-block" key={m.id}>
-   <h4>{t(readerView?'分析方法与设置':'完整方法参数与追溯信息')}</h4><p>{methodTitle(m,statistics)}</p>
-   {native&&<ReadableDetails value={methodDetails(m.description)} readerView/>}
-   <ReadableDetails value={m.parameters} readerView/>
+   <h4>{t(readerView?'分析方法与设置':'完整方法参数与追溯信息')}</h4><p>{methodLabel(methodTitle(m,statistics),t)}</p>
+   {native&&<ReadableDetails value={methodDetails(methodDescription(m,locale,t))} readerView/>}
+   <ReadableDetails value={methodParameters(m.parameters,locale)} readerView/>
   </section>)}</PagedList>
   <h4>{t('结果')}</h4>
   <ReportFacts facts={current.content.finding.content.facts} statistics={statistics} sourceLimitations={statistics?finding?.limitations:undefined} showLocations/>

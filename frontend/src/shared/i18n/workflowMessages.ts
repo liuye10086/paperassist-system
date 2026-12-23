@@ -1,3 +1,5 @@
+import { message } from './core'
+
 export const workflowMessages: Record<string, string> = {
   '文献与初稿': 'References and draft',
   '下一步 文献与初稿': 'Continue to references and draft',
@@ -407,6 +409,8 @@ type Translate = (source: string, params?: Record<string, string | number>) => s
 const legacyNotices = new Set([
   '第一行作为字段名；分析使用第2行至最后有值行的完整记录，不自动清洗；普通小数采用 binary64，可能存在浮点误差。',
   '存在合并单元格，覆盖格不自动补值。',
+  '存在合并单元格，覆盖格未自动补值。',
+  '部分字段单位尚未确认；整理确认不代表数据真实性已核验。',
   '存在空表头，已用 Excel 列字母标记；未自动填充数据。',
   '存在重复列名，已按原始列顺序保留。',
   '这是空表，没有可预览的数据。',
@@ -425,9 +429,19 @@ const legacyNotices = new Set([
   '请先生成当前图表的 AI 分析解释。',
 ])
 
+// A filtered dataset retains specific rows. Its source range is only a coordinate boundary.
+export function preparedRangeNotice(source: string) {
+  const filtered = /^分析使用已确认整理版本的 (\d+) 条保留记录；源区域 ([A-Z]+[1-9]\d*:[A-Z]+[1-9]\d*) 仅表示坐标边界。普通小数采用 binary64，可能存在浮点误差。$/.exec(source)
+  if (filtered) return message('分析使用已确认整理版本的 {count} 条保留记录；源区域 {range} 仅表示坐标边界。普通小数采用 binary64，可能存在浮点误差。', { count: filtered[1], range: filtered[2] })
+  const prepared = /^分析使用已确认整理版本的 ([A-Z]+[1-9]\d*:[A-Z]+[1-9]\d*) 区域，保留区域内空行；普通小数采用 binary64，可能存在浮点误差。$/.exec(source)
+  if (prepared) return message('分析使用已确认整理版本的 {range} 区域，保留区域内空行；普通小数采用 binary64，可能存在浮点误差。', { range: prepared[1] })
+}
+
 // Historical snapshots keep their original string fields. Translate only known system
 // messages at presentation time; arbitrary user values and artifact prose never enter here.
 export function workflowNotice(source: string, t: Translate): string {
+  const prepared = preparedRangeNotice(source)
+  if (prepared) return t(prepared)
   const groups = /^有效分组超过 (\d+) 个，请选择分类字段，避免使用样本编号作为分组。$/.exec(source)
   if (groups) return t('有效分组超过 {count} 个，请选择分类字段，避免使用样本编号作为分组。', { count: groups[1] })
   const cells = /^数值列必须包含实际数值，且非缺失值全部为数值；文本数字、布尔、日期、公式或错误不能直接分析，例如 ([A-Z]+\d+(?:、[A-Z]+\d+)*)。$/.exec(source)

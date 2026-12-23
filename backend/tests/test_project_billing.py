@@ -31,6 +31,24 @@ SCI = dict(
 )
 
 
+def test_checkout_preserves_saved_output_language_and_defaults_new_projects_to_english():
+    buyer = signed_in('customer')
+    old = draft(buyer, dict(ANALYSIS, default_output_language='zh-CN'), key='saved')
+    prior_order = ok(order(buyer, old))
+    current = draft(buyer, key='new')
+    assert ok(buyer.get(f'{B}/drafts/{current}'))['project']['default_output_language'] == 'en'
+    assert draft(buyer, key='saved') == old
+    assert buyer.post(P, json=dict(ANALYSIS, default_output_language='en'),
+                      headers={'Idempotency-Key': 'saved'}).status_code == 409
+    assert ok(buyer.get(f'{B}/drafts/{old}'))['project']['default_output_language'] == 'zh-CN'
+    for item, expected in ((prior_order, 'zh-CN'), (ok(order(buyer, current)), 'en')):
+        assert item['test']
+        pid = ok(act(buyer, item, 'declare'))['project_id']
+        assert ok(buyer.get(f'{P}/{pid}'))['default_output_language'] == expected
+    replay = ok(buyer.post(P, json=ANALYSIS, headers={'Idempotency-Key': 'saved'}))
+    assert replay['default_output_language'] == 'zh-CN'
+
+
 def test_form_validation_receipts_and_exemption():
     buyer, admin = signed_in('customer'), signed_in('admin')
     bad = dict(ANALYSIS, delivery_kinds=['sci_draft'])
@@ -512,7 +530,7 @@ def test_frozen_project_is_read_only_for_customer_and_assigned_analyst():
     other = ok(act(c, ok(order(c, draft(c))), 'declare'))['project_id']
     assert assign(a, P + '/' + pid, analyst.uid, 0).status_code == 200
     ok(a.post(f'{A}/projects/{pid}/freeze', json={'reason': 'investigate receipt'}))
-    language = {'default_output_language': 'en'}
+    language = {'default_output_language': 'zh-CN'}
     assert ok(c.get(f'{P}/{pid}'))['id'] == pid
     blocked = c.patch(f'{P}/{pid}/language', json=language)
     assert blocked.status_code == 409 and blocked.json()['detail']['code'] == 'billing_frozen'
@@ -520,9 +538,9 @@ def test_frozen_project_is_read_only_for_customer_and_assigned_analyst():
 
     upload = analyst.post(f'{P}/{pid}/files', files={'file': ('study.xlsx', workbook_bytes())})
     assert upload.status_code == 409 and upload.json()['detail']['code'] == 'billing_frozen'
-    assert ok(c.patch(f'{P}/{other}/language', json=language))['default_output_language'] == 'en'
+    assert ok(c.patch(f'{P}/{other}/language', json=language))['default_output_language'] == 'zh-CN'
     ok(a.post(f'{A}/projects/{pid}/unfreeze', json={'reason': 'resolved'}))
-    assert ok(c.patch(f'{P}/{pid}/language', json=language))['default_output_language'] == 'en'
+    assert ok(c.patch(f'{P}/{pid}/language', json=language))['default_output_language'] == 'zh-CN'
 
 
 def test_adjustments_are_idempotent_and_require_a_reason_and_key():
@@ -613,13 +631,14 @@ def test_manual_settings_keep_separate_order_snapshots_without_checking_qr_conte
 def test_old_draft_rechecks_exemption_and_open_topup_respects_freeze():
     c, a = signed_in('customer'), signed_in('admin')
     pid = ok(act(c, ok(order(c, draft(c))), 'declare'))['project_id']
-    old = draft(c)
+    old = draft(c, dict(ANALYSIS, default_output_language='zh-CN'))
     ok(a.put(f'{A}/users/{c.uid}', json={'exempt': True, 'reason': 'trial account'}))
     assert order(c, old, 'basic', 'alipay').status_code == 409
     opened = ok(
         c.post(P, json=ANALYSIS, headers={'Idempotency-Key': 'free-resume', 'Billing-Draft-Id': old}), 201
     )
     assert ok(c.get(B + '/projects/' + opened['id']))['kind'] == 'exempt'
+    assert opened['default_output_language'] == 'zh-CN'
     extra = ok(order(c, pid, 'topup', 'stripe'))
     ok(a.post(f'{A}/projects/{pid}/freeze', json={'reason': 'check payment'}))
     assert not ok(c.get(B + '/orders/' + extra['id']))['can_pay']

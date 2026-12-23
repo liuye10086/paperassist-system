@@ -18,7 +18,7 @@ export function configurationDiffValue(path:string,value:unknown,t:Translate):st
  else if(path==='schools.heading_aliases'&&Array.isArray(value))return value.map(alias=>typeof alias==='object'&&alias!==null&&'text' in alias&&'role' in alias?String(alias.text)+' · '+(typeof alias.role==='string'&&Object.hasOwn(roleNames,alias.role)?t(roleNames[alias.role]):t('未知')):t('未知')).join('\n')
  else if(/^schools\.heading_aliases\.\d+\.role$/.test(path))names=roleNames
  if(typeof value==='number')return String(value)
- if(/^review\.keywords\./.test(path)&&Array.isArray(value))return value.join('、')
+ if(/^review\.keywords\./.test(path)&&Array.isArray(value))return value.join(t('、'))
  if(typeof value!=='string'||/(^|\.)(credential|identity|version|.*_version|sha256|.*_id|output_format|workflow|writing_template|tools)(\.|$)/.test(path))return t('已配置')
  if(names)return Object.hasOwn(names,value)?t(names[value]):t('未知')
  return value

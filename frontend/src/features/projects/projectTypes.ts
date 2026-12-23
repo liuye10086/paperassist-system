@@ -9,6 +9,7 @@ export type Project = {
 export const typeNames = { sci: 'SCI 科研论文', thesis: '毕业论文', research: '研究项目' }
 export const customerProjectTypeNames = { research: '分析项目', sci: 'SCI 论文', thesis: '毕业论文' }
 export const PROJECT_PAGE_SIZE = 5
+export const DEFAULT_OUTPUT_LANGUAGE = 'en' as const
 
 export type ProjectPage = { items: Project[]; total: number; page: number; page_size: number }
 

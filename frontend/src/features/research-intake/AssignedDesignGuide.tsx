@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { useI18n } from '../../shared/i18n'
 import { analysisTypes } from '../customer/customerRequirementChoices'
 import type { Content, Version } from './contracts'
-import type { Comparison, Design, Group } from './guidedDesign'
+import { experimentLabel, type Comparison, type Design, type Group } from './guidedDesign'
 
 export default function AssignedDesignGuide({ value, requirement, excelOnly, onChange, disabled, materialRequest, onSampleDetails }: {
   value: Design; onChange: (content: Content) => void; disabled: boolean
@@ -74,7 +74,7 @@ export default function AssignedDesignGuide({ value, requirement, excelOnly, onC
         const related = groups.filter(group => group.experiment_id === exp.id)
         return <div className="design-guide-type" key={exp.id}><label>{experiments.length === 1 ? t('数据类型') : t('数据类型（{experiment}）', {experiment:exp.id})}
           {experiments.length > 1 && related.length > 0 && <small>{related.map(group => group.name).join(' / ')}</small>}
-          <input maxLength={200} required disabled={disabled} value={exp.data_type ?? ''} onChange={e => setDataType(index,e.target.value)}/>
+          <input maxLength={200} required disabled={disabled} value={experimentLabel(exp.id,exp.data_type ?? '',t)} onChange={e => setDataType(index,e.target.value)}/>
         </label>{!exp.data_type && suggestions.map(({type}) => <button type="button" disabled={disabled} key={type.id}
           onClick={() => setDataType(index,t(type.label))}>{t('使用客户所选的「{type}」',{type:t(type.label)})}</button>)}</div>
       })}</div>

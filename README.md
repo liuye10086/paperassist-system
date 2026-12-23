@@ -291,9 +291,11 @@ python -m venv .\backend\.venv
 
 ## 界面语言与项目默认输出语言
 
-页面可切换简体中文和英语。匿名选择仅保存在当前页面内存；登录后读取账号偏好，保存成功后在刷新和重新登录时恢复。账号语言与项目默认输出语言分别保存，失败或超时按页面提示重新读取确认。保存语言不重新建立会话，也不重发业务生成请求。
+首次访问和退出登录后默认显示英语，可切换至简体中文。未登录时的选择仅在当前页面生效。通过邮箱注册时，新账号沿用注册页所选语言。已有账号登录或刷新后恢复已保存的语言偏好，偏好缺失或无效时使用英语。恢复会话期间，浏览器标签页标题和加载提示只显示 PaperAssist，确认语言后再显示对应文案。保存语言不重新建立会话，也不重发业务生成请求。
 
-项目默认输出语言与账号界面语言独立；具体输出语言和已支持的文档类型由各任务合同决定，见[内测支持范围](docs/运行维护/内测支持范围与已知限制.md)。用户名称、研究主题、文件名、工作表/字段/组名、历史成果正文及已提交任务快照保持原文。
+新建分析项目、SCI 论文和毕业论文默认使用英语输出，切换界面语言不会改变这一设置。可在项目资料或毕业论文要求中选择中文。从研究成果新建论文时默认沿用项目语言，续写已有论文时沿用原稿语言。已有项目、已保存的草稿和历史成果保留原来的语言。
+
+各类任务支持的输出语言和文档类型见[内测支持范围](docs/运行维护/内测支持范围与已知限制.md)。用户名称、研究主题、文件名、工作表/字段/组名、历史成果正文及已提交任务快照保持原文。
 
 ## 使用与数据规则
 
@@ -530,7 +532,7 @@ $env:PAPERASSIST_DATA_DIR = 'D:\PaperAssistData'
 | `GET /api/v1/excel/config` | 返回 `max_upload_bytes`、`preview_row_limit` |
 | `POST /api/v1/excel/preview` | 保留临时预览接口，multipart 字段 `file`；不保存项目文件 |
 | `GET /api/v1/projects` | 无列表参数时返回兼容数组；显式传入任一 `page/page_size/q/type` 时返回分页对象，仅含当前用户项目 |
-| `POST /api/v1/projects` | JSON字段 `name`、`research_topic`、`project_type`；可选 `default_output_language`（`zh-CN/en`，默认中文）；成功201 |
+| `POST /api/v1/projects` | JSON 字段 `name`、`research_topic`、`project_type`，可选 `default_output_language`（`zh-CN` 或 `en`，默认 `en`）。创建项目返回 201，创建待支付草稿返回 202 |
 | `GET /api/v1/projects/{project_id}` | 单个项目的信息 |
 | `GET /api/v1/projects/{project_id}/summary` | 只读任务/成果摘要；`task_page/artifact_page`独立分页，`page_size`缺省10、最大50；明确后续模块空态 |
 | `GET /api/v1/projects/{project_id}/files/{file_id}/analysis-runs/{run_id}/figures/{figure_id}/download` | 下载指定历史PNG版本，检查归属、来源与完整性 |

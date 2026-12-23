@@ -33,7 +33,7 @@ def test_thesis_figure_resources_require_an_owned_thesis_project_and_bound_templ
 def test_thesis_figure_placement_retries_and_template_rebinding(tmp_path):
     with TestClient(app) as customer:
         sign_in(customer, 'thesis-resources-rebinding@example.test', 'customer')
-        project = thesis_project(customer)
+        project = thesis_project(customer, default_output_language='zh-CN')
         resource = project + '/thesis-figure-resources'
         file_id = upload_png(customer, project, 'panel.png', finish_parse=True)
         response = post(customer, project + '/thesis-figures', dict(title='Synthetic figure', file_ids=[file_id],

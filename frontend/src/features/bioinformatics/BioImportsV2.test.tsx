@@ -1,11 +1,30 @@
 import {afterEach,expect,it,vi} from 'vitest'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {apiFetch} from '../../shared/api/client'
+import {setLocale} from '../../shared/i18n'
 import BioImports from './BioImports'
+import SingleCellSetup from './SingleCellSetup'
 vi.mock('../../shared/api/client',()=>({apiFetch:vi.fn(),getApiUserId:()=> 'owner1',onApiSessionChanged:()=>()=>{}}))
-afterEach(()=>{cleanup();vi.clearAllMocks();sessionStorage.clear()})
+afterEach(()=>{cleanup();vi.clearAllMocks();sessionStorage.clear();setLocale('zh-CN')})
 function responses(url:string,init?:RequestInit){return Promise.resolve(Response.json(init?.method==='POST'?{id:'import1'}:url.endsWith('/files')?[{id:'file1',filename:'matrix.h5',file_type:'bio_component'}]:url.includes('/bio-analysis-runs')?{items:[],total:0}:{items:[{id:'dataset1',name:'Existing Visium',revision:2}],total:1}))}
 const customerImport={projectId:'p1',active:true,analysisOnly:true,sectioned:true,qualityMode:false,navigation:{view:'bio-datasets' as const,fileId:'',intent:'single_cell_import' as const},onNavigate:()=>{}}
+it('translates matrix, library, and annotation controls without changing user input',async()=>{
+ vi.mocked(apiFetch).mockImplementation(responses)
+ render(<><BioImports {...customerImport}/><SingleCellSetup projectId="p1" value={{cell_labels:[],donor_design_confirmed:false,independence_basis:''}} onChange={vi.fn()}/></>)
+ fireEvent.click(await screen.findByRole('checkbox',{name:/matrix.h5/}))
+ fireEvent.click(screen.getByRole('button',{name:'填写样本信息'}))
+ fireEvent.change(screen.getByLabelText('样本编号 1'),{target:{value:'样本甲'}})
+ act(()=>setLocale('en'))
+ expect(screen.getByLabelText('Single-cell matrix format')).toBeTruthy()
+ expect(screen.getByLabelText('Sample ID 1')).toHaveProperty('value','样本甲')
+ expect(screen.getByLabelText('Library ID 1')).toBeTruthy()
+ expect(screen.getByRole('button',{name:'Remove library 1'})).toBeTruthy()
+ expect(screen.getByLabelText('Cluster ID')).toBeTruthy()
+ expect(screen.getByRole('button',{name:'Save evidence for this cluster label'})).toBeTruthy()
+ expect(document.body.textContent).not.toMatch(/[\u4e00-\u9fff]/)
+ act(()=>setLocale('zh-CN'))
+ expect(screen.getByLabelText('样本编号 1')).toHaveProperty('value','样本甲')
+})
 it('submits only the three preselected matrix files from the four uploaded materials',async()=>{
  const names=['matrix.mtx.gz','features.tsv.gz','barcodes.tsv.gz','cell_mapping.csv']
  vi.mocked(apiFetch).mockImplementation(async(url,init)=>url.endsWith('/files')?

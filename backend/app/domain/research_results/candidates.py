@@ -19,15 +19,22 @@ class ResearchCandidateService(ResearchResultsStore):
     table='research_manuscript_candidates'
 
     def create(self,project,request,key):
-        require_key(key);body=request.model_dump(mode='json');hashed=digest(body);identifier=identity(project,'candidate',key)
+        require_key(key);body=request.model_dump(mode='json');identifier=identity(project,'candidate',key)
         with self.store.connection(write=True) as db:
             self.lock(db,project,'candidate:'+key)
             replay=db.execute('SELECT * FROM research_manuscript_candidates WHERE project_id=%s AND user_id=%s AND request_key=%s',(project,self.store.user_id,key)).fetchone()
             if replay:
-                if replay['request_digest']!=hashed:raise invalid('research_idempotency_conflict')
+                # A retry without a language keeps the original choice even after the project preference changes.
+                if 'output_language' not in request.model_fields_set:
+                    saved = self.store.require_task(db,replay['task_id'])['input_snapshot']['request']
+                    body['output_language'] = saved['output_language']
+                if replay['request_digest']!=digest(body):raise invalid('research_idempotency_conflict')
                 status=200
             else:
                 payload=ResearchHandoffService(self.assets).freeze(db,project,request);moment=now();task_id=identity(project,'candidate-task',key)
+                if 'output_language' not in request.model_fields_set:
+                    body['output_language'] = payload['output_language']
+                hashed = digest(body)
                 snapshot=dict(schema_version=1,kind='research_fact_draft',workflow_version='research_results_methods_v1',project_id=project,
                     candidate_id=identifier,request=body,payload=payload,source_file_ids=file_ids(payload['sources']),
                     output_language=payload['output_language'],real_model_calls=False,real_network_calls=False)

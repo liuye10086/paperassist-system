@@ -5,7 +5,7 @@ import AuthBoundary from './AuthBoundary'
 import { apiFetch, clearApiSession, setApiSession } from '../../shared/api/client'
 import { setLocale } from '../../shared/i18n'
 
-const session = { user: { id: 'a', email: 'a@example.com', role: 'user' }, csrf_token: 'a-csrf' }
+const session = { user: { id: 'a', email: 'a@example.com', role: 'user', ui_language: 'zh-CN' }, csrf_token: 'a-csrf' }
 const newPassword = 'new-password-123'
 afterEach(() => { cleanup(); clearApiSession(); vi.unstubAllGlobals(); vi.useRealTimers(); window.location.hash = ''; setLocale('zh-CN') })
 async function open(mode: 'change' | 'reset', mutation: (init: RequestInit) => Promise<Response> = async () => new Response(null, { status: 204 })) {
@@ -181,9 +181,9 @@ it('times out even when fetch ignores abort and does not adopt its late success'
   expect(signal?.aborted).toBe(true)
   expect(screen.getByRole('button', { name: '重置密码' }).hasAttribute('disabled')).toBe(false)
   await act(async () => { finish(new Response(null, { status: 204 })) })
-  expect(screen.queryByText('密码已更新，请重新登录。')).toBeNull()
   vi.useRealTimers()
-  await screen.findByLabelText('邮箱')
+  await screen.findByLabelText('Email')
+  expect(screen.queryByText('Password updated. Please sign in again.')).toBeNull()
 })
 it('aborts the pending password request on unmount', async () => {
   let signal: AbortSignal | null | undefined

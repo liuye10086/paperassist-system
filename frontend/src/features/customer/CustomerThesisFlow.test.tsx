@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { exportFixture, manuscriptFixture, snapshotFixture } from '../manuscripts/manuscriptFixtures'
+// Load the real lazy workflow before timing the archived document lookup.
+import './CustomerSciWorkflow'
 import CustomerWorkspace from './CustomerWorkspace'
 
 const project = {

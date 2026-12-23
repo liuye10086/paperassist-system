@@ -5,6 +5,15 @@ import ConfigurationDomainForms from './ConfigurationDomainForms'
 import {testBundle,testCatalog} from './configurationTestFixtures'
 import {setLocale} from '../../shared/i18n'
 afterEach(()=>{cleanup();setLocale('zh-CN');vi.unstubAllGlobals()})
+it('switches keyword separators without translating review rules or changing the diff',()=>{
+ const changes=[{path:'review.keywords.experiment',before:['control','treatment'],after:['实验','assay']}]
+ render(<DiffEvidence diff={{version_id:'v2',against:'v1',changes}}/>)
+ const before=screen.getByText('control、treatment')
+ act(()=>setLocale('en'))
+ expect(before.textContent).toBe('control, treatment')
+ expect(screen.getByText('实验, assay')).toBeTruthy()
+ expect(before.dataset.label).not.toMatch(/\p{Script=Han}/u)
+})
 it.each(['zh-CN','en'] as const)('shows installed workflow nodes and templates as bilingual read-only capability evidence (%s)',locale=>{
  setLocale(locale);const catalog={...testCatalog,installed:{...testCatalog.installed,workflows:[{id:'installed-v1',editable:false,nodes:['material','policy','authorization','admission','provider','validation']}],templates:['sci-writing-v1','sci-writing-v2','literature_assistance_v1']}}
  render(<ConfigurationDomainForms domain="prompts" bundle={testBundle} catalog={catalog} onChange={()=>{}}/>);const summary=screen.getByText(locale==='en'?'Installed workflow and template scope':'已安装工作流与模板范围');expect(summary.closest('details')?.open).toBe(false);expect(screen.getByText(locale==='en'?'Materials':'材料准备')).toBeTruthy();expect(screen.getByText(locale==='en'?'User authorization':'用户授权')).toBeTruthy();expect(screen.getByText(locale==='en'?'Output validation':'输出验证')).toBeTruthy();expect(screen.getByText(locale==='en'?'Manuscript writing template (v2)':'论文写作模板（v2）')).toBeTruthy();expect(screen.queryByRole('button',{name:/添加节点|Add node/})).toBeNull()

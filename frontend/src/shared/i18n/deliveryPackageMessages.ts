@@ -66,7 +66,7 @@ export const deliveryPackageMessages:Record<string,string>={
  '固定需求版本':'Fixed requirements version',
  '请选择需求版本':'Choose a requirements version',
  '已保存需求':'Saved requirements',
- '本次必需格式':'Required formats for this delivery',
+ '本次必需格式':'Required formats',
  '本次必需格式（逗号分隔）':'Required formats for this delivery (comma-separated)',
  '本次修改说明':'Notes on this change',
  '意见轮次说明或不适用原因':'Feedback round note, or why it does not apply',

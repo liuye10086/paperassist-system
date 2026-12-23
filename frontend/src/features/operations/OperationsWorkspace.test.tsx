@@ -596,6 +596,21 @@ it('follows embedded own TaskDetail project links without reacting to unrelated 
  expect(screen.getByRole('button',{name:'项目工作区'}).getAttribute('aria-pressed')).toBe('true')
  expect(screen.queryByRole('region',{name:'任务详情'})).toBeNull()
 })
+it('translates account management events but keeps manual audit notes unchanged',async()=>{
+ setLocale('en')
+ const base={source:'web',operator:null,actor_user_id:'self',target_user_id:'other',before_role:'user',before_active:true,after_role:'admin',after_active:true,effective_at:1792700000,request_id:null}
+ const items=[
+  {...base,id:'updated',reason:'账号管理更新'},
+  {...base,id:'manual',reason:'管理员分配的特别任务'},
+  {...base,id:'registration',reason:'账号管理更新',before_role:null,before_review_status:'pending',after_review_status:'approved'},
+ ]
+ fetchMock.mockImplementation(async(url:string,init?:RequestInit)=>url.startsWith('/api/v1/admin/audit?')?Response.json({coverage,items,total:items.length,page:1,page_size:10}):fixture(url,init))
+ mount();await admin('Operational logs','en')
+ fireEvent.click(await screen.findByRole('button',{name:'Account audit'}))
+ expect(await screen.findByText('Account settings updated')).toBeTruthy()
+ expect(screen.getByText('管理员分配的特别任务')).toBeTruthy()
+ expect(screen.getByText('账号管理更新')).toBeTruthy()
+})
 it.each(['zh-CN','en'] as const)('distinguishes audit creation, normal changes and partial missing state in %s',async(locale)=>{
  setLocale(locale)
  const base={source:'cli',operator:'local-admin',actor_user_id:null,target_user_id:'other',after_role:'admin',after_active:false,effective_at:1792700000,request_id:null}

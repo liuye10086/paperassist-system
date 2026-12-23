@@ -66,6 +66,9 @@
 }
 .sci-template-panel { flex-shrink: 0; container: sci-template / inline-size; }
 .sci-template-panel > label > select { max-inline-size: 32rem; }
+@container sci-template (max-width: 440px) {
+  .customer-workspace .sci-template-step .sci-template-panel > label:has(> select:only-child) { grid-template-columns: minmax(0, 1fr); }
+}
 .sci-template-format-row .sci-template-title { background: var(--secondary); }
 .sci-template-outline {
   margin-block-start: 20px;
@@ -100,6 +103,9 @@
 }
 .sci-template-outline .sci-template-title { width: 100%; min-width: 0; padding: 7px 9px; }
 .sci-template-title { field-sizing: content; resize: none; overflow-wrap: anywhere; }
+@container sci-template (width > 760px) {
+  .sci-template-outline[data-english-only] .sci-template-title { grid-column: 3 / 5; }
+}
 .sci-template-subheading { margin-inline-start: min(4vw, 28px); }
 .sci-template-action { grid-column: 5; justify-self: start; }
 .sci-template-level { color: var(--muted-foreground); }
@@ -621,8 +627,11 @@
   flex-direction: column;
   margin: 0;
 }
-.thesis-organizer > .module-views > nav { flex-shrink: 0; }
+.thesis-organizer > .module-views > nav { flex-shrink: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .thesis-organizer > .module-views > nav > button {
+  padding-inline: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
   background: var(--accent-surface);
   color: var(--accent-foreground);
   border-color: var(--border);

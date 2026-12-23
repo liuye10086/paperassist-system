@@ -19,8 +19,19 @@ from tests.api.test_customer_workspace import create_customer_project, sign_in
 from tests.api.test_school_templates import analysis, post
 
 
-def thesis_project(client, key='thesis'):
-    return project_path(create(client, key, **project_body('thesis')))
+def thesis_project(client, key='thesis', **fields):
+    return project_path(create(client, key, **project_body('thesis', **fields)))
+
+
+def test_thesis_without_a_language_defaults_to_english_word_limits():
+    with TestClient(app) as client:
+        sign_in(client, 'thesis-default-language@example.test', 'customer')
+        project = thesis_project(client)
+        assert client.get(project).json()['default_output_language'] == 'en'
+        requirements = client.get(project + '/thesis-requirements').json()
+        assert requirements['language'] == 'en'
+        target = requirements['length_target']
+        assert (target['language'], target['unit'], target['maximum']) == ('en', 'words', 7500)
 
 
 def test_draft_length_limit_on_creation_edit_and_legacy_project_reads():
@@ -102,7 +113,7 @@ def test_customer_school_templates_and_parse_tasks_require_visible_project_sourc
     with TestClient(app) as client, TestClient(app) as other:
         sign_in(client, 'b03-template-owner@example.test', 'customer')
         actor = sign_in(other, 'b03-template-other@example.test', 'customer')
-        project = thesis_project(client)
+        project = thesis_project(client, default_output_language='zh-CN')
         sci = sci_project(client)
         research = create_customer_project(client)
         for wrong in (sci, research):
@@ -165,7 +176,7 @@ def test_customer_school_templates_and_parse_tasks_require_visible_project_sourc
 def test_saved_thesis_chapter_content_reaches_its_confirmed_chapter_in_initial_writing():
     with TestClient(app) as client:
         sign_in(client, 'thesis-author-chapters@example.test', 'customer')
-        project = thesis_project(client)
+        project = thesis_project(client, default_output_language='zh-CN')
         submitted, file_id, _ = template(client, project, 'author-content-template')
         assert run_school_template_task(submitted['task']['id'], 1, parser=analysis)['status'] == 'succeeded'
         parsed = client.get(project + '/school-templates').json()['items'][0]
@@ -260,7 +271,7 @@ def test_confirmed_declaration_is_unavailable_for_research_requirements_and_mate
 
     with TestClient(app) as client:
         sign_in(client, 'thesis-protected-chapter@example.test', 'customer')
-        project = thesis_project(client)
+        project = thesis_project(client, default_output_language='zh-CN')
         submitted, _, _ = template(client, project, 'protected-chapter-template')
         parsed = synthetic()
         assert run_school_template_task(submitted['task']['id'], 1, parser=lambda *args, **kwargs: parsed)['status'] == 'succeeded'
@@ -468,7 +479,7 @@ def test_customer_adopts_school_advice_only_for_visible_own_thesis(monkeypatch):
 def test_thesis_requirement_conflicts_keep_their_public_codes():
     with TestClient(app) as client:
         owner = sign_in(client, 'thesis-codes@example.test', 'customer')
-        project = thesis_project(client, 'thesis-codes')
+        project = thesis_project(client, 'thesis-codes', default_output_language='zh-CN')
         url = project + '/thesis-requirements'
         current = client.get(url)
         assert current.status_code == 200, current.text

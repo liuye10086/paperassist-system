@@ -10,7 +10,7 @@ import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraf
 import { IntakeError, intakeRequest, projectBase } from '../research-intake/api'
 import { useResearchRead } from '../research-results/api'
 import useResearchDraft from '../research-results/useResearchDraft'
-import { paperMaterialKind, paperMaterialsUrl, type PaperFile, type PaperMaterialNote, type PaperMaterialTarget, type PaperWorksheet } from './paperMaterials'
+import { paperMaterialKind, paperMaterialsUrl, paperTargetLabel, type PaperFile, type PaperMaterialNote, type PaperMaterialTarget, type PaperWorksheet } from './paperMaterials'
 
 type Edit = { id: string; revision: number; file: PaperFile; result: string; targetId: string | null; worksheetNames?: string[] }
 
@@ -20,7 +20,7 @@ export default function PaperMaterialEditor({ projectId, original, note, targets
   prefill?: string
   onBack: () => void; onSaved: () => void; onRequirements?: () => void; registerLeaveGuard: RegisterLeaveGuard
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [current, setCurrent] = useState({ file: original, note })
   const [id] = useState(() => note?.id ?? crypto.randomUUID())
   const [edit, setEdit] = useResearchDraft<Edit | null>(projectId, `paper-material-${original.id}`, () => null)
@@ -123,7 +123,7 @@ export default function PaperMaterialEditor({ projectId, original, note, targets
               onChange={event => change({ result: event.target.value })} /></label>
             <label>{t('关联到')}<select value={currentTarget?.id ?? ''} onChange={event => change({ targetId: event.target.value || null })}>
               <option value="">{t('待关联')}</option>
-              {targets.map(target => <option key={target.id} value={target.id}>{target.label}</option>)}
+              {targets.map(target => <option key={target.id} value={target.id}>{paperTargetLabel(target.id, target.label, locale)}</option>)}
             </select></label>
             {excel && <fieldset>
               <legend>{t('入稿工作表')}</legend>
@@ -137,7 +137,7 @@ export default function PaperMaterialEditor({ projectId, original, note, targets
             </fieldset>}
           </fieldset>
           {(current.note?.target_label && !current.note.target_available) &&
-            <p className="muted">{t('原关联 · {name}', { name: current.note.target_label })}</p>}
+            <p className="muted">{t('原关联 · {name}', { name: paperTargetLabel(current.note.target_id, current.note.target_label, locale) })}</p>}
           {!targets.length && onRequirements && <p>{t('请在项目资料添加发现、小标题或结果章节，再关联此文件。')}{' '}
             <button type="button" className="button-quiet" disabled={busy} onClick={onRequirements}>{t('前往项目资料')}</button>
           </p>}

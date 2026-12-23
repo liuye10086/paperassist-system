@@ -102,7 +102,7 @@ function Recovery({projectId, requestId, refresh}: {projectId: string; requestId
 export function SciDraftProgress({projectId, requestId, read, reply = false, sections = [], onReveal}: Pick<DraftRequest,'projectId' | 'requestId'> & {
   read: DraftRead; reply?: boolean; sections?: Pick<Section, 'id' | 'heading'>[]; onReveal?: () => void
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const { data: detail, error, refresh } = read
   if (error) return <p role="alert" className={reply ? 'sci-revision-reply' : 'error-panel'}>
     {t(error)} {!reply && <button onClick={refresh}>{t('重试')}</button>}
@@ -120,7 +120,7 @@ export function SciDraftProgress({projectId, requestId, read, reply = false, sec
     {detail.chapter_progress && <p>{t('已保存 {completed}/{total} 步',{
       completed:detail.chapter_progress.completed,total:detail.chapter_progress.total})}
       {!!detail.chapter_progress.reused && <> · {t('沿用上次完成的 {count} 步',{count:detail.chapter_progress.reused})}</>}
-      {detail.chapter_progress.next.length>0 && <> · {t('下一步 {name}',{name:detail.chapter_progress.next.join('、')})}</>}</p>}
+      {detail.chapter_progress.next.length>0 && <> · {t('下一步 {name}',{name:detail.chapter_progress.next.join(locale === 'en' ? ', ' : '、')})}</>}</p>}
     {inProgress(detail) ? <>
       <p role="status">{t(status)}</p>
       {partials.length > 0 && <SciDraftReplyStream key={requestId} parts={partials} sections={sections} onReveal={onReveal}/>}

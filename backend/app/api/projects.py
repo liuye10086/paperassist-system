@@ -8,7 +8,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_valida
 from app.core.config import ExcelSettings, get_request_excel_settings
 from app.adapters.excel import WorkbookPreview, fail, parse_workbook, read_upload
 from app.adapters.project_images import IMAGE_MEDIA_TYPES, PREVIEW_MAX_SIDE, tiff_as_png, validate_project_image
-from app.adapters.storage import PROJECT_UPDATE_LIMITS, ProjectStore, get_request_project_store
+from app.adapters.storage import DEFAULT_PROJECT_OUTPUT_LANGUAGE, PROJECT_UPDATE_LIMITS, ProjectStore, get_request_project_store
 from app.auth.permissions import require_customer_role
 from app.domain.project_summary import ProjectSummary, read_project_summary
 from app.domain.research_intake.sci_resources import (
@@ -33,7 +33,7 @@ class ProjectInput(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     research_topic: str = Field(min_length=1, max_length=500)
     project_type: Literal["sci", "thesis", "research"]
-    default_output_language: Literal["zh-CN", "en"] = "zh-CN"
+    default_output_language: Literal["zh-CN", "en"] = DEFAULT_PROJECT_OUTPUT_LANGUAGE
     delivery_kinds: list[Literal['analysis','sci_draft','thesis_draft']] | None = Field(default=None,min_length=1,max_length=3)
     sci_settings: SciSettingsPayload | None = None
     thesis_requirements: ThesisBasics | None = None
@@ -62,7 +62,7 @@ class Project(BaseModel):
     name: str
     research_topic: str
     project_type: Literal['sci','thesis','research']
-    default_output_language: Literal['zh-CN','en'] = 'zh-CN'
+    default_output_language: Literal['zh-CN','en'] = DEFAULT_PROJECT_OUTPUT_LANGUAGE
     id: str
     created_at: str
     updated_at: str
@@ -123,6 +123,9 @@ def create_project(project: ProjectInput, store: Store, response: Response,
                    idempotency_key: Annotated[str | None, Header(alias='Idempotency-Key')] = None,
                    draft_id: Annotated[str | None, Header(alias='Billing-Draft-Id')] = None):
     data = project.model_dump()
+    if 'default_output_language' not in project.model_fields_set:
+        # Preserve the distinction between a default and an explicit selection on retries.
+        data.pop('default_output_language')
     if project.thesis_requirements is not None:
         data['thesis_requirements'] = project.thesis_requirements.model_dump(exclude_unset=True)
     result = store.create_project(**data, idempotency_key=idempotency_key, draft_id=draft_id)

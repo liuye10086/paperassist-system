@@ -3,7 +3,7 @@ import ActionToast from '../../shared/components/ActionToast'
 import { createArtifactSubmission, type ArtifactSubmission } from '../../shared/api/artifactSubmission'
 import { safeError, useI18n } from '../../shared/i18n'
 import ProjectCreateDialog from '../projects/ProjectCreateDialog'
-import { customerProjectTypeNames, isProject, type Project } from '../projects/projectTypes'
+import { DEFAULT_OUTPUT_LANGUAGE, customerProjectTypeNames, isProject, type Project } from '../projects/projectTypes'
 import { IntakeError, intakeRequest } from '../research-intake/api'
 import useResearchDraft from '../research-results/useResearchDraft'
 import SciSettingsFields from './SciSettingsFields'
@@ -40,7 +40,7 @@ export default function CustomerProjectCreate({ onCreated, onClose, onCheckout, 
   onCheckout?: (draftId: string) => void
   restored?: BillingDraft
 }) {
-  const { t, locale } = useI18n()
+  const { t } = useI18n()
   const [draft, setDraft] = useResearchDraft(restored?.id ?? 'new-project', 'customer-project-create', () => restoreDraft(restored))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -49,7 +49,8 @@ export default function CustomerProjectCreate({ onCreated, onClose, onCheckout, 
   const projectType = draft.projectType ?? 'research'
   const isThesis = projectType === 'thesis'
   const sci = restoreSciSettingsDraft(draft.sci)
-  const thesis = draft.thesis ?? thesisBasicsDraft()
+  const outputLanguage = restored?.project.default_output_language ?? DEFAULT_OUTPUT_LANGUAGE
+  const thesis = { ...(draft.thesis ?? thesisBasicsDraft()), language: draft.thesis?.language || outputLanguage }
   const includeThesisRequirements = draft.includeThesisRequirements ?? !!draft.thesis
   const locked = busy || !!draft.submission
 
@@ -75,7 +76,7 @@ export default function CustomerProjectCreate({ onCreated, onClose, onCheckout, 
       const thesisRequirements = isThesis && includeThesisRequirements ? prepareThesisBasics(thesis) : null
       if (thesisRequirements && 'error' in thesisRequirements) { setError(thesisRequirements.error); return }
       submission = createArtifactSubmission({
-        name, research_topic: goal, project_type: projectType, default_output_language: thesisRequirements?.language ?? restored?.project.default_output_language ?? locale,
+        name, research_topic: goal, project_type: projectType, default_output_language: thesisRequirements?.language ?? outputLanguage,
         ...(projectType === 'research' ? { delivery_kinds: ['analysis'] } : {}),
         ...(validated ? { sci_settings: validated.settings } : {}),
         ...(thesisRequirements ? { thesis_requirements: thesisRequirements.basics } : {}),

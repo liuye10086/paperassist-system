@@ -9,7 +9,7 @@ const project = { id: 'chrome-project', name: '导航精简研究', research_top
 function mount() {
   window.history.replaceState(null, '', '/#project=chrome-project&section=artifacts')
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url.endsWith('/auth/me')) return Response.json({user:{id:'chrome-user',email:'analyst@example.test',role:'analyst'},csrf_token:'fixture-token'})
+    if (url.endsWith('/auth/me')) return Response.json({user:{id:'chrome-user',email:'analyst@example.test',role:'analyst',ui_language:'zh-CN'},csrf_token:'fixture-token'})
     if (url === '/api/v1/projects/chrome-project') return Response.json(project)
     if (url.endsWith('/workflow-state')) return Response.json(workflowStateFixture(project))
     if (url.includes('/summary?')) return Response.json(summaryFixture(project.id))
@@ -30,7 +30,7 @@ it.each([
   const customerProject = { ...project, project_type: projectType }
   window.history.replaceState(null, '', `/#customer-project=${project.id}&step=details`)
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url.endsWith('/auth/me')) return Response.json({ user: { id: 'customer', email: 'customer@example.test', role: 'customer' }, csrf_token: 'fixture-token' })
+    if (url.endsWith('/auth/me')) return Response.json({ user: { id: 'customer', email: 'customer@example.test', role: 'customer', ui_language: 'zh-CN' }, csrf_token: 'fixture-token' })
     if (url === `/api/v1/projects/${project.id}`) return Response.json(customerProject)
     if (url.endsWith('/sci-settings')) return Response.json({ settings: null, revision: 0 })
     if (url.endsWith('/thesis-requirements')) return Response.json({ title: '', keywords: [], sections: [], template: null, language: 'zh-CN', revision: 0 })

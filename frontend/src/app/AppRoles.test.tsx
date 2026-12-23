@@ -34,7 +34,7 @@ it.each([
   ['analyst', 'Existing analyst workspace'],
 ])('mounts only the workspace available to %s', async (role, visibleText) => {
   const fetch = vi.fn(async (url: string) => url.endsWith('/me')
-    ? Response.json({ user: { id: 'account', email: 'role@example.test', role }, csrf_token: 'test-csrf' })
+    ? Response.json({ user: { id: 'account', email: 'role@example.test', role, ui_language: 'zh-CN' }, csrf_token: 'test-csrf' })
     : Response.json({ items: [], total: 0, page: 1, page_size: 10 }))
   vi.stubGlobal('fetch', fetch)
   render(<App />)
@@ -54,7 +54,7 @@ it.each([
 it('keeps a customer opening an analyst report hash in the customer workspace',async()=>{
  window.history.replaceState(null,'','#project=p1&section=analysis&view=bio-reader-report&reportContext=context1')
  const fetch=vi.fn(async(url:string)=>url.endsWith('/me')
-  ?Response.json({user:{id:'customer1',email:'customer@example.test',role:'customer'},csrf_token:'test-csrf'})
+  ?Response.json({user:{id:'customer1',email:'customer@example.test',role:'customer',ui_language:'zh-CN'},csrf_token:'test-csrf'})
   :Response.json({items:[],total:0,page:1,page_size:10}))
  vi.stubGlobal('fetch',fetch)
  render(<App/>)
@@ -68,7 +68,7 @@ it.each([false, true])('protects a historical review link with session and proje
   window.history.replaceState(null, '', '#project=private-paper&section=reviews&round=r1&reviewRun=v1&reviewDocument=d1')
   const fetch = vi.fn(async (url: string) => {
     if (url.endsWith('/me')) return signedIn
-      ? Response.json({ user: { id: 'customer', email: 'customer@example.test', role: 'customer' }, csrf_token: 'test-csrf' })
+      ? Response.json({ user: { id: 'customer', email: 'customer@example.test', role: 'customer', ui_language: 'zh-CN' }, csrf_token: 'test-csrf' })
       : Response.json({ detail: { code: 'authentication_required' } }, { status: 401 })
     return Response.json({ detail: { code: 'project_not_found' } }, { status: 404 })
   })
@@ -83,7 +83,7 @@ it.each([false, true])('protects a historical review link with session and proje
 
 it('restores project assignments at the existing permissions URL and opens approved accounts from the sidebar', async () => {
   const fetch = vi.fn(async (url: string) => url.endsWith('/me')
-    ? Response.json({ user: { id: 'account', email: 'admin@example.test', role: 'admin' }, csrf_token: 'test-csrf' })
+    ? Response.json({ user: { id: 'account', email: 'admin@example.test', role: 'admin', ui_language: 'zh-CN' }, csrf_token: 'test-csrf' })
     : Response.json({ items: [], total: 0, page: 1, page_size: 10 }))
   vi.stubGlobal('fetch', fetch)
   const { unmount } = render(<App />)
@@ -106,7 +106,7 @@ it('allows a reconfirmed administrator to reopen the workspace after a forbidden
   let denied = true
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url.endsWith('/me')) {
-      return Response.json({ user: { id: 'account', email: 'admin@example.test', role: 'admin' }, csrf_token: 'test-csrf' })
+      return Response.json({ user: { id: 'account', email: 'admin@example.test', role: 'admin', ui_language: 'zh-CN' }, csrf_token: 'test-csrf' })
     }
     return denied
       ? Response.json({ detail: { code: 'permission_denied' } }, { status: 403 })
@@ -132,7 +132,7 @@ it('assigns, replaces, and revokes analysts in dialogs on the same permissions p
   const page = <T,>(items: T[]) => Response.json({ items, total: items.length, page: 1, page_size: 10 })
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/me')) return Response.json({
-      user: { id: 'admin', email: 'admin@example.test', role: 'admin' }, csrf_token: 'test-csrf',
+      user: { id: 'admin', email: 'admin@example.test', role: 'admin', ui_language: 'zh-CN' }, csrf_token: 'test-csrf',
     })
     if (url.startsWith(base + '?')) {
       const statuses = new URL(url, 'http://testserver').searchParams.getAll('status')

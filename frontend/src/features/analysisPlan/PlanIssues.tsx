@@ -37,14 +37,14 @@ export default function PlanIssues({ issues, fields, selection, resolutions, lis
     if (group[0] !== issue) return null
     const incompletePair = issue.code === 'selected_missing' && longPairs(selection)
     const title = t(incompletePair ? '配对不完整' : issueLabels[issue.code] ?? numericIssues[issue.code] ?? '字段检查未通过')
-    const letters = group.map(item => item.field ?? t('数据区域')).join('、')
+    const letters = group.map(item => item.field ?? t('数据区域')).join(t('、'))
     const fieldNames = group.map(item => {
       if (!item.field) return t('数据区域')
       const field = byLetter.get(item.field)
       const unit = issue.code === 'unit_unconfirmed' && field?.declared_unit.status === 'label'
         ? field.declared_unit.value : null
       return [item.field, field?.name, unit].filter(Boolean).join(' · ')
-    }).join('、')
+    }).join(t('、'))
     const treatment = listed?.[issue.id]
     const chosen = group.every(item => resolutions[item.id] === resolutions[issue.id]) ? resolutions[issue.id] : ''
     const label = t('处理：{issue}（{field}）', { issue: title, field: group.length > 1 ? fieldNames : letters })
@@ -53,9 +53,9 @@ export default function PlanIssues({ issues, fields, selection, resolutions, lis
       {treatment !== 'unknown' && <p>{t(issueDescription(issue.code, issue.message, selection))}</p>}
       {issue.coordinates.length > 20
         ? <DetailDialog title={t('涉及的来源位置')} trigger={t('查看来源位置（{count}）', {count: issue.coordinates.length})} description={title}>
-            <PagedList items={issue.coordinates}>{coordinates => <p>{coordinates.join('、')}</p>}</PagedList>
+            <PagedList items={issue.coordinates}>{coordinates => <p>{coordinates.join(t('、'))}</p>}</PagedList>
           </DetailDialog>
-        : issue.coordinates.length > 0 && <p>{incompletePair && t('涉及的来源位置')} {issue.coordinates.join('、')}</p>}
+        : issue.coordinates.length > 0 && <p>{incompletePair && t('涉及的来源位置')} {issue.coordinates.join(t('、'))}</p>}
       {issue.severity === 'warning' && (treatment ? <p>{t(resolutionDescription(issue.code, treatment, selection))}</p> : editable ? <label>{label}
         <select value={chosen ?? ''} disabled={disabled} onChange={e => {
           const next = { ...resolutions }

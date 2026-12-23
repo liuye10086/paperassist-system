@@ -71,7 +71,7 @@ function api(options: { role?: 'analyst' | 'customer'; empty?: boolean; failed?:
     if (current && url.endsWith('/thesis-requirements')) {
       return Response.json({ revision: 1, language: 'zh-CN', education_level: '硕士', school: '示例大学', title: '比较研究', keywords: ['甲','乙','丙','丁'], sections: [], template: null })
     }
-    if (url.endsWith('/me')) return Response.json({ user: { id: 'test-user', email: 'test@paperassist.local', role }, csrf_token: 'test-csrf' })
+    if (url.endsWith('/me')) return Response.json({ user: { id: 'test-user', email: 'test@paperassist.local', role, ui_language: 'zh-CN' }, csrf_token: 'test-csrf' })
     if (url.endsWith('/health')) return Response.json({ status: 'ok', service: 'paperassist-system' })
     if (url.endsWith('/config')) return Response.json({ max_upload_bytes: 10485760, preview_row_limit: 20 })
     if (new URL(url, 'http://localhost').pathname === projectListPath) {

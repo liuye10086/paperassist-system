@@ -1,0 +1,15 @@
+@supports selector(input::-webkit-datetime-edit) {
+  input[data-empty-date]:lang(en):not(:focus):not(:user-invalid)::-webkit-datetime-edit {
+    opacity: 0;
+  }
+  input[data-empty-date]:lang(en):not(:focus):not(:user-invalid)::before {
+    content: "Select date";
+    position: absolute;
+    pointer-events: none;
+    color: var(--muted-foreground);
+    font-size: 13px;
+  }
+  input[data-empty-date][type="datetime-local"]:lang(en):not(:focus):not(:user-invalid)::before {
+    content: "Date and time";
+  }
+}

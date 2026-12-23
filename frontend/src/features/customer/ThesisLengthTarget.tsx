@@ -14,10 +14,10 @@ export default function ThesisLengthTarget({target}: {target:Target}) {
     <p className="thesis-length-target"><strong>{t(target.scope === 'whole' ? '初稿全文篇幅' : '初稿正文篇幅')}</strong>{' · '}
       {range(target)}{' · '}{t(target.source_kind === 'school' && target.draft_body_maximum
         ? '按校规及初稿上限' : source[target.source_kind])}
-      {!references?.length && target.source_kind === 'school' && <>（{target.source}）</>}
+      {!references?.length && target.source_kind === 'school' && t('（{source}）',{source:target.source})}
     </p>
     {target.additional_requirements?.map(rule=><p key={rule.scope}>{t(rule.scope==='whole' ? '初稿全文篇幅':'初稿正文篇幅')}{' · '}{range(rule)}</p>)}
     {references?.map((rule,index)=><p key={index} className="muted"><strong>{t('学校完整论文要求')}</strong>{' · '}
-      {t(rule.scope==='whole' ? '全文':'正文')}{' · '}{range(rule)}（{rule.source}）</p>)}
+      {t(rule.scope==='whole' ? '全文':'正文')}{' · '}{range(rule)}{t('（{source}）',{source:rule.source})}</p>)}
   </>
 }

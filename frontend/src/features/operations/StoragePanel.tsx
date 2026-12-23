@@ -1,7 +1,7 @@
 import ActionToast from '../../shared/components/ActionToast'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { onApiSessionChanged } from '../../shared/api/client'
-import { safeError, useI18n } from '../../shared/i18n'
+import { message, safeError, useI18n } from '../../shared/i18n'
 import useDraftLeaveGuard, { type RegisterLeaveGuard } from '../projects/useDraftLeaveGuard'
 import { OperationsError, operationsRequest, useOperationsList, useOperationsRead } from './operationsApi'
 import { DateValue, ReadState } from './OperationsCommon'
@@ -81,8 +81,15 @@ function StorageGovernance({ onForbidden, active = true, registerLeaveGuard }: P
   async function mutate(scan: boolean) {
     if (mutation.current || !valid) return
     const controller = new AbortController()
-    if (!scan && (!policy || !draft || uncertain || !Number.isSafeInteger(Number(draft.limit)) ||
-      Number(draft.limit) < 0 || draft.reason.trim().length < 5 || draft.reason.length > 500)) return
+    if (!scan) {
+      if (!policy || !draft || uncertain) return
+      if (!draft.limit.trim() || !Number.isSafeInteger(Number(draft.limit)) || Number(draft.limit) < 0) {
+        return setError(message('配额上限须为 0 至 {max} 之间的整数字节数。', { max: Number.MAX_SAFE_INTEGER }))
+      }
+      if (draft.reason.trim().length < 5 || draft.reason.length > 500) {
+        return setError('请填写 5 至 500 字的配额变更理由。')
+      }
+    }
     mutation.current = controller
     setPending(true)
     setError('')
@@ -152,6 +159,7 @@ function StorageGovernance({ onForbidden, active = true, registerLeaveGuard }: P
       {modal && <QuotaDialog draft={modal} update={setDraft} current={policy} pending={pending} uncertain={uncertain}
         canReconcile={!!quota.data && !!events.data && !quota.loading && !events.loading}
         error={error || quota.error || (uncertain ? events.error : '')}
+        onDismissError={() => setError('')}
         onReconcile={() => { setUncertain(false); setError('') }}
         onClose={() => {
           setEditing(false)
@@ -190,7 +198,8 @@ export function AnalystStorage({ onForbidden, active }: Props) {
 }
 
 function PersonalStorage({ onForbidden, active = true, registerLeaveGuard }: Props) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const separator = locale === 'en' ? ': ' : '：'
   const [valid, setValid] = useState(true)
   const [projectDraft, setProjectDraft] = useState('')
   const [project, setProject] = useState('')
@@ -232,12 +241,12 @@ function PersonalStorage({ onForbidden, active = true, registerLeaveGuard }: Pro
           <p>{t('配额修订：{revision}', { revision: data.quota.revision })}</p>
         </>}
         <p>{t('80% 提醒；100% 在强制模式拒绝新增写入。降低配额不删除已有资料。')}</p>
-        <p>{t('账本核对时间')}：<DateValue value={data.reconciled_at} /> · {name(data.reconciliation_status)}</p>
+        <p>{t('账本核对时间')}{separator}<DateValue value={data.reconciled_at} /> · {name(data.reconciliation_status)}</p>
         <h3>{t('资产根所在磁盘')}</h3>
-        <p>{t('磁盘可用 / 总量 / 保护阈值')}：{bytes(data.disk.free_bytes)} / {bytes(data.disk.total_bytes)} / {bytes(data.disk.threshold_bytes)}</p>
+        <p>{t('磁盘可用 / 总量 / 保护阈值')}{separator}{bytes(data.disk.free_bytes)} / {bytes(data.disk.total_bytes)} / {bytes(data.disk.threshold_bytes)}</p>
         <p>{name(data.disk.status)} · <DateValue value={data.disk.measured_at} /></p>
         <p>{t('磁盘不足或无法测量时拒绝新增写入；现有读取继续遵循原权限。')}</p>
-        <p>{t('保留策略')}：{name(data.retention_policy)} · {name(data.cleanup_status)}</p>
+        <p>{t('保留策略')}{separator}{name(data.retention_policy)} · {name(data.cleanup_status)}</p>
       </>}
     </div>
     {visited && <div className="usage-layer" hidden={view !== 'deletion'}>

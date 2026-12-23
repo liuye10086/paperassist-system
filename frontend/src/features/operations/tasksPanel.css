@@ -1,13 +1,37 @@
 .operations-workspace .admin-task-panel { padding: 16px; container: adminTasks / inline-size; }
 .admin-task-list { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 12px; }
 .admin-task-filters { display: grid; gap: 12px; }
-.admin-task-filters .admin-account-toolbar { align-items: center; }
+.admin-task-filters .admin-account-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.admin-task-filters .admin-account-toolbar .admin-filter-options {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) 150px;
+}
+.admin-task-filters .admin-account-toolbar .admin-filter-options:has(button[type=reset]) {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) 150px 108px;
+}
 .admin-task-filters .admin-advanced-filters { margin: 0; }
 .admin-task-filters :is(input, select, button) { font-size: 13px; }
-.admin-task-filters select[name=status] { width: 110px; }
-.admin-task-filters select[name=task_type] { width: 194px; }
-.admin-task-filters:lang(en) select[name=status] { width: 210px; }
-.admin-task-filters:lang(en) select[name=task_type] { width: 240px; white-space: normal; }
+.admin-task-filters select[name] { width: 100%; white-space: normal; }
+/* Task names can take two lines. Keep the selected row stable across languages. */
+.admin-task-filters select[name=task_type]:has(option:checked:not([value=""])) { min-height: 60px; line-height: 18px; }
+.admin-workbench .operations-workspace .admin-task-filters :is(.admin-filter-options, .admin-search-fields) > label {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  line-height: 20px;
+}
+.admin-workbench .operations-workspace .admin-task-filters .admin-search-fields > label { grid-template-columns: 52px minmax(0, 1fr); }
+.admin-task-filters .admin-more-filters { width: 150px; }
+.admin-task-filters button[type=reset] { width: 108px; }
+.admin-task-filters .admin-search-fields button { width: 80px; }
+.admin-task-filters .admin-advanced-filters input { width: 215px; }
+@container adminTasks (min-width: 1300px) {
+  .admin-task-filters .admin-account-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
+}
 @supports (appearance: base-select) and selector(select::picker(select)) {
   .admin-task-panel .admin-task-filters select[name=task_type]::picker(select) {
     min-block-size: 0;
@@ -17,17 +41,14 @@
 }
 
 .admin-task-list .operations-table-scroll table {
-  min-width: 880px;
+  min-width: 920px;
   font-variant-numeric: tabular-nums;
 }
-.admin-task-list .operations-table-scroll table:lang(en) { min-width: 1210px; }
 .admin-task-list th:first-child { width: 14%; }
 .admin-task-list th:nth-child(2) { width: 18%; }
-.admin-task-list th:nth-child(4) { width: 16%; }
-.admin-task-list th:nth-child(4):lang(en) { width: 196px; }
+.admin-task-list th:nth-child(4) { width: 15%; }
 .admin-task-list th:nth-child(5) { width: 112px; }
-.admin-task-list th:last-child { width: 298px; }
-.admin-task-list th:last-child:lang(en) { width: 344px; }
+.admin-task-list th:last-child { width: 30%; }
 .admin-task-list .operations-table-scroll td { padding-block: 7px; }
 .admin-task-list .operations-table-scroll .admin-task-empty { padding-block: 28px; color: var(--muted-foreground); }
 .admin-task-state small {
@@ -44,13 +65,13 @@
 .admin-task-user button { flex: none; max-width: 60%; }
 .admin-task-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) max-content;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   align-items: center;
   justify-items: center;
 }
 .admin-task-actions button { max-width: 100%; min-width: 0; }
-.admin-task-actions .button-accent { margin-inline-start: 4px; }
+.admin-task-actions .button-accent { grid-column: 1 / -1; width: 100%; }
 .admin-task-detail { margin-top: 16px; overflow-wrap: anywhere; }
 .admin-task-heading, .admin-task-references, .admin-task-links {
   display: flex;
@@ -77,16 +98,12 @@
   .admin-task-panel .admin-task-filters :is(.admin-account-toolbar, .admin-filter-options, .admin-search-fields) { gap: 8px; }
   .admin-task-filters button { padding-inline: 8px; }
   .admin-task-filters .admin-search-fields input[type=search] { width: 132px; }
-  .admin-task-filters select[name=task_type]:lang(zh) { width: 168px; }
   .admin-task-list .operations-table-scroll table :is(th, td) { padding-inline: 6px; }
-  .admin-task-list th:nth-child(5):lang(zh) { width: 94px; }
-  .admin-task-list th:last-child:lang(zh) { width: 272px; }
   .admin-task-actions { gap: 4px; }
   .admin-task-actions button.copy-reference { padding-inline: 2px; }
 }
-@container adminTasks (max-width: 780px) {
+@container adminTasks (max-width: 925px) {
   .admin-task-detail .operations-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .admin-task-list .operations-table-scroll table:lang(en),
   .admin-task-list .operations-table-scroll table { display: block; min-width: 0; }
   .admin-task-list thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .admin-task-list tbody { display: block; }
@@ -115,20 +132,43 @@
   .admin-task-list .admin-task-actions button { padding-inline: 2px; }
   .admin-task-list .admin-task-actions .button-accent { padding-inline: 8px; }
 }
-@container adminTasks (max-width: 540px) {
-  .admin-task-filters .admin-filter-options label { flex: 1 1 100%; justify-content: space-between; }
-  .admin-task-filters .admin-filter-options label :is(select[name], input[type=datetime-local]) {
-    width: 70%;
-    max-width: 70%;
+@container adminTasks (max-width: 925px) {
+  .admin-task-filters .admin-filter-options { width: 100%; }
+  .admin-task-filters .admin-filter-options label { flex: 1 1 260px; }
+  .admin-task-filters .admin-filter-options label :is(select[name], input[type=datetime-local]) { width: 100%; }
+}
+@container adminTasks (max-width: 859px) {
+  .admin-task-filters .admin-account-toolbar .admin-filter-options,
+  .admin-task-filters .admin-account-toolbar .admin-filter-options:has(button[type=reset]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .admin-task-filters .admin-account-toolbar .admin-more-filters { justify-self: end; }
+}
+@container adminTasks (min-width: 650px) and (max-width: 859px) {
+  .admin-task-filters .admin-account-toolbar { grid-template-columns: 150px 108px minmax(0, 1fr) 50%; }
+  .admin-task-filters .admin-account-toolbar .admin-filter-options { display: contents; }
+  .admin-task-filters .admin-account-toolbar label:first-child { grid-column: 1 / 4; }
+  .admin-task-filters .admin-account-toolbar .admin-search-fields { grid-row: 2; grid-column: 3 / -1; }
+}
+@container adminTasks (max-width: 649px) {
+  .admin-task-filters .admin-account-toolbar .admin-filter-options label { grid-column: 1 / -1; }
+  .admin-task-filters .admin-account-toolbar .admin-more-filters { width: 100%; padding-inline: 4px; justify-self: stretch; }
+  .admin-task-filters .admin-filter-options label { flex-basis: 100%; }
   .admin-task-filters .admin-search-fields { width: 100%; }
-  .admin-task-filters .admin-search-fields label { flex: 1 1 100%; }
-  .admin-task-filters .admin-search-fields input[type=search] { width: 70%; flex: none; margin-inline-start: auto; }
+  .admin-workbench .operations-workspace .admin-task-filters .admin-search-fields > label {
+    flex: 1 1 100%; grid-template-columns: 74px minmax(0, 1fr);
+  }
+  .admin-task-filters .admin-search-fields input[type=search] { width: 100%; }
   .admin-task-filters .admin-search-fields button { flex: 1; }
   .admin-task-heading button { margin-inline-start: 0; }
   .admin-task-detail .operations-facts { padding: 14px; gap: 14px; }
 }
-@container adminTasks (max-width: 350px) {
-  .admin-task-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .admin-task-actions .button-accent { grid-column: 1 / -1; width: 100%; margin: 0; }
+@container adminTasks (max-width: 365px) {
+  .admin-workbench .operations-workspace .admin-task-filters .admin-filter-options > label {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .admin-task-list tbody td:first-child { grid-column: 1 / -1; }
+  .admin-task-state .status-badge { grid-row: 2; grid-column: 1 / -1; justify-self: start; }
+  .admin-task-state small { grid-row: auto; }
 }

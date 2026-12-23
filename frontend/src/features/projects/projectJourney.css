@@ -44,6 +44,27 @@
 .project-steps.is-compact li button { min-height: 40px; padding: 6px 10px; white-space: nowrap; }
 .project-steps.is-compact strong { line-height: 1.35; }
 .project-steps.is-compact small { display: none; }
+.authenticated-app:is([data-role='customer'], [data-role='analyst']) .project-steps.is-compact { container: steps / inline-size; }
+:where(.authenticated-app[data-role='analyst']) .project-steps.is-compact li { flex: 1 1 0; }
+.authenticated-app[data-role='analyst'] .project-steps.is-compact button { white-space: normal; justify-content: center; }
+@container steps (min-width: 926px) {
+  .authenticated-app[data-role='analyst'] .project-steps li:nth-child(2) { flex-grow: 1.2; }
+}
+@container steps (max-width: 925px) {
+  .project-steps.is-compact ol { gap: 2px; padding-inline: 0; }
+  .project-steps.is-compact li { flex: 1 1 0; }
+  .project-steps.is-compact li button { padding: 4px; gap: 4px; white-space: normal; justify-content: center; }
+  .project-steps.is-compact li strong { font-size: 12px; line-height: 1.25; }
+}
+@container steps (max-width: 600px) {
+  .project-steps.is-compact li button { text-align: center; }
+  .project-steps.is-compact li .journey-number { display: none; }
+}
+@container steps (max-width: 475px) {
+  .project-steps.is-compact li:not(:has([aria-current])) { flex: 0 0 40px; }
+  .project-steps.is-compact li .journey-number { display: grid; }
+  .project-steps.is-compact li button:not([aria-current]) > span:last-child { display: none; }
+}
 .journey-status { display: block; margin-top: 4px; color: var(--muted-foreground); font-size: 12px; font-style: normal; }
 .journey-next-action { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px; margin: 16px 0 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--accent-surface); }
 .journey-next-action > div { display: grid; gap: 4px; }

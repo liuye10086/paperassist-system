@@ -118,7 +118,7 @@ export function WorkspaceFrame({ className, homeLabel = '返回工作台', onHom
       <div className="sidebar-header">
         <div className="sidebar-brand-row">
           <button type="button" className="workspace-brand" aria-label={t(homeLabel)} onClick={() => { onHome(); closeMenu() }}>
-            <span className="workspace-brand-icon"><WorkspaceIcon name="file" /></span>
+            <img className="workspace-brand-icon" src="/favicon.svg?v=helix-green" width={36} height={36} alt="" />
             <span className="sidebar-text"><strong>PaperAssist</strong><small>Arviva Therapeutics</small></span>
           </button>
           <button type="button" className="sidebar-toggle button-quiet" aria-expanded={!collapsed} aria-controls={sidebarId}

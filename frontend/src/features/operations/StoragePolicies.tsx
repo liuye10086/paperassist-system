@@ -121,12 +121,13 @@ type EditorProps = {
   uncertain: boolean
   canReconcile: boolean
   error: string
+  onDismissError: () => void
   onReconcile: () => void
   onClose: () => void
   onSave: () => void
 }
 
-export function QuotaDialog({ draft, update, current, pending, uncertain, canReconcile, error, onReconcile, onClose, onSave }: EditorProps) {
+export function QuotaDialog({ draft, update, current, pending, uncertain, canReconcile, error, onDismissError, onReconcile, onClose, onSave }: EditorProps) {
   const { t } = useI18n()
   const title = useId()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -143,7 +144,7 @@ export function QuotaDialog({ draft, update, current, pending, uncertain, canRec
       <h2 id={title}>{t('编辑配额')}</h2>
       <button className="detail-close" type="button" aria-label={t('关闭详情')} onClick={onClose}>×</button>
     </div>
-    <form className="detail-body" onSubmit={event => { event.preventDefault(); onSave() }}>
+    <form className="detail-body" noValidate onSubmit={event => { event.preventDefault(); onSave() }}>
       <div className="storage-inline">
         <Scope item={current ?? draft.policy} />
         <StorageSize bytes={(current ?? draft.policy).limit_bytes} />
@@ -155,7 +156,7 @@ export function QuotaDialog({ draft, update, current, pending, uncertain, canRec
         </label>
         <label>{t('配额模式')}
           <select value={draft.mode} onChange={e => update({ ...draft, mode: e.target.value })}>
-            <option value="observe_only">{t('仅观察，不强制拒绝')}</option>
+            <option value="observe_only" title={t('仅观察，不强制拒绝')}>{t('仅观察')}</option>
             <option value="enforced">{t('强制配额')}</option>
           </select>
         </label>
@@ -166,7 +167,7 @@ export function QuotaDialog({ draft, update, current, pending, uncertain, canRec
       </fieldset>
       <small>{t('80% 提醒；100% 在强制模式拒绝新增写入。降低配额不删除已有资料。')}</small>
       {error && (uncertain || !current ? <p role="alert" className="error-panel">{t(error)}</p>
-        : <ActionToast tone="error">{t(error)}</ActionToast>)}
+        : <ActionToast tone="error" onDismiss={onDismissError}>{t(error)}</ActionToast>)}
       <div className="storage-inline">
         {uncertain && <button type="button" disabled={!canReconcile} onClick={onReconcile}>{t('已核对政策与审计，继续编辑')}</button>}
         <button type="submit" className="button-primary" disabled={pending || uncertain || !current}>{t('保存配额')}</button>

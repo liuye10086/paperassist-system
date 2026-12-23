@@ -26,17 +26,17 @@ def client():
 
 
 def test_user_defaults_public_projection_and_persistent_preferences(client):
-    assert client.get('/api/v1/auth/me').json()['user']['ui_language'] == 'zh-CN'
-    assert client.get('/api/v1/auth/preferences').json() == {'ui_language': 'zh-CN'}
-    assert client.patch('/api/v1/auth/preferences', json={'ui_language': 'en'}).json() == {'ui_language': 'en'}
-    assert client.get('/api/v1/auth/preferences').json() == {'ui_language': 'en'}
     assert client.get('/api/v1/auth/me').json()['user']['ui_language'] == 'en'
+    assert client.get('/api/v1/auth/preferences').json() == {'ui_language': 'en'}
+    assert client.patch('/api/v1/auth/preferences', json={'ui_language': 'zh-CN'}).json() == {'ui_language': 'zh-CN'}
+    assert client.get('/api/v1/auth/preferences').json() == {'ui_language': 'zh-CN'}
+    assert client.get('/api/v1/auth/me').json()['user']['ui_language'] == 'zh-CN'
     login = client.post('/api/v1/auth/login', json={'email': 'language-owner@example.local', 'password': 'Ownership-test-password-2026'})
     assert login.status_code == 200
-    assert login.json()['user']['ui_language'] == 'en'
+    assert login.json()['user']['ui_language'] == 'zh-CN'
     assert set(login.json()['user']) == {'id', 'email', 'role', 'ui_language'}
     with database_connection() as db:
-        assert db.execute('SELECT ui_language FROM users').fetchone()['ui_language'] == 'en'
+        assert db.execute('SELECT ui_language FROM users').fetchone()['ui_language'] == 'zh-CN'
 
 
 @pytest.mark.parametrize('body', [{}, {'ui_language': 'fr'}, {'ui_language': None}, {'ui_language': 1}, {'ui_language': ' en '}, {'ui_language': 'en', 'role': 'admin'}, {'user_id': 'private-marker', 'ui_language': 'en'}, [], 'private-marker'])
@@ -44,17 +44,17 @@ def test_user_preferences_reject_invalid_or_extra_fields(client, body):
     response = client.patch('/api/v1/auth/preferences', json=body)
     assert response.status_code == 422
     assert 'private-marker' not in response.text
-    assert client.get('/api/v1/auth/preferences').json() == {'ui_language': 'zh-CN'}
+    assert client.get('/api/v1/auth/preferences').json() == {'ui_language': 'en'}
 
 
 def test_preferences_require_csrf_origin_and_isolate_accounts(client):
     with account_client('language-other@example.local')[0] as other:
-        assert client.patch('/api/v1/auth/preferences', json={'ui_language': 'en'}).status_code == 200
-        assert other.get('/api/v1/auth/preferences').json() == {'ui_language': 'zh-CN'}
-    response = client.patch('/api/v1/auth/preferences', json={'ui_language': 'zh-CN'}, headers={'X-CSRF-Token': 'wrong'})
+        assert client.patch('/api/v1/auth/preferences', json={'ui_language': 'zh-CN'}).status_code == 200
+        assert other.get('/api/v1/auth/preferences').json() == {'ui_language': 'en'}
+    response = client.patch('/api/v1/auth/preferences', json={'ui_language': 'en'}, headers={'X-CSRF-Token': 'wrong'})
     assert response.status_code == 403
-    assert client.patch('/api/v1/auth/preferences', json={'ui_language': 'zh-CN'}, headers={'Origin': 'https://untrusted.example'}).status_code == 403
-    assert client.get('/api/v1/auth/preferences').json() == {'ui_language': 'en'}
+    assert client.patch('/api/v1/auth/preferences', json={'ui_language': 'en'}, headers={'Origin': 'https://untrusted.example'}).status_code == 403
+    assert client.get('/api/v1/auth/preferences').json() == {'ui_language': 'zh-CN'}
     with TestClient(app) as anonymous:
         assert anonymous.get('/api/v1/auth/preferences').status_code == 401
         assert anonymous.patch('/api/v1/auth/preferences', json={'ui_language': 'en'}).status_code == 401
@@ -78,32 +78,47 @@ def test_preference_write_rechecks_session_in_transaction(client, action):
             else:
                 db.execute('UPDATE users SET active = false')
     with pytest.raises(StorageError) as rejected:
-        service.update_preferences(token, csrf, 'en')
+        service.update_preferences(token, csrf, 'zh-CN')
     assert rejected.value.status == (403 if action == 'csrf' else 401)
     with database_connection() as db:
-        assert db.execute('SELECT ui_language FROM users').fetchone()['ui_language'] == 'zh-CN'
+        assert db.execute('SELECT ui_language FROM users').fetchone()['ui_language'] == 'en'
 
 
 def test_project_language_defaults_persist_and_all_projections_include_language(client):
     project = create_project(client)
-    assert project['default_output_language'] == 'zh-CN'
+    assert project['default_output_language'] == 'en'
     url = f'/api/v1/projects/{project["id"]}'
     assert client.get(url + '/language').json() == project
-    changed = client.patch(url + '/language', json={'default_output_language': 'en'})
+    changed = client.patch(url + '/language', json={'default_output_language': 'zh-CN'})
     assert changed.status_code == 200
     changed = changed.json()
-    assert changed['default_output_language'] == 'en'
+    assert changed['default_output_language'] == 'zh-CN'
     for field in ('id', 'name', 'research_topic', 'project_type', 'created_at', 'file_count'):
         assert changed[field] == project[field]
     assert changed['updated_at'] > project['updated_at']
-    assert client.patch(url + '/language', json={'default_output_language': 'en'}).json() == changed
+    assert client.patch(url + '/language', json={'default_output_language': 'zh-CN'}).json() == changed
     assert client.get(url).json() == changed
     assert client.get('/api/v1/projects').json() == [changed]
     assert client.get('/api/v1/projects?page=1').json()['items'] == [changed]
-    assert client.patch(url, json={'name': 'new name'}).json()['default_output_language'] == 'en'
-    explicit = client.post('/api/v1/projects', json={'name': 'English', 'research_topic': 'Original topic', 'project_type': 'thesis', 'default_output_language': 'en'})
+    assert client.patch(url, json={'name': 'new name'}).json()['default_output_language'] == 'zh-CN'
+    explicit = client.post('/api/v1/projects', json={'name': '中文', 'research_topic': 'Original topic', 'project_type': 'thesis', 'default_output_language': 'zh-CN'})
     assert explicit.status_code == 201
-    assert explicit.json()['default_output_language'] == 'en'
+    assert explicit.json()['default_output_language'] == 'zh-CN'
+
+
+def test_store_defaults_to_english_and_replays_legacy_creation_without_rewriting_language(client):
+    owner = client.get('/api/v1/auth/me').json()['user']['id']
+    store = ProjectStore(Path(os.environ['PAPERASSIST_DATA_DIR']), owner_id=owner)
+    assert store.create_project('New', 'Topic', 'thesis')['default_output_language'] == 'en'
+    # A request made before the default changed was recorded with zh-CN in its digest.
+    original = store.create_project('Saved', 'Topic', 'sci', 'zh-CN', idempotency_key='old')
+    headers = {'Idempotency-Key': 'old'}
+    body = dict(name='Saved', research_topic='Topic', project_type='sci')
+    replay = client.post('/api/v1/projects', json=body, headers=headers)
+    assert replay.status_code == 200 and replay.json() == original
+    conflict = client.post('/api/v1/projects', json=dict(body, default_output_language='en'), headers=headers)
+    assert conflict.status_code == 409
+    assert store.project(original['id']) == original
 
 
 @pytest.mark.parametrize('body', [{}, {'default_output_language': 'fr'}, {'default_output_language': None}, {'default_output_language': 1}, {'default_output_language': 'en', 'name': 'bad'}, {'default_output_language': 'en', 'project_type': 'thesis'}, [], 'private-marker'])
@@ -123,15 +138,15 @@ def test_project_language_isolation_csrf_and_history(client):
     with database_connection() as db:
         history = [dict(row) for row in db.execute('SELECT * FROM files')]
     assets = {p: p.read_bytes() for p in Path(os.environ['PAPERASSIST_DATA_DIR']).rglob('*.xlsx')}
-    assert client.patch(url, json={'default_output_language': 'en'}, headers={'X-CSRF-Token': 'wrong'}).status_code == 403
+    assert client.patch(url, json={'default_output_language': 'zh-CN'}, headers={'X-CSRF-Token': 'wrong'}).status_code == 403
     with account_client('language-admin@example.local', 'admin')[0] as other:
         assert other.get(url).status_code == 404
-        assert other.patch(url, json={'default_output_language': 'en'}).status_code == 404
-    assert client.patch(url, json={'default_output_language': 'en'}).status_code == 200
+        assert other.patch(url, json={'default_output_language': 'zh-CN'}).status_code == 404
+    assert client.patch(url, json={'default_output_language': 'zh-CN'}).status_code == 200
     with database_connection() as db:
         assert [dict(row) for row in db.execute('SELECT * FROM files')] == history
     assert {p: p.read_bytes() for p in assets} == assets
-    assert client.get('/api/v1/auth/preferences').json() == {'ui_language': 'zh-CN'}
+    assert client.get('/api/v1/auth/preferences').json() == {'ui_language': 'en'}
 
 
 def test_language_change_preserves_complete_research_history_and_downloads(client, cloud, writer):
@@ -146,8 +161,8 @@ def test_language_change_preserves_complete_research_history_and_downloads(clien
     downloads = [base + '/download', base + '/analysis-runs/' + result['id'] + '/boxplot/image', report_url + '/' + report['id'] + '/download']
     content = {url: client.get(url).content for url in downloads}
     calls = (len(cloud.calls), len(writer.calls))
-    assert client.patch(project_url + '/language', json={'default_output_language': 'en'}).status_code == 200
-    assert client.patch('/api/v1/auth/preferences', json={'ui_language': 'en'}).status_code == 200
+    assert client.patch(project_url + '/language', json={'default_output_language': 'zh-CN'}).status_code == 200
+    assert client.patch('/api/v1/auth/preferences', json={'ui_language': 'zh-CN'}).status_code == 200
     with database_connection() as db:
         assert {table: [dict(row) for row in db.execute(f'SELECT * FROM {table}')] for table in tables} == history
     assert {p: p.read_bytes() for p in assets} == assets
@@ -169,11 +184,11 @@ def test_internal_language_validation_and_database_failure_are_atomic(client):
         for table in ('users', 'projects'):
             db.execute(f'CREATE TRIGGER reject_language BEFORE UPDATE ON {table} FOR EACH ROW EXECUTE FUNCTION reject_language()')
     try:
-        for url, body in [('/api/v1/auth/preferences', {'ui_language': 'en'}), (f'/api/v1/projects/{project["id"]}/language', {'default_output_language': 'en'})]:
+        for url, body in [('/api/v1/auth/preferences', {'ui_language': 'zh-CN'}), (f'/api/v1/projects/{project["id"]}/language', {'default_output_language': 'zh-CN'})]:
             response = client.patch(url, json=body)
             assert response.status_code == 503
             assert response.json()['detail']['code'] == 'storage_unavailable'
-        assert client.get('/api/v1/auth/preferences').json() == {'ui_language': 'zh-CN'}
+        assert client.get('/api/v1/auth/preferences').json() == {'ui_language': 'en'}
         assert client.get(f'/api/v1/projects/{project["id"]}').json() == project
     finally:
         with migration_connection(write=True) as db:

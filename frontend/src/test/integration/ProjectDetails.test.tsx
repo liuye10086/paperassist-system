@@ -23,8 +23,8 @@ afterEach(() => {
 const project = { id: 'p1', name: '药学项目', research_topic: '分组比较', project_type: 'research' as const, file_count: 1,
   created_at: '2026-09-29T10:00:00Z', updated_at: '2026-09-29T10:00:00Z' }
 const secondProject = { ...project, id: 'p2', name: '毕业论文项目', project_type: 'thesis' as const, file_count: 0 }
-const session = { user: { id: 'user-a', email: 'a@paperassist.local', role: 'customer' }, csrf_token: 'csrf-a' }
-const otherSession = { user: { id: 'user-b', email: 'b@paperassist.local', role: 'customer' }, csrf_token: 'csrf-b' }
+const session = { user: { id: 'user-a', email: 'a@paperassist.local', role: 'customer', ui_language: 'zh-CN' }, csrf_token: 'csrf-a' }
+const otherSession = { user: { id: 'user-b', email: 'b@paperassist.local', role: 'customer', ui_language: 'zh-CN' }, csrf_token: 'csrf-b' }
 const record = { id: 'f1', project_id: 'p1', filename: '实验.xlsx', file_type: 'xlsx', size_bytes: 123,
   sha256: 'a'.repeat(64), uploaded_at: '2026-09-29T10:00:00Z', parse_status: 'parsed', error: null }
 const preview = { filename: '实验.xlsx', file_type: 'xlsx', sheets: [
@@ -362,10 +362,10 @@ for (const late of ['response', 'body']) {
     await user.click(screen.getByRole('button', { name: '账号' }))
     await user.click(screen.getByRole('button', { name: '退出登录' }))
     expect(patchCalls(mock)[0][1]!.signal!.aborted).toBe(true)
-    await user.type(await screen.findByLabelText('邮箱'), otherSession.user.email)
-    await user.click(screen.getByRole('button', { name: '密码登录' }))
-    await user.type(screen.getByLabelText('密码'), 'valid-password')
-    await user.click(screen.getByRole('button', { name: /^登录$/ }))
+    await user.type(await screen.findByLabelText('Email'), otherSession.user.email)
+    await user.click(screen.getByRole('button', { name: 'Password' }))
+    await user.type(screen.getByLabelText('Password'), 'valid-password')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
     await user.click(await screen.findByRole('button', { name: '打开项目 乙用户项目' }))
     await screen.findByRole('button', { name: '当前项目 乙用户项目' })
     await act(async () => {
