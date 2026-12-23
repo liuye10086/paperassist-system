@@ -38,13 +38,17 @@ function sameCheckout(before: Order, now: Order) {
 }
 
 function paymentLink(order: Order) {
-  if (!order.payment_url) return
+  if (order.mode !== 'automatic' || !order.payment_url) return
   try {
     const url = new URL(order.payment_url)
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return
     if (order.channel === 'stripe' ? ['buy.stripe.com', 'checkout.stripe.com', 'pay.stripe.com'].includes(url.hostname)
       : /(^|\.)alipay(dev)?\.com$/.test(url.hostname)) return url.href
   } catch { /* Invalid provider links never become actionable. */ }
+}
+
+function paymentQr(order: Order) {
+  return order.qr_image && /^data:image\/(png|jpeg);base64,/.test(order.qr_image) ? order.qr_image : null
 }
 
 function PaymentMethod({ order }: { order: Order }) {
@@ -54,30 +58,23 @@ function PaymentMethod({ order }: { order: Order }) {
     return <div className="billing-preview" data-channel={order.channel}>
       <svg viewBox="0 0 72 72" width="72" height="72" aria-hidden="true" fill="none"
         stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-        {alipay ? <>
-          <path d="M10 24v-9a5 5 0 0 1 5-5h9m24 0h9a5 5 0 0 1 5 5v9m0 24v9a5 5 0 0 1-5 5h-9m-24 0h-9a5 5 0 0 1-5-5v-9" />
-          <path d="M10 36h17m18 0h17M19 19l34 34" />
-        </> : <>
-          <path d="M58 29v-9a5 5 0 0 0-5-5H13a5 5 0 0 0-5 5v29a5 5 0 0 0 5 5h21M8 26h50M17 43h11" />
-          <rect x="42" y="43" width="22" height="17" rx="4" />
-          <path d="M47 43v-4a6 6 0 0 1 12 0v4" />
-        </>}
+        <path d="M10 24v-9a5 5 0 0 1 5-5h9m24 0h9a5 5 0 0 1 5 5v9m0 24v9a5 5 0 0 1-5 5h-9m-24 0h-9a5 5 0 0 1-5-5v-9" />
+        <path d="M10 36h17m18 0h17M19 19l34 34" />
       </svg>
-      <strong>{t(alipay ? '支付宝占位图，不可扫码' : 'Stripe 占位入口，不会跳转')}</strong>
+      <strong>{t(alipay ? '支付宝占位图，不可扫码' : 'Stripe 占位图，不可扫码')}</strong>
       <span>{t(order.product === 'topup' ? '点击“我已付款”即可追加额度。' : '点击“我已付款”即可开通项目。')}</span>
     </div>
   }
   const url = paymentLink(order)
-  const qr = order.qr_image && /^data:image\/(png|jpeg);base64,/.test(order.qr_image) ? order.qr_image : null
+  const qr = paymentQr(order)
   const manual = order.mode === 'manual'
+  if (manual && order.test && !qr) return <div className="billing-placeholder"><span>{t('测试占位图，不可扫码')}</span></div>
   return <>
-    {qr && <img className="billing-qr" src={qr} alt={t('支付宝付款二维码')} />}
+    {qr && <img className="billing-qr" src={qr} alt={t(order.channel === 'stripe' ? 'Stripe 付款二维码' : '支付宝付款二维码')} />}
     {url && <a className="billing-pay-link" href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
       {t(order.channel === 'stripe' ? '前往 Stripe 支付' : '前往支付宝支付')}<span aria-hidden="true">↗</span>
     </a>}
-    {!qr && !url && (order.test && manual && order.channel === 'alipay'
-      ? <div className="billing-placeholder"><span>{t('测试占位图，不可扫码')}</span></div>
-      : <p className="billing-warning">{t(manual && order.channel === 'stripe' ? 'Stripe 收款链接尚未配置。' : '暂时无法获取支付信息，请稍后查单。')}</p>)}
+    {!qr && !url && <p className="billing-warning">{t('暂时无法获取支付信息，请稍后查单。')}</p>}
     {manual && order.channel === 'alipay' && <p className="muted">{t('若支付宝支持备注，请仅填写核对编号。若遗漏，可在付款后补充交易号。')}</p>}
     <p className="muted">{t(manual
       ? '支付完成后请返回本页，点击“我已付款”。'
@@ -160,8 +157,10 @@ export default function Payment({ id, followGrant, navigate, onGranted, onProjec
           // Only the same continuously payable order may keep its original checkout.
           // A pause invalidates it even when the order number has not changed.
           const same = sameCheckout(previous, value)
-          if (same && (previous.payment_url || previous.qr_image)) {
-            value = { ...value, payment_url: previous.payment_url, qr_image: previous.qr_image }
+          const qr = paymentQr(previous)
+          const link = paymentLink(previous)
+          if (same && (qr || link)) {
+            value = { ...value, payment_url: link ?? null, qr_image: qr }
           } else if (!same || foreground || Date.now() >= backfillAfter) {
             if (!same) setChecking(true)
             value = await get(false)

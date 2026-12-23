@@ -15,7 +15,7 @@ export type Audit = {
 }
 export type Settings = {
   revision: number
-  products: Array<Product & { grant_micro_usd: number; qr_image: string | null; payment_link: string | null }>
+  products: Array<Product & { grant_micro_usd: number; qr_image: string | null; stripe_qr_image: string | null }>
   channels: Array<Omit<Channel, 'available'> & { live_configured: boolean; test_configured: boolean }>
 }
 export type Price = {

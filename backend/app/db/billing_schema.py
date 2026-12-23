@@ -25,7 +25,7 @@ ORDER_MODE = f"""({ORDER_MODE_0099}) OR (
     AND provider_order_id IS NULL AND checkout_expires_at IS NULL)"""
 
 
-def define_billing_tables(metadata, *, order_mode=ORDER_MODE):
+def define_billing_tables(metadata, *, order_mode=ORDER_MODE, stripe_asset='stripe_qr_image'):
     def created():
         return Column('created_at', TIME, nullable=False, server_default=text('now()'))
 
@@ -44,7 +44,7 @@ def define_billing_tables(metadata, *, order_mode=ORDER_MODE):
         Column('cny_fen', Integer, nullable=False),
         Column('grant_micro_usd', BigInteger, nullable=False),
         Column('qr_image', Text),
-        Column('payment_link', Text),
+        Column(stripe_asset, Text),
         CheckConstraint(
             "code IN ('basic','pro','topup') AND usd_cents>0 AND cny_fen>0 AND grant_micro_usd>0",
             name='billing_product_values',

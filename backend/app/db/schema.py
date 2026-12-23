@@ -410,11 +410,11 @@ define_statistics_legacy_exports(metadata)
 from .billing_schema import ORDER_MODE_0099, define_billing_tables
 define_billing_tables(metadata)
 
-# Revision 0099 imports billing_tables directly. Keep its original order constraint on fresh installs.
+# Revision 0099 imports billing_tables directly. Preserve its original order constraint and Stripe column.
 _billing_0099 = MetaData()
 for _name in ('users', 'projects'):
     metadata.tables[_name].to_metadata(_billing_0099)
-billing_tables = define_billing_tables(_billing_0099, order_mode=ORDER_MODE_0099)
+billing_tables = define_billing_tables(_billing_0099, order_mode=ORDER_MODE_0099, stripe_asset='payment_link')
 
 from .billing_usage_schema import define_billing_usage_tables
 define_billing_usage_tables(metadata)

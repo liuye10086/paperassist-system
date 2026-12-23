@@ -18,7 +18,7 @@ const project = { user_id: 'u1', username: 'test-user', project_id: 'p1', projec
   kind: 'paid', plan: 'pro', frozen: false, granted_micro_usd: 15000000, balance_micro_usd: 12500000 }
 const products = ['basic', 'pro', 'topup'].map((code, i) => ({ code, usd_cents: [1900, 2900, 1000][i],
   cny_fen: [14900, 24900, 7900][i], grant_micro_usd: [8000000, 15000000, 5000000][i],
-  qr_image: i ? null : 'data:image/png;base64,dGVzdA==', payment_link: null }))
+  qr_image: i ? null : 'data:image/png;base64,dGVzdA==', stripe_qr_image: i ? null : 'data:image/jpeg;base64,c3RyaXBl' }))
 const channels = ['alipay', 'stripe'].map(code => ({ code, enabled: true, mode: 'manual', test: true,
   live_configured: false, test_configured: true }))
 const usage = { cost_micro_usd: 1100000, charged_micro_usd: 1000000, platform_micro_usd: 100000,
@@ -62,6 +62,8 @@ function mount(reply?: (path: string, init?: RequestInit) => Response | Promise<
 }
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
+const uploadQr = (name: string, data: BlobPart, type = 'image/png') => fireEvent.change(screen.getByLabelText(name),
+  { target: { files: [new File([data], 'qr', { type })] } })
 const sent = (fetch: ReturnType<typeof mount>, path: string) => {
   const hit = fetch.mock.calls.find(([url, init]) => url === base + path && ['POST', 'PUT'].includes(init?.method || ''))
   return hit ? JSON.parse(String(hit[1]?.body)) : null
@@ -675,7 +677,7 @@ it('shows current placeholder products without sending derived flags back to set
   click('套餐与收款设置')
   await screen.findByLabelText('Basic 支付宝价格（元）')
   expect(screen.getAllByText(/当前占位商品.*Pro.*追加额度/)).toHaveLength(2)
-  expect(screen.getByText(/固定码.*收款链接.*自动支付.*占位/)).toBeTruthy()
+  expect(screen.getByText(/支付宝和 Stripe 收款图片.*自动支付.*占位/)).toBeTruthy()
   expect(screen.getByText(/未确认的占位订单.*过期.*已开通/)).toBeTruthy()
   expect(screen.queryByText(/设置只对新订单生效/)).toBeNull()
   change('Pro 项目额度（美元）', '15.1')
@@ -683,40 +685,138 @@ it('shows current placeholder products without sending derived flags back to set
   await waitFor(() => expect(sent(fetch, '/settings')?.channels).toEqual(channels.map(({ code, enabled, mode }) => ({ code, enabled, mode, test: false }))))
 })
 
-it('keeps channels independent, prevents a mismatched fixed QR price and sends exact amounts', async () => {
+it('allows both prices to change while keeping the original manual payment images', async () => {
   const fetch = mount()
   click('套餐与收款设置')
   await screen.findByLabelText('Basic 支付宝价格（元）')
   change('Basic 支付宝价格（元）', '150.01')
-  expect(screen.getByText(/同步更换或清除/)).toBeTruthy()
-  expect(screen.getByRole('button', { name: '保存收款设置' })).toHaveProperty('disabled', true)
-  click('清除 Basic 二维码')
-  change('Stripe 核对方式', 'automatic')
+  change('Basic Stripe 价格（美元）', '20.50')
   change('Pro 项目额度（美元）', '15.000001')
+  expect(screen.getByRole('button', { name: '保存收款设置' })).toHaveProperty('disabled', false)
+  expect(screen.queryByText(/固定金额|固定码|同步更换|更换对应渠道/)).toBeNull()
+  expect(screen.getByText(/人工.*核对.*金额/)).toBeTruthy()
   click('保存收款设置')
   await waitFor(() => expect(sent(fetch, '/settings')).toBeTruthy())
   const data = sent(fetch, '/settings')
   expect(data.revision).toBe(0)
-  expect(data.products[0]).toMatchObject({ cny_fen: 15001, qr_image: null })
+  expect(data.products[0]).toEqual({ ...products[0], cny_fen: 15001, usd_cents: 2050 })
   expect(data.products[1].grant_micro_usd).toBe(15000001)
+})
+
+it('still validates positive prices and allows clearing just one image and switching the other channel to automatic', async () => {
+  const fetch = mount()
+  click('套餐与收款设置')
+  await screen.findByLabelText('Basic 支付宝价格（元）')
+  change('Basic 支付宝价格（元）', '0')
+  expect(screen.getByRole('button', { name: '保存收款设置' })).toHaveProperty('disabled', true)
+  change('Basic 支付宝价格（元）', '150.01')
+  click('清除 Basic 支付宝收款图片')
+  change('Stripe 核对方式', 'automatic')
+  click('保存收款设置')
+  await waitFor(() => expect(sent(fetch, '/settings')).toBeTruthy())
+  const data = sent(fetch, '/settings')
+  expect(data.products[0]).toMatchObject({ cny_fen: 15001, qr_image: null, stripe_qr_image: products[0].stripe_qr_image })
   expect(data.channels.map((item: {mode: string}) => item.mode)).toEqual(['manual', 'automatic'])
 })
 
-it('explains why distinct prices need distinct payment destinations in both languages', async () => {
-  const fetch = mount((path, init) => path === '/settings' && init?.method === 'PUT'
-    ? Response.json({ detail: { code: 'billing_config_invalid', message: 'untrusted response' } }, { status: 422 }) : undefined)
+it('accepts one manual image for different prices and shows only the preview and image actions', async () => {
+  const fetch = mount()
   click('套餐与收款设置')
-  await screen.findByLabelText('Basic Stripe 收款链接')
-  const link = 'https://buy.stripe.com/test_synthetic'
-  change('Basic Stripe 收款链接', link + '?utm_source=first')
-  change('Pro Stripe 收款链接', link + '?utm_source=second')
+  await screen.findByLabelText('Basic Stripe 收款图片')
+  expect(screen.queryByLabelText(/收款链接/)).toBeNull()
+  for (const plan of ['Basic', 'Pro', '追加额度']) {
+    for (const channel of ['Stripe ', '支付宝']) {
+      const input = screen.getByLabelText(plan + ' ' + channel + '收款图片')
+      expect(input).toHaveProperty('type', 'file')
+      expect(input).toHaveProperty('accept', 'image/png,image/jpeg')
+      expect(input).toHaveProperty('hidden', true)
+    }
+  }
+  expect(screen.getByAltText('Basic Stripe 收款图片预览').getAttribute('src')).toBe(products[0].stripe_qr_image)
+  change('Basic Stripe 价格（美元）', '20.5')
+  const save = screen.getByRole('button', { name: '保存收款设置' })
+  click('清除 Basic Stripe 收款图片')
+  expect(save).toHaveProperty('disabled', false)
+  expect(screen.queryByAltText('Basic Stripe 收款图片预览')).toBeNull()
+  expect(screen.getByAltText('Basic 支付宝收款图片预览').getAttribute('src')).toBe(products[0].qr_image)
+  for (const plan of ['Basic', 'Pro', '追加额度']) uploadQr(plan + ' Stripe 收款图片', 'shared', 'image/jpeg')
+  await waitFor(() => expect(save).toHaveProperty('disabled', false))
+  expect(screen.queryByText(/未选择文件/)).toBeNull()
+  expect(screen.getAllByRole('button', { name: /更换.*Stripe/ })).toHaveLength(3)
+  act(() => setLocale('en'))
+  expect(screen.getByAltText('Pro Stripe payment image preview').getAttribute('src')).toBe('data:image/jpeg;base64,' + btoa('shared'))
+  expect(screen.getByRole('button', { name: 'Remove Basic Alipay payment image' })).toBeTruthy()
+  expect(screen.queryByText(/fixed.price|No files selected/i)).toBeNull()
+  fireEvent.click(save)
+  await waitFor(() => expect(sent(fetch, '/settings')).toBeTruthy())
+  expect(sent(fetch, '/settings').products).toEqual(products.map((product, i) => ({
+    ...product, usd_cents: i ? product.usd_cents : 2050,
+    stripe_qr_image: 'data:image/jpeg;base64,' + btoa('shared'),
+  })))
+})
+
+it('waits for both QR readers and merges their results with price edits regardless of completion order', async () => {
+  const readers: Array<(data: string) => void> = []
+  vi.stubGlobal('FileReader', class {
+    result = ''
+    onload!: () => void
+    onloadend!: () => void
+    readAsDataURL() {
+      readers.push(data => { this.result = data; this.onload(); this.onloadend() })
+    }
+  })
+  const fetch = mount()
+  click('套餐与收款设置')
+  await screen.findByLabelText('Pro Stripe 收款图片')
+  uploadQr('Pro Stripe 收款图片', 'stripe')
+  uploadQr('Pro 支付宝收款图片', 'alipay')
+  const save = screen.getByRole('button', { name: '保存收款设置' })
+  expect(save).toHaveProperty('disabled', true)
+  expect(screen.getByRole('button', { name: '放弃修改' })).toHaveProperty('disabled', true)
+  const alipay = 'data:image/png;base64,YWxpcGF5'
+  const stripe = 'data:image/png;base64,c3RyaXBl'
+  act(() => readers[1](alipay))
+  change('Pro Stripe 价格（美元）', '29.01')
+  fireEvent.submit(save.closest('form')!)
+  expect(sent(fetch, '/settings')).toBeNull()
+  expect(save).toHaveProperty('disabled', true)
+  act(() => readers[0](stripe))
+  fireEvent.click(save)
+  await waitFor(() => expect(sent(fetch, '/settings')?.products[1]).toMatchObject({
+    code: 'pro', usd_cents: 2901, stripe_qr_image: stripe, qr_image: alipay,
+  }))
+})
+
+it.each(['Basic Stripe 收款图片', 'Basic 支付宝收款图片'])('rejects invalid uploads without removing the saved %s', async name => {
+  const fetch = mount()
+  click('套餐与收款设置')
+  await screen.findByLabelText(name)
+  for (const [data, type] of [['', 'image/png'], ['bad', 'image/svg+xml'], [new Uint8Array(512 * 1024 + 1), 'image/jpeg']] as const) {
+    uploadQr(name, data, type)
+    expect(screen.getByText(/请选择不超过 512 KB/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: '保存收款设置' })).toHaveProperty('disabled', true)
+  }
+  expect(screen.getByAltText('Basic Stripe 收款图片预览').getAttribute('src')).toBe(products[0].stripe_qr_image)
+  expect(screen.getByAltText('Basic 支付宝收款图片预览').getAttribute('src')).toBe(products[0].qr_image)
+  expect(sent(fetch, '/settings')).toBeNull()
+})
+
+it.each([
+  ['billing_image_invalid', '请上传有效的 PNG 或 JPEG 图片，大小不超过 512 KB，像素总数不超过 900 万。', 'Upload a valid PNG or JPEG up to 512 KB and 9 million pixels.'],
+  ['billing_config_invalid', '请核对收款设置后重试。', 'Check your payment settings and try again.'],
+])('shows a relevant bilingual error for %s without losing the draft', async (code, zh, en) => {
+  const fetch = mount((path, init) => path === '/settings' && init?.method === 'PUT'
+    ? Response.json({ detail: { code, message: 'untrusted response' } }, { status: 422 }) : undefined)
+  click('套餐与收款设置')
+  await screen.findByLabelText('Basic Stripe 价格（美元）')
+  change('Pro 项目额度（美元）', '18')
   click('保存收款设置')
   const alert = await screen.findByRole('alert')
-  expect(alert.textContent).toBe('请核对收款设置、二维码格式和收款链接是否与当前环境匹配。不同金额请使用不同的收款码和链接。')
+  expect(alert.textContent).toBe(zh)
   expect(screen.queryByText('收款设置已保存。')).toBeNull()
-  expect(screen.getByLabelText('Pro Stripe 收款链接')).toHaveProperty('value', link + '?utm_source=second')
+  expect(screen.getByLabelText('Pro 项目额度（美元）')).toHaveProperty('value', '18')
   act(() => setLocale('en'))
-  expect(alert.textContent).toBe('Check payment settings, the QR format and the payment link for this environment. Use different QR codes and payment links for different amounts.')
+  expect(alert.textContent).toBe(en)
   expect(fetch.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1)
 })
 

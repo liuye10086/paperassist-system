@@ -540,23 +540,31 @@ def test_adjustments_are_idempotent_and_require_a_reason_and_key():
     assert ok(a.get(f'{A}/projects', params={'q': pid}))['items'][0]['balance_micro_usd'] == 8_200_000
 
 
-def test_manual_placeholders_require_empty_materials_and_keep_real_asset_checks(monkeypatch):
-    from app.domain.billing import catalog as pricing
+def test_manual_placeholders_require_empty_materials_and_keep_real_asset_checks():
     from types import SimpleNamespace
     from app.adapters import payment_gateways as gw
+    from app.domain.billing.catalog import checkout_environment as resolve
 
     fake = SimpleNamespace(config=SimpleNamespace(environment='production'))
-    for channel in ('stripe', 'alipay'):
+    empty = dict(stripe_qr_image=None, qr_image=None)
+    for channel, field, other_field, target in (
+        ('stripe', 'stripe_qr_image', 'qr_image', 'https://buy.stripe.com/OfflineFixture'),
+        ('alipay', 'qr_image', 'stripe_qr_image', 'https://qr.alipay.com/fixture'),
+    ):
         settings = dict(code=channel, mode='manual', test=False, enabled=True)
-        empty = dict(payment_link=None, qr_image=None)
-        resolve = pricing.checkout_environment
         assert resolve(fake, settings, empty, automatic_enabled=False) == 'placeholder'
         assert resolve(fake, settings, empty, automatic_enabled=True) is None
         assert resolve(fake, settings | dict(test=True), empty, automatic_enabled=False) is None
         assert resolve(fake, settings | dict(enabled=False), empty, automatic_enabled=False) is None
-        if channel == 'stripe':
-            invalid = empty | dict(payment_link='https://invalid.example/fake')
-            assert resolve(fake, settings, invalid, automatic_enabled=False) is None
+        image = gw.qr_data_url(target)
+        assert resolve(fake, settings, empty | {field: image}, automatic_enabled=False) == 'live'
+        assert resolve(fake, settings, empty | {other_field: image}, automatic_enabled=False) is None
+        assert resolve(fake, settings, empty | {field: 'broken'}, automatic_enabled=False) is None
+
+
+def test_manual_settings_keep_separate_order_snapshots_without_checking_qr_contents(monkeypatch):
+    from app.adapters import payment_gateways as gw
+
     c, a = signed_in('customer'), signed_in('admin')
     config = ok(a.get(A + '/settings'))
     assert (
@@ -566,29 +574,33 @@ def test_manual_placeholders_require_empty_materials_and_keep_real_asset_checks(
         == 422
     )
     basic = next(p for p in config['products'] if p['code'] == 'basic')
-    basic['qr_image'] = 'data:image/png;base64,bm90LWEtcXI='
-    assert a.put(A + '/settings', json=config).status_code == 422
-    basic['qr_image'] = gw.qr_data_url('https://example.invalid/not-a-payment')
-    assert a.put(A + '/settings', json=config).status_code == 422
-    basic['qr_image'] = gw.qr_data_url('https://qr.alipay.com/fixture-not-payable')
-    config['revision'] = ok(a.put(A + '/settings', json=config))['revision']
-    qr_order = ok(order(c, draft(c), 'basic', 'alipay'))
-    assert qr_order['qr_image'] == basic['qr_image']
-    basic['cny_fen'] += 100
-    assert a.put(A + '/settings', json=config).status_code == 409
-    basic['qr_image'] = None
-    # Test-only fixture value. No external link is opened.
+    assert all('stripe_qr_image' in p and 'payment_link' not in p for p in config['products'])
     basic['payment_link'] = 'https://buy.stripe.com/test_OfflineExampleOnly'
+    assert a.put(A + '/settings', json=config).status_code == 422
+    del basic['payment_link']
+    alipay = gw.qr_data_url('https://example.invalid/opaque-image')
+    stripe = gw.qr_data_url('https://buy.stripe.com/OfflineLiveOnly')
+    basic.update(qr_image=alipay, stripe_qr_image=stripe)
     config['revision'] = ok(a.put(A + '/settings', json=config))['revision']
+    assert all('qr_image' not in p and 'stripe_qr_image' not in p for p in ok(c.get(B + '/catalog'))['products'])
+    qr_order = ok(order(c, draft(c), 'basic', 'alipay'))
+    assert qr_order['qr_image'] == alipay and qr_order['payment_url'] is None
     first = ok(order(c, draft(c), 'basic', 'stripe'))
-    assert first['payment_url'].endswith('client_reference_id=' + first['id'])
-    assert 'Study' not in first['payment_url']
+    assert first['qr_image'] == stripe and first['payment_url'] is None
+    assert 'stripe_qr_image' not in first and 'payment_link' not in first
+    basic['cny_fen'] += 100
     basic['usd_cents'] += 100
-    assert a.put(A + '/settings', json=config).status_code == 409
-    basic['payment_link'] = None
     config['revision'] = ok(a.put(A + '/settings', json=config))['revision']
-    assert ok(c.get(B + '/orders/' + first['id']))['payment_url'] == first['payment_url']
-    assert ok(order(c, draft(c), 'basic', 'stripe'))['payment_url'] is None
+    for channel, original in [('alipay', qr_order), ('stripe', first)]:
+        current = ok(order(c, draft(c), 'basic', channel))
+        assert current['amount_minor'] == original['amount_minor'] + 100
+        assert current['qr_image'] == original['qr_image']
+    basic.update(qr_image=None, stripe_qr_image=None)
+    config['revision'] = ok(a.put(A + '/settings', json=config))['revision']
+    assert ok(c.get(B + '/orders/' + first['id'])) == first
+    assert ok(c.get(B + '/orders/' + qr_order['id'])) == qr_order
+    empty_test_order = ok(order(c, draft(c), 'basic', 'stripe'))
+    assert empty_test_order['qr_image'] is None and empty_test_order['payment_url'] is None
     readiness = []
     monkeypatch.setattr(gw, 'gateway_configured', lambda code, env: readiness.append((code, env)) or True)
     next(ch for ch in config['channels'] if ch['code'] == 'alipay')['mode'] = 'automatic'
@@ -905,41 +917,114 @@ def test_late_automatic_payment_after_erasure_records_receipt_without_recreating
         assert not db.execute('SELECT 1 FROM billing_ledger WHERE order_id=%s', (item['id'],)).fetchone()
 
 
-def test_manual_collection_targets_cannot_be_reused_for_different_prices():
+def test_stripe_manual_repricing_preserves_existing_order_and_its_credit_grant():
+    from app.adapters.payment_gateways import qr_data_url
+
+    buyer, admin = signed_in('customer'), signed_in('admin')
+    config = ok(admin.get(A + '/settings'))
+    basic = next(p for p in config['products'] if p['code'] == 'basic')
+    basic['stripe_qr_image'] = qr_data_url('https://buy.stripe.com/test_FirstPrice')
+    config['revision'] = ok(admin.put(A + '/settings', json=config))['revision']
+    target = draft(buyer)
+    original = ok(order(buyer, target, 'basic', 'stripe', 'original'))
+    assert original['qr_image'] == basic['stripe_qr_image'] and original['amount_minor'] == 1900
+
+    basic.update(stripe_qr_image=qr_data_url('https://buy.stripe.com/test_SecondPrice'),
+                 usd_cents=2200, grant_micro_usd=9_000_000)
+    ok(admin.put(A + '/settings', json=config))
+    assert ok(order(buyer, target, 'basic', 'stripe', 'original')) == original
+    assert ok(buyer.get(f"{B}/orders/{original['id']}")) == original
+    current = ok(order(buyer, draft(buyer), 'basic', 'stripe'))
+    assert current['qr_image'] == basic['stripe_qr_image'] and current['amount_minor'] == 2200
+    for item, grant in ((original, 8_000_000), (current, 9_000_000)):
+        assert item['payment_url'] is None
+        pid = ok(act(buyer, item, 'declare'))['project_id']
+        ledger = ok(admin.get(f'{A}/projects/{pid}/ledger'))['items']
+        assert len(ledger) == 1 and ledger[0]['delta_micro_usd'] == grant
+
+
+@pytest.mark.parametrize('field,destination', [
+    ('qr_image', 'https://qr.alipay.com/fixture-size'),
+    ('stripe_qr_image', 'https://buy.stripe.com/test_FixtureSize'),
+])
+def test_manual_qr_accepts_jpeg_and_caps_decoded_png_at_512_kib(field, destination):
     from base64 import b64decode, b64encode
+    from io import BytesIO
+    from PIL import Image, PngImagePlugin
+    from app.adapters.payment_gateways import qr_data_url
+
+    admin = signed_in('admin')
+    config = ok(admin.get(A + '/settings'))
+    basic = next(p for p in config['products'] if p['code'] == 'basic')
+    with Image.open(BytesIO(b64decode(qr_data_url(destination).split(',')[1]))) as image:
+        def png(padding):
+            metadata = PngImagePlugin.PngInfo()
+            metadata.add_text('padding', 'x' * padding)
+            stream = BytesIO()
+            image.save(stream, 'PNG', pnginfo=metadata)
+            return stream.getvalue()
+
+        jpeg = BytesIO()
+        image.save(jpeg, 'JPEG')
+        basic[field] = 'data:image/jpeg;base64,' + b64encode(jpeg.getvalue()).decode()
+        config['revision'] = ok(admin.put(A + '/settings', json=config))['revision']
+        # Pad a valid PNG with metadata to isolate the decoded byte limit from format validation.
+        padding = 512 * 1024 - len(png(0))
+        for extra, expected in ((1, 422), (0, 200)):
+            raw = png(padding + extra)
+            assert len(raw) == 512 * 1024 + extra
+            basic[field] = 'data:image/png;base64,' + b64encode(raw).decode()
+            assert admin.put(A + '/settings', json=config).status_code == expected
+
+
+def _manual_image(format='PNG', size=(64, 64)):
+    from base64 import b64encode
     from io import BytesIO
     from PIL import Image
 
-    from app.adapters import payment_gateways as gw
+    stream = BytesIO()
+    Image.new('L', size, 170).save(stream, format)
+    return f'data:image/{format.lower()};base64,' + b64encode(stream.getvalue()).decode()
 
-    a = signed_in('admin')
-    initial = ok(a.get(A + '/settings'))
-    basic, pro = (next(p for p in initial['products'] if p['code'] == code) for code in ('basic', 'pro'))
-    basic['payment_link'] = 'https://buy.stripe.com/test_OfflineFixture012'
-    basic['qr_image'] = gw.qr_data_url('https://qr.alipay.com/local-fixture-no-payment')
-    initial['revision'] = ok(a.put(A + '/settings', json=initial))['revision']
 
-    # Neither an attribution change nor a different PNG compression changes the payee or amount.
-    same_link = basic['payment_link'] + '?utm_source=other'
-    png = BytesIO()
-    with Image.open(BytesIO(b64decode(basic['qr_image'].split(',')[1]))) as image:
-        image.convert('RGB').save(png, 'PNG', compress_level=0)
-    same_qr = 'data:image/png;base64,' + b64encode(png.getvalue()).decode()
-    assert same_qr != basic['qr_image']
-    for field, value, amount in [('qr_image', same_qr, 'cny_fen'), ('payment_link', same_link, 'usd_cents')]:
-        for product in (pro, basic):
-            before = dict(product)
-            product[field] = value
-            if product is basic:
-                product[amount] += 100
-            response = a.put(A + '/settings', json=initial)
-            assert response.status_code == 409
-            assert response.json()['detail']['code'] == 'billing_config_invalid'
-            product.update(before)
-    assert ok(a.get(A + '/settings'))['revision'] == initial['revision']
-    # Re-encoding at the same price remains supported.
-    basic.update(qr_image=same_qr, payment_link=same_link)
-    assert ok(a.put(A + '/settings', json=initial))['revision'] == initial['revision'] + 1
+def test_manual_collection_reuses_plain_images_for_all_prices():
+    buyer, admin = signed_in('customer'), signed_in('admin')
+    config = ok(admin.get(A + '/settings'))
+    png, jpeg = _manual_image(), _manual_image('JPEG')
+    for plan in config['products']:
+        plan.update(qr_image=png, stripe_qr_image=jpeg)
+    ok(admin.put(A + '/settings', json=config))
+    assert ok(admin.get(A + '/settings'))['products'] == config['products']
+    prices = {p['code']: p for p in config['products']}
+    for channel, image, amount in [('alipay', png, 'cny_fen'), ('stripe', jpeg, 'usd_cents')]:
+        basic = ok(order(buyer, draft(buyer), 'basic', channel))
+        project = ok(act(buyer, basic, 'declare'))['project_id']
+        topup = ok(order(buyer, project, 'topup', channel))
+        assert basic['qr_image'] == topup['qr_image'] == image
+        assert basic['amount_minor'] == prices['basic'][amount]
+        assert topup['amount_minor'] == prices['topup'][amount]
+        assert basic['amount_minor'] != topup['amount_minor']
+        ok(act(admin, basic, 'verify', True, transaction_id='test-' + channel))
+
+
+def test_manual_image_errors_reject_only_invalid_files_and_do_not_save_partial_settings():
+    admin = signed_in('admin')
+    config = ok(admin.get(A + '/settings'))
+    original = ok(admin.get(A + '/settings'))
+    config['products'][0].update(qr_image=_manual_image(), usd_cents=2350)
+    invalid = [
+        'data:image/png;base64,bm90LWEtcXI=', 'data:image/png;base64,%%%',
+        'https://example.invalid/image.png', _manual_image('GIF'), _manual_image()[:-60],
+        _manual_image(size=(3001, 3000)),
+    ]
+    for field in ('qr_image', 'stripe_qr_image'):
+        for image in invalid:
+            config['products'][1][field] = image
+            response = admin.put(A + '/settings', json=config)
+            assert response.status_code == 422
+            assert response.json()['detail']['code'] == 'billing_image_invalid'
+        config['products'][1][field] = None
+    assert ok(admin.get(A + '/settings')) == original
 
 
 def test_admin_search_uses_body_and_old_filter_does_not_reach_access_log():
@@ -971,18 +1056,23 @@ def test_admin_search_uses_body_and_old_filter_does_not_reach_access_log():
     assert scope_query == [b'']
 
 
-def test_buyer_order_summary_omits_image_and_reports_project_freeze_without_revoking_grant():
+@pytest.mark.parametrize('channel,field,destination', [
+    ('alipay', 'qr_image', 'https://qr.alipay.com/synthetic-status'),
+    ('stripe', 'stripe_qr_image', 'https://buy.stripe.com/test_SyntheticStatus'),
+])
+def test_buyer_order_summary_omits_image_and_reports_project_freeze_without_revoking_grant(channel, field, destination):
     from app.adapters.payment_gateways import qr_data_url
 
     buyer, admin = signed_in('customer'), signed_in('admin')
     settings = ok(admin.get(A + '/settings'))
     product = next(p for p in settings['products'] if p['code'] == 'basic')
-    product['qr_image'] = qr_data_url('https://qr.alipay.com/synthetic-status')
+    product[field] = qr_data_url(destination)
     ok(admin.put(A + '/settings', json=settings))
-    item = ok(order(buyer, draft(buyer)))
-    assert item['qr_image']
+    item = ok(order(buyer, draft(buyer), channel=channel))
+    assert item['qr_image'] == product[field] and item['payment_url'] is None
     summary_url = f"{B}/orders/{item['id']}?summary=true"
     assert ok(buyer.get(summary_url)) == item | {'qr_image': None}
+    assert ok(buyer.get(B + '/orders'))['items'][0]['qr_image'] is None
     activated = ok(act(buyer, item, 'declare'))
     assert activated['project_frozen'] is False
     pid = activated['project_id']

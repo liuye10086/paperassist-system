@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from alembic import command
 
+from app.adapters.payment_gateways import qr_data_url
 from app.api import billing
 from app.db.database import alembic_config, database_connection, migration_connection
 from app.domain.billing import payments
@@ -83,10 +84,14 @@ def test_switch_to_real_payment_protects_new_orders_and_keeps_grants(manual_laun
     config = ok(admin.get(A + '/settings'))
     assert all('basic' in ch['placeholder_products'] for ch in config['channels'])
     basic = next(p for p in config['products'] if p['code'] == 'basic')
-    basic['payment_link'] = 'https://buy.stripe.com/OfflineOnlyNotARealLink'
+    basic['stripe_qr_image'] = 'data:image/png;base64,bm90LWEtcG5n'
+    assert admin.put(A + '/settings', json=config).status_code == 422
+    assert ok(buyer.get(f"{B}/orders/{unpaid['id']}"))['can_pay']
+    basic['stripe_qr_image'] = qr_data_url('https://buy.stripe.com/test_OfflineOnly')
     ok(admin.put(A + '/settings', json=config))
     cat = ok(buyer.get(B + '/catalog'))
     assert all('basic' not in c['placeholder_products'] for c in cat['channels'])
+    assert all(set(c['placeholder_products']) == {'pro', 'topup'} for c in cat['channels'])
     assert ok(buyer.get(f"{B}/orders/{unpaid['id']}"))['payment_status'] == 'expired'
     assert act(buyer, unpaid, 'declare').status_code == 409
     assert act(admin, unpaid, 'verify', True, transaction_id='expired').status_code == 409
@@ -96,8 +101,10 @@ def test_switch_to_real_payment_protects_new_orders_and_keeps_grants(manual_laun
     assert buyer.post(B + '/orders', json=dict(draft_id=target, product='basic', channel='stripe',
                                                placeholder=True), headers={'Idempotency-Key': 'forged'}).status_code == 422
     live = ok(order(buyer, target, 'basic', 'stripe'))
-    assert not live['test'] and not live['placeholder'] and live['payment_url'].startswith(basic['payment_link'])
-    assert ok(act(buyer, live, 'declare'))['payment_status'] == 'pending'
+    assert not live['test'] and not live['placeholder'] and live['mode'] == 'manual'
+    assert live['payment_url'] is None and live['qr_image'] == basic['stripe_qr_image']
+    declared = ok(act(buyer, live, 'declare'))
+    assert declared['payment_status'] == 'pending' and declared['qr_image'] is None
     assert ok(act(admin, old, 'verify', True, transaction_id='offline-id'))['project_id'] == pending['project_id']
     ok(act(admin, live, 'verify', True, transaction_id='offline-id'))
     assert ok(buyer.get(f"{B}/orders/{live['id']}"))['transaction_id'] == 'offline-id'

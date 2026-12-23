@@ -11,6 +11,7 @@ from app.domain.account_deletion import DELETED_ACTOR_ID
 from app.domain.research_intake.service import request_key
 from .catalog import (
     LIMIT,
+    QR_FIELDS,
     audit,
     checkout_environment,
     conflict,
@@ -295,16 +296,12 @@ def new_order(db, owner, data, key):
         raise StorageError('billing_manual_limit', '已有两笔待核销订单，请等待核销或使用自动支付。', 409)
     identifier = ''.join(choice('23456789ABCDEFGHJKLMNPQRSTUVWXYZ') for _ in range(16))
     stripe = data.channel == 'stripe'
-    link = qr = None
-    if manual and stripe and product['payment_link']:
-        link = gateways.stripe_payment_link(product['payment_link'], identifier, env)
-    if manual and not stripe:
-        qr = product['qr_image']
+    qr = product[QR_FIELDS[data.channel]] if manual else None
     row = db.execute(
         """INSERT INTO billing_orders(id,user_id,request_key,draft_id,project_id,project_name,
         project_type,product,channel,mode,environment,currency,amount_minor,grant_micro_usd,
-        payment_url,qr_image,next_check_at,checkout_expires_at)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+        qr_image,next_check_at,checkout_expires_at)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
         CASE WHEN %s THEN NULL ELSE now()+interval '2 minutes' END,
         CASE WHEN %s THEN date_trunc('second',now())+make_interval(mins => %s) END) RETURNING *""",
         (
@@ -322,7 +319,6 @@ def new_order(db, owner, data, key):
             'USD' if stripe else 'CNY',
             product['usd_cents' if stripe else 'cny_fen'],
             product['grant_micro_usd'],
-            link,
             qr,
             manual,
             not manual and not stripe,

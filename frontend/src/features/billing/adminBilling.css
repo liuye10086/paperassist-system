@@ -120,7 +120,9 @@
 .admin-billing .admin-billing-channels h3 { margin: 0; }
 .admin-billing-channels .billing-facts > div { grid-template-columns: minmax(0, 1fr) fit-content(50%); font-variant-numeric: tabular-nums; }
 .admin-billing-product legend { padding-inline: 6px; font-size: 17px; color: var(--primary); font-weight: 600; }
+.admin-billing-qr { display: grid; gap: 8px; min-width: 0; border-top: 1px solid var(--border); padding-top: 12px; }
 .admin-billing-qr img { width: min(100%, 120px); height: auto; display: block; }
+.admin-billing-qr button { max-width: 100%; white-space: normal; }
 .admin-billing .admin-billing-users { display: flex; flex-wrap: wrap; gap: 8px; }
 .admin-billing-users button { padding: 6px 12px; min-height: 36px; max-width: 100%; }
 .admin-billing-users button > span:first-child { min-width: 0; }

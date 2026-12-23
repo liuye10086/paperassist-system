@@ -1,5 +1,6 @@
 """Opt-in Edge + built SPA + real FastAPI + isolated PostgreSQL. No external payment navigation."""
 
+import base64
 import hashlib
 import io
 import os
@@ -87,6 +88,7 @@ def login(browser, url, role, width=1366):
         '**/*', lambda route: route.continue_() if route.request.url.startswith(url + '/') else route.abort()
     )
     page.goto(url)
+    btn(page, '密码登录').click()
     page.locator('input[name=email]').fill(role + '@billing.example')
     page.locator('input[name=password]').fill(PASSWORD)
     page.locator('input[name=password]').press('Enter')
@@ -170,9 +172,7 @@ def pay(p, channel, plan, tag):
     method(p, channel, plan)
     btn(p, '继续支付').click()
     expect(btn(p, '我已付款')).to_be_visible(timeout=10000)
-    expect(p.locator('body')).to_contain_text(
-        '测试占位图，不可扫码' if channel == 'alipay' else 'Stripe 收款链接尚未配置'
-    )
+    expect(p.locator('body')).to_contain_text('测试占位图，不可扫码')
     assert not p.locator('.billing-pay-link').count()
     capture(p, 'bill-' + tag)
     return parse_qs(urlsplit(p.url).fragment)['id'][0]
@@ -181,7 +181,7 @@ def pay(p, channel, plan, tag):
 def declare(p):
     btn(p, '我已付款').click()
     bal = p.locator('.billing-balance')
-    expect(bal).to_contain_text('已开通，待核销', timeout=15000)
+    expect(bal).to_contain_text('项目已可用，付款核对中', timeout=15000)
     expect(bal).to_contain_text('100%')
     return p.url
 
@@ -207,7 +207,7 @@ def lost_declaration(page, url, number):
     capture(page, 'manual-declare-offline')
     page.unroute(order_url)
     btn(page, '重试').click()
-    expect(page.locator('.billing-balance')).to_contain_text('已开通，待核销', timeout=15000)
+    expect(page.locator('.billing-balance')).to_contain_text('项目已可用，付款核对中', timeout=15000)
     expect(page.locator('.billing-balance')).to_contain_text('100%')
     assert granted == [project_id(page.url)]
     assert len(page.request.get(url + '/api/v1/projects').json()) == 1
@@ -274,7 +274,7 @@ def purchase(b, url, role, kind, plan, channel, width):
         )
         btn(p, '追加额度').click()
         expect(btn(p, '继续支付')).to_be_disabled()
-        expect(p.locator('body')).to_contain_text('已有 2 笔待核销订单')
+        expect(p.locator('body')).to_contain_text('有订单正在核对，人工支付暂不可用。')
         capture(p, 'limit-' + tag)
         print('passed', role, kind, plan, channel, width, num, extra)
         return next(row for row in selected if row['id'] == num)
@@ -295,7 +295,7 @@ def freeze_cycle(p, c, item, url):
     expect(c.locator('.billing-facts').first).to_contain_text('LOCAL-' + num)
     capture(c, 'customer-reference')
     btn(c, '进入项目').click()
-    expect(c.locator('.billing-balance')).to_contain_text('已开通，待核销')
+    expect(c.locator('.billing-balance')).to_contain_text('项目已可用，付款核对中')
     receipt = 'LOCAL-' + num
     p.locator('.admin-billing input[name=q]').fill(receipt)
     with p.expect_response(lambda r: urlsplit(r.url).path.endswith('/billing/orders/search')) as matched:
@@ -549,6 +549,59 @@ def automatic_return(browser, url, admin, monkeypatch):
             settled = buyer.request.get(f'{buyer_orders}/{topup}').json()
             assert settled['grant_status'] == 'granted' and settled['project_id'] == final['project_id']
         buyer.context.close()
+
+
+def test_manual_stripe_qr_upload_and_mobile_checkout(local_site):
+    """Reuse images at different prices, reload and check each customer's actual checkout."""
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            channel='msedge', headless=True, args=['--disable-background-networking']
+        )
+        try:
+            admin = login(browser, local_site, 'admin')
+            btn(admin, '付费管理').click()
+            btn(admin, '套餐与收款设置').click()
+            settings = admin.locator('.admin-billing-products')
+            expect(settings.locator('input[type=file]')).to_have_count(6)
+            expect(settings.locator('input[type=url]')).to_have_count(0)
+            stripe = gateway.qr_data_url('https://example.invalid/offline-stripe')
+            alipay = gateway.qr_data_url('https://example.invalid/offline-alipay')
+            for plan in ('Basic', 'Pro', '追加额度'):
+                for label, image in [('Stripe 收款图片', stripe), ('支付宝收款图片', alipay)]:
+                    admin.get_by_label(f'{plan} {label}', exact=True).set_input_files({
+                        'name': 'qr.png', 'mimeType': 'image/png', 'buffer': base64.b64decode(image.split(',')[1]),
+                    })
+                    expect(admin.get_by_alt_text(f'{plan} {label}预览')).to_have_attribute('src', image)
+            with admin.expect_response(lambda r: r.request.method == 'PUT' and r.url.endswith('/billing/settings')) as saved:
+                btn(admin, '保存收款设置').click()
+            assert saved.value.ok
+            assert 'payment_link' not in saved.value.request.post_data_json['products'][0]
+            admin.reload()
+            btn(admin, '付费管理').click()
+            btn(admin, '套餐与收款设置').click()
+            for plan in ('Basic', 'Pro', '追加额度'):
+                expect(admin.get_by_alt_text(f'{plan} Stripe 收款图片预览')).to_have_attribute('src', stripe)
+                expect(admin.get_by_alt_text(f'{plan} 支付宝收款图片预览')).to_have_attribute('src', alipay)
+            capture(admin, 'admin-dual-qr')
+            buyer = login(browser, local_site, 'buyer1', 390)
+            create(buyer, 'research', '双渠道固定码验收')
+            method(buyer, 'stripe', 'pro')
+            btn(buyer, '继续支付').click()
+            expect(buyer.get_by_alt_text('Stripe 付款二维码')).to_have_attribute('src', stripe)
+            expect(buyer.locator('.billing-pay-link')).to_have_count(0)
+            capture(buyer, 'mobile-stripe-qr')
+            buyer.reload()
+            expect(buyer.get_by_alt_text('Stripe 付款二维码')).to_have_attribute('src', stripe)
+            declare(buyer)
+            other = login(browser, local_site, 'buyer2')
+            create(other, 'research', '支付宝固定码验收')
+            method(other, 'alipay', 'pro')
+            btn(other, '继续支付').click()
+            expect(other.get_by_alt_text('支付宝付款二维码')).to_have_attribute('src', alipay)
+            expect(other.locator('.billing-pay-link')).to_have_count(0)
+            declare(other)
+        finally:
+            browser.close()
 
 
 def test_browser_billing(local_site, monkeypatch):

@@ -61,7 +61,7 @@ class Price(Input):
     cny_fen: Amount
     grant_micro_usd: int = Field(gt=0, le=1_000_000_000_000)
     qr_image: str | None = Field(default=None, max_length=700_000)
-    payment_link: str | None = Field(default=None, max_length=2048)
+    stripe_qr_image: str | None = Field(default=None, max_length=700_000)
 
 
 class ChannelSettings(Input):

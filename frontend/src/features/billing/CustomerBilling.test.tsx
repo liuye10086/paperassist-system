@@ -150,7 +150,7 @@ it.each([false, true])('recovers the active order after concurrent checkout with
 
 const summaryUrl = '/orders/o1?summary=true'
 const qr = 'data:image/png;base64,dGVzdA=='
-const manualLink = { ...order, channel: 'stripe', currency: 'USD', amount_minor: 2900, payment_url: 'https://buy.stripe.com/test' }
+const stripeQr = { ...order, channel: 'stripe', currency: 'USD', amount_minor: 2900, qr_image: 'data:image/jpeg;base64,c3RyaXBl' }
 
 const placeholderChannels = channels.map(item => ({ ...item, test: false, placeholder_products: ['pro', 'topup'] }))
 const placeholderOrder = { ...order, test: false, placeholder: true }
@@ -179,7 +179,7 @@ it('uses per-product placeholder flags without changing the order request or the
 it.each(['alipay', 'stripe'])('opens a placeholder %s order and grants access with a single declaration', async channel => {
   const topup = channel === 'stripe'
   const record = topup ? { ...placeholderOrder, channel, currency: 'USD', product: 'topup', amount_minor: 1000,
-    draft_id: null, project_id: 'p1', payment_url: manualLink.payment_url } : { ...placeholderOrder, qr_image: qr }
+    draft_id: null, project_id: 'p1', payment_url: 'https://buy.stripe.com/test', qr_image: stripeQr.qr_image } : { ...placeholderOrder, qr_image: qr }
   const fetch = mount(topup ? '#billing=topup&id=p1' : '#billing=draft&id=d1', url => {
     if (url === '/catalog') return Response.json({ ...catalog, channels: placeholderChannels })
     if (url === '/orders' || url === '/orders/o1') return Response.json(record)
@@ -189,7 +189,7 @@ it.each(['alipay', 'stripe'])('opens a placeholder %s order and grants access wi
   if (topup) fireEvent.click(screen.getByRole('radio', { name: 'Stripe' }))
   click('继续支付')
   const reference = await screen.findByText(order.number)
-  expect(screen.getByText(topup ? /Stripe 占位入口.*不会跳转/ : /支付宝占位图.*不可扫码/)).toBeTruthy()
+  expect(screen.getByText(topup ? /Stripe 占位图.*不可扫码/ : /支付宝占位图.*不可扫码/)).toBeTruthy()
   expect(screen.getByText(/无需转账.*不会扣款/)).toBeTruthy()
   expect(screen.getByText(topup ? /点击“我已付款”即可追加额度/ : /点击“我已付款”即可开通项目/)).toBeTruthy()
   expect(reference.closest('.billing-page')?.querySelector('a[href], img')).toBeNull()
@@ -288,10 +288,24 @@ it.each(['pending', 'verified', 'review', 'rejected', 'cancelled'])('keeps a %s 
   expect(reference.closest('.billing-page')?.textContent?.replaceAll(project.name, '')).not.toMatch(/[\u3400-\u9fff]/)
 })
 
-it('never infers a placeholder from an incomplete live checkout', async () => {
-  mount('#billing=order&id=o1', url => url === '/orders/o1' ? Response.json({ ...order, test: false }) : undefined)
+it.each(['alipay', 'stripe'])('never uses a link or infers a placeholder for a missing live manual %s QR code', async channel => {
+  const payment_url = channel === 'stripe' ? 'https://buy.stripe.com/test' : 'https://qr.alipay.com/test'
+  mount('#billing=order&id=o1', url => url === '/orders/o1' ? Response.json({ ...order, channel, payment_url, test: false }) : undefined)
   await screen.findByText(/暂时无法获取支付信息/)
   expect(screen.queryByText(/占位|无需转账/)).toBeNull()
+  expect(screen.queryByRole('link')).toBeNull()
+})
+
+it.each(['alipay', 'stripe'])('shows only the %s QR code on a manual order even when a URL is present', async channel => {
+  const record = channel === 'stripe' ? { ...stripeQr, payment_url: 'https://buy.stripe.com/test' }
+    : { ...order, qr_image: qr, payment_url: 'https://qr.alipay.com/test' }
+  mount('#billing=order&id=o1', url => url === '/orders/o1' ? Response.json({ ...record, test: false }) : undefined)
+  const image = await screen.findByAltText(channel === 'stripe' ? 'Stripe 付款二维码' : '支付宝付款二维码')
+  expect(image.getAttribute('src')).toBe(record.qr_image)
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(button('我已付款')).toBeTruthy()
+  act(() => setLocale('en'))
+  expect(image.getAttribute('alt')).toBe(channel === 'stripe' ? 'Stripe payment QR code' : 'Alipay payment QR code')
 })
 
 it('keeps placeholder polling lightweight and withdraws activation on a suspended order', async () => {
@@ -314,16 +328,15 @@ it('keeps placeholder polling lightweight and withdraws activation on a suspende
 })
 
 it.each(['stripe', 'alipay'])('refreshes a manual %s order with light reads, keeping only an unchanged checkout', async channel => {
-  const original = channel === 'stripe' ? manualLink : { ...order, qr_image: qr }
+  const original = channel === 'stripe' ? stripeQr : { ...order, qr_image: qr }
   const newQr = 'data:image/png;base64,YWJj'
-  const lookup = () => channel === 'stripe' ? screen.queryByRole('link', { name: /Stripe/ }) : screen.queryByAltText('支付宝付款二维码')
+  const lookup = () => screen.queryByAltText(channel === 'stripe' ? 'Stripe 付款二维码' : '支付宝付款二维码')
   let full = 0
   let light = 0
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
     const fetch = mount('#billing=order&id=o1', url => {
-      if (url === '/orders/o1') return Response.json(++full === 1 ? original : channel === 'stripe'
-        ? { ...manualLink, payment_url: 'https://buy.stripe.com/restored' } : { ...order, qr_image: newQr })
+      if (url === '/orders/o1') return Response.json(++full === 1 ? original : { ...original, qr_image: newQr })
       if (url === summaryUrl) return Response.json({ ...original, payment_url: null, qr_image: null, can_pay: ++light !== 2 })
     })
     await act(async () => {})
@@ -338,28 +351,30 @@ it.each(['stripe', 'alipay'])('refreshes a manual %s order with light reads, kee
     expect(screen.queryByRole('button', { name: '我已付款' })).toBeNull()
     await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
     expect([light, full]).toEqual([3, 2])
-    expect(lookup()?.getAttribute(channel === 'stripe' ? 'href' : 'src')).toBe(channel === 'stripe' ? 'https://buy.stripe.com/restored' : newQr)
+    expect(lookup()?.getAttribute('src')).toBe(newQr)
     expect(button('我已付款')).toBeTruthy()
     expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
   } finally { vi.useRealTimers() }
 })
 
-it('backfills missing manual checkout materials without repeatedly loading a placeholder', async () => {
+it.each(['alipay', 'stripe'])('backfills a missing manual %s QR code without repeatedly loading a test placeholder', async channel => {
+  const original = channel === 'stripe' ? { ...stripeQr, qr_image: null, payment_url: 'https://buy.stripe.com/test' } : order
   let full = 0
   let light = 0
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
     mount('#billing=order&id=o1', url => {
-      if (url === '/orders/o1') return Response.json(++full < 3 ? order : { ...order, qr_image: qr })
-      if (url === summaryUrl) { light++; return Response.json(order) }
+      if (url === '/orders/o1') return Response.json(++full < 3 ? original : { ...original, qr_image: qr })
+      if (url === summaryUrl) { light++; return Response.json({ ...original, payment_url: null }) }
     })
     await act(async () => {})
     await act(async () => { await vi.advanceTimersByTimeAsync(24000) })
     expect([light, full]).toEqual([4, 2])
     expect(screen.getByText('测试占位图，不可扫码')).toBeTruthy()
+    expect(screen.queryByRole('link')).toBeNull()
     await act(async () => { fireEvent.focus(window) })
     expect([light, full]).toEqual([5, 3])
-    expect(screen.getByAltText('支付宝付款二维码')).toBeTruthy()
+    expect(screen.getByAltText(channel === 'stripe' ? 'Stripe 付款二维码' : '支付宝付款二维码')).toBeTruthy()
   } finally { vi.useRealTimers() }
 })
 
@@ -393,28 +408,28 @@ it('suspends manual reads when hidden and blocks the old QR until a visible read
   } finally { vi.useRealTimers() }
 })
 
-it('withdraws a stale manual link on refocus and keeps it unavailable on a failed or mismatched read', async () => {
+it('withdraws a stale Stripe QR code on refocus and keeps it unavailable on a failed or mismatched read', async () => {
   let finish!: (value: Response) => void
   let checks = 0
   const fetch = mount('#billing=order&id=o1', url => {
-    if (url === '/orders/o1') return Response.json(manualLink)
+    if (url === '/orders/o1') return Response.json(stripeQr)
     if (url === summaryUrl) {
       if (++checks === 1) return new Promise<Response>(resolve => { finish = resolve })
       if (checks === 2) throw new TypeError('offline')
-      return Response.json({ ...manualLink, payment_url: null, can_pay: false })
+      return Response.json({ ...stripeQr, qr_image: null, can_pay: false })
     }
   })
-  await screen.findByRole('link', { name: /Stripe/ })
+  await screen.findByAltText('Stripe 付款二维码')
   fireEvent.focus(window)
   expect(checks).toBe(1)
-  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.queryByAltText('Stripe 付款二维码')).toBeNull()
   expect(screen.queryByRole('button', { name: /取消订单|我已付款/ })).toBeNull()
-  await act(async () => { finish(Response.json({ ...manualLink, id: 'another-order' })) })
+  await act(async () => { finish(Response.json({ ...stripeQr, id: 'another-order' })) })
   expect(button('重试')).toBeTruthy()
-  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.queryByAltText('Stripe 付款二维码')).toBeNull()
   await act(async () => { fireEvent.focus(window) })
   expect(screen.getByText('收款状态').nextElementSibling?.textContent).toBe('支付结果待查')
-  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.queryByAltText('Stripe 付款二维码')).toBeNull()
   expect(screen.queryByRole('button', { name: /取消订单|我已付款/ })).toBeNull()
   await act(async () => { fireEvent.focus(window) })
   expect(button('已经付款，提交核查')).toBeTruthy()
@@ -499,16 +514,16 @@ it.each(['declare', 'cancel'])('hides manual payment and cancel controls after a
 })
 
 it('keeps an uncertain manual declaration separate from payment after an unpaid read and a reload', async () => {
-  const stripe = { ...order, channel: 'stripe', currency: 'USD', amount_minor: 2900, payment_url: 'https://buy.stripe.com/test' }
+  const stripe = stripeQr
   const fetch = mount('#billing=order&id=o1', url => {
     if (url === '/orders/o1') return Response.json(stripe)
     if (url === '/orders/o1/declare') throw new TypeError('offline')
   })
-  await screen.findByRole('link', { name: /Stripe/ })
+  await screen.findByAltText('Stripe 付款二维码')
   click('我已付款')
   await waitFor(() => expect(fetch.mock.calls.filter(([url]) => url === billing + '/orders/o1')).toHaveLength(2))
   await screen.findByRole('button', { name: '重新申报已付款' })
-  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.queryByAltText('Stripe 付款二维码')).toBeNull()
   expect(screen.queryByRole('button', { name: /取消订单/ })).toBeNull()
   cleanup()
   const retry = mount('#billing=order&id=o1', url => {
@@ -517,7 +532,7 @@ it('keeps an uncertain manual declaration separate from payment after an unpaid 
   })
   const resubmit = await screen.findByRole('button', { name: '重新申报已付款' })
   expect(screen.getByText(/未查到付款申报.*请勿重复付款/)).toBeTruthy()
-  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.queryByAltText('Stripe 付款二维码')).toBeNull()
   expect(screen.queryByRole('button', { name: /取消订单/ })).toBeNull()
   fireEvent.click(resubmit)
   await waitFor(() => expect(window.location.hash).toBe('#customer-project=p1&step=upload'))
@@ -636,7 +651,7 @@ it('keeps the original automatic session on hold during a provider outage and re
   expect(screen.getByText('暂时无法核实支付结果，请查询原订单。请勿重复付款。')).toBeTruthy()
   expect(screen.queryByText('应付金额')).toBeNull()
   expect(screen.queryByRole('link')).toBeNull()
-  expect(screen.queryByAltText('支付宝付款二维码')).toBeNull()
+  expect(screen.queryByAltText(/付款二维码/)).toBeNull()
   expect(screen.queryByRole('button', { name: /取消订单|已付款|返回原草稿|重新选择|继续开通|进入项目/ })).toBeNull()
   act(() => setLocale('en'))
   expect(screen.getByText('Payment status').nextElementSibling?.textContent).toBe('Payment check pending')
@@ -725,7 +740,7 @@ it('only offers status checks for a submitted payment in both languages, even wi
   await screen.findByText(/付款已提交，正在等待支付平台确认。请勿重复付款/)
   expect(screen.getByText('收款状态').nextElementSibling?.textContent).toBe('支付处理中')
   expect(screen.queryByRole('link')).toBeNull()
-  expect(screen.queryByAltText('支付宝付款二维码')).toBeNull()
+  expect(screen.queryByAltText(/付款二维码/)).toBeNull()
   expect(screen.queryByRole('button', { name: /取消订单|我已付款|提交核查|返回原草稿|重新选择|继续开通|进入项目/ })).toBeNull()
   act(() => setLocale('en'))
   expect(screen.getByText('Payment status').nextElementSibling?.textContent).toBe('Payment processing')

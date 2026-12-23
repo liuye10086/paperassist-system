@@ -169,9 +169,7 @@ def _declare(db, order, actor, transaction):
     allowed = ('live', 'placeholder') if db.config.environment == 'production' else ('test',)
     if order['environment'] not in allowed:
         raise unavailable()
-    if order['environment'] == 'live' and not (
-        order['qr_image'] if order['channel'] == 'alipay' else order['payment_url']
-    ):
+    if order['environment'] == 'live' and not order['qr_image']:
         raise unavailable()
     if transaction:
         _reference(db, order, transaction, actor)

@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 from fastapi.testclient import TestClient
 
+from app.adapters.payment_gateways import qr_data_url
 from app.db.database import database_connection
 from app.domain.billing import payments
 from app.main import app
@@ -109,6 +110,23 @@ def assert_one_grant(customer, admin, item):
     assert len(ok(customer.get(P))) == 1
     assert sum(row['verified_minor'] for row in ok(admin.get(A + '/stats'))['sales']) == 0
     return current
+
+
+def test_stripe_automatic_checkout_does_not_use_or_replace_a_manual_qr_snapshot(network):
+    customer, admin = signed_in('customer'), signed_in('admin')
+    settings = ok(admin.get(A + '/settings'))
+    basic = next(row for row in settings['products'] if row['code'] == 'basic')
+    basic['stripe_qr_image'] = qr_data_url('https://buy.stripe.com/test_ManualOnly')
+    settings = ok(admin.put(A + '/settings', json=settings))
+    manual = ok(order(customer, draft(customer), 'basic', 'stripe'))
+    assert manual['qr_image'] == basic['stripe_qr_image'] and manual['payment_url'] is None
+    assert not network[0]
+
+    next(row for row in settings['channels'] if row['code'] == 'stripe')['mode'] = 'automatic'
+    ok(admin.put(A + '/settings', json=settings))
+    automatic_item = stripe_order(customer, network)
+    assert automatic_item['mode'] == 'automatic' and not automatic_item['qr_image']
+    assert read_order(customer, manual) == manual
 
 
 def test_stripe_signed_delayed_success_survives_switch_to_manual_and_concurrent_replay(network, caplog):

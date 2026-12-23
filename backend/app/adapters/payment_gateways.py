@@ -130,22 +130,20 @@ def gateway_configured(channel: str, environment: str) -> bool:
     return True
 
 
-def stripe_payment_link(url: str, reference: str, environment: str) -> str:
-    """Only allow a standard Payment Link for the selected mode and an opaque reference."""
+def stripe_qr_destination(url: str, environment: str) -> str:
+    """Validate a fixed Stripe QR target and identify the charge independently of attribution."""
     try:
         parsed = urlsplit(url)
         params = parse_qsl(parsed.query, strict_parsing=True, errors='strict', max_num_fields=12)
     except ValueError:
         raise GatewayError('invalid_payment_link') from None
     path = r'/test_[A-Za-z0-9]+' if environment == 'test' else r'/[A-Za-z0-9]+'
-    allowed = {'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'client_reference_id'}
+    allowed = {'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'client_reference_id', 'locale'}
     if (environment not in ('test', 'live') or parsed.scheme != 'https' or parsed.netloc != 'buy.stripe.com'
             or not _matches(path, parsed.path) or re.search(r'[\x00-\x20#\\]', url)
-            or not _matches(r'[a-zA-Z0-9_-]{1,200}', reference) or any(key not in allowed for key, _ in params)):
+            or any(key not in allowed for key, _ in params)):
         raise GatewayError('invalid_payment_link')
-    query = [(key, val) for key, val in params if key != 'client_reference_id']
-    query.append(('client_reference_id', reference))
-    return parsed._replace(query=urlencode(query)).geturl()
+    return parsed.path
 
 
 def _check_order(order: Order) -> None:

@@ -1,53 +1,75 @@
 import ActionToast from '../../shared/components/ActionToast'
 import { useState } from 'react'
 import { useI18n } from '../../shared/i18n'
+import LocalizedFilePicker from '../files/LocalizedFilePicker'
 import { useOperationsRead } from '../operations/operationsApi'
 import useDraftLeaveGuard from '../projects/useDraftLeaveGuard'
 import { IntakeError } from '../research-intake/api'
 import { adminBase, useBillingAction } from './api'
-import { channelNames, modeNames, productNames, type Mode } from './contracts'
+import { channelNames, modeNames, productNames, type ChannelCode, type Mode } from './contracts'
 import { minorUnits, priceLabels, type AdminProps, type Price, type Settings } from './adminContracts'
 import { ReadResult } from './OrderDetails'
 import { AccountAudit } from './AdminOrders'
 
 type SetupProduct = Settings['products'][number]
-type ProductInput = { usd: string; cny: string; grant: string; qr_image: string | null; payment_link: string }
+type ProductInput = Pick<SetupProduct, 'qr_image' | 'stripe_qr_image'> & { usd: string; cny: string; grant: string }
 type SetupDraft = { base: Settings; products: ProductInput[]; channels: Settings['channels'] }
 
 function editProduct(product: SetupProduct): ProductInput {
   return {
     usd: String(product.usd_cents / 100), cny: String(product.cny_fen / 100),
     grant: String(product.grant_micro_usd / 1_000_000),
-    qr_image: product.qr_image, payment_link: product.payment_link ?? '',
+    qr_image: product.qr_image, stripe_qr_image: product.stripe_qr_image,
   }
 }
 
 function prepareProduct(value: ProductInput, original: SetupProduct) {
   return {
     code: original.code, cny_fen: minorUnits(value.cny, 2), usd_cents: minorUnits(value.usd, 2),
-    grant_micro_usd: minorUnits(value.grant, 6), qr_image: value.qr_image, payment_link: value.payment_link.trim() || null,
+    grant_micro_usd: minorUnits(value.grant, 6), qr_image: value.qr_image, stripe_qr_image: value.stripe_qr_image,
   }
 }
 
-function FixedProduct({ original, value, change, reading }: {
-  original: SetupProduct; value: ProductInput; change: (value: Partial<ProductInput>) => void; reading: (busy: boolean) => void
+function FixedQr({ plan, channel, image, change, reading }: {
+  plan: string; channel: ChannelCode; image: string | null; change: (image: string | null) => void; reading: (busy: boolean) => void
 }) {
   const { t } = useI18n()
   const [error, setError] = useState('')
-  const plan = t(productNames[original.code])
+  const [loading, setLoading] = useState(false)
+  const imageName = t(channel === 'stripe' ? 'Stripe 收款图片' : '支付宝收款图片')
+  const label = plan + ' ' + imageName
   function upload(file: File) {
     setError('')
     if (!['image/png', 'image/jpeg'].includes(file.type) || !file.size || file.size > 512 * 1024) {
       setError('请选择不超过 512 KB 的 PNG 或 JPEG 图片。')
       return
     }
-    reading(true)
     const reader = new FileReader()
-    reader.onload = () => change({ qr_image: String(reader.result) })
+    reading(true)
+    setLoading(true)
+    reader.onload = () => change(String(reader.result))
     reader.onerror = () => setError('无法读取图片，请重试。')
-    reader.onloadend = () => reading(false)
+    reader.onloadend = () => { setLoading(false); reading(false) }
     reader.readAsDataURL(file)
   }
+  return <div className="admin-billing-qr" aria-busy={loading}>
+    <div className="billing-row">
+      <LocalizedFilePicker label={label} accept="image/png,image/jpeg" disabled={loading}
+        buttonLabel={t(image ? '更换 {image}' : '上传 {image}', { image: imageName })}
+        onSelect={files => { if (files[0]) upload(files[0]) }} />
+      {image && <button type="button" className="button-quiet" disabled={loading} aria-label={t('清除 {image}', { image: label })}
+        onClick={() => { setError(''); change(null) }}>{t('清除图片')}</button>}
+    </div>
+    {image && <img src={image} alt={t('{image}预览', { image: label })} />}
+    {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
+  </div>
+}
+
+function FixedProduct({ original, value, change, reading }: {
+  original: SetupProduct; value: ProductInput; change: (value: Partial<ProductInput>) => void; reading: (busy: boolean) => void
+}) {
+  const { t } = useI18n()
+  const plan = t(productNames[original.code])
   return <fieldset className="admin-billing-product">
     <legend>{plan}</legend>
     <label>{t('{plan} Stripe 价格（美元）', { plan })}
@@ -56,22 +78,8 @@ function FixedProduct({ original, value, change, reading }: {
       <input inputMode="decimal" required value={value.cny} onChange={event => change({ cny: event.target.value })} /></label>
     <label>{t('{plan} 项目额度（美元）', { plan })}
       <input inputMode="decimal" required value={value.grant} onChange={event => change({ grant: event.target.value })} /></label>
-    <label>{t('{plan} Stripe 收款链接', { plan })}
-      <input type="url" autoComplete="off" placeholder={t('暂未配置')} value={value.payment_link}
-        onChange={event => change({ payment_link: event.target.value })} /></label>
-    <label>{t('{plan} 支付宝固定码', { plan })}
-      <input type="file" accept="image/png,image/jpeg" onChange={event => {
-        const file = event.target.files?.[0]
-        event.target.value = ''
-        if (file) upload(file)
-      }} /></label>
-    <div className="billing-row admin-billing-qr">
-      {value.qr_image ? <>
-        <img src={value.qr_image} alt={t('{plan} 二维码预览', { plan })} />
-        <button type="button" onClick={() => change({ qr_image: null })}>{t('清除 {plan} 二维码', { plan })}</button>
-      </> : <span className="muted">{t('尚未配置固定码。')}</span>}
-    </div>
-    {error && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
+    <FixedQr plan={plan} channel="stripe" image={value.stripe_qr_image} change={stripe_qr_image => change({ stripe_qr_image })} reading={reading} />
+    <FixedQr plan={plan} channel="alipay" image={value.qr_image} change={qr_image => change({ qr_image })} reading={reading} />
   </fieldset>
 }
 
@@ -80,7 +88,8 @@ function SettingsForm({ original, onForbidden, registerLeaveGuard, saved, reload
 }) {
   const { t } = useI18n()
   const [draft, setDraft] = useState<SetupDraft | null>(null)
-  const [reading, setReading] = useState(false)
+  const [pendingReads, setPendingReads] = useState(0)
+  const reading = pendingReads > 0
   const [conflict, setConflict] = useState(false)
   const { busy, run, error, setError } = useBillingAction(onForbidden)
   useDraftLeaveGuard(registerLeaveGuard, !!draft, busy || reading, false)
@@ -91,17 +100,27 @@ function SettingsForm({ original, onForbidden, registerLeaveGuard, saved, reload
   const current = draft ?? { base, products: base.products.map(editProduct), channels: base.channels }
   const products = current.products.map((value, i) => prepareProduct(value, base.products[i]))
   const invalid = products.some(item => !item.usd_cents || !item.cny_fen || !item.grant_micro_usd)
-  const mismatch = products.some((item, i) => {
-    const old = base.products[i]
-    return item.cny_fen !== old.cny_fen && item.qr_image && item.qr_image === old.qr_image ||
-      item.usd_cents !== old.usd_cents && item.payment_link && item.payment_link === old.payment_link
-  })
+  function trackRead(start: boolean) {
+    // Pin the revision before a file read can race a settings refresh.
+    if (start) setDraft(previous => previous ?? current)
+    setPendingReads(count => count + (start ? 1 : -1))
+  }
+  function changeProduct(index: number, patch: Partial<ProductInput>) {
+    // The two QR readers may finish in either order, interleaved with price edits.
+    setDraft(previous => {
+      const latest = previous ?? current
+      return { ...latest, products: latest.products.map((v, i) => i === index ? { ...v, ...patch } : v) }
+    })
+  }
   function changeChannel(code: string, patch: { enabled?: boolean; mode?: Mode }) {
-    setDraft({ ...current, channels: current.channels.map(channel => channel.code === code ? { ...channel, ...patch } : channel) })
+    setDraft(previous => {
+      const latest = previous ?? current
+      return { ...latest, channels: latest.channels.map(channel => channel.code === code ? { ...channel, ...patch } : channel) }
+    })
   }
   return <form onSubmit={event => {
     event.preventDefault()
-    if (invalid || mismatch || !draft || reading || stale || !original) return
+    if (invalid || !draft || reading || stale || !original) return
     const channels = draft.channels.map(({ code, enabled, mode, test }) => ({ code, enabled, mode, test }))
     void run<Settings>(adminBase + '/settings', { revision: draft.base.revision, products, channels }, () => {
       setDraft(null)
@@ -112,11 +131,11 @@ function SettingsForm({ original, onForbidden, registerLeaveGuard, saved, reload
       }
     } })
   }}>
-    <p className="operations-note">{t('新价格仅适用于新订单。修改价格时请同时更换对应固定码或收款链接。收款环境由服务器控制，密钥仅在服务器配置。')}</p>
+    <p className="operations-note">{t('新价格仅适用于新订单。收款环境和密钥由服务器管理。')}</p>
     {base.channels.some(channel => channel.placeholder_products?.length) &&
-      <p className="billing-warning">{t('仅当商品未配置固定码和收款链接，且未启用自动支付时，新订单才可使用占位方式。客户确认后即可开通，不收款，不计入收入。')}
+      <p className="billing-warning">{t('仅当商品未配置支付宝和 Stripe 收款图片，且未启用自动支付时，新订单才可使用占位方式。客户确认后即可开通，不收款，不计入收入。')}
         {' '}{t('保存设置后，不再符合条件且未确认的占位订单将过期。已开通项目的额度不变。')}</p>}
-    <fieldset className="admin-billing-edit" disabled={busy || reading || stale || !original}>
+    <fieldset className="admin-billing-edit" disabled={busy || stale || !original}>
       <legend className="visually-hidden">{t('支付渠道')}</legend>
       <div className="admin-billing-channels">{current.channels.map(channel => {
         const label = t(channelNames[channel.code])
@@ -137,18 +156,16 @@ function SettingsForm({ original, onForbidden, registerLeaveGuard, saved, reload
           {channel.enabled && channel.mode === 'automatic' && !configured && <p className="billing-warning">{t('当前环境尚未配置自动支付。')}</p>}
         </div>
       })}</div>
-      <p className="muted">{t('上传固定码请使用 512 KB 以内的 PNG 或 JPEG。Stripe 仅接受对应固定金额的 Payment Link。')}</p>
+      <p className="muted">{t('人工收款可复用同一张图片，请自行核对收款渠道和金额。支持 PNG 或 JPEG，单张不超过 512 KB 和 900 万像素。')}</p>
       <div className="admin-billing-products">
         {base.products.map((original, i) => <FixedProduct key={original.code} value={current.products[i]} original={original}
-          change={patch => setDraft({ ...current, products: current.products.map((v, index) => index === i ? { ...v, ...patch } : v) })}
-          reading={setReading} />)}
+          change={patch => changeProduct(i, patch)} reading={trackRead} />)}
       </div>
       {invalid && <p role="alert" className="billing-warning">{t('价格和额度须大于零。价格最多两位小数，额度最多六位小数。')}</p>}
-      {mismatch && <p role="alert" className="billing-warning">{t('价格已变更，请同步更换或清除对应的固定码或收款链接。')}</p>}
       {error && !stale && <ActionToast tone="error" onDismiss={() => setError('')}>{t(error)}</ActionToast>}
       <div className="billing-row">
-        <button type="submit" className="button-primary" disabled={!draft || invalid || mismatch || stale || !original}>{t('保存收款设置')}</button>
-        {!stale && <button type="button" disabled={!draft} onClick={() => { setDraft(null); setError('') }}>{t('放弃修改')}</button>}
+        <button type="submit" className="button-primary" disabled={!draft || reading || invalid || stale || !original}>{t('保存收款设置')}</button>
+        {!stale && <button type="button" disabled={!draft || reading} onClick={() => { setDraft(null); setError('') }}>{t('放弃修改')}</button>}
       </div>
     </fieldset>
     {stale ? <div className="billing-row error-panel" role="alert">

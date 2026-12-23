@@ -31,14 +31,11 @@ def postgres_schema():
     yield None
 
 
-def test_payment_link_uses_only_current_reference():
-    url = 'https://buy.stripe.com/test_A1B2C3D4E5F6?utm_source=pa&client_reference_id=stale'
-    assert gateway.stripe_payment_link(url, REFERENCE, 'test') == (
-        'https://buy.stripe.com/test_A1B2C3D4E5F6?utm_source=pa&client_reference_id=' + REFERENCE
-    )
-    assert gateway.stripe_payment_link('https://buy.stripe.com/A1B2C3D4E5F6', REFERENCE, 'live').endswith(
-        '?client_reference_id=' + REFERENCE
-    )
+def test_stripe_qr_destination_identifies_the_same_price_across_tracking_parameters():
+    url = 'https://buy.stripe.com/test_A1B2C3D4E5F6?utm_source=pa&client_reference_id=stale&locale=en'
+    assert gateway.stripe_qr_destination(url, 'test') == '/test_A1B2C3D4E5F6'
+    assert gateway.stripe_qr_destination(url.split('?')[0], 'test') == '/test_A1B2C3D4E5F6'
+    assert gateway.stripe_qr_destination('https://buy.stripe.com/A1B2C3D4E5F6', 'live') == '/A1B2C3D4E5F6'
 
 
 @pytest.mark.parametrize('url', [
@@ -48,16 +45,16 @@ def test_payment_link_uses_only_current_reference():
     'https://buy.stripe.com/test_A1B2C3D4?prefilled_email=bad', 'https://buy.stripe.com/test_A1B2C3D4%2F..',
     'https://buy.stripe.com/A1B2C3D4E5F6', 'https://buy.stripe.com/test_', 'https://buy.stripe.com/test_A1B2C3D4\n',
 ])
-def test_payment_link_rejects_wrong_destination_mode_or_unsafe_arguments(url):
+def test_stripe_qr_rejects_wrong_destination_mode_or_unsafe_arguments(url):
     with pytest.raises(gateway.GatewayError):
-        gateway.stripe_payment_link(url, REFERENCE, 'test')
+        gateway.stripe_qr_destination(url, 'test')
 
 
-def test_payment_link_rejects_test_identifiers_in_live_mode_and_private_references():
+def test_stripe_qr_rejects_test_identifiers_in_live_mode_and_unknown_environments():
     with pytest.raises(gateway.GatewayError):
-        gateway.stripe_payment_link('https://buy.stripe.com/test_A1B2C3D4E5F6', REFERENCE, 'live')
+        gateway.stripe_qr_destination('https://buy.stripe.com/test_A1B2C3D4E5F6', 'live')
     with pytest.raises(gateway.GatewayError):
-        gateway.stripe_payment_link('https://buy.stripe.com/test_A1B2C3D4E5F6', 'title&email', 'test')
+        gateway.stripe_qr_destination('https://buy.stripe.com/A1B2C3D4E5F6', 'placeholder')
 
 
 def stripe_config():
